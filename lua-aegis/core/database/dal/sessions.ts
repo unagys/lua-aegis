@@ -1,7 +1,6 @@
 import { get_supabase }              from '@core/database/supabase'
 import type { session_row }           from '@/models/db'
 import { session_cache_seed,
-         session_cache_refresh_ttl,
          session_cache_invalidate,
          session_cache_get }            from '@core/cache/session_cache'
 
@@ -213,16 +212,20 @@ export async function session_refresh(
   const __now        = Math.floor(Date.now() / 1000)
   const __expires_at = __now + extend_s
 
-  // - Redis-first path: atomic TTL refresh on cached row. saves 1 PG UPDATE per heartbeat.       - \\
-  const __cache_hit = await session_cache_refresh_ttl(session_id, extend_s)
-  if (__cache_hit) {
-    const cached = await session_cache_get(session_id)
-    if (cached) {
-      // - return cached row with bumped expires_at. PG row stays stale until the cache eventually - \\
-      // - evicts and PG fallback re-syncs; dashboard "active sessions" tolerates this minor drift - \\
-      // - because expires_at on PG is the original (still > now() in the near term).               - \\
-      return { ...cached, expires_at: __expires_at }
-    }
+  // - Redis-first path: re-SEED the cached row with an advanced expires_at + fresh TTL. we must      - \\
+  // - rewrite the STORED expires_at field, not just bump the Redis key TTL — otherwise the cached    - \\
+  // - row's expires_at stays frozen at its seed value, and once real time passes it, session_get's   - \\
+  // - freshness guard (`cached.expires_at > now`) rejects the row and falls through to PG, whose      - \\
+  // - expires_at is ALSO stale on this path → null → live WS sessions get spuriously kicked ~1 TTL    - \\
+  // - window (~60s) after start (server.ts WS tick reads via session_get). re-seeding keeps the cache - \\
+  // - authoritative; PG is only consulted on a cache miss. the Redis key only exists while the        - \\
+  // - session is actively heartbeating AND not invalidated (force_expire / delete del the key), so    - \\
+  // - re-seeding never resurrects a killed session.                                                   - \\
+  const cached = await session_cache_get(session_id)
+  if (cached) {
+    const __fresh = { ...cached, expires_at: __expires_at }
+    await session_cache_seed(__fresh, extend_s)
+    return __fresh
   }
 
   // - PG fallback: original UPDATE path. fires when Redis is unavailable, cache evicted, or first - \\
