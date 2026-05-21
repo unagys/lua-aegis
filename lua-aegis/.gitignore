@@ -39,3 +39,6 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
+# Loader last-good obfuscated cache (build_loader.ts) — must survive `git reset --hard` on deploy
+core/loader/.loader_cache/
+

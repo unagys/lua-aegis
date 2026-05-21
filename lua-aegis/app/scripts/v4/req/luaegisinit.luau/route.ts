@@ -2,7 +2,7 @@
 // - Roblox/WinInet UA check removed: game:HttpGet UA varies across executor versions/proxies                    - \\
 
 import { NextRequest, NextResponse } from 'next/server'
-import { readFileSync, existsSync }  from 'fs'
+import { readFileSync }              from 'fs'
 import { createHmac }                from 'node:crypto'
 import { join }                      from 'path'
 import { env, req_secret }           from '@/lib/env'
@@ -17,13 +17,20 @@ import { env, req_secret }           from '@/lib/env'
 // - cache absorbs it entirely.                                                                    - \\
 
 // - source file selection by NODE_ENV:                                                                  - \\
-// -   production  → core/loader/loader.obfuscated.luau (manually Luraph-obfuscated by the maintainer)    - \\
+// -   production  → core/loader/loader.obfuscated.luau (Luraph-obfuscated, rebuilt on deploy)             - \\
 // -   any other   → core/loader/loader.template.lua    (plain source, easier to debug locally)            - \\
-// - both files go through the SAME placeholder-substitution pipeline below — placeholders may or may not - \\
-// - exist in the obfuscated file depending on whether substitution happened pre- or post-obfuscation.     - \\
-// - missing placeholder is treated as "already substituted" (silent) in production, FATAL in dev.         - \\
+// - the obfuscated file already had its placeholders substituted at build time, so the substitution       - \\
+// - block below is a no-op in prod; in dev it fills the template placeholders.                            - \\
+// - SECURITY: production NEVER serves the plain template — that would open-source the loader. if the      - \\
+// - obfuscated file is briefly unreadable (mid-deploy file swap) we serve the in-memory cache of the last - \\
+// - good obfuscated payload; if no obfuscated payload is available at all we fail closed (503), never     - \\
+// - falling through to plain source.                                                                       - \\
 const __template_path   = join(process.cwd(), 'core', 'loader', 'loader.template.lua')
 const __obfuscated_path = join(process.cwd(), 'core', 'loader', 'loader.obfuscated.luau')
+
+// - in-memory cache of the last successfully-read obfuscated payload (process-lifetime). lets us keep    - \\
+// - serving obfuscated bytes through a transient file-read miss without ever exposing plain source.       - \\
+let __obfuscated_cache: string | null = null
 
 /**
  * @description GET /scripts/v4/req/luaegisinit.luau
@@ -36,27 +43,32 @@ const __obfuscated_path = join(process.cwd(), 'core', 'loader', 'loader.obfuscat
  */
 export async function GET(_req: NextRequest): Promise<NextResponse> {
 
-  // - select source by environment. production prefers the pre-obfuscated file but transparently     - \\
-  // - falls back to the plain template if the obfuscated file is missing (e.g. fresh deploy before    - \\
-  // - the maintainer ran their manual Luraph workflow). production-without-fallback would 500 every    - \\
-  // - request — falling back to plain is a smaller incident than total loader downtime.                - \\
   const __is_prod = process.env.NODE_ENV === 'production'
-  let   __src_path: string
-  if (__is_prod && existsSync(__obfuscated_path)) {
-    __src_path = __obfuscated_path
-  } else {
-    __src_path = __template_path
-    if (__is_prod) {
-      console.log('[ - LUAEGISINIT - ] WARN: loader.obfuscated.luau missing in production, serving plain template')
-    }
-  }
+  let   __luaegisinit_src: string
 
-  let __luaegisinit_src: string
-  try {
-    __luaegisinit_src = readFileSync(__src_path, 'utf-8')
-  } catch (e) {
-    console.log(`[ - LUAEGISINIT - ] FATAL: cannot read ${__src_path}: ${(e as Error).message}`)
-    return new NextResponse('-- internal\n', { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
+  if (__is_prod) {
+    // - production: obfuscated ONLY. read the file (refreshing the in-memory cache); on a read miss   - \\
+    // - serve the last cached obfuscated payload; if neither exists fail closed. NEVER the template.   - \\
+    try {
+      __luaegisinit_src  = readFileSync(__obfuscated_path, 'utf-8')
+      __obfuscated_cache = __luaegisinit_src
+    } catch (e) {
+      if (__obfuscated_cache !== null) {
+        console.log(`[ - LUAEGISINIT - ] WARN: obfuscated file unreadable (${(e as Error).message}), serving in-memory cache`)
+        __luaegisinit_src = __obfuscated_cache
+      } else {
+        console.log(`[ - LUAEGISINIT - ] FATAL: no obfuscated loader available (${(e as Error).message}) — refusing to serve plain source`)
+        return new NextResponse('-- unavailable\n', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
+      }
+    }
+  } else {
+    // - dev: plain template for easy local debugging - \\
+    try {
+      __luaegisinit_src = readFileSync(__template_path, 'utf-8')
+    } catch (e) {
+      console.log(`[ - LUAEGISINIT - ] FATAL: cannot read ${__template_path}: ${(e as Error).message}`)
+      return new NextResponse('-- internal\n', { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
+    }
   }
 
   // - bake server URL into the template — the loader's lua_aegis.config.base_url declaration uses    - \\

@@ -25,9 +25,9 @@
 // -   - rotation of BOOTSTRAP_SECRET                                                                                                 - \\
 // -   - change of APP_URL between deploys                                                                                              - \\
 
-import { readFileSync, writeFileSync, existsSync } from 'node:fs'
-import { createHmac }                              from 'node:crypto'
-import { resolve, join }                           from 'node:path'
+import { readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync } from 'node:fs'
+import { createHmac }                                                       from 'node:crypto'
+import { resolve, join, dirname }                                           from 'node:path'
 
 // !!! ENV LOADING !!! \\
 
@@ -95,15 +95,31 @@ async function main() {
   // -      loader echoes back at /init, eliminating the long-lived master HMAC entirely.                - \\
   const __bsdata_master = createHmac('sha256', __bs_secret).update('bsdata-master-v1').digest('hex')
 
-  if (!is_luraph_enabled()) {
-    console.error('[ - BUILD-LOADER - ] FATAL: Luraph not configured. set LURAPH_API_KEY + LURAPH_ENABLED=1 in your env.')
-    process.exit(1)
-  }
-
   const __loader_dir      = join(process.cwd(), 'core', 'loader')
   const __template_path   = join(__loader_dir, 'loader.template.lua')
   const __branding_path   = join(__loader_dir, 'loader_branding.lua')
   const __obfuscated_path = join(__loader_dir, 'loader.obfuscated.luau')
+  // - persistent last-good cache. gitignored so `git reset --hard` on deploy can't wipe it. holds the - \\
+  // - previous successful obfuscated build so a Luraph outage falls back to obfuscated bytes, never to - \\
+  // - the plain template.                                                                              - \\
+  const __cache_path      = join(__loader_dir, '.loader_cache', 'loader.obfuscated.luau')
+
+  // - SECURITY: the loader must NEVER ship un-obfuscated. when Luraph is unavailable we restore the    - \\
+  // - last-good obfuscated payload from cache and exit 0 (deploy proceeds with a slightly stale but    - \\
+  // - still-obfuscated loader). only when no cached payload exists do we fail the build — we never      - \\
+  // - write the plain template to loader.obfuscated.luau.                                              - \\
+  function __use_cache_or_fail(reason: string): never {
+
+    if (existsSync(__cache_path)) {
+      copyFileSync(__cache_path, __obfuscated_path)
+      const __sz = readFileSync(__cache_path, 'utf-8').length
+      console.warn(`[ - BUILD-LOADER - ] WARN: ${reason} — restored last-good obfuscated from cache (${(__sz / 1024).toFixed(1)} KB). NOT open-sourcing.`)
+      process.exit(0)
+    }
+    console.error(`[ - BUILD-LOADER - ] FATAL: ${reason} and no cached obfuscated loader available — refusing to ship plain source.`)
+    process.exit(1)
+
+  }
 
   if (!existsSync(__template_path)) {
     console.error(`[ - BUILD-LOADER - ] FATAL: ${__template_path} not found`)
@@ -112,6 +128,10 @@ async function main() {
   if (!existsSync(__branding_path)) {
     console.error(`[ - BUILD-LOADER - ] FATAL: ${__branding_path} not found`)
     process.exit(1)
+  }
+
+  if (!is_luraph_enabled()) {
+    __use_cache_or_fail('Luraph not configured (set LURAPH_API_KEY + LURAPH_ENABLED=1)')
   }
 
   // - STEP 1: read template + substitute placeholders - \\
@@ -145,8 +165,7 @@ async function main() {
   const __luraph_elapsed = Date.now() - __luraph_started
 
   if (!__obf.ok) {
-    console.error(`[ - BUILD-LOADER - ] FATAL: Luraph failed in ${__luraph_elapsed}ms: ${__obf.error}`)
-    process.exit(1)
+    __use_cache_or_fail(`Luraph failed in ${__luraph_elapsed}ms: ${__obf.error}`)
   }
   console.log(`[ - BUILD-LOADER - ]   Luraph done in ${__luraph_elapsed}ms (${(__obf.data.length / 1024).toFixed(1)} KB obfuscated)`)
 
@@ -171,13 +190,17 @@ async function main() {
   if (!__branding.endsWith('\n')) __branding += '\n'
   console.log(`[ - BUILD-LOADER - ]   branding size: ${(__branding.length / 1024).toFixed(1)} KB`)
 
-  // - STEP 4: write final output - \\
+  // - STEP 4: write final output + refresh the last-good cache (so a future Luraph outage can      - \\
+  // - restore this build instead of failing or open-sourcing).                                      - \\
   const __final = __branding + __obf_stripped
   writeFileSync(__obfuscated_path, __final, 'utf-8')
+  mkdirSync(dirname(__cache_path), { recursive: true })
+  writeFileSync(__cache_path, __final, 'utf-8')
 
   console.log('')
   console.log(`[ - BUILD-LOADER - ] DONE → ${__obfuscated_path}`)
   console.log(`[ - BUILD-LOADER - ]   final size: ${(__final.length / 1024).toFixed(1)} KB`)
+  console.log(`[ - BUILD-LOADER - ]   cached last-good → ${__cache_path}`)
   console.log('[ - BUILD-LOADER - ]   commit + deploy. production will serve this file.')
 
 }
