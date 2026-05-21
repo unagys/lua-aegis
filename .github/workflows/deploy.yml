@@ -1,0 +1,44 @@
+name: deploy
+
+# - auto-deploy on push to main: SSH into the VPS and run the on-box deploy script (git pull +     - \\
+# - build + pm2 reload). build happens on the VPS; only SSH creds live in GitHub secrets. no        - \\
+# - untrusted event input is interpolated into any run step.                                         - \\
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-vps
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Guard - skip if VPS secrets not set
+        id: guard
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+        run: |
+          if [ -z "$VPS_HOST" ]; then
+            echo "VPS_HOST secret missing - skipping (add repo secrets to enable auto-deploy)."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy over SSH
+        if: steps.guard.outputs.ready == 'true'
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host:     ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key:      ${{ secrets.VPS_SSH_KEY }}
+          port:     ${{ secrets.VPS_PORT || 22 }}
+          script_stop: true
+          command_timeout: 20m
+          envs: APP_DIR
+          script: bash "${APP_DIR:-/srv/lua-aegis}/deploy/deploy.sh"
+        env:
+          APP_DIR: ${{ secrets.APP_DIR || '/srv/lua-aegis' }}
