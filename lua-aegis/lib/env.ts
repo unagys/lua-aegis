@@ -196,4 +196,9 @@ export const env = {
   // - regional auth nodes the /sync endpoint advertises (SDK random-picks one). default = [app_url]. - \\
   auth_nodes       : parse_nodes('AUTH_NODES', require_url_in_prod('NEXT_PUBLIC_APP_URL', 'http://192.168.1.5:3000')),
   is_production    : process.env.NODE_ENV === 'production',
+
+  // - loader hardening flag (opt-in). when true, /pl preload refuses to serve the un-obfuscated     - \\
+  // - wrapped fallback if the obfuscated artifact is missing. it's a 0/1 toggle, NOT a secret — read - \\
+  // - via optional_env so an unset var defaults to off instead of throwing in production.             - \\
+  luraph_required  : optional_env('LURAPH_REQUIRED', '0') === '1',
 } as const

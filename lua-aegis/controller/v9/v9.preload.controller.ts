@@ -178,7 +178,7 @@ export async function handle_v9_preload(req: NextRequest): Promise<NextResponse>
 
     // - fail-closed when LURAPH_REQUIRED=1 and the obfuscated artifact is missing: refuse to ship - \\
     // - the unobfuscated wrapped fallback. opt-in so dev/staging without luraph access still work. - \\
-    const __luraph_required = env.req_secret('LURAPH_REQUIRED', '0') === '1'
+    const __luraph_required = env.env.luraph_required
     if (__luraph_required && !script_row.obfuscated_file_path) {
       return __unauth('unknown', { stage: 'luraph_required_but_missing', script_uuid })
     }
