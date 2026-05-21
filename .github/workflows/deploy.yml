@@ -38,7 +38,4 @@ jobs:
           port:     ${{ secrets.VPS_PORT || 22 }}
           script_stop: true
           command_timeout: 20m
-          envs: APP_DIR
-          script: bash "${APP_DIR:-/srv/lua-aegis}/deploy/deploy.sh"
-        env:
-          APP_DIR: ${{ secrets.APP_DIR || '/srv/lua-aegis' }}
+          script: bash /srv/lua-aegis/deploy/deploy.sh
