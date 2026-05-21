@@ -133,9 +133,9 @@ lua_aegis.config = {
     ws_watchdog_tick_s     = 5,    -- - watchdog poll interval - \\
     toast_duration_s       = 8,    -- - StarterGui SendNotification fallback duration - \\
 
-    -- - whitelist-only anti-tamper tick interval (FFA skips entirely; see __setup_heartbeat). - \\
-    -- - faster than heartbeat_interval (~20s) so tamper detection happens within ~5s of any   - \\
-    -- - mid-session hook attempt instead of waiting a full heartbeat cycle.                    - \\
+    -- - DEPRECATED / unused: anti-tamper no longer runs live mid-session. it now protects only up - \\
+    -- - to script execution (anti_tamper_gate → pre-start → pre-exec → frame-gap → unhook_loaders). - \\
+    -- - kept so existing bsdata layouts / configs don't break; safe to remove in a future rev.       - \\
     anti_tamper_interval_s = 5,
 
 }
@@ -3741,28 +3741,16 @@ lua_aegis.bootstrapper.steps = {
 
         end))
 
-        -- - dedicated anti-tamper task — runs at config.anti_tamper_interval_s (default 5s) - \
-        -- - independent of the heartbeat loop so tamper detection happens FAST regardless of    - \
-        -- - heartbeat cadence (which is 20s by default + skipped while WS is alive). runs for FFA - \
-        -- - too now — on detect the report uses user_key (FFA → HWID-only blacklist).             - \
-        task.spawn(__ncl_wrap(function()
-            while task.wait(config.anti_tamper_interval_s) do
-                if __session_terminated then return end
-                local __live_ok, __live_reason = __sealed_gated_anti_tamper()
-                if not __live_ok then
-                    lua_aegis.dev.log('anti_tamper', 'FATAL: ' .. stdlib.tostring(__live_reason))
-                    warn('[aegis] anti-tamper (live): ' .. stdlib.tostring(__live_reason))
-                    lua_aegis.bootstrapper.__send_tamper_report(5, user_key)
-                    lua_aegis.security.crash_after(1.5)
-                    __sealed_kick_by_key('anti_tamper') ; return
-                end
-            end
-        end))
+        -- - NO live anti-tamper. anti-tamper protects ONLY up to + including script execution         - \
+        -- - (anti_tamper_gate → pre-start → pre-exec sweep → frame-gap → unhook_loaders, all before    - \
+        -- - the loadstring in __execute_script). once the user script is running we deliberately stop  - \
+        -- - checking: the script itself legitimately installs hooks/closures post-load, and a live     - \
+        -- - 5s sweep would false-positive on its own runtime. tamper that matters (dump of the source) - \
+        -- - can only happen in the pre-exec window, which is already guarded.                          - \
 
         -- - step 5: heartbeat — only used as the fallback transport when WS lib is absent. uses GET   - \
         -- - (idempotent, query-string payload) so every active session results in one cheap request   - \
-        -- - per interval. anti-tamper now runs in its own task above; the heartbeat loop is purely    - \
-        -- - for HTTP fallback liveness + toast drain.                                                  - \
+        -- - per interval. heartbeat loop is purely for HTTP fallback liveness + toast drain.           - \
         lua_aegis.dev.section('STEP 5 — heartbeat loop')
         lua_aegis.dev.log('heartbeat', string.format('enabled=%s interval=%ds primary=%s',
             stdlib.tostring(__heartbeat_enabled), config.heartbeat_interval,
