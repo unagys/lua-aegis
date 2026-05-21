@@ -26,7 +26,7 @@ export const metadata: Metadata = {
   icons       : { icon: __icon, shortcut: __icon, apple: __icon },
   openGraph   : {
     type    : 'website',
-    siteName: 'Lua Aegis',
+    siteName: 'Lua Aegis by Synced',
     url     : 'https://luaegis.net',
     title   : 'Lua Aegis — anti-leak script delivery for Roblox',
     description: __desc,

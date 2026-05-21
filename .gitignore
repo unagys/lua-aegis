@@ -17,3 +17,6 @@ build
 npm-debug.log*
 .vercel
 coverage
+.idea/
+.claude/settings.local.json
+backups/

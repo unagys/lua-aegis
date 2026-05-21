@@ -1,0 +1,9 @@
+{
+  "servers": {
+    "heroui-react": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@heroui/react-mcp@1.0.1"]
+    }
+  }
+}

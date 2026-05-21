@@ -126,7 +126,7 @@ lua_aegis.config = {
     timeout_seconds    = 10,
     heartbeat_interval = lua_aegis_bsdata_snapshot[16] or 20,
     key_length         = 32,
-    dev_mode           = true,  -- - if true: skip anti_tamper, skip unhook_loaders, skip WebSocket (HTTP heartbeat only), enable rconsole tracing. server auth (/init, /start, /pl) still runs. - \\
+    dev_mode           = false,  -- - if true: skip anti_tamper, skip unhook_loaders, skip WebSocket (HTTP heartbeat only), enable rconsole tracing. server auth (/init, /start, /pl) still runs. MUST be false for any prod build. - \\
 
     -- - heartbeat / keep-alive tunables (step 9 / __setup_heartbeat) - \\
     ws_silence_threshold_s = 60,   -- - kick if no server frame received within N seconds - \\
