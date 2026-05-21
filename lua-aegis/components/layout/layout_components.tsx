@@ -447,11 +447,18 @@ function DashboardShell({
     return () => window.removeEventListener('resize', on_resize)
   }, [open, nav_state])
 
+  // - non-dashboard routes get a plain wrapper — NO motion. framer would write transform:translateX(0%) - \\
+  // - + filter:brightness(1) even at rest values, and a non-`none` transform/filter makes this element  - \\
+  // - the containing block for fixed-position descendants — which silently breaks `position: fixed`     - \\
+  // - layouts inside (e.g. the marketing navbar). a plain div keeps fixed/sticky relative to the         - \\
+  // - viewport. the push-drawer transform only matters on dashboard routes, so it stays scoped there.    - \\
+  if (!is_dashboard) {
+    return <div className="relative min-h-screen bg-[#0c0c0e]">{children}</div>
+  }
+
   return (
     <>
-      {is_dashboard && (
-        <DashboardMobileDrawer user={user} sign_out={sign_out} open={open} on_close={nav_state.close} />
-      )}
+      <DashboardMobileDrawer user={user} sign_out={sign_out} open={open} on_close={nav_state.close} />
 
       {/* - the page content card. on dashboard it's a fixed viewport scroller; opening just adds a  - */}
       {/* - transform (translate right + scale) so it peeks as a rounded card. inner wrapper goes     - */}
@@ -461,11 +468,9 @@ function DashboardShell({
         onClick  ={open ? () => nav_state.close() : undefined}
         className={cn(
           'bg-[#0c0c0e]',
-          is_dashboard
-            ? open
-              ? 'fixed inset-0 z-40 overflow-hidden cursor-pointer'
-              : 'fixed inset-0 z-40 overflow-y-auto'
-            : 'relative min-h-screen',
+          open
+            ? 'fixed inset-0 z-40 overflow-hidden cursor-pointer'
+            : 'fixed inset-0 z-40 overflow-y-auto',
         )}
         // - motion spring drives the open/close: the full-viewport page slides right (x 70%) and its - \\
         // - scroll locks (overflow-hidden), so the box reliably CLIPS to the visible right strip — no  - \\
@@ -647,8 +652,10 @@ const UserSection = memo(function UserSection({
 // - each entry is matched as a prefix so nested dev routes inherit the suppression - \\
 // - routes that ship their own header. the global marketing topbar bails on these so it doesn't  - \\
 // - double-render. /ad-reward has its own visitor-facing brand+discord pill defined inside        - \\
-// - landing.client.tsx; /rewards-flow is the internal dev diagram route.                          - \\
-const __DEV_TOPBAR_HIDDEN_PREFIXES = ['/rewards-flow', '/ad-reward']
+// - landing.client.tsx; /rewards-flow is the internal dev diagram route. '/' (marketing landing)  - \\
+// - now ships its own <MarketingNavbar /> — and since the match is `=== p || startsWith(p + '/')`, - \\
+// - listing '/' bails ONLY on the exact root, not on every route.                                  - \\
+const __DEV_TOPBAR_HIDDEN_PREFIXES = ['/', '/rewards-flow', '/ad-reward']
 
 // - dashboard routes get the left full-height mobile drawer (DashboardMobileDrawer); everything    - \\
 // - else keeps the bottom-sheet. /project is intentionally excluded — those pages own their mobile - \\

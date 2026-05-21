@@ -1,6 +1,7 @@
 import type { Metadata }            from 'next'
 import localFont                    from 'next/font/local'
 import { SmoothScrollProvider }     from '@/components/marketing/smooth_scroll_provider'
+import { MarketingNavbar }          from '@/components/marketing/navbar'
 
 // - marketing route group layout — passthrough only. root layout (app/layout.tsx) already wraps  - \\
 // - children with TopbarProvider + ToastProvider + SystemGuard, so we don't re-mount any of those. - \\
@@ -49,6 +50,7 @@ export default function MarketingLayout({ children }: { children: React.ReactNod
 
   return (
     <div className={`${__unica77_regular.className} min-h-dvh bg-black text-white`}>
+      <MarketingNavbar />
       <SmoothScrollProvider>
         {children}
       </SmoothScrollProvider>

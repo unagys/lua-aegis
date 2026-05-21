@@ -8,6 +8,7 @@ import * as models                          from '@/models'
 import * as audit                           from '@core/logger/audit'
 import * as hash                            from '@core/crypto/hash'
 import * as accounts                        from '@core/database/dal/accounts'
+import { is_account_banned }                from '@core/security/account_access'
 import * as env                             from '@/lib/env'
 import { __rl_api_public }                  from '@/lib/constants'
 
@@ -66,6 +67,13 @@ export async function handle_auth_sign_in(req: NextRequest): Promise<NextRespons
   const __probe   = Buffer.from(api_key)
   const __stored  = Buffer.from(account.api_key)
   if (__probe.length !== __stored.length || !timingSafeEqual(__probe, __stored)) return __invalid
+
+  // - banned accounts can't sign in. uniform 'Invalid credentials' (see comment above) so the - \\
+  // - response shape can't distinguish suspended from non-existent.                            - \\
+  if (is_account_banned(account.status)) {
+    audit.audit_log({ event: 'auth.failure', ip_hash, metadata: { reason: 'account_banned', account_id: account.id } })
+    return __invalid
+  }
 
   // - per-account brute-force gate. each account has its own bucket so a successful login on the - \\
   // - real key resets the counter; many failed attempts against the same key prefix lock that key - \\

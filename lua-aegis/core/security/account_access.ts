@@ -40,3 +40,33 @@ export function plan_expired_response(hdrs?: Record<string, string>): NextRespon
   )
 
 }
+
+// - account ban gate — a suspended account (accounts.status='banned', migration 077) is blocked from - \\
+// - every api_key call + dashboard login. set/cleared by the management bot's /account ban|unban.     - \\
+export const __account_banned_code    = 'ACCOUNT_BANNED'
+export const __account_banned_message = 'This account has been suspended.'
+
+/**
+ * @description whether an account is suspended.
+ * @param {string | null | undefined} status - accounts.status
+ * @returns {boolean}
+ */
+export function is_account_banned(status: string | null | undefined): boolean {
+
+  return status === 'banned'
+
+}
+
+/**
+ * @description standard 403 response for a request blocked by a banned account.
+ * @param {Record<string, string>} hdrs - optional headers to forward (rate-limit etc.)
+ * @returns {NextResponse}
+ */
+export function account_banned_response(hdrs?: Record<string, string>): NextResponse {
+
+  return NextResponse.json(
+    models.err_response(__account_banned_message, __account_banned_code),
+    { status: 403, headers: hdrs },
+  )
+
+}

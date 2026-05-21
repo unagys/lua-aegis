@@ -218,13 +218,13 @@ export async function session_refresh(
   // - freshness guard (`cached.expires_at > now`) rejects the row and falls through to PG, whose      - \\
   // - expires_at is ALSO stale on this path → null → live WS sessions get spuriously kicked ~1 TTL    - \\
   // - window (~60s) after start (server.ts WS tick reads via session_get). re-seeding keeps the cache - \\
-  // - authoritative; PG is only consulted on a cache miss. the Redis key only exists while the        - \\
-  // - session is actively heartbeating AND not invalidated (force_expire / delete del the key), so    - \\
-  // - re-seeding never resurrects a killed session.                                                   - \\
+  // - authoritative; PG is only consulted on a cache miss. re-seed with only_if_exists (Redis XX) so   - \\
+  // - a force_expire / delete that DEL'd the key between our get and this write can't be resurrected — - \\
+  // - XX refuses to recreate a missing key, so a kicked session stays dead.                            - \\
   const cached = await session_cache_get(session_id)
   if (cached) {
     const __fresh = { ...cached, expires_at: __expires_at }
-    await session_cache_seed(__fresh, extend_s)
+    await session_cache_seed(__fresh, extend_s, true)
     return __fresh
   }
 
@@ -583,7 +583,13 @@ export async function sessions_force_expire_by_script(
     .select('session_id')
 
   if (error) throw error
-  return (data as { session_id: string }[] | null)?.length ?? 0
+
+  // - invalidate each affected session's cached row. without this, actively-heartbeating loaders   - \\
+  // - keep refreshing off the stale cache and never observe the new expiry (PG is only read on a    - \\
+  // - cache miss) — i.e. the kick-all silently no-ops for live sessions.                            - \\
+  const __rows = (data as { session_id: string }[] | null) ?? []
+  await Promise.all(__rows.map((r) => session_cache_invalidate(r.session_id)))
+  return __rows.length
 
 }
 

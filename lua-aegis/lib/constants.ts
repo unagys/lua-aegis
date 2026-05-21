@@ -37,6 +37,7 @@ export const __rl_execute        = { window_ms: 10_000, max: 5  }  // - 5 execut
 export const __rl_key_generate   = { window_ms: 60_000, max: 10 }  // - 10 keys / min - \\
 export const __rl_api_public     = { window_ms: 60_000, max: 60 }  // - 60 req / min - \\
 export const __rl_admin_invite   = { window_ms: 60_000, max: 30 }  // - 30 invite codes / min (bot) - \\
+export const __rl_admin_account  = { window_ms: 60_000, max: 60 }  // - 60 account-admin ops / min (bot) - \\
 export const __rl_ads_callback   = { window_ms: 10_000, max: 5  }  // - 5 callbacks / 10s per ip — protects /ads/callback - \\
 export const __rl_ads_postback   = { window_ms: 10_000, max: 30 }  // - 30 postbacks / 10s per ip — Lootlabs can fire bursty - \\
 

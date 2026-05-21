@@ -23,15 +23,21 @@ const __ROW_KEY = (id: string) => `sess:row:${id}`
  *   heartbeat refreshes), under-shoot causes premature eviction (PG fallback re-seeds).
  * @param {session_row} row
  * @param {number} ttl_s
+ * @param {boolean} only_if_exists - when true, use Redis SET XX so a key already DEL'd by a
+ *   force_expire / delete is NOT recreated. used by the heartbeat re-seed to avoid resurrecting a
+ *   kicked session. leave false (default) for population paths where the key may not exist yet.
  * @returns {Promise<void>}
  */
-export async function session_cache_seed(row: session_row, ttl_s: number): Promise<void> {
+export async function session_cache_seed(row: session_row, ttl_s: number, only_if_exists = false): Promise<void> {
 
   const redis = get_redis()
   if (!redis) return
   if (ttl_s <= 0) return
   try {
-    await redis.set(__ROW_KEY(row.session_id), JSON.stringify(row), 'EX', ttl_s)
+    const __key = __ROW_KEY(row.session_id)
+    const __val = JSON.stringify(row)
+    if (only_if_exists) await redis.set(__key, __val, 'EX', ttl_s, 'XX')
+    else                await redis.set(__key, __val, 'EX', ttl_s)
   } catch (e) {
     console.log('[ - SESS_CACHE - ] seed failed', (e as Error).message)
   }

@@ -28,7 +28,7 @@ export function MarketingTelemetrySection() {
   const { preview, headline_line1, headline_line2, subhead } = MARKETING_TELEMETRY
 
   return (
-    <section className="relative isolate overflow-hidden pt-20 pb-32 sm:pt-28 sm:pb-44 lg:pt-36 lg:pb-56">
+    <section id="features" className="relative isolate overflow-hidden pt-20 pb-32 sm:pt-28 sm:pb-44 lg:pt-36 lg:pb-56">
 
       <div className="mx-auto max-w-5xl px-6">
 

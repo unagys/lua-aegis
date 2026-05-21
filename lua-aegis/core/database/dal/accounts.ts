@@ -1,6 +1,8 @@
 import { get_supabase }                          from '@core/database/supabase'
 import type { account_record,
+              account_status,
               account_invite_history_entry }    from '@/models/db'
+import type { account_plan }                     from '@/models'
 
 // - accounts DAL — all CRUD operations on the accounts table - \\
 
@@ -60,7 +62,7 @@ export async function account_by_api_key(api_key: string): Promise<account_recor
  * @returns {Promise<account_record>}
  */
 export async function account_create(
-  params: Omit<account_record, 'id' | 'created_at' | 'updated_at'>,
+  params: Omit<account_record, 'id' | 'created_at' | 'updated_at' | 'status' | 'banned_at' | 'ban_reason'>,
 ): Promise<account_record> {
   const { data, error } = await get_supabase()
     .from('accounts')
@@ -115,5 +117,43 @@ export async function account_push_invite_history(id: string, entry: account_inv
     .eq('id', id)
 
   if (write_err) throw write_err
+
+}
+
+export interface accounts_list_row {
+  id              : string
+  discord_id      : string
+  username        : string
+  plan            : account_plan
+  status          : account_status
+  expiry_date_unix: number
+  reg_date_unix   : number
+}
+
+/**
+ * @description paginated account listing for the admin bot, newest first. fetches limit+1 rows to
+ *   tell the caller whether another page exists.
+ * @param {{ plan?: account_plan; limit: number; offset: number }} filter
+ * @returns {Promise<{ rows: accounts_list_row[]; has_more: boolean }>}
+ */
+export async function accounts_list(
+  filter: { plan?: account_plan; limit: number; offset: number },
+): Promise<{ rows: accounts_list_row[]; has_more: boolean }> {
+
+  let q = get_supabase()
+    .from('accounts')
+    .select('id, discord_id, username, plan, status, expiry_date_unix, reg_date_unix')
+
+  if (filter.plan) q = q.eq('plan', filter.plan)
+
+  const { data, error } = await q
+    .order('reg_date_unix', { ascending: false })
+    .range(filter.offset, filter.offset + filter.limit)
+
+  if (error) throw error
+
+  const all      = (data ?? []) as accounts_list_row[]
+  const has_more = all.length > filter.limit
+  return { rows: has_more ? all.slice(0, filter.limit) : all, has_more }
 
 }

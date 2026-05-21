@@ -3,6 +3,7 @@ import { account_by_discord,
          account_update,
          account_create as db_account_create } from '@core/database/dal/accounts'
 import type { account_plan }                  from '@/models'
+import type { account_status }                 from '@/models/db'
 import { generate_hex_token }                  from '@core/integrations/rewards/key_gen'
 
 // - account registry — thin shim over the Supabase-backed accounts DAL - \\
@@ -14,6 +15,7 @@ export interface account_record {
   email           : string | null
   username        : string
   plan            : account_plan
+  status          : account_status
   reg_date_unix   : number
   expiry_date_unix: number
   server_region   : string
@@ -34,6 +36,7 @@ function _row_to_record(row: Awaited<ReturnType<typeof account_by_id>>): account
     email           : row.email,
     username        : row.username,
     plan            : _normalize_plan(row.plan),
+    status          : row.status,
     reg_date_unix   : row.reg_date_unix,
     expiry_date_unix: row.expiry_date_unix,
     server_region   : row.server_region,
@@ -97,6 +100,7 @@ export async function registry_create(params: {
     email           : row.email,
     username        : row.username,
     plan            : _normalize_plan(row.plan),
+    status          : row.status,
     reg_date_unix   : row.reg_date_unix,
     expiry_date_unix: row.expiry_date_unix,
     server_region   : row.server_region,

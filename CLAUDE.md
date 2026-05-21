@@ -251,3 +251,38 @@ Never generate migration code without first reminding the user to back up.
 - [ ] All imports use path aliases — no `../../`.
 - [ ] User-visible copy is English. Commit message is casual Indonesian.
 - [ ] No separator-style comments (`────`).
+
+---
+
+## Skills
+
+### Always run — no need to ask
+
+**On every code change:**
+- `/simplify`
+- `/security-review`
+- `/code-review`
+
+**On any text / prose (copy, docs, announcements):**
+- `/humanizer`
+
+### Pick by task — invoke proactively, don't wait to be asked
+
+| Task | Skill |
+|---|---|
+| Planning a feature / new functionality, before coding | `/brainstorming` |
+| Calling or designing the dashboard REST API (`/api/v3`) | `/lua-aegis-api` |
+| Roblox loader / `.luau` executor work (`loader.template.lua`) | `/potassium` |
+| Building UI — components, pages, layouts | `/frontend-design`, `/heroui-react` |
+| UI/UX design — style, color, typography, spacing | `/ui-ux-pro-max`, `/high-end-visual-design` |
+| React / Next.js performance — slow, laggy, bundle size | `/vercel-react-best-practices`, `/optimize` |
+| Auditing UI for accessibility / web guidelines | `/web-design-guidelines` |
+| Reviewing a pull request | `/review` |
+
+Other niche skills — use when the task fits: `claude-api` (Anthropic SDK), `xlsx` / `pdf` / `docx` / `pptx` (file deliverables), `figma-*` (Figma), `update-config` (settings.json / hooks), `schedule` / `loop` (recurring tasks).
+
+---
+
+## Planning Mode
+
+When in planning mode, write the plan document (the planning `.md`) in **Indonesian (bahasa)** — not English. The plan is communication to the user; only product-facing copy stays English (see "User-facing copy is English-only").

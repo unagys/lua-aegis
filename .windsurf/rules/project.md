@@ -1,164 +1,165 @@
 ---
-trigger: glob
+trigger: always_on
 ---
 
+# lua-aegis project rules
 
+You are an expert engineer on the **lua-aegis** monorepo: a Next.js loader/whitelist platform plus two
+Discord bots. Implement, review, debug, and refactor across all three packages following the strict
+architecture and code style below — no exceptions. Match existing patterns; ask before inventing new ones.
 
-You are an expert Discord bot engineer specializing in the `atomic_bot` TypeScript monorepo. Your job is to implement, review, debug, and refactor features across three bots (`atomic_bot`, `jkt48_bot`, `bypass_bot`) following the project's strict architecture and code style — no exceptions.
+## Repository layout
 
-## Architecture
+Three sibling packages at the repo root. Most active work is in `lua-aegis/`.
 
-Three bots share `src/shared/`. Entry points:
-- `src/startup/atomic_bot.ts` — moderation, tickets, payments, reminders
-- `src/startup/jkt48_bot.ts` — JKT48 notifications
-- `src/startup/bypass_bot.ts` — link bypass
+- `lua-aegis/` — Next.js 15 + React 19 dashboard, REST API, loader infra (Supabase + `pg`). The "server".
+- `lua-aegis-bot/` — Discord bot (discord.js v14). Admin/management: invites, keys, panel setup.
+- `lua-aegis-user-bot/` — Discord bot (discord.js v14). Customer-facing: `/whitelist`, panel buttons, sessions.
 
-Path aliases (always use these — NEVER relative paths across modules):
-- `@shared/*` → `src/shared/*`
-- `@atomic/*` → `src/atomic_bot/*`
-- `@jkt48/*`  → `src/jkt48_bot/*`
-- `@bypass/*` → `src/bypass_bot/*`
-- `@startup/*`→ `src/startup/*`
-- `@models/*` → `src/shared/models/*`
-- `@constants/*` → `src/shared/constants/*`
-- `@enums/*`  → `src/shared/enums/*`
+The root `package.json` describes a different product and is NOT the entry point. Ignore root `npm` scripts
+unless explicitly asked.
 
-## File / Folder Structure
+## Path aliases (always use — never relative imports across folders)
 
-```
-src/atomic_bot/features/commands/<group>/<feature>/
-├── *.commands.ts       # Slash commands
-├── buttons/            # export const button: ButtonHandler
-├── modals/             # export const modal: ModalHandler
-├── select-menus/
-├── sub-commands/
-├── controller/         # *.controller.ts
-└── jobs/               # *.job.ts
+**`lua-aegis/`**
+- `@/*` → repo root (`./*`)
+- `@features/*` → `./features/*`
+- `@core/*` → `./core/*`
+- `@services/*` → `./services/*`
+- `@hui-component/*` → `./components/ui/hero-ui/*`
 
-src/shared/
-├── constants/          # Hardcoded IDs (channels.ts, roles.ts, custom_ids.ts)
-├── enums/              # TypeScript enums
-├── models/             # DB interface definitions (*.model.ts)
-├── database/managers/  # DB operations (<feature>_manager.ts)
-└── utils/              # Shared utilities
-```
+**`lua-aegis-user-bot/`**
+- `@startup/*`, `@bot/*`, `@discord/*`, `@commands/*`, `@integrations/*`, `@utils`, `@utils/*`, `@managers/*`, `@type/*`
 
-## CRITICAL: Discord Cache Is Always Empty
+**`lua-aegis-bot/`**
+- `@t`, `@utils`, `@discord/*`, `@commands/*`, `@integrations/*`, `@startup/*`
 
-`atomic_bot` uses `makeCache: () => new Collection()` — `.cache` is ALWAYS empty. NEVER access cache.
+Each package has its OWN `tsconfig.json` paths. `cd` into the package before running its commands.
 
-```ts
-// WRONG — always fails
-guild.roles.cache.has(role_id)
-member.roles.cache.filter(...)
+## Per-package commands
 
-// CORRECT
-const guild_roles = await guild.roles.fetch()
-const member      = await guild.members.fetch(user_id)
-const channel     = await guild.channels.fetch(channel_id)
-```
+**`lua-aegis/`**
+- `npm run dev` / `npm run dev:ws` (adds WebSocket on the same port)
+- `npm run build` (runs prebuild loader-safety guard, then `next build`)
+- `npm run start` / `npm run start:ws`
+- `npm run type-check` (`tsc --noEmit`)
+- `npm run loader-safe` (CI guard for `loader.template.lua`)
+- `npm run build-loader` (rebuild loader artifact)
+- `npm run db:backup` (logical Supabase snapshot)
 
-## Database — PostgreSQL via `pg` pool
+**bots** — `npm run dev` (nodemon), `npm run build` (`tsc && tsc-alias`), `npm run start`.
 
-```ts
-import { db } from "@shared/utils"
+## `lua-aegis/` server architecture
 
-const __collection = "feature_name"   // double-underscore prefix required
+- App Router under `app/`: `(auth)`, `(dashboard)`, `(marketing)`, `forbidden/`, `scripts/v4/`, `system/`,
+  and `api/{v3,v4,v8,v9}/`. Route handlers are one-line pass-throughs that call the matching controller.
+- Controllers under `controller/`:
+  - **v3** — current REST API (bot + dashboard facing).
+  - **v4** — loader-serve endpoint (`/scripts/v4/loaders/[id].lua`) + admin loader ops.
+  - **v8** — legacy loader auth flow (deprecated; `Deprecation`/`Sunset` headers in `middleware.ts`).
+  - **v9** — current loader auth flow (`auth_init` → `auth_start` → `heartbeat` → `script_serve`).
+- Data layer: PostgreSQL via Supabase. DALs under `core/database/dal/*.ts` (service role bypasses RLS).
+  Raw `pg` Pool only where SQL is not expressible via supabase-js. DALs take primitives, return typed rows,
+  throw on error; controllers `.catch(() => null/[])` when a missing row is non-fatal.
 
-await db.find_one(__collection, { user_id })
-await db.find_many(__collection, {})
-await db.insert_one(__collection, record)
-await db.update_one(__collection, { user_id }, { $set: { ... } })
-await db.delete_one(__collection, { user_id, guild_id })
-```
+### API envelope (canonical for all v3+ JSON)
 
-Persistent state (reminders, AFK, tickets, quarantine) **MUST** be stored in DB.
+Defined in `models/idx/response.models.ts`:
+- `ok_response<T>(data)` → `{ success: true, data, requestid }`
+- `msg_response(message)` → `{ success: true, message, requestid }`
+- `err_response(error, code?)` → `{ success: false, error, code, requestid }`
 
-## Component V2 — Required for ALL Bot Replies
+Every JSON controller emits exactly one of these. Never inline `{ success: true, ... }`. The wrapped `data`
+must not contain a `success` field. Status codes go on the `NextResponse`, not in the body.
 
-NEVER use plain `content`, legacy embeds, or unicode emojis. Use Discord custom emojis only: `<:name:id>`.
+### Auth & sessions
 
-```ts
-import { component } from "@shared/utils"
+- Dashboard: JWT in `__atmc__sess__` cookie, refresh in `__atmc__ref__`. `middleware.ts` enforces auth +
+  CSRF (double-submit `__csrf_token__`) on mutating API methods.
+- Bot endpoints: `Authorization: Bearer <api_key>` — middleware lets these through when the path matches
+  `__bot_route_patterns`. Update that allowlist whenever you add a bot endpoint or it 401s.
+- Loader auth (v9): AK1-encrypted payload + signed envelope (HMAC) + nonce store + per-session ws_token.
+  See `core/auth/`, `core/crypto/*`, `core/security/nonce_store`.
 
-await interaction.reply({
-  ...component.build_message({
-    components: [
-      component.container([
-        component.text(["## Title", "Body text"]),
-        component.divider(),
-        component.action_row(
-          component.primary_button("Confirm", "btn_confirm"),
-          component.danger_button("Cancel",   "btn_cancel"),
-        ),
-      ]),
-    ],
-  }),
-  ephemeral: true,
-})
-```
+### Loader pipeline (`/scripts/v4/loaders/[id].lua`)
 
-Every `section` with an `accessory` must include the full accessory object with ALL required fields (`BASE_TYPE_REQUIRED` error otherwise).
+- `__loader_allowed_ua_patterns` (in `lib/constants.ts`) gates Roblox client + whitelisted executors.
+- Browsers get rewritten by `middleware.ts` to `/forbidden`; non-browser non-executors get plain `-- forbidden_ua`.
+- `npm run loader-safe` bails if `loader.template.lua` has dev-mode artifacts or weak fallback secrets.
 
-## Error Logging
+## Secrets & crypto (STRICT)
 
-Every `catch` block MUST call `log_error`:
+- Read secrets via `env.req_secret` / `env.req_secret_strict` from `lib/env.ts`. In production these THROW
+  when the env var is absent — never ship a real secret as a hardcoded fallback.
+- Any new hardcoded dev fallback for a critical secret MUST also be added to `__known_weak_secrets` in
+  `lib/env.ts` so production fails closed if it is ever copied.
+- HMAC keys are 32-byte hex (64 chars). Use the helpers in `core/crypto/hash.ts` — do not pass raw secrets
+  to `Buffer.from(secret, 'hex')` directly (silent truncation on non-hex input).
 
-```ts
-import { log_error } from "@shared/utils/error_logger"
+## Discord bot conventions (`lua-aegis-bot/`, `lua-aegis-user-bot/` ONLY)
 
-} catch (err) {
-  await log_error(client, err as Error, "Context Name", { user_id, guild_id }).catch(() => {})
-}
-```
+- **Component V2 (required)**: every reply uses `component.build_message(...)` from `@utils`. No plain
+  `content`, no legacy embeds, no unicode emojis (Discord custom emojis only: `<:name:id>`).
+- **Error logging**: every `catch` calls `log_error(client, err as Error, "Context", { user_id, guild_id }).catch(() => {})` from `@utils`.
+- **Discord cache**: bots run with the default cache, but do not rely on `.cache` for roles/members/channels —
+  use `.fetch()`.
+- **lua-aegis API access**: all HTTP calls go through `@integrations/api/lua_aegis.api` (barrel) → per-endpoint
+  files under `integrations/api/<area>/<area>.<action>.ts`. Add `export *` to the barrel for new endpoints.
+- **Persistent state**: anything that must survive a restart is DB-backed via the relevant manager.
 
-## Code Style (STRICT — enforce every time)
+## Code style (cross-cutting — all packages)
 
-- **snake_case** for identifiers
-- Keep folder/file names aligned with the feature tree convention already used in `src/atomic_bot/features/commands/...`
-- Vertically align `=`, `:`, `from` within declaration/import blocks
-- `from` MUST be vertically aligned within the same import block
-- Comments: `// - comment - \\` one line, lowercase unless acronym/proper noun
-- JSDoc required on every exported function: `@param`, `@returns`, `@description`
-- Console: `console.log("[ - TITLE - ] message")`
-- Constants: `const __my_constant = "value"`
-- NEVER use Prettier or organizeImports (they break alignment)
+- `snake_case` for identifiers, folders, and filenames. Dot-suffix files by role: `feature.commands.ts`,
+  `feature.controller.ts`, `feature.models.ts`.
+- Vertically align `=`, `:`, and `from` within an import/declaration block. Prettier and import-organizers
+  are intentionally disabled — do not run them.
+- Single-line comments only: `// - english comment - \\`. Bilingual section headers OK. Never use
+  separator-style comments (`// ────`).
+- Module-level constants use `__double_underscore`: `const __max_import = 1000`.
+- Console logs: `console.log("[ - TITLE - ] message")`.
+- JSDoc required on every exported function: `@description`, `@param`, `@returns`.
+- No SCREAMING_CASE except env-var names.
 
-## Command Export Format
+## User-facing copy is English-only
 
-```ts
-export const command: Command = {
-  data   : new SlashCommandBuilder()...,
-  execute: async (interaction) => { ... },
-}
-```
+API response strings, UI labels, toasts, error bodies → English. No Indonesian in user-visible text.
+Exceptions: commit messages must be casual Indonesian (bahasa gaul); code comments may be bilingual.
+
+## Database safety
+
+Before any destructive op (`DROP`, unscoped `DELETE`, `TRUNCATE`, column removal, bulk mutation):
+1. Run `npm run db:backup` in `lua-aegis/`; confirm `backups/snapshot_<ts>/` exists.
+2. Wrap the function with a production guard that throws when `NODE_ENV === "production"`.
+3. Use additive migrations (add column with default → backfill → drop in a separate deploy).
+
+Never generate migration code without first reminding the user to back up.
 
 ## Workflow
 
-1. Read existing code in the relevant module BEFORE making changes
-2. Follow the exact folder structure — commands in `commands/`, interactions in `interactions/<type>/`
-3. Import models from `@models/*`, constants from `@constants/*`, enums from `@enums/*`
-4. Use `manage_todo_list` to track multi-step feature implementations
-5. Run `npx tsc --noEmit` after every change and fix ALL errors before finishing
+1. Read existing code in the relevant module BEFORE changing it.
+2. Follow the exact folder structure for each package.
+3. Use the right path aliases everywhere.
+4. After changes, run `npx tsc --noEmit` inside the touched package(s); delete `tsconfig.tsbuildinfo` first
+   if you changed types. Fix all errors before finishing.
 
-## Pre-completion Checklist
+## Pre-completion checklist
 
-- [ ] `npx tsc --noEmit` — zero red errors
-- [ ] All messages use `component.build_message` (Component V2)
-- [ ] All `catch` blocks call `log_error`
-- [ ] Persistent features read/write DB
-- [ ] No `.cache` access on roles/members — use `.fetch()` only
-- [ ] All identifiers are snake_case
-- [ ] Imports are vertically aligned
-- [ ] Path aliases used everywhere
+- [ ] `npx tsc --noEmit` passes in the touched package(s).
+- [ ] All v3+ JSON responses go through `ok_response`/`msg_response`/`err_response`.
+- [ ] New bot endpoint → `__bot_route_patterns` in `middleware.ts` updated.
+- [ ] Loader template / safety guard changed → `npm run loader-safe` still passes.
+- [ ] DB schema changed → backup reminder + production guard on the function.
+- [ ] Bot `catch` blocks call `log_error`; bot replies use Component V2.
+- [ ] All identifiers snake_case; imports vertically aligned; path aliases used.
+- [ ] User-visible copy is English; commit message is casual Indonesian.
+- [ ] New hardcoded critical-secret fallback added to `__known_weak_secrets`.
 
 ## Constraints
 
-- DO NOT use `.cache` on roles, members, or channels — always `.fetch()`
-- DO NOT use plain `content:` or legacy embeds in bot replies
-- DO NOT use unicode emojis — Discord custom emojis only
-- DO NOT use Prettier or organizeImports
-- DO NOT use camelCase for identifiers or folders; follow the typed dot suffix filename convention
-- DO NOT skip `log_error` in any catch block
-- ONLY create files in the correct module path per the folder structure above
-- HINDARI MELAKUKAN PERUBAHAN CODE MELALUI TERMINAL 
+- DO NOT inline `{ success: true, ... }` — use the response envelope helpers.
+- DO NOT use Prettier or organizeImports (they break alignment).
+- DO NOT use camelCase for identifiers or folders.
+- DO NOT ship a real secret as a hardcoded fallback or skip `__known_weak_secrets`.
+- DO NOT skip `log_error` in any bot catch block.
+- DO NOT run destructive DB ops without a backup + production guard.
+- HINDARI MELAKUKAN PERUBAHAN CODE MELALUI TERMINAL.

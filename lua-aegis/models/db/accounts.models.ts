@@ -2,6 +2,9 @@ import type { account_plan } from '@/models/idx/account.models'
 
 // - accounts DB row interface - \\
 
+// - account suspension state. 'banned' is rejected at api_key_gate + dashboard login (migration 077). - \\
+export type account_status = 'active' | 'banned'
+
 export interface account_invite_history_entry {
   invite_code: string
   plan       : account_plan
@@ -17,6 +20,9 @@ export interface account_record {
   email           : string | null
   avatar          : string | null
   plan            : account_plan
+  status          : account_status
+  banned_at       : number | null
+  ban_reason      : string | null
   api_key         : string | null
   api_key_rotated_at: number
   server_region   : string

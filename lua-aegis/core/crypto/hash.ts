@@ -1,6 +1,30 @@
 // - SHA-256 and SHA-512 hashing utilities - \\
 
 /**
+ * @description decode an HMAC key string into raw bytes. accepts a 64-char hex string (32-byte
+ *   key, the documented .env.example format) and decodes it to raw bytes. ANY other shape is
+ *   treated as utf8 so the FULL string contributes to the key — avoids Buffer.from(s,'hex')
+ *   silently stopping at the first non-hex char and collapsing a misconfigured secret to a few
+ *   bytes. fails loud on a too-short result so a broken secret can't downgrade the HMAC.
+ * @param {string} secret - hex-encoded 32-byte key, or any utf8 key string
+ * @returns {ArrayBuffer} raw key material (>= 16 bytes)
+ */
+function __decode_key_material(secret: string): ArrayBuffer {
+
+  const __is_hex_key = secret.length === 64 && /^[0-9a-fA-F]+$/.test(secret)
+  const __buf        = __is_hex_key ? Buffer.from(secret, 'hex') : Buffer.from(secret, 'utf8')
+  if (__buf.length < 16) {
+    throw new Error('[ - HASH - ] HMAC key material too short (<16 bytes) — refusing to sign/verify with a weak key')
+  }
+  // - return a freshly-allocated ArrayBuffer so Web Crypto importKey accepts it (Buffer's      - \\
+  // - ArrayBufferLike/SharedArrayBuffer-typed backing is rejected by the BufferSource overload). - \\
+  const __out = new Uint8Array(__buf.length)
+  __out.set(__buf)
+  return __out.buffer
+
+}
+
+/**
  * @description hash a string with SHA-256 using Web Crypto API
  * @param {string} input
  * @returns {Promise<string>} hex digest
@@ -42,7 +66,7 @@ export async function hmac_sign(message: string, secret: string): Promise<string
   const enc = new TextEncoder()
   const key = await crypto.subtle.importKey(
     'raw',
-    Buffer.from(secret, 'hex'),
+    __decode_key_material(secret),
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['sign'],
@@ -66,7 +90,7 @@ export async function hmac_verify(
   const enc      = new TextEncoder()
   const key      = await crypto.subtle.importKey(
     'raw',
-    Buffer.from(secret, 'hex'),
+    __decode_key_material(secret),
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['verify'],

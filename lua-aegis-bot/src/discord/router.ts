@@ -1,12 +1,15 @@
 import { Client, Collection, Interaction, MessageFlags } from 'discord.js'
-import { Command }                                       from '@t/command'
-import { component }                                     from '@utils'
+import { Command }                                       from '@type/command'
+import { component, theme, log_error }                   from '@utils'
 
 // - interaction router, all commands dispatched from here - \\
 
 type extended_client = Client & {
   commands: Collection<string, Command>
 }
+
+// - Component V2 flag (32768) OR'd with Ephemeral so the error panel renders ephemerally. - \\
+const __v2_ephemeral = 32768 | MessageFlags.Ephemeral
 
 /**
  * @description dispatch incoming interactions to the correct command handler
@@ -27,19 +30,29 @@ export async function handle_interaction(
   try {
     await command.execute(interaction)
   } catch (err) {
-    console.log(`[ - ROUTER - ] error in /${interaction.commandName}: ${(err as Error).message}`)
-    const err_msg = component.build_message({
-      components: [
-        component.container([
-          component.text('An error occurred while running this command.'),
-        ], { accent_color: 0xED4245 }),
-      ],
-    }) as any
-    if (interaction.replied || interaction.deferred) {
-      await interaction.followUp({ ...err_msg, flags: MessageFlags.Ephemeral }).catch(() => {})
-    } else {
-      await interaction.reply({ ...err_msg, flags: MessageFlags.Ephemeral }).catch(() => {})
+
+    await log_error(client, err instanceof Error ? err : new Error(String(err)), `cmd:${interaction.commandName}`, {
+      user_id : interaction.user.id,
+      guild_id: interaction.guildId ?? undefined,
+    })
+
+    const payload = {
+      ...component.build_message({
+        components: [
+          component.container([
+            component.text('An error occurred while running this command.'),
+          ], { accent_color: theme.err }),
+        ],
+      }),
+      flags: __v2_ephemeral,
     }
+
+    if (interaction.replied || interaction.deferred) {
+      await interaction.followUp(payload).catch(() => {})
+    } else {
+      await interaction.reply(payload).catch(() => {})
+    }
+
   }
 
 }

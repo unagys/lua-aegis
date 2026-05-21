@@ -6,7 +6,9 @@ import * as models                     from '@/models'
 import type { account_record }         from '@core/database/dal/accounts'
 import { __rl_api_public }             from '@/lib/constants'
 import { is_account_expired,
-         plan_expired_response }       from '@core/security/account_access'
+         plan_expired_response,
+         is_account_banned,
+         account_banned_response }     from '@core/security/account_access'
 
 // - state-changing methods. when the owning account's plan has expired these are rejected (the     - \\
 // - account is read-only); GET + other safe reads still pass so the bot can keep serving lookups.   - \\
@@ -112,6 +114,11 @@ export async function api_key_gate(
         { status: 401, headers: hdrs },
       ),
     }
+  }
+
+  // - ban gate: a suspended account is blocked entirely (reads + writes). - \\
+  if (is_account_banned(account.status)) {
+    return { ok: false, response: account_banned_response(hdrs) }
   }
 
   // - read-only gate: an expired plan blocks every state-changing bot call (whitelist, ban, reset- - \\

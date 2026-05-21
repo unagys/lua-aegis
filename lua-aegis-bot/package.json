@@ -27,11 +27,12 @@
     "typescript": "^5.5.0"
   },
   "_moduleAliases": {
-    "@t"           : "dist/types",
-    "@utils"       : "dist/utils/index",
+    "@startup"     : "dist/startup",
+    "@bot"         : "dist",
     "@discord"     : "dist/discord",
     "@commands"    : "dist/features/commands",
     "@integrations": "dist/integrations",
-    "@startup"     : "dist/startup"
+    "@utils"       : "dist/shared/utils",
+    "@type"        : "dist/shared/types"
   }
 }

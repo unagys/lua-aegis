@@ -840,7 +840,7 @@ export async function handle_callback_opaque(
   const callback_sig = req.nextUrl.searchParams.get('sig') ?? undefined
   const expected_sig = await hmac_sign(
     `${r.start_token}:${cp.finish_token}`,
-    env.req_secret('REWARDS_HMAC_SECRET', '72e089c9-8b8c-4a1c-9fbb-cc214d0c8b3'),
+    env.req_secret('REWARDS_HMAC_SECRET', 'dev-rewards-hmac-secret-change-me-0000000000000000'),
   )
   const verdict = await evaluate_signals({
     req,

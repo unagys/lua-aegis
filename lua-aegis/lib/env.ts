@@ -51,6 +51,13 @@ const __known_weak_secrets: ReadonlySet<string> = new Set([
   'dev-lua-aegis-session-secret-change-in-production-0000000000000000000000',
   'dev-lua-aegis-encrypt-key-0000000',
   'dev-lua-aegis-hmac-secret-0000000',
+  'dev-rewards-hmac-secret-change-me-0000000000000000',
+  'dev-hmac-secret',
+  'dev-session-secret-change-me-0000',
+  'dev-cron-secret-change-me-0000000000000000000000000000000000000000',
+  '72e089c9-8b8c-4a1c-9fbb-cc214d0c8b3',
+  'dev-refresh-secret-change-me-in-production-0000000000000000',
+  'dev-signup-secret-change-me-in-production-0000000000000000',
   '',
 ])
 

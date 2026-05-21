@@ -3,6 +3,7 @@ import * as jose                       from 'jose'
 import * as cookies                    from '@core/security/cookies'
 import * as account_registry          from '@core/database/dal/account_registry'
 import { account_update }             from '@core/database/dal/accounts'
+import { is_account_banned }          from '@core/security/account_access'
 import { mint_api_key_for,
          set_api_key_cookies }         from '@/controller/v3/developers/v3.developers_apikey.controller'
 import * as env                        from '@/lib/env'
@@ -271,6 +272,15 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
       maxAge  : 300,
     })
     return no_account_res
+  }
+
+  // - banned accounts can't log in — bounce back to /login with a clear reason. - \\
+  if (is_account_banned(existing.status)) {
+    const banned_url = new URL('/login', __base_url)
+    banned_url.searchParams.set('error', 'account_banned')
+    const banned_res = NextResponse.redirect(banned_url)
+    banned_res.cookies.delete('__atmc__oauth_state__')
+    return banned_res
   }
 
   // - sync latest discord identity fields to db on every login - \\

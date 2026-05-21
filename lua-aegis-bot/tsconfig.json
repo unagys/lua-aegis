@@ -7,16 +7,14 @@
     "rootDir"                         : "./src",
     "baseUrl"                         : "./src",
     "paths": {
-      "@t/*"           : ["types/*"],
-      "@utils"         : ["utils/index"],
-      "@utils/*"       : ["utils/*"],
-      "@discord"       : ["discord"],
+      "@startup/*"     : ["startup/*"],
+      "@bot/*"         : ["*"],
       "@discord/*"     : ["discord/*"],
-      "@commands"      : ["features/commands"],
       "@commands/*"    : ["features/commands/*"],
-      "@integrations"  : ["integrations"],
       "@integrations/*": ["integrations/*"],
-      "@startup/*"     : ["startup/*"]
+      "@utils"         : ["shared/utils/index"],
+      "@utils/*"       : ["shared/utils/*"],
+      "@type/*"        : ["shared/types/*"]
     },
     "strict"                          : true,
     "esModuleInterop"                 : true,

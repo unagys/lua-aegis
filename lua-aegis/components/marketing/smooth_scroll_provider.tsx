@@ -28,6 +28,10 @@ export function SmoothScrollProvider({ children }: PropsWithChildren) {
       touchMultiplier: 1.5,
     })
 
+    // - expose the instance so the marketing navbar can drive smooth anchor scrolls through Lenis - \\
+    // - rather than native scroll (which would fight Lenis's raf loop). cleared on unmount.         - \\
+    ;(window as Window & { __lenis?: Lenis }).__lenis = lenis
+
     let raf_id = 0
 
     const raf_loop = (time: number) => {
@@ -43,6 +47,7 @@ export function SmoothScrollProvider({ children }: PropsWithChildren) {
 
       cancelAnimationFrame(raf_id)
       lenis.destroy()
+      delete (window as Window & { __lenis?: Lenis }).__lenis
 
     }
 

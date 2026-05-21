@@ -27,21 +27,3 @@ export function extract_err_msg(err: unknown): string {
   return String(err)
 
 }
-
-/**
- * @description log a full axios error to console for debugging
- * @param {string} label
- * @param {unknown} err
- * @returns {void}
- */
-export function debug_err(label: string, err: unknown): void {
-
-  if (axios.isAxiosError(err)) {
-    console.log(`[ - ${label} - ] status: ${err.response?.status ?? 'no response'} | code: ${err.code ?? '-'} | message: ${err.message}`)
-    if (err.response?.data) console.log(`[ - ${label} - ] response body: ${JSON.stringify(err.response.data)}`)
-    return
-  }
-
-  console.log(`[ - ${label} - ] ${String(err)}`)
-
-}

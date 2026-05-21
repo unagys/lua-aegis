@@ -1,8 +1,9 @@
 import { Client, Collection, REST, Routes }            from 'discord.js'
-import { Command }                                      from '@t/command'
+import { Command }                                      from '@type/command'
 import { readdirSync, existsSync }                      from 'fs'
 import { join }                                         from 'path'
 import { cfg }                                          from '@startup/config'
+import { logger }                                       from '@utils'
 
 // - command handler — loads all *.commands.ts files recursively - \\
 
@@ -59,11 +60,11 @@ export async function load_commands(client: extended_client): Promise<void> {
       client.commands.set(cmd.data.name, cmd)
       commands_data.push(cmd.data.toJSON())
     } catch (err) {
-      console.log(`[ - COMMAND HANDLER - ] failed to load ${file_path}: ${(err as Error).message}`)
+      logger.error('COMMAND HANDLER', `failed to load ${file_path}: ${(err as Error).message}`)
     }
   }
 
-  console.log(`[ - COMMAND HANDLER - ] loaded ${client.commands.size} commands`)
+  logger.info('COMMAND HANDLER', `loaded ${client.commands.size} commands`)
 
   // - register to Discord API - \\
   const rest = new REST({ version: '10' }).setToken(cfg.discord_token)
@@ -74,16 +75,16 @@ export async function load_commands(client: extended_client): Promise<void> {
         Routes.applicationGuildCommands(cfg.client_id, cfg.guild_id),
         { body: commands_data },
       )
-      console.log(`[ - COMMAND HANDLER - ] guild commands registered (${cfg.guild_id})`)
+      logger.info('COMMAND HANDLER', `guild commands registered (${cfg.guild_id})`)
     } else {
       await rest.put(
         Routes.applicationCommands(cfg.client_id),
         { body: commands_data },
       )
-      console.log(`[ - COMMAND HANDLER - ] global commands registered`)
+      logger.info('COMMAND HANDLER', 'global commands registered')
     }
   } catch (err) {
-    console.log(`[ - COMMAND HANDLER - ] registration failed: ${(err as Error).message}`)
+    logger.error('COMMAND HANDLER', `registration failed: ${(err as Error).message}`)
   }
 
 }
