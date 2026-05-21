@@ -1,0 +1,3990 @@
+--[[
+
+                $q                   :?||(^ "l+{U$$$$$$$$$$$$$$$$$$$$$$$                            !$$$$"   `i+x&v\-I`     '^^^",,"^`    ,<\QM$$Bbhb1l'm$$$$k;
+                                [$$$$$$$$$$$\   '?U$$$$$$$$$$$$$$$$$$$$$                             #$$$   |$$$$$$$$$$$$$~     ",,   'L$$$$$$$$$$$$$O  {$$$
+                $$$$$M       p$$$$$$1^   l#B$$qY O{}{$$$$$$$$$$$$$$$$$$$                               $$            ,it$$$$Bj>";~I.'o$$$U?I            U$v
+                %Uf8$$$c !n|`)h;               i ~llz ($$$$$$$$$$$$$$$$$                               $$       -$$$$$$$\  ,>l+\[(?l">~'<$$$$$$$$$~^ [? $$fhC
+                       ^     I+::M$$$$$$$X_u\r<[ .- Y.'$$$$$$$$$$$$$$$$$                                $$   {Z$$$$l$$$$$$$WB_;    'YM%$$$$$$$ $$$$L    $    $X
+                a$$$$$$8     c0$$$/$$$$$$$$$Z;    c c',$$$$$$$$$f+)  $$                                  $       '*ar$$$\$$Qa]:     zpd$$|$$$?oh       I       [
+                 $_+$$$         ^i+i)v<:              ;$$$$$$[i\fl>$'$$                                   _         ^' l-. `.       '`: ^z>`'^   >.    [       !
+                  ,I                              ` , ,$$${[$$$$Bi $_$+                                                   :i           ]    l^ ;
+                          nn+                     I ;l'$$$" ?$$$$$" $$                                         ^,  "  '':-          !   ,].   !`;l<` ~
+                              ?X         .;:" !  I;'-`^B$l $$$-B$$ @$                                           ^    I ~^,UU:I      fcCw:^. I >  ;^ ;
+                      U>";l:  ,#u/(      ,  ';  I"I!+";UI ]u.    _$$                                               :;  "+cm            #{][Il." `!  <
+                   , +ZlW$$$$$$k '" >[^I     >';``':I~)/i$o>!>$$$$$                                           .      :[]}"u`Co^   `,pZ?/,1>:}:II   ;
+                      Id$$>            .I       _"i!,{Z!-B :$$$$$$$                                            .  ;   i;. ,UYqpM#&*mqwO,`,.'.:"~~ u
+                     $$  >$$$}           '<}l``  ;_"_[f;]j $$$$$$$                                              ,  (             ,        `"',?"
+                    w$    $$$$$$$$hJcc>(?      '^"";!{!~bO $$$$$i                                                ` i  '"{-U$$$$$@@$$$$$$*f!i/<  _ $$[
+                    I  1 @$vt({11+I,     ;poZ+v|r{!i?Oj8LJ.1!                                                        |zOM$$$$$$$$$$$$$$$$*Zx^ 'La $$$$$]
+                       `]$$$$$ou~~>[M$$$$$&-$_i>_][j8MMUiQ`(                                                     &$$" x,   >#hcvvvvvq@>   ^`Io$8Z,+$$$$$$$
+        : `k           Uk@$$q<(cq#@$d<      %B$$$$$$$k]b]^ LY                                                   $$$$$ {,+zz"Ip8$$$$%biIf^^lM$$bfq/$$$$$$$$$$^
+        $$$$$ )>u[ <i                     }a[|rvf/|O8#dZf;^;i                                                  $$$$$$+ QI               >B$$&jJ&$8$$$$$$$$$$$$$$$8
+         $        .".                   ,+[$$$$n${(?I"  '\#k$$$$$$$$$$$$@&                                  ,$$$$$$$$$+^]o|!I"^",:;;i_o$$$xfffnop$$$$$$$$$$$$$$$$$$$
+                      :" l,:;"     ?$$$$$$$$$$$$$$B&dQX<^ |lI>.$$$$$$$$$$$$$               $$$$  <O       _$$$$$$$$$$$$$$B&k$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$
+             &@8L}I'     :  ';;I&$$$$$$$<                  ^  "_$$$$$$$u$)I$$B              $$$   ($$$$$$$$\!         ' .+$$$$B#oO|~~<dwh8W8&$$$$$$$$$$$$$$$$$$$$$$$
+            $$$$$$$$$$$,      `q$$C>`               `?]>> !(?  +$$$$$|tZp_  $@               $$ '$$$$$$$$$$$$$$$o0'      ^!!>~,                    .$$$$$$$} i-|LW$%
+                     ^}-.  `\u-l+>I^']$$$$$$$$$$$$$@Zl     " " i$$$$$$$$$$$I                 $$ Cu           I]ffdZCJXYn{i)v1l{$$$$$$$$$$$aJX`i     $$$$  @
+               j%$$$$$$(pb     -O&$$$$$$$$$$$$$$$C>`           ,$$$+ >$$$$$$        x        $$        c#8$$a/i>cu/"    .fd*?$$$$$$$$$B$$$$Z[       $$$$$$$
+              $$$$$$$$$$$8       rbj*x-<"              '       .%$$;$$@>Y$$$$      $$        ;$/ n'q$$$$$$$$$$$$%%O.     i>Q_$$f[$$$$ph"            $&cZw$8I#
+                I+-[co]l^'     ;         ,l>             `    ! ~$U $t  >+x  B    b$         $$$  .#$$$$+$$$$$$$!l"        .    ^        "          $$]$@+   @
+                  ''          '                            , ;l`I&''_/Zoa     %   $         $$$$q     iWBoJ)i^          .    >;   ^.   `            $[ >m      U
+                                ; f@O            ^^ . ^    . +i;?Q:M<"d        C  z      I$$$$$                ^               "l ,^ l"'"'          b~o[       p
+                      .$~      cc  w$$U^  " "I'      ^  " ^; i!,)/ ^$$k       i  n<      ~$$$;          ^  i` ^   '       t]  '          ` `''      8$"
+                     `Q>            i$hbC+:      ^   .'i+`   ;`,nL w$v                  `M$I     M  `   ^     .'CU         ' )0L"I   '^, ^`.       f
+                  >}. U         ^Ul;$o :1{+~[i1i           "i-,\n?;              1?IrcjO$$     $$$$ ){    . '!i_O             .b\__;>     '' '     Q
+                   !<"]Cc UqQ[wM$$Mhm    ,>   Il ^        ^II;"1,j0              ~L\?Q, .   /o@a$$$&L("^;,; ,+i{L[o$$+>"^r$$B-0O1fX?l<~ .       ^ xn
+                            [Oq1          '<   . "^ '      ',::,!wO            !}[{xv-~;ua*8$$$$$$   ^`.'.I."}{^~id$$$$Wa%!+jJ(     '." I^'      "C
+                     '       ""li!!I":       ;  ;`       .`"Ij-~p/C            "l[nJYQOQL:`:>$$   !$$u'_|~;`,<^       `c#^      _  ,>.    ^;     0
+                         ?$$$$$$$$$$$$$$$$@/ I.     ,+~<_;]1iixCz;^              L~.      ;>,!*@$$$$$$@qI;_[^.  ^l       `!i.      ^]-" I^      U
+                         Q$$$$$$$$&qOq$$$$+,i^    `'>;";czdY\&W__l^Y            {C` -,          '$$$$l p$]:Iff};" ;@$$$$$@$$$$@@_   `l+"l  '. ^CX
+                            l@@MddW@8*~     .l,`,>}I><_}~-\@$@b-:"^Cc           ]j                     ^$$$)^_v>-$$$$$$$$$$$$$$$$$$jj;       `fC^
+                          ^   Uao&ou>i:!ULf)]}]<i!?Ii-_-C$$$b[}!:I"~Y $$$$$ I   I          i. ._Uc`,;"    1$$_+h&$$$$$$$$$$$$$$$$$q '-II.'?^"Y0` ^
+                               'lii!ii!!!lllI!><_}|rzOa%$&hZzj)[-_~___$$$$M ^^ll.        .`:l~[/uQqmZZwqkaM$$$MCCzzd&M*oo**obpqOY1lI::;II!~?))_!;, h$$C
+
+    LuaAegis Corp. © 2026. All rights reserved.
+    #7SinkronDikit #7SyNGnk #WeAreSyNc #DUARIBUDELAPANTANGGALTUJUHGANK #SAYANGBECCA
+
+    Made by 4 developers ( SyN.code ), with contributions from 20+ community members. Special thanks to everyone who has supported the project!
+    
+]]
+
+--@ lua-aegis luaegisinit — reads _bsdata0 globals, anti-tamper → /init → /start → heartbeat
+
+local lua_aegis = {}
+
+-- - per-build random hex key, server-baked at template render (patch_loader.ts). used to verify the - \
+-- - HMAC-SHA256 over _bsdata0 slots 1..20 (expected sig at slot 21). placeholder kept as a single-   - \
+-- - quoted literal so the patch step finds + replaces it without affecting other code. NEVER read    - \
+-- - from _bsdata0 — that would be circular and let an attacker swap the key alongside the data.       - \
+lua_aegis.bsdata_hmac_key = '__AEGIS_BSDATA_HMAC_KEY__'
+
+--#================================================================================
+--@ kick_message — centralized titles/descriptions for every security.kick() call site
+
+-- - centralized kick title/desc strings — every security.kick() call site reads from here so               - \
+-- - the dialog wording stays consistent and is editable from one place. dynamic-desc kicks                 - \
+-- - (e.g. server-supplied access_denied reasons) call security.kick_by_key(key, desc_override).            - \
+-- - copy guidelines:                                                                                       - \
+-- -   • address the player directly ("Your session...", "We could not...")                                 - \
+-- -   • say WHAT happened, then WHAT to do next, in plain english                                          - \
+-- -   • avoid jargon ("loadstring", "bootstrap", "ak1") in user-facing text where possible                 - \
+-- -   • keep titles short (≤ 22 chars) so they fit the Roblox kick dialog                                  - \
+-- thanks becca <3
+
+lua_aegis.kick_message = {
+
+    -- - launch / startup integrity - \
+    bootstrap_missing    = { title = 'Launch Error',          desc = 'The script could not start because it was launched incorrectly. Please use the official loadstring provided by the script owner.' },
+    bootstrap_expired    = { title = 'Session Expired',       desc = 'Your launch token has expired. Please re-execute the script to continue.' },
+
+    -- - key / authentication - \
+    invalid_key          = { title = 'Invalid Key',           desc = 'Your script key is missing or invalid. Please set the "script_key" variable before running the loadstring.' },
+    auth_init_failed     = { title = 'Authentication Failed', desc = 'We could not verify your session. Please try again in a moment.' },
+    auth_start_failed    = { title = 'Authentication Failed', desc = 'We could not start your session. Please try again in a moment.' },
+    access_denied        = { title = 'Access Denied',         desc = 'You do not have permission to run this script.' },
+
+    -- - script delivery / execution - \
+    script_inactive      = { title = 'Script Disabled',       desc = 'This script has been disabled by its owner and is not currently available.' },
+    script_fetch_failed  = { title = 'Failed to Fetch',       desc = 'Failed to fetch the script.' },
+    script_load_failed   = { title = 'Load Failed',           desc = 'The script could not be loaded. Please re-execute it.' },
+    script_exec_failed   = { title = 'Execution Failed',      desc = 'The script could not be executed. Please re-execute it.' },
+
+    -- - security / lifecycle - \
+    anti_tamper          = { title = 'Tampering Detected',    desc = 'Tampering detected, your session has been terminated.' },
+    client_error         = { title = 'Connection Lost',       desc = 'Your session ended due to a connection problem. Please re-execute the script to continue.' },
+    owner_shutdown       = { title = 'Session Ended',         desc = 'Your session was ended by the script owner.' },
+    script_restarted     = { title = 'Script Restarted',      desc = 'The script owner restarted this script. Please re-execute to continue.' },
+
+    -- - server-returned error codes — keys MUST match the response bodies returned by the server  - \
+    -- - controllers (e.g. v8.preload.controller.ts). routed via security.kick_by_server_code.       - \
+    rate_limit           = { title = 'Too Many Requests',     desc = 'You are sending requests too fast. Please wait a moment and try again.' },
+    not_found            = { title = 'Script Not Found',      desc = 'The script could not be found on our servers. Please contact the script owner.' },
+    no_file              = { title = 'Script Not Available',  desc = 'The script is not available right now. Please contact the script owner.' },
+    expired              = { title = 'Session Expired',       desc = 'Your launch token has expired. Please re-execute the script to continue.' },
+    bad_request          = { title = 'Invalid Request',       desc = 'The script could not be launched correctly. Please re-execute it.' },
+    forbidden            = { title = 'Access Denied',         desc = 'You do not have permission to run this script.' },
+    internal             = { title = 'Server Error',          desc = 'Our server encountered a problem. Please try again in a moment.' },
+
+}
+
+--#================================================================================
+--@ config — all per-script values come from _bsdata0, set by entry loader before loadstring
+
+local lua_aegis_bsdata_snapshot = (type(_bsdata0) == 'table' and _bsdata0) or {}
+
+lua_aegis.config = {
+
+    -- - base_url is server-baked at template render (patch_loader.ts) — NEVER read from _bsdata0. - \\
+    -- - reading from _bsdata0[14] would let an attacker who bypasses the entry loader point us at - \\
+    -- - their own server (full MITM: fake init responses, capture user_key via wire AK1 with their - \\
+    -- - chosen test plaintexts). hardcoded single-quoted string here is the patch placeholder.     - \\
+    base_url           = '__AEGIS_BASE_URL__',
+    -- - protocol_version: emitted by patch_loader.ts. v9 unlocks envelope HMAC + bsdata HMAC verify. - \\
+    protocol_version   = 9,
+    script_uuid        = lua_aegis_bsdata_snapshot[13] or '',
+    version            = lua_aegis_bsdata_snapshot[15] or '0',
+    timeout_seconds    = 10,
+    heartbeat_interval = lua_aegis_bsdata_snapshot[16] or 20,
+    key_length         = 32,
+    dev_mode           = true,  -- - if true: skip anti_tamper, skip unhook_loaders, skip WebSocket (HTTP heartbeat only), enable rconsole tracing. server auth (/init, /start, /pl) still runs. - \\
+
+    -- - heartbeat / keep-alive tunables (step 9 / __setup_heartbeat) - \\
+    ws_silence_threshold_s = 60,   -- - kick if no server frame received within N seconds - \\
+    ws_watchdog_tick_s     = 5,    -- - watchdog poll interval - \\
+    toast_duration_s       = 8,    -- - StarterGui SendNotification fallback duration - \\
+
+    -- - whitelist-only anti-tamper tick interval (FFA skips entirely; see __setup_heartbeat). - \\
+    -- - faster than heartbeat_interval (~20s) so tamper detection happens within ~5s of any   - \\
+    -- - mid-session hook attempt instead of waiting a full heartbeat cycle.                    - \\
+    anti_tamper_interval_s = 5,
+
+}
+
+-- !!! sealed dev_mode flag — captured ONCE at chunk load. CRITICAL: every gated_* fn AND the !!! \
+-- !!! init pcall side-channel capture this as an upvalue (NOT a dynamic table read), so an     !!! \
+-- !!! attacker mutating `lua_aegis.config.dev_mode = true` mid-session cannot disable our       !!! \
+-- !!! anti-tamper / unhook_loaders / pcall guard. dev_mode is set ONCE at template render time   !!! \
+-- !!! by patch_loader.ts and never changes legitimately at runtime → zero false-positive risk.    !!! \
+local __sealed_dev_mode = (lua_aegis.config.dev_mode == true)
+
+-- !!! sealed base_url — same upvalue-capture pattern as __sealed_dev_mode. closes the in-process !!! \
+-- !!! MITM where attacker does `lua_aegis.config.base_url = "https://my-mitm/"` between chunk     !!! \
+-- !!! load and the first http call. every closure that needs the URL reads __sealed_base_url       !!! \
+-- !!! (chunk-level upvalue, captured once); the public lua_aegis.config.base_url is wiped after    !!! \
+-- !!! the seal so it can't be read or written by attacker code.                                     !!! \
+local __sealed_base_url = lua_aegis.config.base_url
+lua_aegis.config.base_url = nil
+
+--#================================================================================
+--@ services — cloneref guards against service table replacement
+
+lua_aegis.services = {
+
+    players     = cloneref(game:GetService('Players')),
+    run         = cloneref(game:GetService('RunService')),
+    http        = cloneref(game:GetService('HttpService')),
+    user_input  = cloneref(game:GetService('UserInputService')),
+
+}
+
+lua_aegis.services.player = lua_aegis.services.players.LocalPlayer
+
+--#================================================================================
+--@ http request implementation — request > http.request
+
+lua_aegis.http_request = (type(request) == 'function' and request)
+                      or (type(http)    == 'table' and type(http.request) == 'function' and http.request)
+                      or "!! Unsupported"
+
+assert(lua_aegis.http_request ~= nil, '[aegis] no http request function available')
+
+--#================================================================================
+--@ standard library snapshots — captured before any hook can run
+
+lua_aegis.stdlib = {
+
+    type         = type,
+    tostring     = tostring,
+    pcall        = pcall,
+    rawequal     = rawequal,
+    rawget       = rawget,
+    setmetatable = setmetatable,
+    getmetatable = getmetatable,
+    pairs        = pairs,
+    ipairs       = ipairs,
+    error        = error,
+    assert       = assert,
+    loadstring   = loadstring,
+    math         = math,
+    string       = string,
+    table        = table,
+    bit32        = bit32,
+    os           = os,
+
+}
+
+--#================================================================================
+--@ executor anti-tamper api integrations — newcclosure / isfunctionhooked / getfunctionhash / setsafeenv
+-- - executors expose these under varying namespaces (root globals, getgenv()). __resolve_global    - \\
+-- - silently returns nil when the executor doesn't expose a fn → all integrations no-op gracefully  - \\
+-- - on older / non-supporting executors. resolved at module load to capture the references BEFORE   - \\
+-- - any user script can wrap them.                                                                   - \\
+do
+    local function __resolve_global(name)
+        local v = rawget(_G, name)
+        if type(v) == 'function' then return v end
+        if type(getgenv) == 'function' then
+            local ok, ge = pcall(getgenv)
+            if ok and type(ge) == 'table' then
+                local g = rawget(ge, name)
+                if type(g) == 'function' then return g end
+            end
+        end
+        return nil
+    end
+    lua_aegis.exec_api = {
+        newcclosure      = __resolve_global('newcclosure'),
+        isfunctionhooked = __resolve_global('isfunctionhooked'),
+        getfunctionhash  = __resolve_global('getfunctionhash'),
+    }
+end
+
+-- !!! sealed exec_api fn locals — attacker setting `lua_aegis.exec_api.isfunctionhooked = nil` !!! \
+-- !!! after chunk load CANNOT disable our hook detection. these chunk-level locals are captured  !!! \
+-- !!! as upvalues by every consumer (anti_tamper, newcclosure-wrap sites, hash snapshot loop).    !!! \
+-- !!! lua_aegis.exec_api table is kept for backwards-compat / future inspection but no internal   !!! \
+-- !!! site reads from it after chunk load.                                                          !!! \
+local __sealed_newcclosure      = lua_aegis.exec_api.newcclosure
+local __sealed_isfunctionhooked = lua_aegis.exec_api.isfunctionhooked
+local __sealed_getfunctionhash  = lua_aegis.exec_api.getfunctionhash
+
+-- !!! VULN-001 fix — verify newcclosure ACTUALLY hides upvalues before we wrap any secrets in it. !!! \\
+-- - threat: Potassium-class executors may expose a stubbed `newcclosure` that returns the input         - \\
+-- - unchanged (or wraps as a Lua closure with visible upvalues). every subsequent wrap site then         - \\
+-- - silently leaks: bsdata HMAC key in `__bs_*` closures, session_envelope_key in sealed auth-step       - \\
+-- - closures, user_key in `__ncl_wrap`-ed heartbeat callbacks. attacker pulls them out via                - \\
+-- - `debug.getupvalue(fn, i)` + `filtergc` → forges valid envelopes → full whitelist bypass.               - \\
+-- - probe: wrap a closure carrying a known-sentinel upvalue, then attempt to read upvalue 1 of the         - \\
+-- - wrap. on a real C-closure wrap, the read returns nil/errors. on a stub, the sentinel string comes      - \\
+-- - back. fail loud: kick + crash; refuse to expose any secret to a broken wrap.                            - \\
+-- - call site: HERE, before any wrap fires. self-contained termination (no dep on security.kick /           - \\
+-- - bootstrapper.__send_tamper_report — those don't exist yet at this point in chunk-load).                  - \\
+do
+    if type(__sealed_newcclosure) == 'function' then
+        local __sentinel        = '__ae_ncl_probe_' .. tostring(math.random(1, 1e9))
+        local function __probe() return __sentinel end
+        local __ok, __wrapped   = pcall(__sealed_newcclosure, __probe)
+        if __ok and type(__wrapped) == 'function' then
+            local __dbg = rawget(_G, 'debug')
+            if type(__dbg) == 'table' and type(__dbg.getupvalue) == 'function' then
+                local __get_ok, _, __leaked = pcall(__dbg.getupvalue, __wrapped, 1)
+                if __get_ok and __leaked == __sentinel then
+                    -- - wrap is a no-op or Lua-closure: secrets would be reachable. terminate. - \\
+                    pcall(function()
+                        game:GetService('Players').LocalPlayer:Kick(
+                            'Executor not supported. Your executor lacks required protection capabilities.')
+                    end)
+                    -- - infinite yield so chunk never returns control to attacker code. matches the - \\
+                    -- - prong-4 fallback that lua_aegis.security.kick uses later in the chunk.        - \\
+                    while true do
+                        pcall(function()
+                            if type(task) == 'table' and type(task.wait) == 'function' then task.wait(0.1)
+                            elseif type(wait) == 'function' then wait(0.1)
+                            elseif type(coroutine) == 'table' and type(coroutine.yield) == 'function' then coroutine.yield()
+                            end
+                        end)
+                    end
+                end
+            end
+        end
+    end
+end
+
+-- !!! __ncl_wrap — convenience newcclosure helper for inline-spawned closures. !!! \\
+-- - take a Lua closure, return a C-closure wrapper if newcclosure is available, else the original. - \\
+-- - used to wrap task.spawn / Connect callbacks in __setup_heartbeat so their upvalues (user_key,   - \\
+-- - session_envelope_key, session_id) stop being reachable via filtergc / debug.getupvalue.          - \\
+-- - silently no-ops on executors that don't expose newcclosure — the closure still works, just         - \\
+-- - introspectable as a plain Lua closure (same as before this helper existed).                         - \\
+local function __ncl_wrap(__fn)
+    if type(__sealed_newcclosure) ~= 'function' then return __fn end
+    local __ok, __wrapped = pcall(__sealed_newcclosure, __fn)
+    if __ok and type(__wrapped) == 'function' then return __wrapped end
+    return __fn
+end
+
+-- - debug.setsafeenv: marker that auto-flips to false when any global is replaced via getfenv. - \\
+-- - we set true at module load; anti_tamper re-reads via debug.getsafeenv to detect mid-session  - \\
+-- - env tampering. cheap canary, executor-managed → no false-positive on sandboxed envs.          - \\
+do
+    local __dbg = rawget(_G, 'debug')
+    if type(__dbg) == 'table' and type(__dbg.setsafeenv) == 'function' then
+        pcall(__dbg.setsafeenv, true)
+    end
+end
+
+-- !!! sealed stdlib fn-hash snapshot — chunk-level local, NOT a public table field. attacker !!! \
+-- !!! cannot do `lua_aegis.stdlib_fn_hashes = {}` to clear our reference snapshots. anti_tamper !!! \
+-- !!! captures this as upvalue for the verify loop.                                              !!! \
+-- - per-fn integrity hash captured at snapshot time. attacker hookfunction → fn ref changes → hash - \\
+-- - diverges → anti_tamper catches via verify. silently empty if executor doesn't expose            - \\
+-- - getfunctionhash. ONLY hashes top-level fns (not table libs like math/string) since                - \\
+-- - getfunctionhash takes a function arg.                                                              - \\
+local __sealed_stdlib_fn_hashes = {}
+if __sealed_getfunctionhash then
+    for __k, __v in pairs(lua_aegis.stdlib) do
+        if type(__v) == 'function' then
+            local __ok, __h = pcall(__sealed_getfunctionhash, __v)
+            if __ok and type(__h) == 'string' then
+                __sealed_stdlib_fn_hashes[__k] = __h
+            end
+        end
+    end
+end
+
+-- !!! VULN-002 fix — anti-tamper relies on `__sealed_isfunctionhooked` reporting truth. attacker !!! \\
+-- - can neutralize the entire hook-detection sweep by `oth.hook`-ing isfunctionhooked itself to return - \\
+-- - false. two probes catch this:                                                                       - \\
+-- -   (a) snapshot getfunctionhash(isfunctionhooked) at module load; re-hash in anti_tamper and          - \\
+-- -       compare. catches the case where oth.hook materially changes the function reference.             - \\
+-- -   (b) at anti_tamper time, install a temp hook via `hookfunction`, ask isfunctionhooked about the     - \\
+-- -       hooked target, expect true. if it lies, fail. catches the case where oth.hook hides the         - \\
+-- -       changed-ref from getfunctionhash but the BEHAVIOR is still wrong.                                - \\
+-- - both probes silently skip when the executor doesn't expose the relevant APIs.                          - \\
+local __sealed_isfunctionhooked_hash
+if __sealed_getfunctionhash and __sealed_isfunctionhooked then
+    local __ok, __h = pcall(__sealed_getfunctionhash, __sealed_isfunctionhooked)
+    if __ok and type(__h) == 'string' then __sealed_isfunctionhooked_hash = __h end
+end
+
+-- - resolve hookfunction once: root globals → getgenv() → nil. captured as upvalue so attacker can't  - \\
+-- - swap it post-chunk-load. consumed by the behavioral self-probe inside anti_tamper.                  - \\
+local __sealed_hookfunction
+do
+    local __g = rawget(_G, 'hookfunction')
+    if type(__g) == 'function' then
+        __sealed_hookfunction = __g
+    elseif type(getgenv) == 'function' then
+        local __ok, __ge = pcall(getgenv)
+        if __ok and type(__ge) == 'table' and type(rawget(__ge, 'hookfunction')) == 'function' then
+            __sealed_hookfunction = rawget(__ge, 'hookfunction')
+        end
+    end
+end
+
+--#================================================================================
+--@ random number generator seed
+
+math.randomseed(os.time() + math.floor(tick() * 1000) % 100000)
+
+--#================================================================================
+--@ json
+
+lua_aegis.json = {}
+
+lua_aegis.json.encode = function(data)
+
+    return lua_aegis.services.http:JSONEncode(data)
+
+    -- Roblox.
+
+end
+
+lua_aegis.json.decode = function(json_string)
+
+    return lua_aegis.services.http:JSONDecode(json_string)
+
+end
+
+--#================================================================================
+--@ base64 url encoding
+
+lua_aegis.base64 = {}
+
+lua_aegis.base64.alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+
+lua_aegis.base64.decode_url = function(encoded_string)
+
+    encoded_string = encoded_string:gsub('-', '+'):gsub('_', '/')
+    local padding_length = #encoded_string % 4
+    if padding_length ~= 0 then encoded_string = encoded_string .. string.rep('=', 4 - padding_length) end
+
+    local output = {}
+
+    for char_1, char_2, char_3, char_4 in encoded_string:gmatch('(.)(.)(.)(.)') do
+
+        -- - `=` padding chars are NOT in the alphabet, so :find returns nil — substitute 1 so the - \
+        -- - `- 1` gives 0 (the standard "padding contributes zero bits" rule). trailing zero bytes - \
+        -- - get stripped by the `raw_bytes:sub(1, #raw_bytes - padding_length)` below.              - \
+        local index_1 = (lua_aegis.base64.alphabet:find(char_1, 1, true) or 1) - 1
+        local index_2 = (lua_aegis.base64.alphabet:find(char_2, 1, true) or 1) - 1
+        local index_3 = (lua_aegis.base64.alphabet:find(char_3, 1, true) or 1) - 1
+        local index_4 = (lua_aegis.base64.alphabet:find(char_4, 1, true) or 1) - 1
+        local combined_value = bit32.lshift(index_1, 18) + bit32.lshift(index_2, 12) + bit32.lshift(index_3, 6) + index_4
+
+        output[#output+1] = string.char(bit32.rshift(combined_value, 16) % 256)
+        output[#output+1] = string.char(bit32.rshift(combined_value,  8) % 256)
+        output[#output+1] = string.char(combined_value % 256)
+
+    end
+
+    local raw_bytes = table.concat(output)
+    return raw_bytes:sub(1, #raw_bytes - padding_length)
+
+end
+
+--#================================================================================
+--@ hwid — persistent 16-char client fingerprint stored bit-by-bit via UserGameSettings TutorialState
+
+lua_aegis.hwid = {}
+
+-- !! ==============================================================================        !! \\
+-- !!  hwid resolution lifecycle:                                                           !! \\
+-- !!    1. before /init runs: hwid.get() returns the UserGameSettings backup (the          !! \\
+-- !!       only thing we have without server help). this initial value is sent in          !! \\
+-- !!       the encrypted `h` field of the /init payload.                                   !! \\
+-- !!    2. server reads the executor-injected `<executor>-fingerprint` HEADER (the         !! \\
+-- !!       authoritative machine-bound id), hashes it with secret, and returns the         !! \\
+-- !!       result as init_response.__hwid. when no header arrives, server falls back       !! \\
+-- !!       to hashing our `h` field. either way __hwid is the canonical identifier.        !! \\
+-- !!    3. after /init returns, __auth_init calls hwid.set(init_response.__hwid).          !! \\
+-- !!       all subsequent hwid.get() calls return the server's canonical hash, so          !! \\
+-- !!       LGS_CurrentHWID, session.info, heartbeat — everything — uses the same id.       !! \\
+-- !!  WHY no `gethwid()` here: the executor-injected HEADER is what the server actually    !! \\
+-- !!  validates against; trying to compose `gethwid()` client-side risks a mismatch        !! \\
+-- !!  (different executor versions return different shapes). letting server be the         !! \\
+-- !!  single source of truth keeps client + server in lockstep with zero ambiguity.        !! \\
+-- !! ==============================================================================        !! \\
+do
+
+    -- - cached resolved hwid: nil until first hwid.get() call (which lazily computes the - \\
+    -- - UserGameSettings backup), then overwritten by hwid.set() once /init responds.    - \\
+    local __resolved_hwid = nil
+
+    -- - UserGameSettings TutorialState backup. KNOWN-WEAK (per-Roblox-account,                 - \\
+    -- - per-profile, NOT machine-bound). bypass is trivial (SetTutorialState(prefix,           - \\
+    -- - false) → regenerates; alt account → fresh hwid; clear Roblox local data → wipe).       - \\
+    -- - acceptable ONLY as the pre-/init placeholder; server replaces it via hwid.set.         - \\
+    -- - prefix bumped from h1 → h2 to invalidate hwids generated by the old LCG-based          - \\
+    -- - code path which had a parity bug (lcg_state % 2 alternated deterministically due       - \\
+    -- - to odd multiplier + odd increment), producing degenerate hwids like                    - \\
+    -- - 'lalalalalalalalal' / 'aaaaaaaaaaaaaaaa'. new path uses math.random for char           - \\
+    -- - generation — no parity collapse, full 32-char alphabet.                                - \\
+    local function __compute_backup()
+
+        local __storage_prefix = '__ae_h2_'
+        local __hwid_alphabet  = '0123456789abcdefghijklmnopqrstuv'
+        local __hwid_value     = '?'
+
+        pcall(function()
+
+            local settings = UserSettings():GetService('UserGameSettings')
+
+            if not settings:GetTutorialState(__storage_prefix) then
+
+                -- - first run: generate 16 chars (5 bits each) via math.random. math is already    - \\
+                -- - randomseed'd at chunk load. storing bit-by-bit keeps read-back unchanged.      - \\
+                settings:SetTutorialState(__storage_prefix, true)
+
+                local bit_index       = 0
+                local character_parts = {}
+                for _ = 1, 16 do
+                    local character_value = math.random(0, 31)
+                    local bit_weight      = 1
+                    for _ = 1, 5 do
+                        local bit_set = bit32.band(character_value, bit_weight) ~= 0
+                        settings:SetTutorialState(__storage_prefix .. bit_index, bit_set)
+                        bit_weight = bit_weight * 2
+                        bit_index  = bit_index  + 1
+                    end
+                    character_parts[#character_parts+1] = __hwid_alphabet:sub(character_value + 1, character_value + 1)
+                end
+                __hwid_value = table.concat(character_parts)
+
+            else
+
+                -- - returning run: reconstruct hwid from 80 stored bits - \\
+                local bit_index       = 0
+                local character_parts = {}
+                for _ = 1, 16 do
+                    local character_value = 0
+                    local bit_weight      = 1
+                    for _ = 1, 5 do
+                        character_value = character_value + (settings:GetTutorialState(__storage_prefix .. bit_index) and bit_weight or 0)
+                        bit_weight      = bit_weight * 2
+                        bit_index       = bit_index + 1
+                    end
+                    character_parts[#character_parts+1] = __hwid_alphabet:sub(character_value + 1, character_value + 1)
+                end
+                __hwid_value = table.concat(character_parts)
+
+            end
+
+        end)
+
+        return __hwid_value
+
+    end
+
+    lua_aegis.hwid.get = function()
+        if __resolved_hwid then return __resolved_hwid end
+        __resolved_hwid = __compute_backup()
+        return __resolved_hwid
+    end
+
+    -- - called from __auth_init after /init returns. server's __hwid is the canonical hash     - \\
+    -- - (hash_hwid(executor_header_fingerprint OR h_field, SESSION_SECRET)) — by adopting it   - \\
+    -- - we guarantee every subsequent identifier (session.info.hwid, LGS_CurrentHWID,          - \\
+    -- - heartbeat URLs) matches what the server has bound for this session.                    - \\
+    lua_aegis.hwid.set = function(server_hwid)
+        if type(server_hwid) == 'string' and #server_hwid > 0 then
+            __resolved_hwid = server_hwid
+        end
+    end
+
+end
+
+--#================================================================================
+--@ crypto — CSPRNG-quality entropy source for cipher operations (AK1 salts, etc.)
+
+-- - math.random alone is a deterministic LCG seeded by predictable timing values (tick + os.time).     - \
+-- - an attacker who runs in the same Roblox session can hook tick / os.time early to control seed      - \
+-- - and predict every subsequent salt, breaking AK1's IND-CCA assumption.                              - \
+-- -                                                                                                    - \
+-- - HttpService:GenerateGUID(false) is the only documented Roblox-exposed CSPRNG-backed source —       - \
+-- - GUIDs are generated using the OS entropy pool (CryptGenRandom on Windows, /dev/urandom on          - \
+-- - mac/linux). we draw 16 bytes per GUID via hex-pair decoding, pool them, and XOR with               - \
+-- - math.random for defense-in-depth (so a hooked GenerateGUID alone doesn't fully neutralize us).     - \
+lua_aegis.crypto = {}
+
+do
+
+    local __pool        = ''
+    local __pool_offset = 0
+
+    local function __refill_pool()
+        local __ok, __guid = pcall(function()
+            return lua_aegis.services.http:GenerateGUID(false)
+        end)
+        if not __ok or type(__guid) ~= 'string' or #__guid < 32 then
+            __pool        = ''
+            __pool_offset = 0
+            return
+        end
+        -- - GUID format: "XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX" — strip dashes, decode 16 hex pairs - \
+        local __hex = __guid:gsub('%-', '')
+        if #__hex < 32 then
+            __pool        = ''
+            __pool_offset = 0
+            return
+        end
+        local __bytes = {}
+        for __i = 1, 31, 2 do
+            local __pair = __hex:sub(__i, __i + 1)
+            __bytes[#__bytes + 1] = string.char(tonumber(__pair, 16) or 0)
+        end
+        __pool        = table.concat(__bytes)
+        __pool_offset = 1
+    end
+
+    -- - return one cryptographically-strong byte in [0, 255] - \\
+    -- - falls back to math.random only if HttpService GUID is unreachable (shouldn't happen on real - \\
+    -- - Roblox; this fallback is purely defensive against unexpected runtime states).                - \\
+    lua_aegis.crypto.random_byte = function()
+        if __pool_offset == 0 or __pool_offset > #__pool then
+            __refill_pool()
+        end
+        if __pool_offset > 0 and __pool_offset <= #__pool then
+            local __b = __pool:byte(__pool_offset)
+            __pool_offset = __pool_offset + 1
+            -- - mix with math.random so even a subverted GenerateGUID doesn't yield 100% predictable bytes - \
+            return bit32.bxor(__b, math.random(0, 255))
+        end
+        return math.random(0, 255)
+    end
+
+end
+
+--#================================================================================
+--@ ak1: aegis-krypt v1 — must match core/crypto/ak1.ts exactly
+
+lua_aegis.ak1 = {}
+
+lua_aegis.ak1.magic_0   = 0xae
+lua_aegis.ak1.magic_1   = 0x61
+lua_aegis.ak1.version   = 0x01
+lua_aegis.ak1.sbox_seed = { 0x4c,0x55,0x41,0x2d,0x41,0x45,0x47,0x31,0x3a,0x53,0x42,0x58,0x2a }
+
+-- - 16-char nibble wire alphabet - \
+lua_aegis.ak1.alpha = '01379EGIJOQTabkl'
+
+-- - char → nibble reverse lookup - \
+lua_aegis.ak1.rev = (function()
+    
+    local lookup_table = {}
+    for position = 1, 16 do lookup_table[lua_aegis.ak1.alpha:sub(position, position)] = position - 1 end
+    return lookup_table
+
+end)()
+
+-- - static s-box derived from seed - \
+lua_aegis.ak1.sbox = (function()
+
+    local seed        = lua_aegis.ak1.sbox_seed
+    local seed_length = #seed
+    local array       = {}
+    for index = 0, 255 do array[index] = index end
+    local swap_index = 0
+    for index = 0, 255 do
+        swap_index = bit32.band(swap_index + array[index] + seed[(index % seed_length) + 1] + bit32.band(index * 7, 0xff), 0xff)
+        array[index], array[swap_index] = array[swap_index], array[index]
+    end
+
+    return array
+
+end)()
+
+lua_aegis.ak1.wire_decode = function(wire_string)
+
+    if #wire_string % 2 ~= 0 then return nil end
+    local output = {}
+    for index = 1, #wire_string, 2 do
+        local high_nibble = lua_aegis.ak1.rev[wire_string:sub(index,     index    )]
+        local low_nibble  = lua_aegis.ak1.rev[wire_string:sub(index + 1, index + 1)]
+        if high_nibble == nil or low_nibble == nil then return nil end
+        output[#output+1] = bit32.bor(bit32.lshift(high_nibble, 4), low_nibble)
+    end
+
+    return output
+
+end
+
+lua_aegis.ak1.key_schedule = function(key_bytes)
+
+    local state = {}
+
+    for index = 0, 255 do state[index] = index end
+
+    local swap_index = 0
+    local key_length = #key_bytes
+
+    for index = 0, 255 do
+
+        local current_key_byte = key_bytes[(index % key_length) + 1]
+        local sbox_value       = lua_aegis.ak1.sbox[bit32.band(bit32.bxor(current_key_byte, bit32.band(index * 7, 0xff)), 0xff)]
+        swap_index = bit32.band(swap_index + state[index] + sbox_value, 0xff)
+        state[index], state[swap_index] = state[swap_index], state[index]
+
+    end
+
+    for round = 0, 3 do
+
+        for index = 0, 255 do
+
+            local sbox_value = lua_aegis.ak1.sbox[bit32.band(state[index] + round * 67, 0xff)]
+
+            swap_index = bit32.band(swap_index + state[index] + sbox_value, 0xff)
+            state[index], state[swap_index] = state[swap_index], state[index]
+
+        end
+
+    end
+
+    return state
+end
+
+lua_aegis.ak1.gen_stream = function(state, length)
+
+    local output  = {}
+    local index_i = 0
+    local index_j = 0
+
+    for iteration = 1, length do
+        index_i = bit32.band(index_i + 1, 0xff)
+        index_j = bit32.band(index_j + state[index_i] + lua_aegis.ak1.sbox[index_i], 0xff)
+        state[index_i], state[index_j] = state[index_j], state[index_i]
+        local output_index = bit32.band(state[index_i] + state[index_j], 0xff)
+        output[iteration]  = bit32.bxor(state[output_index], lua_aegis.ak1.sbox[bit32.band(index_i + index_j, 0xff)])
+    end
+
+    return output
+
+end
+
+lua_aegis.ak1.checksum = function(bytes, length)
+
+    local accumulator = 0x61ae
+
+    for index = 0, length - 1 do
+
+        accumulator = bit32.band(
+            bit32.bor(bit32.lshift(accumulator, 1), bit32.rshift(accumulator, 15)),
+            0xffff
+        )
+        accumulator = bit32.bxor(accumulator, bytes[index + 1], lua_aegis.ak1.sbox[bit32.band(index, 0xff)])
+
+    end
+
+    return bit32.band(accumulator, 0xffff)
+
+end
+
+lua_aegis.ak1.decrypt = function(encoded, key)
+
+    local frame = lua_aegis.ak1.wire_decode(encoded)
+    if not frame                           then return nil end
+    local frame_length = #frame
+    if frame_length < 17                   then return nil end
+    if frame[1] ~= lua_aegis.ak1.magic_0  then return nil end
+    if frame[2] ~= lua_aegis.ak1.magic_1  then return nil end
+    if frame[3] ~= lua_aegis.ak1.version  then return nil end
+    local salt = {}
+    for index = 1, 8 do salt[index] = frame[3 + index] end
+    local plaintext_length = bit32.bor(
+        bit32.lshift(frame[12], 24),
+        bit32.lshift(frame[13], 16),
+        bit32.lshift(frame[14],  8),
+        frame[15]
+    )
+    if frame_length < plaintext_length + 17 then return nil end
+    local cipher_bytes = {}
+    for index = 1, plaintext_length do cipher_bytes[index] = frame[15 + index] end
+    local given_checksum = bit32.bor(bit32.lshift(frame[16 + plaintext_length], 8), frame[16 + plaintext_length + 1])
+    local body_checksum  = lua_aegis.ak1.checksum(frame, 15 + plaintext_length)
+    if body_checksum ~= given_checksum then return nil end
+    local key_bytes  = {}
+    for index = 1, #key do key_bytes[index] = key:byte(index) end
+    local key_length    = #key_bytes
+    local composite     = {}
+    for index = 1, key_length do composite[index] = key_bytes[index] end
+    for index = 1, 8 do
+        composite[key_length + index] = bit32.bxor(salt[index], key_bytes[((index - 1) % key_length) + 1])
+    end
+    local state           = lua_aegis.ak1.key_schedule(composite)
+    local keystream       = lua_aegis.ak1.gen_stream(state, plaintext_length)
+    local plaintext_bytes = {}
+    for index = 1, plaintext_length do
+        plaintext_bytes[index] = string.char(bit32.bxor(cipher_bytes[index], keystream[index]))
+    end
+    return table.concat(plaintext_bytes)
+end
+
+lua_aegis.ak1.encrypt = function(plaintext, key)
+
+    local key_bytes  = {}
+    for index = 1, #key do key_bytes[index] = key:byte(index) end
+
+    local key_length = #key_bytes
+    local salt       = {}
+
+    -- - CSPRNG-quality salt (HttpService GUID entropy XOR math.random) — see lua_aegis.crypto - \
+    for index = 1, 8 do salt[index] = lua_aegis.crypto.random_byte() end
+
+    local composite = {}
+
+    for index = 1, key_length do composite[index] = key_bytes[index] end
+
+    for index = 1, 8 do
+
+        composite[key_length + index] = bit32.bxor(salt[index], key_bytes[((index - 1) % key_length) + 1])
+
+    end
+
+    local plaintext_bytes  = {}
+
+    for index = 1, #plaintext do plaintext_bytes[index] = plaintext:byte(index) end
+
+    local plaintext_length = #plaintext_bytes
+    local state            = lua_aegis.ak1.key_schedule(composite)
+    local keystream        = lua_aegis.ak1.gen_stream(state, plaintext_length)
+    local cipher_bytes     = {}
+
+    for index = 1, plaintext_length do cipher_bytes[index] = bit32.bxor(plaintext_bytes[index], keystream[index]) end
+
+    local frame = {}
+
+    frame[#frame+1] = lua_aegis.ak1.magic_0
+    frame[#frame+1] = lua_aegis.ak1.magic_1
+    frame[#frame+1] = lua_aegis.ak1.version
+
+    for index = 1, 8 do frame[#frame+1] = salt[index] end
+
+    frame[#frame+1] = bit32.band(bit32.rshift(plaintext_length, 24), 0xff)
+    frame[#frame+1] = bit32.band(bit32.rshift(plaintext_length, 16), 0xff)
+    frame[#frame+1] = bit32.band(bit32.rshift(plaintext_length,  8), 0xff)
+    frame[#frame+1] = bit32.band(plaintext_length, 0xff)
+
+    for index = 1, plaintext_length do frame[#frame+1] = cipher_bytes[index] end
+
+    local checksum_value = lua_aegis.ak1.checksum(frame, #frame)
+
+    frame[#frame+1] = bit32.band(bit32.rshift(checksum_value, 8), 0xff)
+    frame[#frame+1] = bit32.band(checksum_value, 0xff)
+
+    local output = {}
+    for _, frame_byte in ipairs(frame) do
+
+        output[#output+1] = lua_aegis.ak1.alpha:sub(bit32.rshift(frame_byte, 4) + 1, bit32.rshift(frame_byte, 4) + 1)
+        output[#output+1] = lua_aegis.ak1.alpha:sub(bit32.band(frame_byte, 0xf) + 1, bit32.band(frame_byte, 0xf) + 1)
+
+    end
+
+    return table.concat(output)
+
+end
+
+-- - decrypt a base64url-encoded AK1 blob (server output of ak1_encrypt_b64) - \\
+-- - base64url decode → raw frame bytes → standard AK1 frame parse - \\
+lua_aegis.ak1.decrypt_b64 = function(encoded, key)
+
+    local base64_alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+
+    -- - base64url → standard base64 — replace -/_ with +// and restore padding - \\
+    local standard_base64 = encoded:gsub('%-', '+'):gsub('_', '/')
+    local padding_length  = #standard_base64 % 4
+    if padding_length ~= 0 then standard_base64 = standard_base64 .. string.rep('=', 4 - padding_length) end
+
+    -- - build reverse lookup for base64 - \\
+    local reverse_lookup = {}
+    for index = 1, 64 do reverse_lookup[base64_alphabet:sub(index, index)] = index - 1 end
+
+    -- - decode base64 → raw byte array (frame) - \\
+    local frame_bytes = {}
+    for char_1, char_2, char_3, char_4 in standard_base64:gmatch('(.)(.)(.)(.)') do
+        local combined_value = (reverse_lookup[char_1] or 0) * 262144
+                             + (reverse_lookup[char_2] or 0) *   4096
+                             + (reverse_lookup[char_3] or 0) *     64
+                             + (reverse_lookup[char_4] or 0)
+        frame_bytes[#frame_bytes+1] = bit32.rshift(combined_value, 16) % 256
+        frame_bytes[#frame_bytes+1] = bit32.rshift(combined_value,  8) % 256
+        frame_bytes[#frame_bytes+1] = combined_value                   % 256
+    end
+    -- - strip base64 padding bytes - \\
+    if     padding_length == 2 then frame_bytes[#frame_bytes] = nil ; frame_bytes[#frame_bytes] = nil
+    elseif padding_length == 1 then frame_bytes[#frame_bytes] = nil end
+
+    -- - standard AK1 frame validation — identical to decrypt() from here - \\
+    local frame_length = #frame_bytes
+    if frame_length < 17                          then return nil end
+    if frame_bytes[1] ~= lua_aegis.ak1.magic_0    then return nil end
+    if frame_bytes[2] ~= lua_aegis.ak1.magic_1    then return nil end
+    if frame_bytes[3] ~= lua_aegis.ak1.version    then return nil end
+
+    local salt = {}
+    for index = 1, 8 do salt[index] = frame_bytes[3 + index] end
+
+    local plaintext_length = bit32.bor(
+        bit32.lshift(frame_bytes[12], 24),
+        bit32.lshift(frame_bytes[13], 16),
+        bit32.lshift(frame_bytes[14],  8),
+        frame_bytes[15]
+    )
+    if frame_length < plaintext_length + 17 then return nil end
+
+    local cipher_bytes = {}
+    for index = 1, plaintext_length do cipher_bytes[index] = frame_bytes[15 + index] end
+
+    local given_checksum = bit32.bor(bit32.lshift(frame_bytes[16 + plaintext_length], 8), frame_bytes[16 + plaintext_length + 1])
+    local body_checksum  = lua_aegis.ak1.checksum(frame_bytes, 15 + plaintext_length)
+    if body_checksum ~= given_checksum then return nil end
+
+    local key_bytes  = {}
+    for index = 1, #key do key_bytes[index] = key:byte(index) end
+    local key_length = #key_bytes
+    local composite  = {}
+    for index = 1, key_length do composite[index] = key_bytes[index] end
+    for index = 1, 8 do
+        composite[key_length + index] = bit32.bxor(salt[index], key_bytes[((index - 1) % key_length) + 1])
+    end
+
+    local cipher_state    = lua_aegis.ak1.key_schedule(composite)
+    local keystream       = lua_aegis.ak1.gen_stream(cipher_state, plaintext_length)
+    local plaintext_bytes = {}
+    for index = 1, plaintext_length do
+        plaintext_bytes[index] = string.char(bit32.bxor(cipher_bytes[index], keystream[index]))
+    end
+    return table.concat(plaintext_bytes)
+
+end
+
+--#================================================================================
+--@ hmac_sha256 — pure-Lua SHA-256 + HMAC for the v9 envelope authentication layer.
+-- - executor-native crypto APIs vary (Synapse: crypt.hash, MacSploit: different, etc) so we ship  - \
+-- - our own. ~150 LoC of bit32 ops; the loader bootstrap budget can afford it. NOT performance-   - \
+-- - critical: 1-2 HMACs per /v9/* call (sign request + verify response), input <1KB each.          - \
+-- - constant-time hex compare lives in envelope.verify below for sig validation.                    - \
+
+lua_aegis.hmac_sha256 = {}
+
+do
+    local bxor, band, bnot, lshift, rshift, rrotate =
+        bit32.bxor, bit32.band, bit32.bnot, bit32.lshift, bit32.rshift, bit32.rrotate
+
+    local k_const = {
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    }
+
+    -- - byte-string → big-endian uint32 chunks. caller pre-pads. - \
+    local function be_u32(s, i)
+        return lshift(s:byte(i), 24) + lshift(s:byte(i+1), 16) + lshift(s:byte(i+2), 8) + s:byte(i+3)
+    end
+
+    local function u32_to_be(n)
+        return string.char(band(rshift(n, 24), 0xff), band(rshift(n, 16), 0xff), band(rshift(n, 8), 0xff), band(n, 0xff))
+    end
+
+    -- - SHA-256 core: takes raw byte string, returns 32-byte raw digest. - \
+    local function sha256(msg)
+
+        local h0, h1, h2, h3, h4, h5, h6, h7 =
+            0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+            0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+
+        -- - pad: append 0x80, then zero bytes until length ≡ 56 (mod 64), then 8-byte big-endian length in bits - \
+        local len_bits = #msg * 8
+        local padded   = msg .. string.char(0x80)
+        local pad_to   = (56 - (#padded % 64)) % 64
+        padded         = padded .. string.rep('\0', pad_to)
+        -- - 8-byte length: high 4 bytes = 0 (we never exceed 2^32 bits in practice for our payloads) - \
+        padded = padded .. '\0\0\0\0' .. u32_to_be(len_bits % 0x100000000)
+
+        local w = {}
+        for chunk_start = 1, #padded, 64 do
+            for i = 0, 15 do
+                w[i + 1] = be_u32(padded, chunk_start + i * 4)
+            end
+            for i = 17, 64 do
+                local s0 = bxor(rrotate(w[i-15], 7), rrotate(w[i-15], 18), rshift(w[i-15], 3))
+                local s1 = bxor(rrotate(w[i-2], 17), rrotate(w[i-2], 19), rshift(w[i-2], 10))
+                w[i] = band(w[i-16] + s0 + w[i-7] + s1, 0xffffffff)
+            end
+
+            local a, b, c, d, e, f, g, hh = h0, h1, h2, h3, h4, h5, h6, h7
+            for i = 1, 64 do
+                local s1    = bxor(rrotate(e, 6), rrotate(e, 11), rrotate(e, 25))
+                local ch    = bxor(band(e, f), band(bnot(e), g))
+                local temp1 = band(hh + s1 + ch + k_const[i] + w[i], 0xffffffff)
+                local s0    = bxor(rrotate(a, 2), rrotate(a, 13), rrotate(a, 22))
+                local maj   = bxor(band(a, b), band(a, c), band(b, c))
+                local temp2 = band(s0 + maj, 0xffffffff)
+                hh = g
+                g  = f
+                f  = e
+                e  = band(d + temp1, 0xffffffff)
+                d  = c
+                c  = b
+                b  = a
+                a  = band(temp1 + temp2, 0xffffffff)
+            end
+
+            h0 = band(h0 + a, 0xffffffff)
+            h1 = band(h1 + b, 0xffffffff)
+            h2 = band(h2 + c, 0xffffffff)
+            h3 = band(h3 + d, 0xffffffff)
+            h4 = band(h4 + e, 0xffffffff)
+            h5 = band(h5 + f, 0xffffffff)
+            h6 = band(h6 + g, 0xffffffff)
+            h7 = band(h7 + hh, 0xffffffff)
+        end
+
+        return u32_to_be(h0) .. u32_to_be(h1) .. u32_to_be(h2) .. u32_to_be(h3)
+            .. u32_to_be(h4) .. u32_to_be(h5) .. u32_to_be(h6) .. u32_to_be(h7)
+
+    end
+
+    -- - hex-decode a 64-char hex string → 32-byte raw. used to convert envelope_key (hex) → key bytes. - \
+    local function hex_to_bytes(hex)
+        local out = {}
+        for i = 1, #hex, 2 do
+            out[#out + 1] = string.char(tonumber(hex:sub(i, i + 1), 16) or 0)
+        end
+        return table.concat(out)
+    end
+
+    -- - hex-encode a raw byte string → lowercase hex. - \
+    local function bytes_to_hex(s)
+        local out = {}
+        for i = 1, #s do
+            out[#out + 1] = string.format('%02x', s:byte(i))
+        end
+        return table.concat(out)
+    end
+
+    -- - HMAC-SHA256(key_hex_or_raw, message): returns hex digest. accepts either hex-encoded key   - \
+    -- - (preferred — what envelope_key is) or raw string. block size 64 for SHA-256.                 - \
+    function lua_aegis.hmac_sha256.hex(key, msg)
+        -- - assume hex if length is exactly 64 and all chars are hex; otherwise treat as raw bytes - \
+        local key_bytes = (#key == 64 and key:match('^[0-9a-fA-F]+$')) and hex_to_bytes(key) or key
+        if #key_bytes > 64 then key_bytes = sha256(key_bytes) end
+        if #key_bytes < 64 then key_bytes = key_bytes .. string.rep('\0', 64 - #key_bytes) end
+
+        local o_pad, i_pad = {}, {}
+        for i = 1, 64 do
+            local b = key_bytes:byte(i)
+            o_pad[i] = string.char(bxor(b, 0x5c))
+            i_pad[i] = string.char(bxor(b, 0x36))
+        end
+        local o_pad_s = table.concat(o_pad)
+        local i_pad_s = table.concat(i_pad)
+
+        return bytes_to_hex(sha256(o_pad_s .. sha256(i_pad_s .. msg)))
+    end
+
+    -- - constant-time string comparison; iterates the full length so timing reveals only the     - \
+    -- - length difference (which is non-meaningful for our 64-char hex digests).                  - \
+    function lua_aegis.hmac_sha256.eq_ct(a, b)
+        if #a ~= #b then return false end
+        local diff = 0
+        for i = 1, #a do diff = bxor(diff, bxor(a:byte(i), b:byte(i))) end
+        return diff == 0
+    end
+
+end
+
+--#================================================================================
+--@ envelope_v9 — request/response envelope authenticator. mirrors core/crypto/envelope.ts.
+-- - wire shape (after AK1 decryption):                                                              - \
+-- -   { "b": "<body json string>", "ts": <unix s>, "n": "<32 hex nonce>", "sig": "<hex>" }            - \
+-- - sig = HMAC-SHA256(envelope_key, b .. '|' .. ts .. '|' .. n)                                       - \
+-- -                                                                                                    - \
+-- - envelope_key for /v9/init is derived server-side from BOOTSTRAP_SECRET + user_key (loader can't    - \
+-- - reproduce it — we transmit one direction only and trust the AK1 wrap for /init responses too).     - \
+-- - for /v9/start onwards: server includes __envelope_key in the /init response; loader stores it as   - \
+-- - an upvalue (NEVER as a global) and uses for both signing requests and verifying responses.          - \
+
+lua_aegis.envelope = {}
+
+do
+    -- - random 16-byte nonce → 32-char hex. uses math.random; for the v9 layer the nonce only needs - \
+    -- - to be unique within the 90s window — it doesn't carry secrecy. server consumes it atomically.- \
+    local function gen_nonce()
+        local out = {}
+        for i = 1, 16 do
+            out[i] = string.format('%02x', lua_aegis.stdlib.math.random(0, 255))
+        end
+        return table.concat(out)
+    end
+
+    -- - seal a body table into a v9 envelope JSON string. caller AK1-encrypts before sending. - \
+    function lua_aegis.envelope.seal(body, key_hex)
+        local body_str = lua_aegis.json.encode(body)
+        local ts       = lua_aegis.stdlib.os.time()
+        local n        = gen_nonce()
+        local sig      = lua_aegis.hmac_sha256.hex(key_hex, body_str .. '|' .. ts .. '|' .. n)
+        return lua_aegis.json.encode({ b = body_str, ts = ts, n = n, sig = sig })
+    end
+
+    -- - open a v9 envelope JSON string. returns body table on success, nil on any failure. tolerates - \
+    -- - ts ± 60s. caller AK1-decrypted before passing in.                                              - \
+    -- - nonce uniqueness is server-enforced; the loader doesn't track its own consumed nonces.          - \
+    function lua_aegis.envelope.open(envelope_str, key_hex)
+        local ok, decoded = lua_aegis.stdlib.pcall(lua_aegis.json.decode, envelope_str)
+        if not ok or type(decoded) ~= 'table' then return nil end
+        if type(decoded.b) ~= 'string' or type(decoded.n) ~= 'string' or type(decoded.sig) ~= 'string' or type(decoded.ts) ~= 'number' then return nil end
+
+        -- - constant-time HMAC compare. flips on any byte change in body, ts, or nonce. - \
+        local expected = lua_aegis.hmac_sha256.hex(key_hex, decoded.b .. '|' .. decoded.ts .. '|' .. decoded.n)
+        if not lua_aegis.hmac_sha256.eq_ct(decoded.sig, expected) then return nil end
+
+        -- - ±60s freshness. don't trust os.time too tightly because Roblox's clock can skew - \
+        local now = lua_aegis.stdlib.os.time()
+        if math.abs(now - decoded.ts) > 60 then return nil end
+
+        local body_ok, body = lua_aegis.stdlib.pcall(lua_aegis.json.decode, decoded.b)
+        if not body_ok then return nil end
+        return body
+    end
+end
+
+--#================================================================================
+--@ http
+
+lua_aegis.http = {}
+
+lua_aegis.http.get_encrypted = function(url, key)
+
+    local request_success, request_response = lua_aegis.stdlib.pcall(lua_aegis.http_request, {
+        Url     = url,
+        Method  = 'GET',
+    })
+    if not request_success  then return nil, tostring(request_response)    end
+    if not request_response then return nil, 'no_response'                 end
+    if not request_response.Success or request_response.StatusCode < 200 or request_response.StatusCode >= 300 then
+        return nil, request_response.Body or ('http_' .. tostring(request_response.StatusCode or 'unknown'))
+    end
+    -- - server-side user error: plain '! message' prefix, pass through as-is - \\
+    local body = request_response.Body or ''
+    if body:sub(1, 2) == '! ' then return nil, body end
+    local decrypted = lua_aegis.ak1.decrypt(body, key)
+    if not decrypted then return nil, 'ak1_decrypt_failed' end
+    local decode_success, decoded_data = lua_aegis.stdlib.pcall(lua_aegis.json.decode, decrypted)
+    if not decode_success then return nil, 'json_decode_failed' end
+    return decoded_data, nil
+
+end
+
+-- - v9 helper: GET url, then for the response: AK1-decrypt with ak1_key → envelope.open with        - \
+-- - envelope_key → return inner body table. matches the v9 wire shape on every endpoint that uses    - \
+-- - the envelope (init, start, heartbeat, script_serve). returns nil + reason on any failure.        - \
+lua_aegis.http.get_v9 = function(url, ak1_key, envelope_key)
+
+    local request_success, request_response = lua_aegis.stdlib.pcall(lua_aegis.http_request, {
+        Url     = url,
+        Method  = 'GET',
+    })
+    if not request_success  then return nil, tostring(request_response) end
+    if not request_response then return nil, 'no_response'              end
+    if not request_response.Success or request_response.StatusCode < 200 or request_response.StatusCode >= 300 then
+        return nil, request_response.Body or ('http_' .. tostring(request_response.StatusCode or 'unknown'))
+    end
+    local body = request_response.Body or ''
+    if body:sub(1, 2) == '! ' then return nil, body end
+
+    local envelope_str = lua_aegis.ak1.decrypt(body, ak1_key)
+    if not envelope_str then return nil, 'ak1_decrypt_failed' end
+
+    local inner_body = lua_aegis.envelope.open(envelope_str, envelope_key)
+    if not inner_body then return nil, 'envelope_open_failed' end
+
+    return inner_body, nil
+
+end
+
+lua_aegis.http.get_plain = function(url)
+
+    local request_success, request_response = lua_aegis.stdlib.pcall(lua_aegis.http_request, {
+
+        Url     = url,
+        Method  = 'GET',
+
+    })
+
+    if not request_success  then return false, tostring(request_response) end
+    if not request_response then return false, 'no_response'              end
+    if not request_response.success or request_response.StatusCode < 200 or request_response.StatusCode >= 300 then
+        return false, request_response.Body or ('http_' .. tostring(request_response.StatusCode or 'unknown'))
+    end
+
+    return true, nil
+
+end
+
+lua_aegis.http.get_raw = function(url, headers)
+
+    local request_ok, response = lua_aegis.stdlib.pcall(lua_aegis.http_request, {
+        Url     = url,
+        Method  = 'GET',
+        Headers = headers or {},
+    })
+    if not request_ok or not response then return nil, 'request_failed' end
+    if not response.Success or response.StatusCode < 200 or response.StatusCode >= 300 then
+        return nil, response.Body or ('http_' .. tostring(response.StatusCode or 'unknown'))
+    end
+    return response.Body, nil
+
+end
+
+lua_aegis.http.post = function(url, body_table)
+
+    local request_success, request_response = lua_aegis.stdlib.pcall(lua_aegis.http_request, {
+
+        Url     = url,
+        Method  = 'POST',
+        Headers = { ['Content-Type'] = 'application/json' },
+        Body    = lua_aegis.json.encode(body_table),
+
+    })
+
+    if not request_success  then return nil, tostring(request_response) end
+    if not request_response then return nil, 'no_response'              end
+    if not request_response.Success or request_response.StatusCode < 200 or request_response.StatusCode >= 300 then
+        return nil, request_response.Body or ('http_' .. tostring(request_response.StatusCode or 'unknown'))
+    end
+
+    local decode_success, decoded_data = lua_aegis.stdlib.pcall(lua_aegis.json.decode, request_response.Body)
+    if not decode_success then return nil, 'json_decode_failed' end
+    return decoded_data, nil
+
+end
+
+--#================================================================================
+--@ bsdata_hmac_key — sealed in closure scope, public field removed
+-- !!! the bsdata HMAC key (server-baked at template render by patch_loader.ts) was previously   !!! \
+-- !!! exposed as `lua_aegis.bsdata_hmac_key` — a public table field readable via `print(...)`.    !!! \
+-- !!! that meant attacker could trivially leak the master key for /init envelope HMAC + the      !!! \
+-- !!! bsdata integrity hash. now: transferred to a sealed local in this do-end, public field      !!! \
+-- !!! nilled, and ONLY accessible through 4 newcclosure-wrapped helpers. attacker calling          !!! \
+-- !!! debug.getupvalue on those helpers gets nothing back (newcclosure hides upvalues).             !!! \
+-- - sites that used the key directly are rewired to call the helpers below.                         - \
+-- - patch_loader.ts replaces the literal '__AEGIS_BSDATA_HMAC_KEY__' at line 59 — keep that intact. - \
+
+do
+    -- - transfer placeholder to sealed local + remove public access - \\
+    local __bs_k = lua_aegis.bsdata_hmac_key
+    lua_aegis.bsdata_hmac_key = nil
+
+    -- - 4 closure helpers; all newcclosure-wrapped below if executor supports it - \\
+    local function __bs_seal(body)
+        return lua_aegis.envelope.seal(body, __bs_k)
+    end
+    local function __bs_open(envelope_str)
+        return lua_aegis.envelope.open(envelope_str, __bs_k)
+    end
+    local function __bs_hmac_hex(canonical)
+        return lua_aegis.hmac_sha256.hex(__bs_k, canonical)
+    end
+    -- - replacement for `get_v9(url, ak1_key, bsdata_hmac_key)` at /init only — uses the sealed - \\
+    -- - bsdata key internally so callsites no longer need to pass / reference the key. logic     - \\
+    -- - mirrors get_v9 exactly (HTTP GET → AK1 decrypt → envelope verify-and-open).               - \\
+    local function __bs_init_get(url, ak1_key)
+        local body, err = lua_aegis.http.get_raw(url)
+        if not body then return nil, err end
+        if body:sub(1, 2) == '! ' then return nil, body end
+        local envelope_str = lua_aegis.ak1.decrypt(body, ak1_key)
+        if not envelope_str then return nil, 'ak1_decrypt_failed' end
+        local inner = lua_aegis.envelope.open(envelope_str, __bs_k)
+        if not inner then return nil, 'envelope_open_failed' end
+        return inner, nil
+    end
+
+    -- - newcclosure wrap so debug.getupvalue can't extract __bs_k from these helpers. each wrap - \\
+    -- - is independent so partial executor support (e.g. newcclosure throws on some closures)     - \\
+    -- - leaves the unwrapped Lua closure as a fallback — still functional, slightly more leakable. - \\
+    if type(__sealed_newcclosure) == 'function' then
+        local __o1, __w1 = pcall(__sealed_newcclosure, __bs_seal)     ; if __o1 and type(__w1) == 'function' then __bs_seal     = __w1 end
+        local __o2, __w2 = pcall(__sealed_newcclosure, __bs_open)     ; if __o2 and type(__w2) == 'function' then __bs_open     = __w2 end
+        local __o3, __w3 = pcall(__sealed_newcclosure, __bs_hmac_hex) ; if __o3 and type(__w3) == 'function' then __bs_hmac_hex = __w3 end
+        local __o4, __w4 = pcall(__sealed_newcclosure, __bs_init_get) ; if __o4 and type(__w4) == 'function' then __bs_init_get = __w4 end
+    end
+
+    lua_aegis._bs_seal     = __bs_seal
+    lua_aegis._bs_open     = __bs_open
+    lua_aegis._bs_hmac_hex = __bs_hmac_hex
+    lua_aegis._bs_init_get = __bs_init_get
+end
+
+--#================================================================================
+--@ dev — 开发模式 rconsole 全流程跟踪 (DEV ONLY) - \\
+--@ dev — rconsole full-flow tracer, only active when config.dev_mode is true (DEV ONLY) - \\
+
+lua_aegis.dev = {}
+
+-- - resolve rconsole printer across executor namespaces - \\
+lua_aegis.dev.print_fn = (type(rconsoleprint) == 'function' and rconsoleprint)
+                      or (type(printconsole)  == 'function' and printconsole)
+                      or (type(consoleprint)  == 'function' and consoleprint)
+                      or print
+
+-- - resolve rconsole window creator (no-op if executor auto-creates) - \\
+lua_aegis.dev.create_fn = (type(rconsolecreate) == 'function' and rconsolecreate)
+                       or (type(consolecreate)  == 'function' and consolecreate)
+                       or function() end
+
+-- - resolve rconsole title setter - \\
+lua_aegis.dev.title_fn = (type(rconsolesettitle) == 'function' and rconsolesettitle)
+                      or (type(rconsolename)     == 'function' and rconsolename)
+                      or (type(consolesettitle)  == 'function' and consolesettitle)
+                      or function() end
+
+-- - resolve rconsole clear (used on init to wipe stale lines) - \\
+lua_aegis.dev.clear_fn = (type(rconsoleclear) == 'function' and rconsoleclear)
+                      or (type(consoleclear)  == 'function' and consoleclear)
+                      or function() end
+
+-- - dev fns capture the chunk-level __sealed_dev_mode local as upvalue — see top-of-chunk     - \
+-- - definition. attacker flipping `lua_aegis.config.dev_mode = true` cannot make us start       - \
+-- - leaking sensitive payloads via dev.log/dump.                                                  - \
+do
+
+    -- - initialize rconsole window — must be called once at boot before any log - \\
+    lua_aegis.dev.init = function()
+
+        if not __sealed_dev_mode then return end
+        pcall(lua_aegis.dev.create_fn)
+        pcall(lua_aegis.dev.clear_fn)
+        pcall(lua_aegis.dev.title_fn, 'lua-aegis :: dev trace')
+
+    end
+
+    -- - emit one trace line; no-op when dev_mode is off - \\
+    lua_aegis.dev.log = function(stage, message)
+
+        if not __sealed_dev_mode then return end
+        local timestamp = string.format('%.3f', tick() % 1000)
+        lua_aegis.dev.print_fn(string.format('[ %s ] [ %-9s ] %s\n', timestamp, stage, tostring(message)))
+
+    end
+
+    -- - print a section header banner - \\
+    lua_aegis.dev.section = function(title)
+
+        if not __sealed_dev_mode then return end
+        lua_aegis.dev.print_fn('\n----------------------------------------------------------------\n')
+        lua_aegis.dev.print_fn('  >> ' .. tostring(title) .. '\n')
+        lua_aegis.dev.print_fn('----------------------------------------------------------------\n')
+
+    end
+
+    -- - dump a key/value table as multi-line trace - \\
+    lua_aegis.dev.dump = function(stage, label, data)
+
+        if not __sealed_dev_mode then return end
+        lua_aegis.dev.log(stage, label .. ' :')
+        if type(data) ~= 'table' then
+            lua_aegis.dev.print_fn('    ' .. tostring(data) .. '\n')
+            return
+        end
+        for key, value in pairs(data) do
+            local rendered_value = tostring(value)
+            if #rendered_value > 256 then rendered_value = rendered_value:sub(1, 256) .. ' ...(truncated)' end
+            lua_aegis.dev.print_fn(string.format('    %-18s = %s\n', tostring(key), rendered_value))
+        end
+
+    end
+
+    -- - dump a long string in chunks (for ciphertext / script source previews) - \\
+    lua_aegis.dev.dump_blob = function(stage, label, value, max_length)
+
+        if not __sealed_dev_mode then return end
+        local cap        = max_length or 384
+        local raw        = tostring(value or '')
+        local raw_length = #raw
+        local preview    = raw:sub(1, cap)
+        lua_aegis.dev.log(stage, string.format('%s (len=%d)', label, raw_length))
+        lua_aegis.dev.print_fn('    ' .. preview .. (raw_length > cap and ' ...(truncated)' or '') .. '\n')
+
+    end
+
+end
+
+--#================================================================================
+--@ security
+
+lua_aegis.security = {}
+
+-- - expected member types per standard library table - \
+lua_aegis.security.checks = {
+
+    { lib = lua_aegis.stdlib.math,   name = 'math',   members = {
+        abs = 'function', floor = 'function', ceil = 'function',
+        random = 'function', randomseed = 'function',
+        max = 'function', min = 'function', huge = 'number',
+    }},
+
+    { lib = lua_aegis.stdlib.string, name = 'string', members = {
+        format = 'function', byte = 'function', char = 'function',
+        sub = 'function', find = 'function', gmatch = 'function',
+        gsub = 'function', len = 'function', rep = 'function',
+        upper = 'function', lower = 'function', reverse = 'function',
+    }},
+    
+    { lib = lua_aegis.stdlib.table,  name = 'table',  members = {
+        insert = 'function', remove = 'function', concat = 'function', sort = 'function',
+    }},
+
+    { lib = lua_aegis.stdlib.bit32,  name = 'bit32',  members = {
+        band = 'function', bor = 'function', bxor = 'function', bnot = 'function',
+        lshift = 'function', rshift = 'function', arshift = 'function',
+    }},
+
+    { lib = lua_aegis.stdlib.os,     name = 'os',     members = {
+        time = 'function', clock = 'function',
+    }},
+
+}
+
+lua_aegis.security.loadstring_probe = function()
+    local stdlib       = lua_aegis.stdlib
+    local marker       = '__ae' .. stdlib.tostring(math.random(100000, 999999)) .. stdlib.tostring(os.time())
+    local probe_source = 'local __m="' .. marker .. '"; return function(v) return __m .. ":" .. tostring(v) end'
+
+    local outer_function, compile_error = stdlib.loadstring(probe_source)
+    if stdlib.type(outer_function) ~= 'function' then return false, 'loadstring_compile:' .. stdlib.tostring(compile_error) end
+
+    local outer_ok, inner_function = stdlib.pcall(outer_function)
+    if not outer_ok or stdlib.type(inner_function) ~= 'function' then return false, 'loadstring_outer' end
+
+    local inner_ok, inner_value = stdlib.pcall(inner_function, 17)
+    if not inner_ok or inner_value ~= marker .. ':17' then return false, 'loadstring_inner' end
+
+    return true, nil
+
+end
+
+lua_aegis.security.anti_tamper = function()
+    local stdlib = lua_aegis.stdlib
+
+    -- !!! debug.setsafeenv canary !!! \
+    -- - flag was set to true at module load. it auto-flips to false the moment ANY global - \
+    -- - is replaced via getfenv. executor-managed → no false-positive on sandboxed envs.   - \
+    do
+        local __dbg = stdlib.rawget(_G, 'debug')
+        if stdlib.type(__dbg) == 'table' and stdlib.type(__dbg.getsafeenv) == 'function' then
+            local __ok, __safe = stdlib.pcall(__dbg.getsafeenv)
+            if __ok and __safe == false then return false, 'safeenv_flipped' end
+        end
+    end
+
+    -- !!! VULN-002: verify isfunctionhooked itself isn't lying before we trust its reports. !!! \\
+    -- - (a) hash check: re-hash isfunctionhooked and compare to module-load snapshot. fires if oth.hook  - \\
+    -- -     materially changed the function reference.                                                    - \\
+    if __sealed_isfunctionhooked_hash and __sealed_getfunctionhash and __sealed_isfunctionhooked then
+        local __ok, __cur = stdlib.pcall(__sealed_getfunctionhash, __sealed_isfunctionhooked)
+        if __ok and stdlib.type(__cur) == 'string' and __cur ~= __sealed_isfunctionhooked_hash then
+            return false, 'isfunctionhooked_hash_mismatch'
+        end
+    end
+    -- - (b) behavioral self-probe: hook a throwaway function and confirm isfunctionhooked reports true.  - \\
+    -- -     catches the case where oth.hook hides the ref change from getfunctionhash but the fn still    - \\
+    -- -     lies. silently skipped on executors without hookfunction (we have no way to install a probe). - \\
+    if stdlib.type(__sealed_hookfunction) == 'function' and __sealed_isfunctionhooked then
+        local function __probe_target() end
+        local __unhook = nil
+        local __h_ok = stdlib.pcall(function()
+            __unhook = __sealed_hookfunction(__probe_target, function() end)
+        end)
+        if __h_ok then
+            local __r_ok, __r = stdlib.pcall(__sealed_isfunctionhooked, __probe_target)
+            if stdlib.type(__unhook) == 'function' then stdlib.pcall(__unhook, __probe_target) end
+            if not __r_ok or __r ~= true then
+                return false, 'isfunctionhooked_self_lies'
+            end
+        end
+    end
+
+    -- !!! per-fn hook detection via executor's isfunctionhooked (uses sealed local) !!! \
+    -- - direct executor report: this fn is hooked? we trust the executor's view. silently       - \
+    -- - skipped if executor doesn't expose isfunctionhooked. uses __sealed_isfunctionhooked      - \
+    -- - upvalue (NOT lua_aegis.exec_api.isfunctionhooked) so attacker can't disable detection.   - \
+    -- - checks stdlib snapshots AND our own crypto/http/json modules. does NOT check              - \
+    -- - lua_aegis.http_request (executor's `request`, may be a hooked wrapper internally → FP).    - \
+    if __sealed_isfunctionhooked then
+        local function __scan(__tbl, __label)
+            for __k, __v in stdlib.pairs(__tbl) do
+                if stdlib.type(__v) == 'function' then
+                    local __ok, __hooked = stdlib.pcall(__sealed_isfunctionhooked, __v)
+                    if __ok and __hooked == true then return __label .. '.' .. __k end
+                end
+            end
+            return nil
+        end
+        local __hit
+        __hit = __scan(lua_aegis.stdlib,      'stdlib')      ; if __hit then return false, 'isfunctionhooked:' .. __hit end
+        __hit = __scan(lua_aegis.ak1,         'ak1')         ; if __hit then return false, 'isfunctionhooked:' .. __hit end
+        __hit = __scan(lua_aegis.http,        'http')        ; if __hit then return false, 'isfunctionhooked:' .. __hit end
+        __hit = __scan(lua_aegis.json,        'json')        ; if __hit then return false, 'isfunctionhooked:' .. __hit end
+        __hit = __scan(lua_aegis.envelope,    'envelope')    ; if __hit then return false, 'isfunctionhooked:' .. __hit end
+        __hit = __scan(lua_aegis.hmac_sha256, 'hmac_sha256') ; if __hit then return false, 'isfunctionhooked:' .. __hit end
+        __hit = __scan(lua_aegis.base64,      'base64')      ; if __hit then return false, 'isfunctionhooked:' .. __hit end
+    end
+
+    -- !!! per-fn integrity hash verify (snapshot vs current) — uses sealed local !!! \
+    -- - catches hookfunction attacks that swap the fn ref mid-session. snapshot was taken   - \
+    -- - at module load. silently no-op if executor doesn't expose getfunctionhash. reads     - \
+    -- - __sealed_getfunctionhash + __sealed_stdlib_fn_hashes upvalues (mutation-immune).      - \
+    if __sealed_getfunctionhash then
+        for __k, __exp in stdlib.pairs(__sealed_stdlib_fn_hashes) do
+            local __cur_fn = lua_aegis.stdlib[__k]
+            if stdlib.type(__cur_fn) == 'function' then
+                local __ok, __cur = stdlib.pcall(__sealed_getfunctionhash, __cur_fn)
+                if __ok and stdlib.type(__cur) == 'string' and __cur ~= __exp then
+                    return false, 'fn_hash_mismatch:' .. __k
+                end
+            end
+        end
+    end
+
+    -- - standard library member type checks - \
+    for _, check_entry in stdlib.ipairs(lua_aegis.security.checks) do
+
+        if stdlib.type(check_entry.lib) ~= 'table' then
+            return false, 'missing_lib:' .. check_entry.name
+        end
+
+        for member_name, expected_type in stdlib.pairs(check_entry.members) do
+            if stdlib.type(check_entry.lib[member_name]) ~= expected_type then
+                return false, 'stdlib_hook:' .. check_entry.name .. '.' .. member_name
+            end
+        end
+
+        -- - string has a legit metatable in luau for method indexing — skip - \
+
+        if check_entry.name ~= 'string' then
+
+            if stdlib.getmetatable(check_entry.lib) ~= nil then
+                return false, 'meta_hook:' .. check_entry.name
+            end
+
+        end
+
+    end
+
+    -- - critical global type checks - \
+    local global_checks = {
+
+        type         = stdlib.type(type)         == 'function',
+        tostring     = stdlib.type(tostring)     == 'function',
+        pcall        = stdlib.type(pcall)        == 'function',
+        rawequal     = stdlib.type(rawequal)     == 'function',
+        rawget       = stdlib.type(rawget)       == 'function',
+        setmetatable = stdlib.type(setmetatable) == 'function',
+        getmetatable = stdlib.type(getmetatable) == 'function',
+        error        = stdlib.type(error)        == 'function',
+        assert       = stdlib.type(assert)       == 'function',
+
+    }
+    
+    for global_name, is_valid in stdlib.pairs(global_checks) do
+
+        if not is_valid then return false, 'global_hook:' .. global_name end
+
+    end
+
+    -- - swap detection: snapshots must still point to live globals - \
+    if not stdlib.rawequal(stdlib.type,       type)       then return false, 'swap:type'       end
+    if not stdlib.rawequal(stdlib.tostring,   tostring)   then return false, 'swap:tostring'   end
+    if not stdlib.rawequal(stdlib.pcall,      pcall)      then return false, 'swap:pcall'      end
+    if not stdlib.rawequal(stdlib.error,      error)      then return false, 'swap:error'      end
+    if not stdlib.rawequal(stdlib.pairs,      pairs)      then return false, 'swap:pairs'      end
+    if not stdlib.rawequal(stdlib.loadstring, loadstring) then return false, 'swap:loadstring' end
+
+    -- - extended swap detection - hooks frequently re-bind these - \
+    if not stdlib.rawequal(stdlib.setmetatable, setmetatable) then return false, 'swap:setmetatable' end
+    if not stdlib.rawequal(stdlib.getmetatable, getmetatable) then return false, 'swap:getmetatable' end
+    if not stdlib.rawequal(stdlib.ipairs,       ipairs)       then return false, 'swap:ipairs'       end
+    if not stdlib.rawequal(stdlib.rawget,       rawget)       then return false, 'swap:rawget'       end
+    if not stdlib.rawequal(stdlib.rawequal,     rawequal)     then return false, 'swap:rawequal'     end
+    if not stdlib.rawequal(stdlib.assert,       assert)       then return false, 'swap:assert'       end
+
+    -- - stdlib TABLE swap — catches `_G.math = my_proxy` style attacks where the entire library  - \
+    -- - table is replaced with a same-shaped proxy (member type-checks pass but methods are spied). - \
+    if not stdlib.rawequal(stdlib.math,   math)   then return false, 'swap:math_table'   end
+    if not stdlib.rawequal(stdlib.string, string) then return false, 'swap:string_table' end
+    if not stdlib.rawequal(stdlib.table,  table)  then return false, 'swap:table_table'  end
+    if not stdlib.rawequal(stdlib.bit32,  bit32)  then return false, 'swap:bit32_table'  end
+    if not stdlib.rawequal(stdlib.os,     os)     then return false, 'swap:os_table'     end
+
+    -- - roblox service integrity - \
+    local players_ok,     players_service  = stdlib.pcall(function() return game:GetService('Players')    end)
+    local run_service_ok, run_service      = stdlib.pcall(function() return game:GetService('RunService') end)
+    if not players_ok     or players_service == nil then return false, 'service:Players'    end
+    if not run_service_ok or run_service    == nil then return false, 'service:RunService' end
+
+    -- - http request function must still be callable - \
+    if stdlib.type(lua_aegis.http_request) ~= 'function' then return false, 'http_unavailable' end
+
+    -- - task scheduler present (legit roblox executor context). only spawn + wait are used by - \
+    -- - the loader; we don't probe defer/delay/cancel because hooking them doesn't enable any   - \
+    -- - script-dump path the cipher cares about.                                                 - \
+    if stdlib.type(task)       ~= 'table'    then return false, 'task_missing'       end
+    if stdlib.type(task.spawn) ~= 'function' then return false, 'task.spawn_missing' end
+    if stdlib.type(task.wait)  ~= 'function' then return false, 'task.wait_missing'  end
+
+    -- - thread-identity gate: HttpService:GenerateGUID needs identity ≥ 2 (script context). when - \
+    -- - attacker re-enters at lower identity, GenerateGUID throws and our crypto.random_byte path - \
+    -- - silently falls back to math.random — predictable LCG → AK1 salt becomes predictable →     - \
+    -- - keystream reuse → XOR-recovery of plaintext across two requests sharing the user_key.      - \
+    -- - reject low-identity sessions outright. silently no-ops on executors that don't expose       - \
+    -- - getthreadidentity. ~2 = command bar, ~8 = script context — anything <2 is suspicious.        - \
+    do
+        local __get_id = stdlib.rawget(_G, 'getthreadidentity')
+        if stdlib.type(__get_id) == 'function' then
+            local __ok, __id = stdlib.pcall(__get_id)
+            if __ok and stdlib.type(__id) == 'number' and __id < 2 then
+                return false, 'thread_identity_low:' .. stdlib.tostring(__id)
+            end
+        end
+    end
+
+    -- - bit32 sanity - \
+    if bit32.band(0xff, 0x0f) ~= 0x0f then return false, 'bit32_corrupted' end
+    if bit32.bxor(0xaa, 0xaa) ~= 0x00 then return false, 'bit32_corrupted' end
+    if bit32.lshift(1, 4)     ~= 16   then return false, 'bit32_corrupted' end
+
+    -- - math sanity - \
+    if math.abs(-1)    ~= 1 then return false, 'math_corrupted' end
+    if math.floor(1.9) ~= 1 then return false, 'math_corrupted' end
+    if math.max(1, 2)  ~= 2 then return false, 'math_corrupted' end
+
+    -- - string sanity - \
+    if string.byte('a')           ~= 97    then return false, 'string_corrupted' end
+    if string.char(97)            ~= 'a'   then return false, 'string_corrupted' end
+    if string.sub('aegis', 1, 3) ~= 'aeg' then return false, 'string_corrupted' end
+
+    -- - table sanity - \
+    local sanity_table = {} ; table.insert(sanity_table, 1)
+    if #sanity_table ~= 1 or sanity_table[1] ~= 1 then return false, 'table_corrupted' end
+
+    -- - extended math probes — catches function-level hooks that pass type check - \
+    if stdlib.math.abs(-42)        ~= 42    then return false, 'math_abs_hooked'   end
+    if stdlib.math.floor(7.999)    ~= 7     then return false, 'math_floor_hooked' end
+    if stdlib.math.ceil(7.001)     ~= 8     then return false, 'math_ceil_hooked'  end
+    if stdlib.math.min(5, 3, 7)    ~= 3     then return false, 'math_min_hooked'   end
+    if stdlib.math.max(5, 3, 7)    ~= 7     then return false, 'math_max_hooked'   end
+    if stdlib.math.huge            <= 1e300 then return false, 'math_huge_hooked'  end
+
+    -- - extended bit32 probes - \
+    if stdlib.bit32.band(0xff00, 0x00ff) ~= 0    then return false, 'bit32_band_hooked'   end
+    if stdlib.bit32.bor (0x0f0,  0x00f)  ~= 0xff then return false, 'bit32_bor_hooked'    end
+    if stdlib.bit32.bxor(0xa,    0xf)    ~= 5    then return false, 'bit32_bxor_hooked'   end
+    if stdlib.bit32.lshift(1, 8)         ~= 256  then return false, 'bit32_lshift_hooked' end
+    if stdlib.bit32.rshift(256, 4)       ~= 16   then return false, 'bit32_rshift_hooked' end
+
+    -- - extended string probes — round-trip + format. only the functions used by the AK1 cipher - \
+    -- - and base64/JSON path are probed; match/gmatch are skipped (cipher doesn't touch them).    - \
+    if stdlib.string.byte('A')              ~= 65       then return false, 'string_byte_hooked'    end
+    if stdlib.string.char(65, 66, 67)       ~= 'ABC'    then return false, 'string_char_hooked'    end
+    if stdlib.string.upper('aegis')         ~= 'AEGIS'  then return false, 'string_upper_hooked'   end
+    if stdlib.string.lower('AEGIS')         ~= 'aegis'  then return false, 'string_lower_hooked'   end
+    if stdlib.string.reverse('aegis')       ~= 'sigea'  then return false, 'string_reverse_hooked' end
+    if stdlib.string.rep('ab', 3)           ~= 'ababab' then return false, 'string_rep_hooked'     end
+    if stdlib.string.format('%d:%s', 7, 'x') ~= '7:x'    then return false, 'string_format_hooked'  end
+    if stdlib.string.format('%x', 255)      ~= 'ff'     then return false, 'string_format_hooked'  end
+    if stdlib.string.find('aegis', 'gi', 1, true) ~= 3 then return false, 'string_find_hooked' end
+
+    -- - tostring behavioral probes — catches transformation hooks - \
+    if stdlib.tostring(0)        ~= '0'      then return false, 'tostring_hooked' end
+    if stdlib.tostring(true)     ~= 'true'   then return false, 'tostring_hooked' end
+    if stdlib.tostring(false)    ~= 'false'  then return false, 'tostring_hooked' end
+    if stdlib.tostring(nil)      ~= 'nil'    then return false, 'tostring_hooked' end
+
+    -- - type behavioral probes — every primitive - \
+    if stdlib.type(1)        ~= 'number'   then return false, 'type_hooked' end
+    if stdlib.type(1.5)      ~= 'number'   then return false, 'type_hooked' end
+    if stdlib.type('s')      ~= 'string'   then return false, 'type_hooked' end
+    if stdlib.type(true)     ~= 'boolean'  then return false, 'type_hooked' end
+    if stdlib.type(nil)      ~= 'nil'      then return false, 'type_hooked' end
+    if stdlib.type({})       ~= 'table'    then return false, 'type_hooked' end
+    if stdlib.type(print)    ~= 'function' then return false, 'type_hooked' end
+
+    -- - iteration probes — count expected entries; hook libraries that wrap iterators leak here - \
+    do
+        local __probe_array = { 'a', 'b', 'c' }
+        local __ipairs_count = 0
+        for _ in stdlib.ipairs(__probe_array) do __ipairs_count = __ipairs_count + 1 end
+        if __ipairs_count ~= 3 then return false, 'ipairs_hooked' end
+
+        local __probe_dict = { x = 1, y = 2, z = 3 }
+        local __pairs_count = 0
+        for _ in stdlib.pairs(__probe_dict) do __pairs_count = __pairs_count + 1 end
+        if __pairs_count ~= 3 then return false, 'pairs_hooked' end
+    end
+
+    -- - setmetatable behavioral probe — verify __index actually fires - \
+    do
+        local __probe_t = stdlib.setmetatable({}, { __index = function() return 0xae915 end })
+        if __probe_t.anything ~= 0xae915 then return false, 'setmetatable_hooked' end
+    end
+
+    -- - loadstring behavioral probe — catches broken hooks and common dump-to-file wrappers - \
+    local loadstring_probe_function, _ = loadstring('return 3 * 7')
+    if stdlib.type(loadstring_probe_function) ~= 'function' then return false, 'loadstring_broken' end
+    local loadstring_probe_ok, loadstring_probe_value = stdlib.pcall(loadstring_probe_function)
+    if not loadstring_probe_ok or loadstring_probe_value ~= 21 then return false, 'loadstring_hooked' end
+
+    local probe_ok, probe_reason = lua_aegis.security.loadstring_probe()
+    if not probe_ok then return false, probe_reason end
+
+    -- - newcclosure hook detection: multi-layer, targets different executor implementations - \
+    do
+
+        -- - resolve debug fn from either debug.* or _G.* — executors vary on namespace - \
+        local function __dbg_fn(name)
+            if stdlib.type(debug) == 'table' then
+                local v = stdlib.rawget(debug, name)
+                if stdlib.type(v) == 'function' then return v end
+            end
+            local g = stdlib.rawget(_G, name)
+            if stdlib.type(g) == 'function' then return g end
+            return nil
+        end
+
+        local getinfo_function      = __dbg_fn('getinfo')
+        local getconstants_function = __dbg_fn('getconstants')
+        local getupvalues_function  = __dbg_fn('getupvalues')
+        local getupvalue_function   = __dbg_fn('getupvalue')
+        local getprotos_function    = __dbg_fn('getprotos')
+        local getstack_function     = __dbg_fn('getstack')
+
+        -- - layer 1: getupvalues (plural) — threshold > 0 catches C wrapper storing inner fn as upvalue - \
+        -- - newcclosure(fn) → C closure with upvalue[1] = inner_fn → len=1 > 0 → detected - \
+        -- - real loadstring (C func, no upvalues) → {} len=0 → clean - \
+        if stdlib.type(getupvalues_function) == 'function' then
+            local loadstring_ok, loadstring_upvalues = stdlib.pcall(getupvalues_function, loadstring)
+            if loadstring_ok and stdlib.type(loadstring_upvalues) == 'table' and #loadstring_upvalues > 0 then
+                return false, 'loadstring_ncl_hook'
+            end
+            local load_ok, load_upvalues = stdlib.pcall(getupvalues_function, load)
+            if load_ok and stdlib.type(load_upvalues) == 'table' and #load_upvalues > 0 then
+                return false, 'load_ncl_hook'
+            end
+        end
+
+        -- - layer 2: getupvalue (singular) — wide scan 1..32 - inner fn pos varies - \
+        if stdlib.type(getupvalue_function) == 'function' then
+            for upvalue_index = 1, 32 do
+                local loadstring_ok, loadstring_upvalue = stdlib.pcall(getupvalue_function, loadstring, upvalue_index)
+                if loadstring_ok and stdlib.type(loadstring_upvalue) == 'function' then return false, 'ls_fn_upvalue' end
+                local load_ok, load_upvalue = stdlib.pcall(getupvalue_function, load,       upvalue_index)
+                if load_ok and stdlib.type(load_upvalue) == 'function' then return false, 'ld_fn_upvalue' end
+            end
+        end
+
+        -- - layer 3: getconstants — inner_fn string constants leak through penetrating executors - \
+        if stdlib.type(getconstants_function) == 'function' then
+            local loadstring_const_ok, loadstring_constants = stdlib.pcall(getconstants_function, loadstring)
+            if loadstring_const_ok and stdlib.type(loadstring_constants) == 'table' and #loadstring_constants > 0 then
+                return false, 'loadstring_const_leak'
+            end
+            local load_const_ok, load_constants = stdlib.pcall(getconstants_function, load)
+            if load_const_ok and stdlib.type(load_constants) == 'table' and #load_constants > 0 then
+                return false, 'load_const_leak'
+            end
+        end
+
+        -- - layer 3b: getprotos/getstack should not expose frames/prototypes for native loaders - \
+        if stdlib.type(getprotos_function) == 'function' then
+            local loadstring_proto_ok, loadstring_protos = stdlib.pcall(getprotos_function, loadstring)
+            if loadstring_proto_ok and stdlib.type(loadstring_protos) == 'table' and #loadstring_protos > 0 then
+                return false, 'loadstring_proto_leak'
+            end
+            local load_proto_ok, load_protos = stdlib.pcall(getprotos_function, load)
+            if load_proto_ok and stdlib.type(load_protos) == 'table' and #load_protos > 0 then
+                return false, 'load_proto_leak'
+            end
+        end
+
+        if stdlib.type(getstack_function) == 'function' then
+            local stack_ok, stack_frame = stdlib.pcall(getstack_function, 1)
+            if stack_ok and stdlib.type(stack_frame) == 'table' then
+                for _, stack_value in stdlib.pairs(stack_frame) do
+                    if stdlib.type(stack_value) == 'string' and (stack_value:find('hook', 1, true) or stack_value:find('dump', 1, true)) then
+                        return false, 'debug_stack_leak'
+                    end
+                end
+            end
+        end
+
+        -- - layer 4: getinfo 'u' nups — penetrating executors report inner fn's upvalue count - \
+        if stdlib.type(getinfo_function) == 'function' then
+            local loadstring_info_ok, loadstring_info = stdlib.pcall(getinfo_function, loadstring, 'u')
+            if loadstring_info_ok and stdlib.type(loadstring_info) == 'table' and (loadstring_info.nups or 0) > 0 then
+                return false, 'loadstring_ncl_hook'
+            end
+            local load_info_ok, load_info = stdlib.pcall(getinfo_function, load, 'u')
+            if load_info_ok and stdlib.type(load_info) == 'table' and (load_info.nups or 0) > 0 then
+                return false, 'load_ncl_hook'
+            end
+        end
+
+        -- - layer 5: linedefined — real C = -1; inner Lua fn source line leaks through penetrating executors - \
+        if stdlib.type(getinfo_function) == 'function' then
+            local loadstring_source_ok, loadstring_source_info = stdlib.pcall(getinfo_function, loadstring, 'S')
+            if loadstring_source_ok and stdlib.type(loadstring_source_info) == 'table' and (loadstring_source_info.linedefined or -1) >= 1 then
+                return false, 'loadstring_line_leak'
+            end
+            if loadstring_source_ok and stdlib.type(loadstring_source_info) == 'table' and stdlib.type(loadstring_source_info.source) == 'string' and loadstring_source_info.source:find('loadstring', 1, true) then
+                return false, 'loadstring_source_leak'
+            end
+            local load_source_ok, load_source_info = stdlib.pcall(getinfo_function, load, 'S')
+            if load_source_ok and stdlib.type(load_source_info) == 'table' and (load_source_info.linedefined or -1) >= 1 then
+                return false, 'load_line_leak'
+            end
+        end
+
+        -- - layer 6: signature comparison vs print (always native C in Roblox) - \
+        -- - newcclosure(function(src,...)) reports nparams=1; native C reports nparams=0 - \
+        if stdlib.type(getinfo_function) == 'function' then
+            local pr_info_ok, pr_info = stdlib.pcall(getinfo_function, print, 'a')
+            local ls_info_ok, ls_info = stdlib.pcall(getinfo_function, loadstring, 'a')
+            if pr_info_ok and ls_info_ok and stdlib.type(pr_info) == 'table' and stdlib.type(ls_info) == 'table' then
+                local pr_n = pr_info.nparams or 0
+                local ls_n = ls_info.nparams or 0
+                if ls_n ~= pr_n then return false, 'loadstring_sig_diff' end
+            end
+            local ld_info_ok, ld_info = stdlib.pcall(getinfo_function, load, 'a')
+            if pr_info_ok and ld_info_ok and stdlib.type(pr_info) == 'table' and stdlib.type(ld_info) == 'table' then
+                local pr_n = pr_info.nparams or 0
+                local ld_n = ld_info.nparams or 0
+                if ld_n ~= pr_n then return false, 'load_sig_diff' end
+            end
+        end
+
+    end
+
+    -- - layer 7: getfenv comparison — print is a known native C; its fenv must match loadstring's - \
+    -- - hookfunction(loadstring, newcclosure(lua_fn)) → fenv(loadstring) = inner_fn's script env - \
+    -- - fenv(print) = caller env; if differ → loadstring is wrapped - \
+    if stdlib.type(getfenv) == 'function' then
+        local pr_fenv_ok, pr_fenv = stdlib.pcall(getfenv, print)
+        local ls_fenv_ok, ls_fenv = stdlib.pcall(getfenv, loadstring)
+        if pr_fenv_ok and ls_fenv_ok and stdlib.type(pr_fenv) == 'table' and stdlib.type(ls_fenv) == 'table' then
+            if pr_fenv ~= ls_fenv then return false, 'loadstring_fenv_diff' end
+        end
+        local ld_fenv_ok, ld_fenv = stdlib.pcall(getfenv, load)
+        if pr_fenv_ok and ld_fenv_ok and stdlib.type(pr_fenv) == 'table' and stdlib.type(ld_fenv) == 'table' then
+            if pr_fenv ~= ld_fenv then return false, 'load_fenv_diff' end
+        end
+    end
+
+    -- - layer 8: getgc scan — even if the wrapper is opaque, the hook's inner Lua function - \
+    -- - lives in GC as a regular Lua closure with inspectable constants/upvalues - \
+    do
+        -- - resolve from _G first, then getgenv(), then debug.* — executors vary - \
+        local function __resolve_global(name)
+            local v = stdlib.rawget(_G, name)
+            if stdlib.type(v) == 'function' then return v end
+            if stdlib.type(getgenv) == 'function' then
+                local ok, ge = stdlib.pcall(getgenv)
+                if ok and stdlib.type(ge) == 'table' then
+                    local g = stdlib.rawget(ge, name)
+                    if stdlib.type(g) == 'function' then return g end
+                end
+            end
+            return nil
+        end
+        local function __resolve(name)
+            if stdlib.type(debug) == 'table' then
+                local v = stdlib.rawget(debug, name)
+                if stdlib.type(v) == 'function' then return v end
+            end
+            return __resolve_global(name)
+        end
+
+        -- - 8a: executor-provided ishooked/hookmetadata if present - \
+        local ishooked_fn = __resolve_global('ishooked') or __resolve_global('isfunctionhooked')
+        if stdlib.type(ishooked_fn) == 'function' then
+            local ls_h_ok, ls_h = stdlib.pcall(ishooked_fn, loadstring)
+            if ls_h_ok and ls_h then return false, 'loadstring_ishooked' end
+            local ld_h_ok, ld_h = stdlib.pcall(ishooked_fn, load)
+            if ld_h_ok and ld_h then return false, 'load_ishooked' end
+        end
+        local hookmeta_fn = __resolve_global('gethookmetadata') or __resolve_global('hookmetadata')
+        if stdlib.type(hookmeta_fn) == 'function' then
+            local ls_m_ok, ls_m = stdlib.pcall(hookmeta_fn, loadstring)
+            if ls_m_ok and ls_m ~= nil and ls_m ~= false then return false, 'loadstring_hookmeta' end
+        end
+
+        -- - 8b: getgc deep scan for hook/dumper Lua functions in memory - \
+        local getgc_fn        = __resolve_global('getgc')
+        local getconstants_fn = __resolve('getconstants')
+
+        if stdlib.type(getgc_fn) == 'function' and stdlib.type(getconstants_fn) == 'function' then
+            local gc_ok, gc_objects = stdlib.pcall(getgc_fn, true)
+            if gc_ok and stdlib.type(gc_objects) == 'table' then
+                local fn_scan_count = 0
+                for _, obj in stdlib.pairs(gc_objects) do
+                    if fn_scan_count >= 12000 then break end
+                    if stdlib.type(obj) == 'function' then
+                        fn_scan_count = fn_scan_count + 1
+                        local consts_ok, consts = stdlib.pcall(getconstants_fn, obj)
+                        if consts_ok and stdlib.type(consts) == 'table' and #consts > 0 then
+                            local has_loadstring_id = false
+                            local has_dump_token    = false
+                            local has_writefile_id  = false
+                            local has_hookfunc_id   = false
+                            local has_aegis_marker  = false
+                            for _, c in stdlib.ipairs(consts) do
+                                if stdlib.type(c) == 'string' then
+                                    local lc = c:lower()
+                                    if lc == 'loadstring' or lc:find('loadstring_', 1, true) then has_loadstring_id = true end
+                                    if lc:find('_dump',  1, true) or lc:find('dump_', 1, true) or lc == 'dump' or lc:find('logs.txt', 1, true) then has_dump_token = true end
+                                    if lc == 'writefile' then has_writefile_id = true end
+                                    if lc == 'hookfunction' or lc == 'newcclosure' then has_hookfunc_id = true end
+                                    if lc:find('lua_aegis', 1, true) or lc:find('luaegisinit', 1, true) or lc:find('aegis', 1, true) then has_aegis_marker = true end
+                                end
+                            end
+                            if not has_aegis_marker then
+                                if has_loadstring_id and has_dump_token   then return false, 'gc_dump_loadstring' end
+                                if has_writefile_id  and has_dump_token   then return false, 'gc_dump_writefile' end
+                                if has_hookfunc_id   and has_loadstring_id then return false, 'gc_hookfn_loadstring' end
+                            end
+                        end
+
+                    end
+                end
+            end
+        end
+    end
+
+
+    -- - metatable leak: some hookfunction implementations attach metamethods to hooked functions - \
+    if stdlib.getmetatable(loadstring) ~= nil then return false, 'ls_mt_hook' end
+    if stdlib.getmetatable(load)       ~= nil then return false, 'ld_mt_hook' end
+
+    -- - pcall error propagation integrity — must catch errors and not swallow them - \
+    local pcall_probe_ok, pcall_probe_value = stdlib.pcall(stdlib.error, '__aegis_pcall_probe__')
+    if pcall_probe_ok or stdlib.type(pcall_probe_value) ~= 'string' then return false, 'pcall_hooked' end
+
+    -- - rawget bypass check — __index must not fire when accessed via rawget - \
+    local rawget_probe_table = stdlib.setmetatable({}, { __index = function() return 0xdead end })
+    if stdlib.rawget(rawget_probe_table, '__k') ~= nil then return false, 'rawget_hooked' end
+
+    -- - native C closure identity check — hookfunction with plain L-closure turns C builtins into L closures - \
+    if stdlib.type(iscclosure) == 'function' then
+        local __native_functions = {
+            loadstring, load, pcall, error, type, tostring,
+            rawequal, rawget, rawset, setmetatable, getmetatable,
+            pairs, ipairs, next,
+        }
+        for _, native_function in stdlib.ipairs(__native_functions) do
+            if not iscclosure(native_function) then return false, 'native_lhook' end
+        end
+    end
+
+    -- - executor closure check — newcclosure-based hookfunction replaces builtins with executor-owned C closures - \
+    -- - isexecutorclosure(real_roblox_builtin) == false; isexecutorclosure(newcclosure(...)) == true - \
+    -- - NOTE: loadstring/load are executor-provided by design — exclude from this check - \
+    if stdlib.type(isexecutorclosure) == 'function' then
+        local __guarded_builtins = {
+            pcall, error, type, tostring,
+            rawequal, rawget, rawset, setmetatable, getmetatable,
+            pairs, ipairs, next,
+        }
+        for _, builtin_function in stdlib.ipairs(__guarded_builtins) do
+            if isexecutorclosure(builtin_function) then return false, 'builtin_exec_hook' end
+        end
+    end
+
+    -- - debug.getinfo what check — non-newcclosure plain Lua hooks expose 'Lua' source type - \
+    if stdlib.type(debug) == 'table' then
+        local getinfo_function = stdlib.rawget(debug, 'getinfo')
+        if stdlib.type(getinfo_function) == 'function' then
+            local __c_builtin_functions = { loadstring, load, pcall, error, type, tostring }
+            for _, builtin_function in stdlib.ipairs(__c_builtin_functions) do
+                local info_ok, function_info = stdlib.pcall(getinfo_function, builtin_function, 'S')
+                if info_ok and function_info and function_info.what == 'Lua' then return false, 'builtin_lua_wrap' end
+            end
+        end
+    end
+
+    -- - self-integrity: lua_aegis L-closures must not be re-wrapped as C closures - \
+    if stdlib.type(islclosure) == 'function' then
+        if not islclosure(lua_aegis.ak1.decrypt)          then return false, 'aegis_decrypt_hooked' end
+        if not islclosure(lua_aegis.ak1.encrypt)          then return false, 'aegis_encrypt_hooked' end
+        if not islclosure(lua_aegis.security.anti_tamper) then return false, 'aegis_at_hooked'      end
+    end
+
+    -- - debug hook detection — active hook signals execution interception via dll/inject - \
+    if stdlib.type(debug) == 'table' then
+        local gethook_function = stdlib.rawget(debug, 'gethook')
+        if stdlib.type(gethook_function) == 'function' then
+            local active_hook = gethook_function()
+            if active_hook ~= nil then return false, 'debug_hook_active' end
+        end
+    end
+
+    -- - coroutine library integrity — wrappers around coroutine.* are common for yield interception - \
+    if stdlib.type(coroutine) == 'table' then
+        if stdlib.type(coroutine.wrap)    ~= 'function' then return false, 'coroutine_wrap_hooked'   end
+        if stdlib.type(coroutine.resume)  ~= 'function' then return false, 'coroutine_resume_hooked' end
+        if stdlib.type(coroutine.create)  ~= 'function' then return false, 'coroutine_create_hooked' end
+        if stdlib.type(coroutine.status)  ~= 'function' then return false, 'coroutine_status_hooked' end
+        if stdlib.type(coroutine.yield)   ~= 'function' then return false, 'coroutine_yield_hooked'  end
+        if stdlib.getmetatable(coroutine) ~= nil         then return false, 'coroutine_mt_hook'      end
+    end
+
+    -- - second loadstring probe — fresh marker, different shape; deterministic compile+exec round-trip - \
+    do
+        local __m2     = '__a2_' .. stdlib.tostring(math.random(100000, 999999))
+        local __src2   = 'local __k="' .. __m2 .. '" return string.format("%s|%d", __k, 9*9)'
+        local __fn2, _ = stdlib.loadstring(__src2)
+        if stdlib.type(__fn2) ~= 'function' then return false, 'loadstring_pass2_compile' end
+        local __ok2, __val2 = stdlib.pcall(__fn2)
+        if not __ok2 or __val2 ~= __m2 .. '|81' then return false, 'loadstring_pass2_value' end
+    end
+
+    -- - identity guard: aegis security functions must not have been replaced wholesale - \
+    if stdlib.type(lua_aegis.security.anti_tamper) ~= 'function' then return false, 'aegis_at_missing'   end
+    if stdlib.type(lua_aegis.security.kick)        ~= 'function' then return false, 'aegis_kick_missing' end
+    if stdlib.type(lua_aegis.ak1.encrypt)          ~= 'function' then return false, 'aegis_enc_missing'  end
+    if stdlib.type(lua_aegis.ak1.decrypt)          ~= 'function' then return false, 'aegis_dec_missing'  end
+
+    -- - game userdata integrity — replacing game with a proxy table breaks cloneref protection - \
+    if stdlib.type(game) ~= 'userdata' then return false, 'game_swap' end
+
+    -- !! ====================================================================== !! \\
+    -- !!  end-to-end pipeline self-tests                                         !! \\
+    -- !!  these run AFTER all individual probes so a hook on any internal step   !! \\
+    -- !!  (bit32, string, math, ak1 internals) surfaces here even if it slipped  !! \\
+    -- !!  past the unit-level checks above. zero false positives because all     !! \\
+    -- !!  inputs/outputs are deterministic.                                      !! \\
+    -- !! ====================================================================== !! \\
+
+    -- - IEEE 754 invariants — `0/0 ~= 0/0` (NaN) and `0.1 + 0.2 ~= 0.3` (binary float quirk).  - \
+    -- - hooks that "normalize" floating-point arithmetic break these universal math truths.    - \
+    do
+        local __nan = 0 / 0
+        if __nan == __nan then return false, 'ieee_nan_broken' end
+        if 0.1 + 0.2 == 0.3 then return false, 'ieee_float_normalized' end
+    end
+
+    -- - table.insert / table.concat behavioral round-trip — catches table-fn hooks that pass     - \
+    -- - the type check at the top of anti_tamper but mangle the data they touch.                  - \
+    do
+        local __t = {}
+        stdlib.table.insert(__t, 'a')
+        stdlib.table.insert(__t, 'b')
+        stdlib.table.insert(__t, 1, 'first')
+        if #__t ~= 3 or __t[1] ~= 'first' or __t[2] ~= 'a' or __t[3] ~= 'b' then
+            return false, 'table_insert_hooked'
+        end
+        if stdlib.table.concat(__t, '|') ~= 'first|a|b' then return false, 'table_concat_hooked' end
+    end
+
+    -- - coroutine round-trip — create, resume to first yield, verify yielded value, resume again, - \
+    -- - verify return value. catches yield/resume hooks that drop or rewrite values mid-coroutine.  - \
+    do
+        local __co = coroutine.create(function()
+            coroutine.yield('ae_yield')
+            return 'ae_return'
+        end)
+        local __r1_ok, __r1_val = coroutine.resume(__co)
+        if not __r1_ok or __r1_val ~= 'ae_yield' then return false, 'coroutine_yield_hooked' end
+        local __r2_ok, __r2_val = coroutine.resume(__co)
+        if not __r2_ok or __r2_val ~= 'ae_return' then return false, 'coroutine_resume_hooked' end
+        if coroutine.status(__co) ~= 'dead' then return false, 'coroutine_status_hooked' end
+    end
+
+    -- - _G integrity — verify _G itself is a table. per-entry checks (`_G.print == print`) were   - \
+    -- - removed because Roblox executors legitimately sandbox the chunk env so that chunk-scope    - \
+    -- - `print` (executor's wrapped logger) ≠ `_G.print` (Roblox native), causing FP. the attack   - \
+    -- - those checks targeted (`_G.X = stub`) is already covered by the `swap:X` checks above —    - \
+    -- - `stdlib.X ~= X` fires the moment the chunk-scope global resolves through a mutated _G.      - \
+    if stdlib.type(_G) ~= 'table' then return false, '_G_swapped' end
+
+    -- - base64.decode_url round-trip — known-vector test. "aegis_test" base64url-encodes to        - \
+    -- - "YWVnaXNfdGVzdA". if our base64 path is hooked or its dependencies (bit32) are mangled,     - \
+    -- - the decoded output will diverge.                                                             - \
+    do
+        local __b64_decoded = lua_aegis.base64.decode_url('YWVnaXNfdGVzdA')
+        if __b64_decoded ~= 'aegis_test' then return false, 'base64_roundtrip_broken' end
+    end
+
+    -- - JSON round-trip — encode an object, decode it, verify every field survived. catches hooks - \
+    -- - on json.encode / json.decode and any string mangling on the wire format.                    - \
+    do
+        local __obj_in   = { a = 1, b = 'x', c = true, d = -7 }
+        local __json_str = lua_aegis.json.encode(__obj_in)
+        if stdlib.type(__json_str) ~= 'string' or #__json_str < 4 then return false, 'json_encode_broken' end
+        local __obj_out  = lua_aegis.json.decode(__json_str)
+        if stdlib.type(__obj_out) ~= 'table' then return false, 'json_decode_broken' end
+        if __obj_out.a ~= 1 or __obj_out.b ~= 'x' or __obj_out.c ~= true or __obj_out.d ~= -7 then
+            return false, 'json_roundtrip_corrupted'
+        end
+    end
+
+    -- - AK1 cipher round-trip — the highest-value self-test. encrypt+decrypt a known plaintext      - \
+    -- - with a fixed test key, verify the output matches. catches:                                    - \
+    -- -   • any hook on ak1.encrypt / ak1.decrypt that mangles input or output                        - \
+    -- -   • any tampering with the s-box, key schedule, or PRNG-based salt that breaks the cipher    - \
+    -- -   • any bit32 / string library hook that breaks cipher internals (since AK1 chains them)     - \
+    -- - the test key/plaintext are unrelated to user_key so this never leaks real session secrets.    - \
+    do
+        local __test_key  = 'aegis_anti_tamper_self_test_key0'  -- - exactly 32 chars - \
+        local __test_pt   = 'aegis_at_pipeline_check_' .. stdlib.tostring(math.random(100000, 999999))
+        local __test_ct   = lua_aegis.ak1.encrypt(__test_pt, __test_key)
+        if stdlib.type(__test_ct) ~= 'string' or #__test_ct < 34 then return false, 'ak1_encrypt_broken' end
+        local __test_back = lua_aegis.ak1.decrypt(__test_ct, __test_key)
+        if __test_back ~= __test_pt then return false, 'ak1_roundtrip_corrupted' end
+    end
+
+    return true, nil
+
+end
+
+-- - destructive defense: call restorefunction on loadstring/load to break any active hook - \
+-- - mitigation, not detection - executes even if anti_tamper missed the hook - \
+lua_aegis.security.unhook_loaders = function()
+
+    local stdlib = lua_aegis.stdlib
+
+    -- - resolve restorefunction from any namespace executors expose it under - \
+    local function __resolve_global(name)
+        local v = stdlib.rawget(_G, name)
+        if stdlib.type(v) == 'function' then return v end
+        if stdlib.type(getgenv) == 'function' then
+            local ok, ge = stdlib.pcall(getgenv)
+            if ok and stdlib.type(ge) == 'table' then
+                local g = stdlib.rawget(ge, name)
+                if stdlib.type(g) == 'function' then return g end
+            end
+        end
+        return nil
+    end
+
+    local restore_fn = __resolve_global('restorefunction')
+                    or __resolve_global('hookrestore')
+                    or __resolve_global('unhookfunction')
+
+    if stdlib.type(restore_fn) == 'function' then
+        stdlib.pcall(restore_fn, loadstring)
+        stdlib.pcall(restore_fn, load)
+    end
+
+end
+
+-- - dev gate: skip anti_tamper entirely when dev_mode is on (DEV ONLY). reads __sealed_dev_mode - \\
+-- - upvalue (chunk-level local) — attacker flipping lua_aegis.config.dev_mode at runtime CAN'T    - \\
+-- - bypass this. returns same (ok, reason) shape as anti_tamper for drop-in replacement.           - \\
+lua_aegis.security.gated_anti_tamper = function()
+
+    if __sealed_dev_mode then
+        lua_aegis.dev.log('security', 'anti_tamper bypassed (dev_mode on)')
+        return true, nil
+    end
+    return lua_aegis.security.anti_tamper()
+
+end
+
+-- - dev gate: skip unhook_loaders so executor hooks stay intact for debugging (DEV ONLY). - \\
+-- - reads __sealed_dev_mode upvalue — see gated_anti_tamper above for rationale.            - \\
+lua_aegis.security.gated_unhook_loaders = function()
+
+    if __sealed_dev_mode then
+        lua_aegis.dev.log('security', 'unhook_loaders bypassed (dev_mode on)')
+        return
+    end
+    lua_aegis.security.unhook_loaders()
+
+end
+
+-- - 5-prong session terminator. an attacker can hook ANY single kick path (LocalPlayer:Kick →    - \
+-- - no-op, error → swallow, etc.) but neutralizing all five is impractical. each prong is         - \
+-- - independently sufficient; together they're an AND-of-OR defense that survives any one being   - \
+-- - hooked. prong 3 swapped from pcall(error, ...) (catchable) to coroutine.close (uncatchable).   - \
+--   prong 1 — Roblox kick UI + LocalPlayer:Kick (the visible, clean termination)
+--   prong 2 — setfenv(0, opaque mt) corrupts global env so attacker's next instruction yields forever
+--   prong 3 — coroutine.close(coroutine.running()) — irreversible at coroutine layer, pcall can't catch
+--   prong 4 — infinite task.wait loop ensures control NEVER returns to caller, even if errors are caught
+--   prong 5 — task scheduler poison: zero-wait task.spawn consumes the cooperative scheduler thread
+lua_aegis.security.kick = function(title, reason)
+
+    local kick_title  = title  or 'Security Alert'
+    local kick_reason = reason or 'Suspicious activity detected. Session terminated.'
+
+    -- - prong 1: visible kick — overlay ErrorPrompt loop runs forever updating title/desc, then Kick - \
+    spawn(function()
+        while task.wait() do
+            pcall(function()
+                local core_gui      = game:GetService('CoreGui')
+                local error_prompt  = core_gui.RobloxPromptGui.promptOverlay.ErrorPrompt
+                error_prompt.TitleFrame.ErrorTitle.Text               = kick_title
+                error_prompt.MessageArea.ErrorFrame.ErrorMessage.Text = kick_reason
+            end)
+        end
+    end)
+    pcall(function() game:GetService('Players').LocalPlayer:Kick(kick_reason) end)
+
+    -- - prong 2: nuke global env — any subsequent global lookup hits __index that yields forever - \
+    pcall(function()
+        setfenv(0, setmetatable({}, { __index = function() while true do end end }))
+    end)
+
+    -- - prong 3 (HARDENED): coroutine.close on the running coroutine. unlike error() which is        - \
+    -- - swallow-able by pcall, coroutine.close is a runtime-level operation that cannot be caught     - \
+    -- - by user code. if hooked at the coroutine layer (rare; deeply integrated executor patches),    - \
+    -- - prongs 4 + 5 still terminate the session.                                                      - \
+    pcall(function()
+        local co = coroutine.running()
+        if co and type(coroutine.close) == 'function' then
+            coroutine.close(co)
+        end
+    end)
+
+    -- - prong 5 (NEW): poison the task scheduler. spawn an infinite zero-wait task that consumes  - \
+    -- - the cooperative scheduler thread, starving any user-script bypass attempts that need it.   - \
+    pcall(function()
+        if type(task) == 'table' and type(task.spawn) == 'function' then
+            task.spawn(function() while true do task.wait(0) end end)
+        end
+    end)
+
+    -- - prong 4: infinite yield — even if every error is swallowed, control never returns. tries  - \
+    -- - task.wait → legacy wait → coroutine.yield in order of preference; engine watchdog will     - \
+    -- - eventually kill the loop if all three are stubbed.                                          - \
+    while true do
+        pcall(function()
+            if type(task) == 'table' and type(task.wait) == 'function' then
+                task.wait(0.1)
+            elseif type(wait) == 'function' then
+                wait(0.1)
+            elseif type(coroutine) == 'table' and type(coroutine.yield) == 'function' then
+                coroutine.yield()
+            end
+        end)
+    end
+
+end
+
+-- - executor-crash helper for tamper-specific punishment (one notch above the standard kick).      - \
+-- - precedence:                                                                                     - \
+-- -   1. LPH_CRASH — Luraph-exposed crash pragma; some executors implement it as a runtime           - \
+-- -      function that hard-aborts the script chunk. checked via type() so missing = silent skip.    - \
+-- -   2. while true do end — tight infinite loop on the calling thread; hangs script execution       - \
+-- -      permanently. roblox eventually script-times-out the thread.                                  - \
+-- - NEVER call this on the main thread BEFORE security.kick fires — the tight loop blocks the kick  - \
+-- - UI render. always use crash_after() to defer until after the kick prompt has had time to paint.  - \
+lua_aegis.security.crash = function()
+
+    -- - LPH_CRASH is a Luraph macro that must be CALLED DIRECTLY (not referenced or passed to     - \
+    -- - another fn). doing `type(LPH_CRASH) == 'function'` triggers a Luraph syntax error:         - \
+    -- -   "The macro 'LPH_CRASH' must be called directly and cannot be used by itself."             - \
+    -- - the pcall here both: (a) lets the Luraph build replace the call site with crash bytecode,    - \
+    -- - (b) catches the "attempt to call nil" error on non-Luraph executors so we fall through to    - \
+    -- - the infinite loop fallback.                                                                   - \
+    pcall(function() LPH_CRASH() end)
+    -- - fallback: tight infinite loop. no task.wait so the scheduler can't time-slice us out.        - \
+    while true do end
+
+end
+
+-- - schedule the crash after delay_s seconds so security.kick can render the kick UI first. user   - \
+-- - sees "Tampering Detected" → 1-2s later → executor crashes / hangs. fire-and-forget; kick_by_key - \
+-- - blocks the main thread but spawned tasks still get scheduled.                                    - \
+lua_aegis.security.crash_after = function(delay_s)
+
+    task.spawn(function()
+        pcall(task.wait, delay_s or 1)
+        lua_aegis.security.crash()
+    end)
+
+end
+
+-- !!! frame_count + wait_frame: heartbeat-driven side-channel timer !!! \\
+-- - background task increments __frame_count once per RunService.Heartbeat:Wait(). heartbeat fires - \\
+-- - from the engine event loop, NOT from our coroutine — so a debugger pausing our script does NOT - \\
+-- - pause the counter. snapshot before/after a logical operation; gap should be tiny under normal   - \\
+-- - conditions. spawned at module load so the counter is already advancing before the first HTTP    - \\
+-- - call fires. ported from sys/auth.m.luau:493-508.                                                  - \\
+local __aegis_frame_count = 0
+task.spawn(function()
+    local __hb = lua_aegis.services.run.Heartbeat
+    while true do
+        __hb:Wait()
+        __aegis_frame_count = __aegis_frame_count + 1
+    end
+end)
+
+lua_aegis.security.frame_snapshot = function() return __aegis_frame_count end
+
+lua_aegis.security.wait_frame = function()
+    local __prev = __aegis_frame_count
+    while __aegis_frame_count == __prev do
+        lua_aegis.services.run.Heartbeat:Wait()
+    end
+end
+
+-- - dev-console kick badge: any kick that fires BEFORE the user script starts (auth/preload         - \
+-- - phase) updates the dev console label to "Unable to authenticate" in red. without this the      - \
+-- - label freezes at whatever the last "Loading X" step set (e.g. "Loading User Data 67%") and the - \
+-- - user has to read the kick dialog to know what happened. flag flips to false in __execute_script - \
+-- - right before pcall so post-execution kicks (heartbeat session expired, owner_shutdown, etc) DO  - \
+-- - NOT mislabel themselves as auth failures.                                                        - \
+local function __maybe_edit_auth_failed_badge()
+    if lua_aegis.bootstrapper and lua_aegis.bootstrapper.__auth_phase ~= false then
+        pcall(function() lua_aegis.debug.edit(3, 3, 'Unable to authenticate', 'r') end)
+    end
+end
+
+-- - convenience wrapper: look up a kick_message entry by key and trigger security.kick. an    - \
+-- - optional desc_override lets dynamic-desc kicks (e.g. server-supplied access_denied         - \
+-- - reasons) reuse the same call style without restating the title at the call site. unknown   - \
+-- - keys fall back to a generic error so a typo never silently swallows the kick.               - \
+lua_aegis.security.kick_by_key = function(key, desc_override)
+
+    __maybe_edit_auth_failed_badge()
+
+    local entry = lua_aegis.kick_message[key]
+    if type(entry) ~= 'table' then
+        return lua_aegis.security.kick('Error', 'An unexpected error occurred. Please re-execute the script.')
+    end
+    return lua_aegis.security.kick(entry.title, desc_override or entry.desc)
+
+end
+
+-- - server-driven kick: takes a raw server response code (e.g. 'script_inactive', 'rate_limit',  - \
+-- - 'not_found') and routes it to the matching kick_message entry. when the server returns a code - \
+-- - we don't recognize, falls back to fallback_key so the user always sees a sensible kick dialog. - \
+-- - server controllers MUST return their error codes as the plain response body for this to work.   - \
+lua_aegis.security.kick_by_server_code = function(server_code, fallback_key)
+
+    __maybe_edit_auth_failed_badge()
+
+    -- - servers prefix codes in two ways:                                                          - \
+    -- -   "-- rate_limit\n"      (v8 loader_serve, plain-text response)                              - \
+    -- -   "! script_inactive"    (v9 preload + auth_init, user-readable errors)                      - \
+    -- - strip both prefix flavors plus trailing whitespace so the looked-up key is the bare code.    - \
+    local normalized = nil
+    if type(server_code) == 'string' then
+        normalized = server_code
+            :gsub('^%-%-%s*', '')   -- - v8 loader_serve "-- code\n" - \
+            :gsub('^!%s*',    '')   -- - v9 user-readable "! code"   - \
+            :gsub('%s+$',     '')   -- - trailing newlines / spaces  - \
+    end
+
+    if normalized and lua_aegis.kick_message[normalized] then
+        return lua_aegis.security.kick_by_key(normalized)
+    end
+    return lua_aegis.security.kick_by_key(fallback_key)
+
+end
+
+-- - identity-guard wrap — captures references of every critical function as closure upvalues. - \
+-- - the wrappers verify (by reference equality, not type) that the table entries still point at - \
+-- - the original implementations. catches the realistic attack where someone does                - \
+-- -   `lua_aegis.ak1.decrypt = function(...) leak(...); return __orig(...) end`                  - \
+-- - to silently spy on plaintext flowing through the cipher. snapshots are locals in this do-end  - \
+-- - scope, only reachable as upvalues of the two wrappers below; tampering with them requires      - \
+-- - debug.getupvalue/setupvalue on the wrappers themselves, which the existing newcclosure /        - \
+-- - getupvalue probes already detect on `loadstring`. zero false positives: a clean environment     - \
+-- - never causes table entries to diverge from their original closures.                              - \
+
+-- !!! newcclosure wrap critical fns — kills debug.getconstants/getupvalues/getproto on these fns. !!! \
+-- - attacker calling debug.getconstants(security.anti_tamper) → empty table. introspection-based      - \
+-- - dumping (find user_key in upvalues, find session_envelope_key in constants) becomes a no-op.       - \
+-- - uses __sealed_newcclosure (chunk-level upvalue, mutation-immune) instead of dynamic table read.    - \
+-- - silently skipped on executors without newcclosure (older / minimal). MUST run BEFORE the snapshot - \
+-- - block below so __snap_* captures the wrapped (newcclosure) refs → identity rawequal checks pass.   - \
+if type(__sealed_newcclosure) == 'function' then
+    local function __wrap(get_fn, set_fn)
+        local __orig = get_fn()
+        if type(__orig) ~= 'function' then return end
+        local __ok, __new = pcall(__sealed_newcclosure, __orig)
+        if __ok and type(__new) == 'function' then set_fn(__new) end
+    end
+    __wrap(function() return lua_aegis.security.kick                end, function(f) lua_aegis.security.kick                = f end)
+    __wrap(function() return lua_aegis.security.kick_by_key         end, function(f) lua_aegis.security.kick_by_key         = f end)
+    __wrap(function() return lua_aegis.security.kick_by_server_code end, function(f) lua_aegis.security.kick_by_server_code = f end)
+    __wrap(function() return lua_aegis.security.crash               end, function(f) lua_aegis.security.crash               = f end)
+    __wrap(function() return lua_aegis.security.crash_after         end, function(f) lua_aegis.security.crash_after         = f end)
+    __wrap(function() return lua_aegis.security.unhook_loaders      end, function(f) lua_aegis.security.unhook_loaders      = f end)
+    __wrap(function() return lua_aegis.security.loadstring_probe    end, function(f) lua_aegis.security.loadstring_probe    = f end)
+    __wrap(function() return lua_aegis.security.anti_tamper         end, function(f) lua_aegis.security.anti_tamper         = f end)
+    __wrap(function() return lua_aegis.security.gated_anti_tamper   end, function(f) lua_aegis.security.gated_anti_tamper   = f end)
+
+    -- !!! V6 — additional wraps for ALL public Lua closures that capture __sealed_dev_mode upvalue. !!! \
+    -- !!! without these, attacker can `debug.setupvalue(lua_aegis.dev.log, idx, true)` to flip the    !!! \
+    -- !!! __sealed_dev_mode cell GLOBALLY (Lua semantic: chunk-level local shared as one upvalue cell !!! \
+    -- !!! across all closures that capture it). C closure → setupvalue fails → cell stays sealed.      !!! \
+    __wrap(function() return lua_aegis.security.gated_unhook_loaders end, function(f) lua_aegis.security.gated_unhook_loaders = f end)
+    __wrap(function() return lua_aegis.dev.init                       end, function(f) lua_aegis.dev.init                       = f end)
+    __wrap(function() return lua_aegis.dev.log                        end, function(f) lua_aegis.dev.log                        = f end)
+    __wrap(function() return lua_aegis.dev.section                    end, function(f) lua_aegis.dev.section                    = f end)
+    __wrap(function() return lua_aegis.dev.dump                       end, function(f) lua_aegis.dev.dump                       = f end)
+    __wrap(function() return lua_aegis.dev.dump_blob                  end, function(f) lua_aegis.dev.dump_blob                  = f end)
+end
+
+do
+
+    local stdlib = lua_aegis.stdlib
+
+    local __snap_kick                = lua_aegis.security.kick
+    local __snap_kick_by_key         = lua_aegis.security.kick_by_key
+    local __snap_kick_by_server_code = lua_aegis.security.kick_by_server_code
+    local __snap_unhook_loaders      = lua_aegis.security.unhook_loaders
+    local __snap_loadstring_probe    = lua_aegis.security.loadstring_probe
+    local __snap_encrypt             = lua_aegis.ak1.encrypt
+    local __snap_decrypt             = lua_aegis.ak1.decrypt
+    local __snap_decrypt_b64         = lua_aegis.ak1.decrypt_b64
+    local __snap_key_schedule        = lua_aegis.ak1.key_schedule
+    local __snap_gen_stream          = lua_aegis.ak1.gen_stream
+    local __snap_checksum            = lua_aegis.ak1.checksum
+    local __snap_wire_decode         = lua_aegis.ak1.wire_decode
+    local __snap_http_get_raw        = lua_aegis.http.get_raw
+    local __snap_http_get_encrypted  = lua_aegis.http.get_encrypted
+    local __snap_json_encode         = lua_aegis.json.encode
+    local __snap_json_decode         = lua_aegis.json.decode
+    local __snap_base64_decode_url   = lua_aegis.base64.decode_url
+    local __snap_orig_anti_tamper    = lua_aegis.security.anti_tamper
+    local __snap_orig_gated          = lua_aegis.security.gated_anti_tamper
+
+    -- - wrap anti_tamper: check identity of every critical fn EXCEPT anti_tamper itself - \
+    lua_aegis.security.anti_tamper = function()
+        if not stdlib.rawequal(lua_aegis.security.kick,                __snap_kick)                then return false, 'identity:kick'                end
+        if not stdlib.rawequal(lua_aegis.security.kick_by_key,         __snap_kick_by_key)         then return false, 'identity:kick_by_key'         end
+        if not stdlib.rawequal(lua_aegis.security.kick_by_server_code, __snap_kick_by_server_code) then return false, 'identity:kick_by_server_code' end
+        if not stdlib.rawequal(lua_aegis.security.unhook_loaders,      __snap_unhook_loaders)      then return false, 'identity:unhook_loaders'      end
+        if not stdlib.rawequal(lua_aegis.security.loadstring_probe,    __snap_loadstring_probe)    then return false, 'identity:loadstring_probe'    end
+        if not stdlib.rawequal(lua_aegis.ak1.encrypt,                  __snap_encrypt)             then return false, 'identity:ak1.encrypt'         end
+        if not stdlib.rawequal(lua_aegis.ak1.decrypt,                  __snap_decrypt)             then return false, 'identity:ak1.decrypt'         end
+        if not stdlib.rawequal(lua_aegis.ak1.decrypt_b64,              __snap_decrypt_b64)         then return false, 'identity:ak1.decrypt_b64'     end
+        if not stdlib.rawequal(lua_aegis.ak1.key_schedule,             __snap_key_schedule)        then return false, 'identity:ak1.key_schedule'    end
+        if not stdlib.rawequal(lua_aegis.ak1.gen_stream,               __snap_gen_stream)          then return false, 'identity:ak1.gen_stream'      end
+        if not stdlib.rawequal(lua_aegis.ak1.checksum,                 __snap_checksum)            then return false, 'identity:ak1.checksum'        end
+        if not stdlib.rawequal(lua_aegis.ak1.wire_decode,              __snap_wire_decode)         then return false, 'identity:ak1.wire_decode'     end
+        if not stdlib.rawequal(lua_aegis.http.get_raw,                 __snap_http_get_raw)        then return false, 'identity:http.get_raw'        end
+        if not stdlib.rawequal(lua_aegis.http.get_encrypted,           __snap_http_get_encrypted)  then return false, 'identity:http.get_encrypted'  end
+        if not stdlib.rawequal(lua_aegis.json.encode,                  __snap_json_encode)         then return false, 'identity:json.encode'         end
+        if not stdlib.rawequal(lua_aegis.json.decode,                  __snap_json_decode)         then return false, 'identity:json.decode'         end
+        if not stdlib.rawequal(lua_aegis.base64.decode_url,            __snap_base64_decode_url)   then return false, 'identity:base64.decode_url'   end
+        return __snap_orig_anti_tamper()
+    end
+
+    -- - re-snapshot the WRAPPED anti_tamper so gated_anti_tamper's identity check uses the new ref - \
+    local __snap_wrapped_anti_tamper = lua_aegis.security.anti_tamper
+
+    -- - wrap gated_anti_tamper: catch anti_tamper itself being replaced (table-entry swap) - \
+    lua_aegis.security.gated_anti_tamper = function()
+        if not stdlib.rawequal(lua_aegis.security.anti_tamper, __snap_wrapped_anti_tamper) then
+            return false, 'identity:anti_tamper_swapped'
+        end
+        return __snap_orig_gated()
+    end
+
+end
+
+--#================================================================================
+--@ session — populated inside bootstrapper after /init - \\
+lua_aegis.session = {}
+
+--#================================================================================
+--@ debug — anchor one devconsole entry and edit it in place across close/reopen - \\
+
+lua_aegis.debug = {}
+
+-- - resolve initial script_label from bsdata: __script_name (named field, server-emitted) is the   - \\
+-- - canonical script name (e.g. "My Hub") set in build_bootstrap.ts. fallback chain:                - \\
+-- -   1. bsdata.__script_name  → owner-supplied display name from /v3 dashboard                      - \\
+-- -   2. bsdata[13] (script_uuid, first 8 chars) → short identifier when name is missing              - \\
+-- -   3. 'aegis'                → last-resort placeholder (should never render in practice)            - \\
+-- - both bsdata.__script_name AND bsdata[13] are read here, BEFORE __validate_bsdata runs the HMAC    - \\
+-- - check, so a tampered __script_name (it's NOT in the HMAC canonical) only causes a wrong label to   - \\
+-- - flash for ~1s before /init's canonical __script_name lands and overrides via __auth_init.           - \\
+local __initial_script_label = 'aegis'
+do
+    local __sn = lua_aegis_bsdata_snapshot.__script_name
+    if type(__sn) == 'string' and #__sn > 0 then
+        __initial_script_label = __sn
+    elseif type(lua_aegis_bsdata_snapshot[13]) == 'string' and #lua_aegis_bsdata_snapshot[13] > 0 then
+        __initial_script_label = lua_aegis_bsdata_snapshot[13]:sub(1, 8)
+    end
+end
+
+-- - mutable state + color palette grouped into one nested table for tidiness - \\
+lua_aegis.debug.state = {
+
+    label        = nil,
+    text         = nil,
+    prefix       = '',
+    color        = nil,
+    script_label = __initial_script_label,
+    silent       = false,
+
+    -- - color codes per status: y=loading (yellow), g=done (green), r=failed (red) - \\
+    colors = {
+        y = Color3.fromRGB(255, 200,   0),
+        g = Color3.fromRGB( 75, 255, 100),
+        r = Color3.fromRGB(255,  75,  75),
+    },
+
+}
+
+-- - build a "[ =====          33% ]" progress bar; width is fill-char count - \\
+lua_aegis.debug.progress_bar = function(percentage, total_width)
+
+    total_width = total_width or 15
+    local filled_count = math.floor(total_width * percentage / 100 + 0.5)
+    if filled_count > total_width then filled_count = total_width end
+    if filled_count < 0           then filled_count = 0           end
+    return '[ ' .. string.rep('=', filled_count) .. string.rep(' ', total_width - filled_count) .. ' ' .. tostring(percentage) .. '% ]'
+
+end
+
+-- - write current text+color onto the bound label, preserving captured timestamp prefix - \\
+lua_aegis.debug.apply = function()
+
+    local state = lua_aegis.debug.state
+    if state.label and state.text then
+        pcall(function()
+            state.label.Text = state.prefix .. state.text
+            if state.color then state.label.TextColor3 = state.color end
+        end)
+    end
+
+end
+
+-- - print the anchor uuid once and start watchers — call once at boot - \\
+lua_aegis.debug.add = function(uuid)
+
+    -- - silent mode: skip the anchor print entirely. without an anchor, debug.edit has no devconsole - \\
+    -- - line to modify, so the bar never renders. respects the same state.silent flag that edit checks. - \\
+    if lua_aegis.debug.state.silent then return end
+
+    print(uuid)
+
+    -- - DEFENSIVE fallback: if the state-init resolution above somehow left script_label at the     - \\
+    -- - 'aegis' placeholder (bsdata absent / corrupted at module-load), adopt the uuid passed here   - \\
+    -- - as the label. normally never triggers — state-init at chunk-top has already set the canonical - \\
+    -- - script_name from bsdata.__script_name or the script_uuid prefix.                              - \\
+    if lua_aegis.debug.state.script_label == 'aegis' then
+        lua_aegis.debug.state.script_label = (type(uuid) == 'string' and #uuid > 0 and uuid:sub(1, 8)) or 'aegis'
+    end
+
+    local service_ok, core_gui = pcall(function() return game:GetService('CoreGui') end)
+    if not service_ok or not core_gui then return end
+
+    -- - walk the full devconsole path; any missing link returns nil (devconsole closed) - \\
+    local function __locate_clientlog()
+
+        local master       = core_gui:FindFirstChild('DevConsoleMaster')        ; if not master       then return nil end
+        local window       = master:FindFirstChild('DevConsoleWindow')          ; if not window       then return nil end
+        local console_ui   = window:FindFirstChild('DevConsoleUI')              ; if not console_ui   then return nil end
+        local main_view    = console_ui:FindFirstChild('MainView')              ; if not main_view    then return nil end
+        return main_view:FindFirstChild('ClientLog')
+
+    end
+
+    -- - scan ClientLog entries for the one whose msg.Text contains our anchor uuid - \\
+    local function __try_bind()
+
+        local state = lua_aegis.debug.state
+        if state.label and state.label:IsDescendantOf(game) then return true end
+        state.label = nil
+
+        local client_log = __locate_clientlog()
+        if not client_log then return false end
+
+        for _, entry in ipairs(client_log:GetChildren()) do
+            local msg_label = entry:FindFirstChild('msg')
+            if msg_label and type(msg_label.Text) == 'string' then
+                local uuid_position = msg_label.Text:find(uuid, 1, true)
+                if uuid_position then
+                    state.label  = msg_label
+                    -- - capture devconsole's timestamp prefix (e.g. "21:02:03 -- ") - \\
+                    state.prefix = msg_label.Text:sub(1, uuid_position - 1)
+                    lua_aegis.debug.apply()
+                    return true
+                end
+            end
+        end
+
+        return false
+
+    end
+
+    __try_bind()
+
+    -- - reactive: any new MainView/ClientLog/msg under CoreGui = potential rebind point - \\
+    core_gui.DescendantAdded:Connect(function(descendant)
+        local descendant_name = descendant.Name
+        if descendant_name == 'MainView' or descendant_name == 'ClientLog' or descendant_name == 'msg' then
+            __try_bind()
+        end
+    end)
+
+    -- - polling safety net: clears stale refs, re-applies text if roblox overwrote it - \\
+    task.spawn(function()
+        while task.wait(0.5) do
+            local state = lua_aegis.debug.state
+            if state.label and not state.label:IsDescendantOf(game) then state.label = nil end
+            if not state.label then
+                __try_bind()
+            elseif state.text and state.label.Text ~= (state.prefix .. state.text) then
+                lua_aegis.debug.apply()
+            end
+        end
+    end)
+
+end
+
+-- - edit the anchor entry; status_color: 'y'=loading, 'g'=done, 'r'=failed (default 'y') - \\
+lua_aegis.debug.edit = function(current_step, total_steps, message, status_color)
+
+    local state = lua_aegis.debug.state
+    if state.silent then return end
+
+    local percentage = math.floor((current_step / total_steps) * 100 + 0.5)
+    state.text  = string.format(
+        '[ %s ] %d / %d - %s %s',
+        state.script_label, current_step, total_steps, message, lua_aegis.debug.progress_bar(percentage)
+    )
+    state.color = state.colors[status_color or 'y']
+    lua_aegis.debug.apply()
+
+end
+
+--#================================================================================
+--@ loader
+
+-- - bootstrapper namespace — the orchestrator (run) wires the step functions into a pipeline. - \
+-- - each step takes a `ctx` table, mutates/extends it, and returns true on success or false    - \
+-- - after calling security.kick_by_key. the orchestrator early-exits the moment any step       - \
+-- - returns false. ctx is local to a single run() call — no shared state between executions.    - \
+lua_aegis.bootstrapper = {}
+
+-- - __send_tamper_report — fire-and-forget /v9/init request carrying a `tamper` field. server   - \
+-- - reroutes the request from normal /init flow to the tamper-ban path; loader doesn't wait for - \
+-- - the response. wire shape is INDISTINGUISHABLE from a real /init request to any observer that - \
+-- - can't decrypt the AK1+envelope wrap (i.e. anyone but the server) — that's intentional.        - \
+-- - all errors swallowed via pcall so a network failure during the report never blocks the kick.  - \
+--   tamper_type 4 = bsdata HMAC fail at __validate_bsdata        (24h ban)
+--   tamper_type 5 = anti-tamper hook detected at gated_anti_tamper (42h ban)
+-- - user_key_override: caller's resolved user_key. CRITICAL — without this, post-consume-once     - \
+-- - call sites (anti-tamper sites running after __resolve_user_key) would fall through to a       - \
+-- - random key, which the server can't resolve to a user → user_ban skipped, only HWID banned.    - \
+-- - all callers running after __resolve_user_key MUST pass their `ctx.user_key` / `user_key`       - \
+-- - upvalue so the server's resolve_key sees the real user and bans them too.                      - \
+lua_aegis.bootstrapper.__send_tamper_report = function(tamper_type, user_key_override)
+
+    pcall(function()
+
+        local stdlib = lua_aegis.stdlib
+        local config = lua_aegis.config
+
+        -- - resolve a key for the AK1 wrap. precedence:                                           - \
+        -- -   1. user_key_override (post-/init sites — caller has the resolved key in scope)       - \
+        -- -   2. script_key global (pre-/resolve-user-key sites — type 4 typically, before consume) - \
+        -- -   3. random hex (FFA / no-key fallback — server applies HWID-only ban)                  - \
+        local __k
+        if stdlib.type(user_key_override) == 'string' and #user_key_override == config.key_length then
+            __k = user_key_override
+        elseif stdlib.type(script_key) == 'string' and #script_key == config.key_length then
+            __k = script_key
+        else
+            local hex = '0123456789abcdef'
+            local parts = {}
+            for i = 1, 32 do
+                local pos = stdlib.math.random(1, 16)
+                parts[i] = hex:sub(pos, pos)
+            end
+            __k = stdlib.table.concat(parts)
+        end
+
+        -- - best-effort hwid + script_uuid + region. at type 4 the bsdata is untrustworthy but    - \
+        -- - we still send what we have; server treats this as best-effort for HWID ban purposes.   - \
+        local __hwid = (lua_aegis.hwid and lua_aegis.hwid.get) and lua_aegis.hwid.get() or '?'
+        local __exec = (identifyexecutor and identifyexecutor()) or 'Unknown'
+        local __sid  = (lua_aegis_bsdata_snapshot and lua_aegis_bsdata_snapshot[13]) or '00000000-0000-0000-0000-000000000000'
+        local __pid  = stdlib.tostring(game.PlaceId or 0)
+
+        -- - roblox username for admin visibility on the resulting banned_hwid row. - \
+        local __player_name = 'Unknown'
+        stdlib.pcall(function()
+            local __n = lua_aegis.services and lua_aegis.services.player and lua_aegis.services.player.Name
+            if stdlib.type(__n) == 'string' and #__n > 0 then __player_name = __n end
+        end)
+        local __body = {
+            p      = __sid .. '|' .. __pid,
+            h      = __hwid,
+            d      = __exec,
+            r      = 'XX',
+            v      = stdlib.tostring(config.version or '0'):gsub('%.', ''),
+            u      = __player_name,
+            tamper = tamper_type,
+        }
+
+        local __envelope_str = lua_aegis._bs_seal(__body)
+        local __token        = lua_aegis.ak1.encrypt(__envelope_str, __k)
+        local __url          = stdlib.string.format(
+            '%s/api/v9/auth/init?t=%s&k=%s',
+            __sealed_base_url, __token, __k
+        )
+
+        -- - actually fire the request. ignore response; we just want the server to log + ban. - \
+        lua_aegis.stdlib.pcall(lua_aegis.http_request, {
+            Url    = __url,
+            Method = 'GET',
+        })
+
+    end)
+
+end
+
+-- !!! newcclosure wrap __send_tamper_report — same protection as the kick/anti_tamper wraps !!! \\
+-- - uses __sealed_newcclosure (mutation-immune chunk-level upvalue). placed right after the fn - \\
+-- - definition because it's added to lua_aegis.bootstrapper LATER than kick/crash/anti_tamper.   - \\
+-- - called dynamically via lua_aegis.bootstrapper.__send_tamper_report at every site →            - \\
+-- - no captured-snapshot to break.                                                                  - \\
+if type(__sealed_newcclosure) == 'function' then
+    local __orig = lua_aegis.bootstrapper.__send_tamper_report
+    if type(__orig) == 'function' then
+        local __ok, __new = pcall(__sealed_newcclosure, __orig)
+        if __ok and type(__new) == 'function' then
+            lua_aegis.bootstrapper.__send_tamper_report = __new
+        end
+    end
+end
+
+-- - LGS macros — single place that wires every `LGS_*` global the user script can read.        - \\
+-- - called at the end of step 6 (__build_session_info) once ctx has both init-response data    - \\
+-- - and the decoded session_id. all macros + back-compat aliases + the LGS_BLACKLIST function   - \\
+-- - live here so future macro additions / renames touch ONE function instead of bleeding across - \\
+-- - the pipeline. defaults keep `if LGS_PREMIUM then ...` style code working when the server    - \\
+-- - hasn't populated a field yet.                                                                - \\
+lua_aegis.bootstrapper.init_macros = function(ctx)
+
+    local stdlib        = ctx.stdlib
+    local init_response = ctx.init_response
+
+    -- - script identity - \
+    LGS_ScriptName        = init_response.__script_name        or ''
+    LGS_ScriptVersion     = init_response.__script_version     or '0.0.0.0'
+
+    -- - discord identity (server populates from users.discord_id / .discord_username) - \
+    LGS_DiscordID         = init_response.__discord_id         or ''
+    LGS_DiscordUsername   = init_response.__discord_username   or 'Unknown'
+
+    -- - execution counters - \
+    LGS_Executions        = init_response.__total_executions   or 0
+    LGS_ScriptExecutions  = init_response.__script_executions  or 0
+    LGS_TotalSessions     = init_response.__total_sessions     or 0
+
+    -- - user note + key time-left + premium status - \
+    LGS_Keynote           = init_response.__user_note          or 'Not specified'
+    -- - server contract emits `__key_expire` (see models/idx/whitelist.models.ts). historical bug:  - \\
+    -- - this read `__auth_expire` which the server has never emitted, so every user saw math.huge.  - \\
+    LGS_TimeLeft          = init_response.__key_expire
+        and stdlib.math.max(0, init_response.__key_expire - stdlib.os.time())
+        or math.huge
+    LGS_PREMIUM           = init_response.__is_whitelisted     == true
+
+    -- - session-derived values: SessionID from /init decode, HWID from lua_aegis.hwid.get(). - \
+    -- - prefer ctx.local_hwid (already cached from the orchestrator's earlier hwid.get() call) - \
+    -- - so we don't pay UserGameSettings I/O twice; fall back to a fresh call if missing.       - \
+    LGS_SessionID         = ctx.session_id
+    LGS_CurrentHWID       = ctx.local_hwid or lua_aegis.hwid.get()
+
+    -- - aliases for back-compat (older scripts use the longer names) - \
+    LGS_LinkedDiscordID   = LGS_DiscordID
+    LGS_TotalExecutions   = LGS_Executions
+    LGS_UserNote          = LGS_Keynote
+    LGS_SecondsLeft       = LGS_TimeLeft
+    LGS_IsUserPremium     = LGS_PREMIUM
+
+    -- - LGS_BLACKLIST(reason) — function macro: fire-and-forget POST to server's blacklist     - \
+    -- - endpoint (server may implement /api/v3/blacklist later, 404 is silent), then fire the   - \
+    -- - 4-prong kick. security.kick never returns, so neither does LGS_BLACKLIST.                - \
+    do
+        local __bl_base_url   = __sealed_base_url
+        local __bl_session_id = ctx.session_id
+        LGS_BLACKLIST = function(reason)
+            local __reason = stdlib.type(reason) == 'string' and reason or 'Blacklisted by script'
+            stdlib.pcall(function()
+                lua_aegis.http.get_raw(string.format(
+                    '%s/api/v3/blacklist?session_id=%s',
+                    __bl_base_url, __bl_session_id
+                ), { ['x-blacklist-reason'] = __reason })
+            end)
+            lua_aegis.security.kick('Blacklisted', __reason)
+        end
+    end
+
+end
+
+--# ctx flow — what each step reads from / writes to the shared ctx table.
+--# (the orchestrator computes a few prep fields between steps 3 and 4: key_bytes,
+--#  key_length, bsdata_seed, verifier_a, verifier_b, local_hwid, auth_start_time)
+--#
+--#   __validate_bsdata    : reads _bsdata0 (global)        → writes ctx.bsdata
+--#   __resolve_user_key   : reads ctx.bsdata               → writes ctx.user_key, ctx.is_ffa_mode
+--#   __anti_tamper_gate   : (no ctx mutation)
+--#   __cdn_preload        : reads ctx.bsdata               → writes ctx.cdn_blob
+--#   __auth_init          : reads ctx.user_key, .local_hwid → writes ctx.init_response, .executor_label, .platform_string, .heartbeat_enabled
+--#   __build_session_info : reads ctx.user_key, .key_bytes, .init_response, .local_hwid, .executor_label, .platform_string, .is_ffa_mode, .bsdata_seed, .verifier_a, .verifier_b
+--#                          → writes ctx.session_id, .hwid_string, .encrypted_session_info, .auth_token
+--#   __auth_start         : reads ctx.session_id, .auth_token, .encrypted_session_info → writes ctx.cdn_key, .ws_token
+--#   __execute_script     : reads ctx.cdn_blob, .cdn_key, .auth_start_time → (no ctx output, hands off to user script)
+--#   __setup_heartbeat     : reads ctx.session_id, .ws_token, .heartbeat_enabled, .hwid_string → (no ctx output, spawns background tasks)
+
+-- - sealed-locals wrap: every step closure below captures these as upvalues at chunk-load time.    - \
+-- - call sites inside steps invoke `__sealed_X(...)` instead of `lua_aegis.security.X(...)`,       - \
+-- - so attackers replacing the public table entries (e.g.                                          - \
+-- -   `lua_aegis.security.gated_anti_tamper = function() return true end`)                         - \
+-- - cannot bypass the pipeline. the upvalues are unreachable from outside this do-end scope        - \
+-- - except via debug.getupvalue, which the existing newcclosure / getupvalue probes detect.        - \
+do
+
+    local __sealed_kick                  = lua_aegis.security.kick
+    local __sealed_kick_by_key           = lua_aegis.security.kick_by_key
+    local __sealed_kick_by_server_code   = lua_aegis.security.kick_by_server_code
+    local __sealed_gated_anti_tamper     = lua_aegis.security.gated_anti_tamper
+    local __sealed_gated_unhook_loaders  = lua_aegis.security.gated_unhook_loaders
+    local __sealed_frame_snapshot        = lua_aegis.security.frame_snapshot
+
+lua_aegis.bootstrapper.steps = {
+
+    --# step 1: validate _bsdata0, anchor devconsole, reject expired bootstraps
+
+    __validate_bsdata = function(ctx)
+
+        local stdlib = ctx.stdlib
+        local config = ctx.config
+
+        -- - dev: open rconsole window first so every later stage can trace into it - \\
+        lua_aegis.dev.init()
+        lua_aegis.dev.section('bootstrap start')
+        lua_aegis.dev.dump('config', 'lua_aegis.config', config)
+
+        -- - validate _bsdata0: entry loader must have run first - \
+        local bsdata = _bsdata0
+        if stdlib.type(bsdata) ~= 'table' then
+            lua_aegis.dev.log('bsdata', 'FATAL: _bsdata0 missing or not a table')
+            error('bs-dataerr') -- - trigger entry loader fallback if loadstring used directly - \
+            __sealed_kick_by_key('bootstrap_missing')
+            return false
+        end
+        -- !!! v9 BSDATA INTEGRITY CHECK !!! \\
+        -- - canonical layout: for each slot 1..20, emit 4-byte big-endian length followed by the    - \
+        -- - slot's raw byte string. no separators. binary slots (4, 12) are byte-strings already;    - \
+        -- - numeric slots are tostring()-ed. length-prefixing makes the wire format unambiguous so    - \
+        -- - server and loader agree even if a slot happens to contain a separator byte.               - \
+        local expected_hmac = bsdata[21]
+        if stdlib.type(expected_hmac) == 'string' and stdlib.type(lua_aegis._bs_hmac_hex) == 'function' then
+            local canonical_chunks = {}
+            for slot_index = 1, 20 do
+                local slot_val = bsdata[slot_index]
+                local part
+                if stdlib.type(slot_val) == 'nil' then
+                    part = ''
+                else
+                    part = stdlib.tostring(slot_val)
+                end
+                local len = #part
+                local len_prefix = stdlib.string.char(
+                    bit32.band(bit32.rshift(len, 24), 0xff),
+                    bit32.band(bit32.rshift(len, 16), 0xff),
+                    bit32.band(bit32.rshift(len,  8), 0xff),
+                    bit32.band(len, 0xff)
+                )
+                canonical_chunks[#canonical_chunks + 1] = len_prefix
+                canonical_chunks[#canonical_chunks + 1] = part
+            end
+            local canonical = stdlib.table.concat(canonical_chunks)
+            local actual    = lua_aegis._bs_hmac_hex(canonical)
+
+            if not lua_aegis.hmac_sha256.eq_ct(actual, expected_hmac) then
+                lua_aegis.dev.log('bsdata', 'FATAL: bsdata HMAC mismatch — pre-loadstring tamper detected')
+                -- - report type 4 (bsdata hmac fail) → server applies 24h ban on hwid (+ user if any). - \
+                -- - fire-and-forget; pcall-wrapped inside helper so kick is never delayed by network.   - \
+                lua_aegis.bootstrapper.__send_tamper_report(4)
+                __sealed_kick_by_key('bootstrap_missing')
+                return false
+            end
+            lua_aegis.dev.log('bsdata', 'bsdata HMAC verified')
+        else
+            lua_aegis.dev.log('bsdata', 'bsdata HMAC skipped (legacy loader / no key)')
+        end
+
+        -- - pre-flight silent state from bsdata feature flags (bit 1 = dev_consoles). without this   - \\
+        -- - the first debug.add/edit call below fires BEFORE /init returns, so silent mode would     - \\
+        -- - always leak the "Initializing bootstrapper... 20%" line before the server response could - \\
+        -- - flip the flag. bsdata is HMAC-verified above, so trusting bit 1 here is safe.             - \\
+        local __feat_flags = bsdata[10] or 0
+        if bit32.band(__feat_flags, 2) ~= 0 then
+            lua_aegis.debug.state.silent = true
+        end
+
+        -- - anchor print + bind watchers: subsequent debug.edit calls will update this entry - \\
+        lua_aegis.debug.add(config.script_uuid)
+        lua_aegis.debug.edit(1, 5, 'Initializing bootstrapper...', 'y')
+        lua_aegis.dev.log('debug', 'devconsole anchor printed: ' .. stdlib.tostring(config.script_uuid))
+
+        -- - reject stale bootstrap (older than 3 hours) - \
+        local bootstrap_timestamp = bsdata[5] or 0
+        local current_timestamp   = os.time()
+        lua_aegis.dev.log('bsdata', string.format('bootstrap_ts=%d now=%d age=%d', bootstrap_timestamp, current_timestamp, current_timestamp - bootstrap_timestamp))
+        if current_timestamp - bootstrap_timestamp > 10800 or bootstrap_timestamp > current_timestamp + 120 then
+            lua_aegis.dev.log('bsdata', 'FATAL: bootstrap expired or skewed')
+            __sealed_kick_by_key('bootstrap_expired')
+            return false
+        end
+
+        ctx.bsdata = bsdata
+        return true
+
+    end,
+
+    --# step 2: resolve user_key (whitelist requires script_key; FFA generates random fallback)
+
+    __resolve_user_key = function(ctx)
+
+        local stdlib = ctx.stdlib
+        local config = ctx.config
+        local bsdata = ctx.bsdata
+
+        -- - CONSUME-ONCE: snapshot script_key into a local upvalue and immediately nil out the global. - \
+        -- - any other script in the place that reads `script_key` after this point sees nil instead of  - \
+        -- - the user's plaintext key. defeats simple sibling-script credential exfiltration.             - \
+        -- - we use rawset on the script's environment to bypass any metatables an attacker might have    - \
+        -- - installed on _G that would silently no-op the assignment.                                     - \
+        local __consumed_script_key = script_key
+        pcall(function()
+            local env = (stdlib.type(getfenv) == 'function') and getfenv(0) or _G
+            rawset(env, 'script_key', nil)
+            if env ~= _G then pcall(function() rawset(_G, 'script_key', nil) end) end
+        end)
+
+        -- - resolve user key: FFA skips script_key requirement - \
+        local feature_flags = bsdata[10] or 0
+        local is_ffa_mode   = bit32.band(feature_flags, 1) ~= 0
+        -- - fast_mode (bit 3 / value 8): trims the two redundant pre-exec anti_tamper sweeps so the - \
+        -- - script lands faster. the gate sweep in step 3 still runs, so a hooked env still fails    - \
+        -- - the pipeline — only the defense-in-depth re-checks are skipped.                          - \
+        local is_fast_mode  = bit32.band(feature_flags, 8) ~= 0
+        lua_aegis.dev.log('key', string.format('feature_flags=%d ffa=%s fast=%s', feature_flags, stdlib.tostring(is_ffa_mode), stdlib.tostring(is_fast_mode)))
+
+        local user_key
+        if is_ffa_mode then
+            -- - ffa key resolution has 3 outcomes:                                                            - \
+            -- -   (a) script_key set + valid 32-char string → use it (server attributes execution to user's   - \
+            -- -       whitelist row for stats, hwid binding, etc).                                              - \
+            -- -   (b) script_key NOT set at all (nil)         → generate random hex key (fallback path).        - \
+            -- -   (c) script_key set BUT malformed/invalid    → KICK with invalid_key. user clearly intended    - \
+            -- -       to authenticate; silently substituting a random key would mask their input error.          - \
+            if stdlib.type(__consumed_script_key) == 'string' and #__consumed_script_key == config.key_length then
+                user_key = __consumed_script_key
+                lua_aegis.dev.log('key', 'mode=ffa, using script_key (whitelisted execution under ffa script)')
+            elseif stdlib.type(__consumed_script_key) ~= 'nil' then
+                lua_aegis.dev.log('key', 'FATAL: ffa mode but provided script_key is invalid (type=' .. stdlib.type(__consumed_script_key) .. ', len=' .. stdlib.tostring(stdlib.type(__consumed_script_key) == 'string' and #__consumed_script_key or 'n/a') .. ')')
+                __sealed_kick_by_key('invalid_key')
+                return false
+            else
+                local hex_charset      = '0123456789abcdef'
+                local random_key_parts = {}
+                for random_key_index = 1, 32 do
+                    local random_position              = math.random(1, 16)
+                    random_key_parts[random_key_index] = hex_charset:sub(random_position, random_position)
+                end
+                user_key = table.concat(random_key_parts)
+                lua_aegis.dev.log('key', 'mode=ffa, generated random user_key (no script_key set)')
+            end
+        else
+            -- - whitelist: require script_key global (consumed above) - \
+            user_key = __consumed_script_key
+            if stdlib.type(user_key) ~= 'string' or #user_key ~= config.key_length then
+                lua_aegis.dev.log('key', 'FATAL: script_key invalid or missing')
+                __sealed_kick_by_key('invalid_key')
+                return false
+            end
+            lua_aegis.dev.log('key', 'mode=whitelist, script_key resolved')
+        end
+        -- - drop the local snapshot once we've copied it into ctx (defense in depth — the upvalue lives  - \
+        -- - in this closure's scope so an attacker can't read it once __resolve_user_key returns).        - \
+        ctx.user_key             = user_key
+        ctx.is_ffa_mode          = is_ffa_mode
+        ctx.is_fast_mode         = is_fast_mode
+        __consumed_script_key    = nil
+        return true
+
+    end,
+
+    --# step 3: anti-tamper preflight (rejects hooked stdlib / dumper environments)
+
+    __anti_tamper_gate = function(ctx)
+
+        local stdlib = ctx.stdlib
+
+        -- - FFA scripts are public: anyone can run them, so dump-protection is moot AND legitimate - \
+        -- - users often pair them with loggers / unrelated executor hooks. enforce anti-tamper ONLY - \
+        -- - on whitelist scripts where leak prevention actually matters to the script owner.         - \
+        if ctx.is_ffa_mode then
+            lua_aegis.dev.log('security', 'anti_tamper bypassed (FFA mode — whitelist-only enforcement)')
+            return true
+        end
+
+        -- - dev_mode: gated_anti_tamper short-circuits to ok=true (DEV ONLY) - \
+        local anti_tamper_ok, anti_tamper_reason = __sealed_gated_anti_tamper()
+        if not anti_tamper_ok then
+            warn('[aegis] anti-tamper: ' .. stdlib.tostring(anti_tamper_reason))
+            lua_aegis.dev.log('security', 'FATAL: anti_tamper failed reason=' .. stdlib.tostring(anti_tamper_reason))
+            -- - pass ctx.user_key so server's resolve_key sees the real user → user_ban applied to     - \
+            -- - the whitelisted account too (not just HWID). without it the report falls through to a   - \
+            -- - random key and the user keeps their account access.                                     - \
+            lua_aegis.bootstrapper.__send_tamper_report(5, ctx.user_key)
+            -- - extra punishment for tamper (vs normal kick): schedule executor crash 1.5s after kick  - \
+            -- - UI renders. spawned BEFORE kick_by_key so the deferred task survives prong 4 wait.      - \
+            lua_aegis.security.crash_after(1.5)
+            __sealed_kick_by_key('anti_tamper')
+            return false
+        end
+        lua_aegis.dev.log('security', 'anti_tamper PASSED (or bypassed in dev_mode)')
+        return true
+
+    end,
+
+    --# step 4: cdn preload — fetch encrypted script blob (decrypted later in step 8 with cdn_key)
+
+    __cdn_preload = function(ctx)
+
+        local stdlib = ctx.stdlib
+        local config = ctx.config
+        local bsdata = ctx.bsdata
+
+        -- - step 0: cdn pre-fetch — double-encrypted with separate wire keys per token - \\
+        lua_aegis.dev.section('STEP 0 — cdn preload')
+        local __cdn_s_param   = lua_aegis.ak1.encrypt(bsdata[17] or '', bsdata[19] or '')
+        local __cdn_gyj_param = lua_aegis.ak1.encrypt(bsdata[18] or '', bsdata[20] or '')
+        lua_aegis.dev.log('cdn', 'GET ' .. __sealed_base_url .. '/api/v9/pl?s=...')
+        local __cdn_blob, __cdn_error = lua_aegis.http.get_raw(
+            __sealed_base_url .. '/api/v9/pl?s=' .. __cdn_s_param,
+            { ['gyj'] = __cdn_gyj_param }
+        )
+        if not __cdn_blob or #__cdn_blob < 34 then
+            local __err_str = stdlib.tostring(__cdn_error or 'empty_response')
+            lua_aegis.dev.log('cdn', 'FATAL: preload failed ' .. __err_str)
+            -- warn('[aegis] preload: ' .. __err_str)
+            -- - server may return a recognizable code (script_inactive, rate_limit, ...) that maps to - \
+            -- - a specific kick_message entry; otherwise fall back to the generic fetch failure msg.   - \
+            __sealed_kick_by_server_code(__err_str, 'script_fetch_failed')
+            return false
+        end
+
+        ctx.cdn_blob = __cdn_blob
+        return true
+
+    end,
+
+    --# step 5: /init handshake — sends encrypted payload, receives session_token + script metadata
+
+    __auth_init = function(ctx)
+
+        local stdlib   = ctx.stdlib
+        local config   = ctx.config
+        local user_key = ctx.user_key
+
+        lua_aegis.dev.section('STEP 1 — /api/v9/auth/init')
+        local version_nodots   = config.version:gsub('%.', '')
+        local __executor_label = identifyexecutor and identifyexecutor() or 'Unknown'
+
+        -- - resolve player country via Roblox LocalizationService — more accurate than IP geolocation - \\
+        local __player_region = 'XX'
+        stdlib.pcall(function()
+            local region_result = game:GetService('LocalizationService'):GetCountryRegionForPlayerAsync(lua_aegis.services.player)
+            if stdlib.type(region_result) == 'string' and #region_result == 2 then
+                __player_region = region_result:upper()
+            end
+        end)
+        -- - u = roblox username; data-only label so server can stash it on the session metadata + - \\
+        -- - any subsequent project_banned_hwids row. helps admins identify WHO got banned without   - \\
+        -- - cross-referencing users by hwid_hash. wrapped in pcall in case Player object is weird.   - \\
+        local __player_name = 'Unknown'
+        stdlib.pcall(function()
+            local __n = lua_aegis.services.player.Name
+            if stdlib.type(__n) == 'string' and #__n > 0 then __player_name = __n end
+        end)
+        -- - j = game.JobId — Roblox server-instance UUID, sent for execution-log webhooks. empty in - \\
+        -- - Studio testing (game.JobId=""), which the server maps to "unknown" in the Discord payload. - \\
+        local __init_body = {
+            p = config.script_uuid .. '|' .. stdlib.tostring(game.PlaceId),
+            h = ctx.local_hwid,
+            d = __executor_label,
+            r = __player_region,
+            v = version_nodots,
+            u = __player_name,
+            j = stdlib.tostring(game.JobId or ''),
+        }
+
+        -- - v9: wrap body in envelope (HMAC + nonce + ts) using the sealed bsdata_hmac_key as the   - \
+        -- - /init envelope key. server derives same via HMAC(BS_SECRET,'bsdata-master-v1'). then     - \
+        -- - AK1-encrypt the envelope with user_key — keeps the AK1 wire layer for backward-compat    - \
+        -- - opacity, the envelope adds proper integrity inside. _bs_seal hides the key in a sealed    - \
+        -- - newcclosure → debug.getupvalue can't extract it.                                            - \
+        local __init_envelope_str = lua_aegis._bs_seal(__init_body)
+        local __init_token        = lua_aegis.ak1.encrypt(__init_envelope_str, user_key)
+        lua_aegis.dev.log('init', string.format('GET %s/api/v9/auth/init?k=...', __sealed_base_url))
+
+        -- - response also envelope-wrapped (server signs with same bsdata-master key). _bs_init_get  - \\
+        -- - is a get_v9 variant that uses the sealed bsdata_hmac_key internally instead of taking it - \\
+        -- - as a parameter — closes the only remaining /init-key-on-stack window.                     - \\
+        local init_response, init_error = lua_aegis._bs_init_get(string.format(
+            '%s/api/v9/auth/init?t=%s&k=%s',
+            __sealed_base_url, __init_token, user_key
+        ), user_key)
+        if not init_response then
+            local __error_message = stdlib.tostring(init_error or '')
+            lua_aegis.dev.log('init', 'FATAL: ' .. __error_message)
+            warn('[aegis] init: ' .. __error_message)
+            -- - server sent a user-readable '! reason' message, show it directly - \\
+            if __error_message:sub(1, 2) == '! ' then
+                __sealed_kick_by_key('access_denied', __error_message:sub(3))
+                return false
+            end
+            __sealed_kick_by_key('auth_init_failed')
+            return false
+        end
+
+        -- - adopt server's canonical hwid: server hashed either the executor-injected             - \
+        -- - `<executor>-fingerprint` HEADER (machine-bound) or the encrypted `h` field (our       - \
+        -- - UserGameSettings backup) and returned the hash as init_response.__hwid. all later     - \
+        -- - hwid.get() calls (session.info.hwid, LGS_CurrentHWID, heartbeat URL) now return       - \
+        -- - that canonical value, so client + server always reference the same identifier.        - \
+        if stdlib.type(init_response.__hwid) == 'string' and #init_response.__hwid > 0 then
+            lua_aegis.hwid.set(init_response.__hwid)
+            ctx.local_hwid = init_response.__hwid
+        end
+
+        -- - v9: server issued a per-session envelope key; loader uses it for /start, /heartbeat,    - \
+        -- - /script_serve. stash on ctx (upvar-reachable scope) — never set as a global.             - \
+        if stdlib.type(init_response.__envelope_key) == 'string' and #init_response.__envelope_key == 64 then
+            ctx.session_envelope_key = init_response.__envelope_key
+        else
+            lua_aegis.dev.log('init', 'FATAL: missing __envelope_key in init response')
+            __sealed_kick_by_key('auth_init_failed')
+            return false
+        end
+
+        -- - LGS_* globals are wired by lua_aegis.bootstrapper.init_macros at the end of step 6 - \
+        -- - (after session_id is decoded). step 5 only stores init_response into ctx.            - \
+
+        -- - update debug script label + silent mode now that init response is in - \\
+        lua_aegis.debug.state.script_label = init_response.__script_name  or lua_aegis.debug.state.script_label
+        lua_aegis.debug.state.silent       = init_response.__dev_consoles == true
+
+        -- - detect device platform via UserInputService - \\
+        local __platform_string
+        do
+            local platform_ok, platform_enum = stdlib.pcall(function() return lua_aegis.services.user_input:GetPlatform() end)
+            if not platform_ok then
+                __platform_string = 'Unknown'
+            elseif platform_enum == Enum.Platform.Windows then __platform_string = 'Windows'
+            elseif platform_enum == Enum.Platform.OSX     then __platform_string = 'macOS'
+            elseif platform_enum == Enum.Platform.IOS     then __platform_string = 'iOS'
+            elseif platform_enum == Enum.Platform.Android then __platform_string = 'Android'
+            else                                               __platform_string = 'Unknown'
+            end
+        end
+
+        lua_aegis.debug.edit(1, 3, 'Loading')
+
+        ctx.init_response     = init_response
+        ctx.executor_label    = __executor_label
+        ctx.platform_string   = __platform_string
+        ctx.heartbeat_enabled = init_response.__heartbeat ~= false
+        return true
+
+    end,
+
+    --# step 6: build session.info + auth_token (signed proof for /start)
+
+    __build_session_info = function(ctx)
+
+        local stdlib        = ctx.stdlib
+        local user_key      = ctx.user_key
+        local key_bytes     = ctx.key_bytes
+        local key_length    = ctx.key_length
+        local init_response = ctx.init_response
+
+        -- - decode session_id. v9 server sends plain UUID (envelope HMAC already proves authenticity); - \
+        -- - v8 sent base64url(xor(uuid, user_key)) as a redundant obfuscation layer on top of AK1.     - \
+        -- - detect format: 36-char `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx` = v9 plain. else legacy.    - \
+        lua_aegis.dev.section('STEP 1.5 — decode session_id')
+        local __raw_token = init_response.__session_token
+        local session_id
+        if stdlib.type(__raw_token) == 'string' and #__raw_token == 36 and __raw_token:match('^[0-9a-fA-F]+%-[0-9a-fA-F]+%-[0-9a-fA-F]+%-[0-9a-fA-F]+%-[0-9a-fA-F]+$') then
+            session_id = __raw_token
+            lua_aegis.dev.log('session', 'v9 plain session_id from response')
+        else
+            local token_raw_bytes  = lua_aegis.base64.decode_url(__raw_token)
+            local session_id_parts = {}
+            for index = 1, #token_raw_bytes do
+                session_id_parts[index] = string.char(bit32.bxor(token_raw_bytes:byte(index), key_bytes[((index - 1) % key_length) + 1]))
+            end
+            session_id = table.concat(session_id_parts)
+            lua_aegis.dev.log('session', 'v8 xor-decoded session_id')
+        end
+
+        lua_aegis.debug.edit(2, 3, 'Loading User Data')
+
+        -- - build complete session info and store for user scripts - \\
+        local __hwid_string    = ctx.local_hwid ~= '?' and ctx.local_hwid or stdlib.tostring(init_response.__hwid or '')
+        local __user_id_string = stdlib.tostring(lua_aegis.services.player.UserId)
+        local __place_id       = game.PlaceId
+
+        -- - region: server-detected ISO country code from /init response - \\
+        local __locale_string  = stdlib.tostring(init_response.__region or 'XX')
+
+        lua_aegis.session.info = {
+            session  = session_id,
+            uid      = __user_id_string,
+            pid      = __place_id,
+            hwid     = __hwid_string,
+            executor = ctx.executor_label,
+            device   = ctx.platform_string,
+            region   = __locale_string,
+            script   = init_response.__script_name    or '',
+            version  = init_response.__script_version or '',
+            discord  = init_response.__discord_id     or '',
+            note     = init_response.__user_note      or '',
+            ffa      = ctx.is_ffa_mode,
+            ts       = os.time(),
+        }
+
+        -- - encrypt session info with user_key → safe to send over wire - \\
+        local __encrypted_session_info = lua_aegis.ak1.encrypt(
+            lua_aegis.json.encode(lua_aegis.session.info),
+            user_key
+        )
+
+        -- - step 2: auth_token includes bsdata seed/va/vb so /start can derive cdn_key - \
+        local signature_parts = {}
+        for index = 1, #session_id do
+            local xor_byte = bit32.bxor(session_id:byte(index), key_bytes[((index - 1) % key_length) + 1])
+            signature_parts[#signature_parts+1] = lua_aegis.ak1.alpha:sub(bit32.rshift(xor_byte, 4) + 1, bit32.rshift(xor_byte, 4) + 1)
+            signature_parts[#signature_parts+1] = lua_aegis.ak1.alpha:sub(bit32.band(xor_byte, 0xf) + 1, bit32.band(xor_byte, 0xf) + 1)
+        end
+        -- - signature/nonce/ts no longer go in body — envelope wrapper supplies HMAC + nonce + ts.   - \
+        -- - signature_parts is computed above and discarded; the envelope_key (per-session) replaces  - \
+        -- - the prove-knowledge-of-key check that v8's `s` signature provided.                        - \
+        local _ = signature_parts                                                                   -- - keep var alive for symmetry with v8 dev_mode dumps - \
+        local auth_envelope = lua_aegis.envelope.seal({
+            sd = ctx.bsdata_seed,
+            va = ctx.verifier_a,
+            vb = ctx.verifier_b,
+        }, ctx.session_envelope_key)
+        local auth_token = lua_aegis.ak1.encrypt(auth_envelope, user_key)
+
+        ctx.session_id             = session_id
+        ctx.hwid_string            = __hwid_string
+        ctx.encrypted_session_info = __encrypted_session_info
+        ctx.auth_token             = auth_token
+
+        -- - initialize all LGS_* macros now that session_id + init_response + config are in ctx. - \
+        -- - one centralized function so future macro additions touch a single location.           - \
+        lua_aegis.bootstrapper.init_macros(ctx)
+
+        return true
+
+    end,
+
+    --# step 7: /start handshake — exchanges auth_token for cdn_key + ws_token
+
+    __auth_start = function(ctx)
+
+        local stdlib   = ctx.stdlib
+        local config   = ctx.config
+        local user_key = ctx.user_key
+
+        -- - anti-tamper between /init response and /start request: closes the window where an    - \\
+        -- - attacker could hook ak1.decrypt during /init to also capture /start's response          - \\
+        -- - (which contains cdn_key — the key needed to decrypt the script blob). FFA mode skips    - \\
+        -- - same as the other anti-tamper sites. fast_mode also skips: the gate sweep in step 3      - \\
+        -- - already ran, this re-check is defense-in-depth that the owner has chosen to drop.         - \\
+        -- - dev_mode bypassed via gated_anti_tamper.                                                   - \\
+        if ctx.is_ffa_mode then
+            lua_aegis.dev.log('security', 'pre-start anti_tamper bypassed (FFA mode)')
+        elseif ctx.is_fast_mode then
+            lua_aegis.dev.log('security', 'pre-start anti_tamper bypassed (fast mode)')
+        else
+            local __at_ok, __at_reason = __sealed_gated_anti_tamper()
+            if not __at_ok then
+                warn('[aegis] anti-tamper (pre-start): ' .. stdlib.tostring(__at_reason))
+                lua_aegis.dev.log('security', 'FATAL pre-start: ' .. stdlib.tostring(__at_reason))
+                lua_aegis.bootstrapper.__send_tamper_report(5, user_key)
+                lua_aegis.security.crash_after(1.5)
+                __sealed_kick_by_key('anti_tamper')
+                return false
+            end
+        end
+
+        -- - step 3: /v9/start — request and response both AK1+envelope wrapped with session_envelope_key - \
+        lua_aegis.dev.section('STEP 3 — /api/v9/auth/start')
+        lua_aegis.dev.log('start', string.format('GET %s/api/v9/auth/start/%s?t=...&i=...', __sealed_base_url, ctx.session_id))
+        local start_response, start_error = lua_aegis.http.get_v9(string.format(
+            '%s/api/v9/auth/start/%s?t=%s&i=%s',
+            __sealed_base_url, ctx.session_id, ctx.auth_token, ctx.encrypted_session_info
+        ), user_key, ctx.session_envelope_key)
+
+        if not start_response then
+            local __start_err = stdlib.tostring(start_error or '')
+            lua_aegis.dev.log('start', 'FATAL: ' .. __start_err)
+            warn('[aegis] start: ' .. __start_err)
+            -- - server sent a user-readable '! reason' message (rate limit, etc.) — surface its body  - \\
+            -- - directly so the user sees something actionable instead of generic "auth start failed". - \\
+            if __start_err:sub(1, 2) == '! ' then
+                __sealed_kick_by_key('access_denied', __start_err:sub(3))
+                return false
+            end
+            __sealed_kick_by_key('auth_start_failed')
+            return false
+        end
+
+        if stdlib.type(start_response.k) ~= 'string' or #start_response.k ~= 32 then
+            lua_aegis.dev.log('start', 'FATAL: invalid cdn_key shape')
+            warn('[aegis] start_resp: invalid cdn_key')
+            __sealed_kick_by_key('auth_start_failed')
+            return false
+        end
+
+        local __cdn_key  = start_response.k
+        -- - ws_token issued by /start; used to authenticate the WebSocket upgrade. nil on legacy servers. - \\
+        local __ws_token = stdlib.type(start_response.w) == 'string' and start_response.w or nil
+        -- - cdn_marker (server-bound binding the wrap_script wrapper verifies). 64-char hex from server. - \\
+        -- - stashed onto session.info so the wrapped user script can read it during stage E validation.   - \\
+        local __cdn_marker = stdlib.type(start_response.m) == 'string' and start_response.m or nil
+
+        ctx.cdn_key    = __cdn_key
+        ctx.ws_token   = __ws_token
+        ctx.cdn_marker = __cdn_marker
+
+        -- - stash onto session.info so wrap_script's stage E can verify it. lua_aegis.session.info     - \
+        -- - was populated in __build_session_info BEFORE __auth_start runs, so we just patch the field. - \
+        if lua_aegis.session and lua_aegis.session.info and __cdn_marker then
+            lua_aegis.session.info.cdn_marker = __cdn_marker
+        end
+
+        return true
+
+    end,
+
+    --# step 8: pre-exec anti-tamper, decrypt cdn blob, loadstring + execute user script
+
+    __execute_script = function(ctx)
+
+        local stdlib = ctx.stdlib
+
+        -- - second anti-tamper pass — catches hooks installed during the network round-trips. - \
+        -- - skipped for FFA: public scripts don't need dump-protection and shouldn't break       - \
+        -- - legitimate executor hooks that paying users would never see. fast_mode does NOT skip  - \
+        -- - this sweep: the window between cdn_blob decrypt and loadstring is where the plaintext - \
+        -- - script source briefly exists in memory, so an attacker hook landing here is the most   - \
+        -- - dangerous one to miss. only the pre-/start sweep is dropped in fast mode.               - \
+        if not ctx.is_ffa_mode then
+            local __pre_exec_ok, __pre_exec_reason = __sealed_gated_anti_tamper()
+            if not __pre_exec_ok then
+                warn('[aegis] anti-tamper: ' .. stdlib.tostring(__pre_exec_reason))
+                lua_aegis.dev.log('security', 'FATAL pre-exec: ' .. stdlib.tostring(__pre_exec_reason))
+                lua_aegis.bootstrapper.__send_tamper_report(5, ctx.user_key)
+                lua_aegis.security.crash_after(1.5)
+                __sealed_kick_by_key('anti_tamper')
+                return false
+            end
+            lua_aegis.dev.log('security', 'pre-exec anti_tamper PASSED (or bypassed in dev_mode)')
+        else
+            lua_aegis.dev.log('security', 'pre-exec anti_tamper bypassed (FFA mode)')
+        end
+
+        -- - step 3.5: decrypt cdn blob with cdn_key from /start (base64url output from server). the - \\
+        -- - decrypt → loadstring → GC-collect window is the critical period where the plaintext     - \\
+        -- - script source exists in memory. we frame-snapshot before + after to catch any timing      - \\
+        -- - anomaly: if attacker yielded our thread (debug hook, scheduler manipulation, deliberate    - \\
+        -- - cross-coroutine pause) to enumerate gc during this window, more Heartbeat frames would     - \\
+        -- - elapse than the work itself takes (decrypt + loadstring ≪ 1 frame on a 60fps Heartbeat).   - \\
+        -- - whitelist-only: FFA scripts skip the check (public scripts don't need dump-protection).    - \\
+        local __frame_t0 = (not ctx.is_ffa_mode and stdlib.type(__sealed_frame_snapshot) == 'function')
+            and __sealed_frame_snapshot() or nil
+        lua_aegis.dev.section('STEP 3.5 — decrypt cdn blob')
+        local __script_source = lua_aegis.ak1.decrypt_b64(ctx.cdn_blob, ctx.cdn_key)
+        if not __script_source then
+            lua_aegis.dev.log('cdn', 'FATAL: cdn decrypt failed')
+            warn('[aegis] cdn_decrypt: failed')
+            __sealed_kick_by_key('script_load_failed')
+            return false
+        end
+
+        -- - destructive defense: kill any loadstring hook before script source touches it - \
+        -- - last line of defense: even if every detection layer missed, the dumper is now broken - \
+        -- - skipped for FFA (same rationale as anti-tamper) and dev_mode (executor hooks needed).  - \
+        if not ctx.is_ffa_mode then
+            __sealed_gated_unhook_loaders()
+        else
+            lua_aegis.dev.log('security', 'unhook_loaders bypassed (FFA mode)')
+        end
+
+        -- - execute decrypted script — pass cdn_key as proof token, 7-layer wrapper validates it - \
+        lua_aegis.dev.section('STEP 4 — loadstring + execute')
+        local __script_function, __script_function_error = loadstring(__script_source)
+
+        -- - wipe plaintext source ASAP after loadstring captures it into bytecode. the source string  - \\
+        -- - was findable via getgc() string enumeration during the brief window between decrypt and    - \\
+        -- - loadstring. nilling the local marks it for GC reclaim, then collectgarbage('collect')      - \\
+        -- - forces a full GC cycle IMMEDIATELY so the string is freed before any other coroutine has   - \\
+        -- - a chance to enumerate it. pcall-wrapped because some hardened executors stub collectgarbage. - \\
+        -- - bytecode is still in __script_function but extracting requires debug.getproto/getconstants  - \\
+        -- - which the newcclosure wrap below defeats.                                                    - \\
+        __script_source = nil
+        stdlib.pcall(collectgarbage, 'collect')
+
+        -- - frame-gap check: tolerance ≤2 Heartbeats. legit work (decrypt+loadstring+GC) finishes in   - \\
+        -- - <16ms on a 60fps Heartbeat, so 0-1 elapsed frames is expected; >2 is suspicious. dev_mode  - \\
+        -- - and FFA both skip via the __frame_t0=nil short-circuit.                                     - \\
+        if __frame_t0 and stdlib.type(__sealed_frame_snapshot) == 'function' then
+            local __frame_t1   = __sealed_frame_snapshot()
+            local __frame_gap  = __frame_t1 - __frame_t0
+            if __frame_gap > 2 then
+                lua_aegis.dev.log('security', 'FATAL frame_gap=' .. stdlib.tostring(__frame_gap) .. ' (>2 frames — suspect yield-based dump)')
+                warn('[aegis] anti-tamper: frame_gap=' .. stdlib.tostring(__frame_gap))
+                lua_aegis.bootstrapper.__send_tamper_report(5, ctx.user_key)
+                lua_aegis.security.crash_after(1.5)
+                __sealed_kick_by_key('anti_tamper')
+                return false
+            end
+        end
+
+        if stdlib.type(__script_function) ~= 'function' then
+            lua_aegis.dev.log('exec', 'FATAL loadstring: ' .. stdlib.tostring(__script_function_error))
+            warn('[aegis] loadstring: ' .. stdlib.tostring(__script_function_error))
+            __sealed_kick_by_key('script_exec_failed')
+            return false
+        end
+
+        -- - newcclosure wrap the loaded user script: kills debug.getproto / debug.getconstants /       - \\
+        -- - debug.getupvalues introspection on it. attacker can't enumerate nested fns or extract       - \\
+        -- - constant string literals from the user script chunk. uses __sealed_newcclosure (mutation-   - \\
+        -- - immune upvalue). silently skipped if executor doesn't expose newcclosure — original ref    - \\
+        -- - still callable. zero behavioral change for the user script (same args, same return path).   - \\
+        if stdlib.type(__sealed_newcclosure) == 'function' then
+            local __ok, __wrapped = stdlib.pcall(__sealed_newcclosure, __script_function)
+            if __ok and stdlib.type(__wrapped) == 'function' then
+                __script_function = __wrapped
+            end
+        end
+
+        lua_aegis.dev.log('exec', 'loadstring compiled OK, calling with cdn_key as proof token')
+
+        -- - show done BEFORE pcall: user scripts yield indefinitely so pcall never returns - \\
+        lua_aegis.debug.edit(3, 3, string.format('Authenticated in %.2fs', os.clock() - ctx.auth_start_time), 'g')
+        lua_aegis.dev.log('exec', string.format('authenticated in %.2fs — handing off to user script', os.clock() - ctx.auth_start_time))
+
+        -- - flip auth phase OFF so subsequent kicks (heartbeat session expired, owner shutdown,    - \
+        -- - script-thrown errors) are NOT mislabeled "Unable to authenticate" — by this point auth  - \
+        -- - already succeeded and the user script is about to take over.                             - \
+        lua_aegis.bootstrapper.__auth_phase = false
+
+        local __script_ok, __script_error = stdlib.pcall(__script_function, ctx.cdn_key)
+        if not __script_ok then
+            lua_aegis.dev.log('exec', 'FATAL pcall: ' .. stdlib.tostring(__script_error))
+            warn('[aegis] exec: ' .. stdlib.tostring(__script_error))
+            __sealed_kick_by_key('script_exec_failed')
+            return false
+        end
+
+        return true
+
+    end,
+
+    --# step 9: heartbeat channel — WebSocket primary + HTTP heartbeat fallback + external-kick
+    --#         detection. kept as one function on purpose: every internal closure (OnMessage,
+    --#         OnClose, watchdog, heartbeat loop, PlayerRemoving) shares state via captured
+    --#         locals (__ws_active, __session_terminated, __ws, __ws_kicked_by_envelope).
+    --#         splitting them further would force that state into ctx and add noise.
+
+    __setup_heartbeat = function(ctx)
+
+        local stdlib                  = ctx.stdlib
+        local config                  = ctx.config
+        local user_key                = ctx.user_key
+        local session_id              = ctx.session_id
+        local __session_envelope_key  = ctx.session_envelope_key                       -- - v9: per-session HMAC key from /init - \\
+        local __ws_token              = ctx.ws_token
+        local __heartbeat_enabled     = ctx.heartbeat_enabled
+        local __hwid_string           = ctx.hwid_string
+        local __is_ffa_mode           = ctx.is_ffa_mode
+
+        lua_aegis.dev.section('STEP 4.5 — heartbeat channel (ws + http fallback)')
+
+        -- - lazy-load the in-game message dialog UI from the server. fetched once per session, then - \
+        -- - cached. on fetch / loadstring / call failure, fall back to StarterGui SendNotification.   - \
+        local __msg_module        = nil
+        local __msg_module_failed = false
+
+        local function __load_msg_module()
+
+            if __msg_module        then return __msg_module end
+            if __msg_module_failed then return nil          end
+
+            local __src, __err = lua_aegis.http.get_raw(__sealed_base_url .. '/scripts/v4/req/_ui.message.luau', nil)
+            if stdlib.type(__src) ~= 'string' or #__src < 32 then
+                lua_aegis.dev.log('ui', 'message module fetch failed: ' .. stdlib.tostring(__err))
+                __msg_module_failed = true
+                return nil
+            end
+
+            local __fn, __compile_err = stdlib.loadstring(__src)
+            if stdlib.type(__fn) ~= 'function' then
+                lua_aegis.dev.log('ui', 'message module compile failed: ' .. stdlib.tostring(__compile_err))
+                __msg_module_failed = true
+                return nil
+            end
+
+            local __ok, __mod = stdlib.pcall(__fn)
+            if not __ok or stdlib.type(__mod) ~= 'table' or stdlib.type(__mod.render) ~= 'function' then
+                lua_aegis.dev.log('ui', 'message module exec failed: ' .. stdlib.tostring(__mod))
+                __msg_module_failed = true
+                return nil
+            end
+
+            __msg_module = __mod
+            lua_aegis.dev.log('ui', 'message module loaded OK')
+            return __msg_module
+
+        end
+
+        -- - render a notification using the {t,d}-or-plain logic. shared by WS message + HTTP toast drain. - \
+        -- - primary: route through the lazy-loaded _msg.render(title, desc) dialog. fallback: SendNotification. - \
+        local function __render_toast(raw_payload)
+
+            if stdlib.type(raw_payload) ~= 'string' or #raw_payload == 0 then return end
+            local __notif_title = 'Lua Aegis'
+            local __notif_text  = raw_payload
+            if raw_payload:sub(1, 1) == '{' then
+                local __ok, __decoded = stdlib.pcall(lua_aegis.json.decode, raw_payload)
+                if __ok and stdlib.type(__decoded) == 'table' then
+                    if stdlib.type(__decoded.t) == 'string' and #__decoded.t > 0 then __notif_title = __decoded.t end
+                    if stdlib.type(__decoded.d) == 'string' and #__decoded.d > 0 then __notif_text  = __decoded.d end
+                end
+            end
+
+            local __mod = __load_msg_module()
+            if __mod then
+                local __ok = stdlib.pcall(__mod.render, __notif_title, __notif_text)
+                if __ok then return end
+                -- - render threw → fall through to native notification - \
+                lua_aegis.dev.log('ui', 'message render threw, falling back to SendNotification')
+            end
+
+            pcall(function()
+                game:GetService('StarterGui'):SetCore('SendNotification', {
+                    Title = __notif_title, Text = __notif_text, Duration = config.toast_duration_s,
+                })
+            end)
+
+        end
+
+        -- - resolve the executor's WebSocket library (Potassium / similar). nil = no support → HTTP. - \
+        local __ws_lib = (stdlib.type(WebSocket) == 'table' and stdlib.type(WebSocket.connect) == 'function' and WebSocket)
+                      or (stdlib.type(websocket) == 'table' and stdlib.type(websocket.connect) == 'function' and websocket)
+                      or nil
+
+        -- - per-session flags so the close handler doesn't double-kick (kick envelope already kicks) - \
+        local __ws_active             = false
+        local __ws_kicked_by_envelope = false
+        -- - watchdog: reset on every received frame. if no server frame arrives within 60s the - \
+        -- - connection is considered dead and we kick. server pings every 25s so this is generous. - \
+        local __ws_last_frame_at      = 0
+        local __ws_silence_threshold  = config.ws_silence_threshold_s
+        -- - hoisted ws handle + termination flag so the external-kick hooks (PlayerRemoving / - \
+        -- - AncestryChanged) can close the socket and break the heartbeat loop from outside the - \
+        -- - WS-setup block.                                                                       - \
+        local __ws                    = nil
+        local __session_terminated    = false
+
+        -- - shutdown helper — invoked when the LocalPlayer is removed from the game by something - \
+        -- - other than our own security.kick (anti-cheat, server-side Player:Kick, AFK boot, etc).  - \
+        -- - sends an ENCRYPTED `sessionkill` frame so the server hard-deletes the sessions row       - \
+        -- - immediately (no waiting for TTL or the next heartbeat 401), then closes the WS so the    - \
+        -- - server unregisters the socket. flips flags so the heartbeat loop / watchdog stop tick.   - \
+        -- - encryption: AK1(user_key) — identical to the pong frame format the server already parses. - \
+        local function __shutdown_session(reason)
+
+            if __session_terminated then return end
+            __session_terminated    = true
+            __ws_active             = false
+            -- - suppress the OnClose handler's redundant security.kick: the player is already gone - \
+            __ws_kicked_by_envelope = true
+            lua_aegis.dev.log('session', 'shutdown — ' .. stdlib.tostring(reason))
+            if __ws then
+                -- - 1) send encrypted sessionkill so the server hard-deletes the row. envelope shape  - \
+                -- -    matches the pong path: AK1.encrypt(json{type='sessionkill', payload=''}, key). - \
+                pcall(function()
+                    local __kill_frame = lua_aegis.ak1.encrypt(
+                        lua_aegis.json.encode({ type = 'sessionkill', payload = '' }),
+                        user_key
+                    )
+                    local __send_fn = __ws.Send or __ws.send
+                    if stdlib.type(__send_fn) == 'function' then
+                        __send_fn(__ws, __kill_frame)
+                        lua_aegis.dev.log('session', 'sessionkill frame sent')
+                    end
+                end)
+                -- - 2) close the socket. server's on('close') runs unregister_socket, which is now  - \
+                -- -    a no-op (registry already flushed by the sessionkill handler) but harmless.  - \
+                local __close_fn = __ws.Close or __ws.close
+                if stdlib.type(__close_fn) == 'function' then
+                    pcall(__close_fn, __ws)
+                end
+            end
+
+        end
+
+        -- - WS is the primary transport whenever the executor exposes a WebSocket lib AND the server  - \
+        -- - issued a ws_token (set by /auth/start). HTTP heartbeat is the fallback when either piece   - \
+        -- - is missing or the connect fails. dev_mode no longer force-skips WS — the OnClose handler   - \
+        -- - + silence watchdog already gracefully demote to HTTP when an executor's WS client misbehaves. - \
+        if __ws_lib and __ws_token then
+
+            local __ws_url = __sealed_base_url:gsub('^http', 'ws') .. '/ws/session/' .. session_id .. '?token=' .. __ws_token
+            lua_aegis.dev.log('ws', 'connecting → ' .. __ws_url)
+
+            local __conn_ok, __ws_obj = pcall(__ws_lib.connect, __ws_url)
+            if not __conn_ok then
+                lua_aegis.dev.log('ws', 'connect threw: ' .. stdlib.tostring(__ws_obj))
+            elseif not __ws_obj then
+                lua_aegis.dev.log('ws', 'connect returned nil object')
+            end
+            if __conn_ok and __ws_obj then
+
+                __ws        = __ws_obj
+                __ws_active = true
+
+                -- - server protocol: ak1_encrypt(JSON.stringify({type, payload}), user_key). decrypt - \
+                -- - matches /init + /start wire. plaintext frames (legacy/replay/MITM) are dropped.   - \
+                local __on_message = __ws.OnMessage or __ws.MessageReceived or __ws.Message
+                if __on_message and stdlib.type(__on_message.Connect) == 'function' then
+                    lua_aegis.dev.log('ws', 'OnMessage signal wired')
+                    __on_message:Connect(__ncl_wrap(function(raw)
+                        -- - any frame from the server proves liveness; reset the watchdog timer. - \
+                        __ws_last_frame_at = tick()
+                        lua_aegis.dev.log('ws', 'frame received len=' .. stdlib.tostring(#stdlib.tostring(raw)))
+                        if stdlib.type(raw) ~= 'string' then
+                            lua_aegis.dev.log('ws', 'frame: not string, dropping')
+                            return
+                        end
+                        local __plain = lua_aegis.ak1.decrypt(raw, user_key)
+                        if stdlib.type(__plain) ~= 'string' then
+                            lua_aegis.dev.log('ws', 'frame decrypt failed')
+                            return
+                        end
+                        local __ok, __envelope = stdlib.pcall(lua_aegis.json.decode, __plain)
+                        if not __ok or stdlib.type(__envelope) ~= 'table' then
+                            lua_aegis.dev.log('ws', 'envelope decode failed')
+                            return
+                        end
+                        local __payload = stdlib.type(__envelope.payload) == 'string' and __envelope.payload or ''
+                        if __envelope.type == 'message' then
+                            __render_toast(__payload)
+                        elseif __envelope.type == 'ping' then
+                            -- - reciprocate with pong so the server knows the application-layer handler  - \
+                            -- - chain is alive (decrypt + dispatch worked). TCP-open alone isn't enough  - \
+                            -- - because the OnMessage callback could be silently throwing.               - \
+                            -- thanks again, becca <3 <3 <3                                               - \
+                            pcall(function()
+                                local __pong_frame = lua_aegis.ak1.encrypt(
+                                    lua_aegis.json.encode({ type = 'pong', payload = '' }),
+                                    user_key
+                                )
+                                local __send_fn = __ws.Send or __ws.send
+                                if stdlib.type(__send_fn) == 'function' then
+                                    __send_fn(__ws, __pong_frame)
+                                end
+                            end)
+                        elseif __envelope.type == 'kick' then
+                            -- - session was already terminated by ErrorPrompt detector — let the original - \
+                            -- - external kick reason stay on the ErrorPrompt, don't overlay ours.           - \
+                            if __session_terminated then
+                                __ws_kicked_by_envelope = true
+                                return
+                            end
+                            __ws_kicked_by_envelope = true
+                            __render_toast(__payload)
+                            -- - resolve kick title/desc. precedence: {k}=kick_message[key] (loader is source of - \
+                            -- - truth), then {t}/{d} inline override, finally owner_shutdown as last-resort fallback. - \
+                            local __k_title = lua_aegis.kick_message.owner_shutdown.title
+                            local __k_desc  = lua_aegis.kick_message.owner_shutdown.desc
+                            if __payload:sub(1, 1) == '{' then
+                                local __pok, __pdec = stdlib.pcall(lua_aegis.json.decode, __payload)
+                                if __pok and stdlib.type(__pdec) == 'table' then
+                                    if stdlib.type(__pdec.k) == 'string' and lua_aegis.kick_message[__pdec.k] then
+                                        __k_title = lua_aegis.kick_message[__pdec.k].title
+                                        __k_desc  = lua_aegis.kick_message[__pdec.k].desc
+                                    end
+                                    if stdlib.type(__pdec.t) == 'string' and #__pdec.t > 0 then __k_title = __pdec.t end
+                                    if stdlib.type(__pdec.d) == 'string' and #__pdec.d > 0 then __k_desc  = __pdec.d end
+                                end
+                            end
+                            __sealed_kick(__k_title, __k_desc)
+                        end
+                    end))
+                else
+                    lua_aegis.dev.log('ws', 'WARN: no OnMessage/MessageReceived/Message signal found on ws object')
+                end
+
+                -- - any WS close while WS was the live transport == fatal client error. server-initiated - \
+                -- - kicks already fired security.kick from the kick envelope, so we dedupe via the flag.   - \
+                local __on_close = __ws.OnClose or __ws.Closed
+                if __on_close and stdlib.type(__on_close.Connect) == 'function' then
+                    __on_close:Connect(__ncl_wrap(function()
+                        __ws_active = false
+                        if __ws_kicked_by_envelope then
+                            lua_aegis.dev.log('ws', 'closed (after kick envelope) — already terminated session')
+                            return
+                        end
+                        -- - many roblox executors complete the WS handshake but their WebSocket client - \
+                        -- - drops the socket immediately afterwards (broken implementation). previously   - \
+                        -- - this path kicked the player, which meant the heartbeat loop never got a       - \
+                        -- - chance to take over. now we just clear __ws_active and let the HTTP heartbeat - \
+                        -- - loop sustain the session — server-side session_force_expire still 401s us.    - \
+                        lua_aegis.dev.log('ws', 'closed unexpectedly — falling back to HTTP heartbeat')
+                        warn('[aegis] ws: connection lost, switching to HTTP heartbeat')
+                    end))
+                end
+
+                -- - watchdog: when no server frame arrives within __ws_silence_threshold seconds, drop - \
+                -- - the WS path and let the HTTP heartbeat loop handle liveness instead of kicking. some - \
+                -- - executors complete the handshake but never deliver frames; HTTP fallback is reliable. - \
+                __ws_last_frame_at = tick()
+                task.spawn(__ncl_wrap(function()
+                    while __ws_active do
+                        task.wait(config.ws_watchdog_tick_s)
+                        if not __ws_active then return end
+                        local __silence = tick() - __ws_last_frame_at
+                        if __silence > __ws_silence_threshold then
+                            __ws_active = false
+                            lua_aegis.dev.log('ws', string.format('silent for %.1fs (>%ds threshold) — falling back to HTTP heartbeat', __silence, __ws_silence_threshold))
+                            warn('[aegis] ws: ping timeout, switching to HTTP heartbeat')
+                            return
+                        end
+                    end
+                end))
+
+                lua_aegis.dev.log('ws', 'connected — WebSocket is the primary heartbeat; HTTP path disabled')
+
+            else
+                -- - initial connect failed (server unreachable / handshake refused) — graceful fallback - \
+                -- - to HTTP heartbeat. mid-session disconnect (after a successful connect) STILL kicks.  - \
+                lua_aegis.dev.log('ws', 'initial connect failed — falling back to HTTP GET heartbeat')
+                warn('[aegis] ws: initial connect failed, using HTTP fallback')
+            end
+
+        else
+            lua_aegis.dev.log('ws', 'WebSocket library or ws_token unavailable — falling back to HTTP GET heartbeat')
+        end
+
+        -- - external-kick detection — checks the canonical Roblox kick UI path                  - \
+        -- - (CoreGui.RobloxPromptGui.promptOverlay.ErrorPrompt). previously did a recursive       - \
+        -- - CoreGui scan which matched any descendant named 'ErrorPrompt' (leftover prompts from  - \
+        -- - a prior session, unrelated Roblox UI), shutting down the new session before its first - \
+        -- - heartbeat tick. all real kick paths (anti-cheat / server :Kick / AFK / our own)       - \
+        -- - surface at this exact path, so the narrower check is sufficient.                      - \
+        task.spawn(__ncl_wrap(function()
+
+            -- - grace period: a leftover ErrorPrompt from the previous session can still be in  - \
+            -- - CoreGui briefly after a rejoin. waiting a few ticks lets it tear down before we  - \
+            -- - start matching, otherwise the new session terminates instantly.                  - \
+            for __i = 1, 3 do
+                if __session_terminated then return end
+                task.wait(1)
+            end
+
+            while not __session_terminated do
+                task.wait(1)
+                local __ok, __hit = pcall(function()
+                    local __cg = game:GetService('CoreGui')
+                    local __rp = __cg:FindFirstChild('RobloxPromptGui') ; if not __rp then return nil end
+                    local __ov = __rp:FindFirstChild('promptOverlay')   ; if not __ov then return nil end
+                    return __ov:FindFirstChild('ErrorPrompt')
+                end)
+                if __ok and __hit then __shutdown_session('ErrorPrompt detected') ; return end
+            end
+
+        end))
+
+        -- - dedicated anti-tamper task — runs at config.anti_tamper_interval_s (default 5s) - \
+        -- - independent of the heartbeat loop so tamper detection happens FAST regardless of    - \
+        -- - heartbeat cadence (which is 20s by default + skipped while WS is alive). FFA mode    - \
+        -- - skips this task entirely (whitelist-only enforcement).                                - \
+        if not __is_ffa_mode then task.spawn(__ncl_wrap(function()
+            while task.wait(config.anti_tamper_interval_s) do
+                if __session_terminated then return end
+                local __live_ok, __live_reason = __sealed_gated_anti_tamper()
+                if not __live_ok then
+                    lua_aegis.dev.log('anti_tamper', 'FATAL: ' .. stdlib.tostring(__live_reason))
+                    warn('[aegis] anti-tamper (live): ' .. stdlib.tostring(__live_reason))
+                    lua_aegis.bootstrapper.__send_tamper_report(5, user_key)
+                    lua_aegis.security.crash_after(1.5)
+                    __sealed_kick_by_key('anti_tamper') ; return
+                end
+            end
+        end)) end
+
+        -- - step 5: heartbeat — only used as the fallback transport when WS lib is absent. uses GET   - \
+        -- - (idempotent, query-string payload) so every active session results in one cheap request   - \
+        -- - per interval. anti-tamper now runs in its own task above; the heartbeat loop is purely    - \
+        -- - for HTTP fallback liveness + toast drain.                                                  - \
+        lua_aegis.dev.section('STEP 5 — heartbeat loop')
+        lua_aegis.dev.log('heartbeat', string.format('enabled=%s interval=%ds primary=%s',
+            stdlib.tostring(__heartbeat_enabled), config.heartbeat_interval,
+            __ws_active and 'ws' or 'http_get'))
+        local hardware_id = __hwid_string
+        if __heartbeat_enabled then task.spawn(__ncl_wrap(function()
+            while task.wait(config.heartbeat_interval) do
+
+                -- - session was terminated externally (player kicked from game) — exit cleanly so the - \
+                -- - HTTP fallback stops hitting /heartbeat after the player is already gone.            - \
+                if __session_terminated then
+                    lua_aegis.dev.log('heartbeat', 'session terminated externally — exiting loop')
+                    break
+                end
+
+                -- - WS owns liveness when active; nothing else to do this tick - \
+                if __ws_active then
+                    lua_aegis.dev.log('heartbeat', 'skipped (ws active)')
+                else
+
+                    -- - v9 GET: body wrapped in envelope (HMAC-signed) + AK1-encrypted, sent via    - \
+                    -- - ?t=. server verifies envelope, checks (ip, hwid) binding from /v9/start, and  - \
+                    -- - returns AK1+envelope-wrapped { __status, __expires_at, __messages }.           - \
+                    local __hb_envelope = lua_aegis.envelope.seal({
+                        hwid = hardware_id,
+                    }, __session_envelope_key)
+                    local __hb_token = lua_aegis.ak1.encrypt(__hb_envelope, user_key)
+                    local __hb_url   = string.format(
+                        '%s/api/v9/heartbeat?session_id=%s&t=%s',
+                        __sealed_base_url, session_id, __hb_token
+                    )
+                    lua_aegis.dev.log('heartbeat', 'GET ' .. __sealed_base_url .. '/api/v9/heartbeat?session_id=' .. session_id .. '&t=...')
+
+                    local heartbeat_response, heartbeat_error = lua_aegis.http.get_v9(
+                        __hb_url, user_key, __session_envelope_key
+                    )
+
+                    -- - drain queued toasts. v9 heartbeat returns { __status, __messages, ... } at    - \
+                    -- - the top level (no extra `data` wrapping — envelope.open already unwrapped).    - \
+                    local __toast_list = heartbeat_response and heartbeat_response.__messages or nil
+                    if stdlib.type(__toast_list) == 'table' then
+                        for __ti = 1, #__toast_list do
+                            __render_toast(stdlib.tostring(__toast_list[__ti]))
+                        end
+                    end
+
+                    if not heartbeat_response or heartbeat_response.__status ~= 'ok' then
+                        local __code = (heartbeat_response and heartbeat_response.__status) or heartbeat_error or 'failed'
+                        lua_aegis.dev.log('heartbeat', 'FATAL: ' .. stdlib.tostring(__code))
+                        -- warn('[aegis] heartbeat: ' .. stdlib.tostring(__code))
+
+                        -- - re-check after the in-flight request returned: ErrorPrompt detector may have - \
+                        -- - shut the session down while we were waiting. exit quietly so the original     - \
+                        -- - kick reason on the ErrorPrompt stays intact instead of being overwritten.     - \
+                        if __session_terminated then
+                            lua_aegis.dev.log('heartbeat', 'session terminated mid-flight — skipping kick')
+                            break
+                        end
+
+                        -- - SESSION_EXPIRED on the heartbeat path means the dashboard already         - \
+                        -- - force-expired this session (shutdown action). use the last queued toast   - \
+                        -- - as the kick title/desc so the user sees the dashboard-supplied message    - \
+                        -- - instead of a generic 'client_error' reason. matches the WS kick envelope. - \
+                        -- - noted by: SyN Tiahh <3 <3 <3                                              - \
+                        if stdlib.type(__toast_list) == 'table' and #__toast_list > 0 then
+                            local __payload = stdlib.tostring(__toast_list[#__toast_list])
+                            -- - same precedence as the WS kick path: {k} → kick_message[key], {t}/{d} override, - \
+                            -- - owner_shutdown as last-resort fallback. keeps wording consistent across transports. - \
+                            local __k_title = lua_aegis.kick_message.owner_shutdown.title
+                            local __k_desc  = lua_aegis.kick_message.owner_shutdown.desc
+                            if __payload:sub(1, 1) == '{' then
+                                local __pok, __pdec = stdlib.pcall(lua_aegis.json.decode, __payload)
+                                if __pok and stdlib.type(__pdec) == 'table' then
+                                    if stdlib.type(__pdec.k) == 'string' and lua_aegis.kick_message[__pdec.k] then
+                                        __k_title = lua_aegis.kick_message[__pdec.k].title
+                                        __k_desc  = lua_aegis.kick_message[__pdec.k].desc
+                                    end
+                                    if stdlib.type(__pdec.t) == 'string' and #__pdec.t > 0 then __k_title = __pdec.t end
+                                    if stdlib.type(__pdec.d) == 'string' and #__pdec.d > 0 then __k_desc  = __pdec.d end
+                                end
+                            end
+                            __sealed_kick(__k_title, __k_desc) ; break
+                        end
+
+                        __sealed_kick_by_key('client_error') ; break
+                    end
+
+                end
+
+                lua_aegis.dev.log('heartbeat', 'tick OK')
+            end
+        end)) end
+
+    end,
+
+}
+
+end -- - close sealed-locals wrap around steps table - \
+
+-- !!! V7 — newcclosure-wrap all 9 step closures !!! \
+-- - the step closures captured `__sealed_kick`, `__sealed_kick_by_key`, `__sealed_gated_anti_tamper` - \
+-- - etc as upvalues from the steps do-block. without this wrap, attacker could `debug.setupvalue` on - \
+-- - any step closure (`lua_aegis.bootstrapper.steps.__validate_bsdata` etc) to flip the SHARED       - \
+-- - sealed-local cells, propagating to all 9 step closures → bypass entire pipeline. C closures hide - \
+-- - upvalues from setupvalue → cells stay sealed. wrap happens AFTER steps table is built (so all     - \
+-- - definitions complete) and BEFORE the run() sealed-locals capture below (so it captures wrapped C   - \
+-- - closures, not unwrapped Lua originals).                                                              - \
+if type(__sealed_newcclosure) == 'function' then
+    local function __wrap_step(name)
+        local __orig = lua_aegis.bootstrapper.steps[name]
+        if type(__orig) ~= 'function' then return end
+        local __ok, __new = pcall(__sealed_newcclosure, __orig)
+        if __ok and type(__new) == 'function' then
+            lua_aegis.bootstrapper.steps[name] = __new
+        end
+    end
+    __wrap_step('__validate_bsdata')
+    __wrap_step('__resolve_user_key')
+    __wrap_step('__anti_tamper_gate')
+    __wrap_step('__cdn_preload')
+    __wrap_step('__auth_init')
+    __wrap_step('__build_session_info')
+    __wrap_step('__auth_start')
+    __wrap_step('__execute_script')
+    __wrap_step('__setup_heartbeat')
+end
+
+-- - same sealed-locals pattern for run(): capture each step closure as an upvalue so the         - \
+-- - orchestrator dispatches through locals (immune to `lua_aegis.bootstrapper.steps.X = stub`)   - \
+-- - instead of table lookups. captures lua_aegis.hwid.get too since run() calls it inline.       - \
+do
+
+    local __sealed_steps_table         = lua_aegis.bootstrapper.steps
+    local __sealed_validate_bsdata     = __sealed_steps_table.__validate_bsdata
+    local __sealed_resolve_user_key    = __sealed_steps_table.__resolve_user_key
+    local __sealed_anti_tamper_gate    = __sealed_steps_table.__anti_tamper_gate
+    local __sealed_cdn_preload         = __sealed_steps_table.__cdn_preload
+    local __sealed_auth_init           = __sealed_steps_table.__auth_init
+    local __sealed_build_session_info  = __sealed_steps_table.__build_session_info
+    local __sealed_auth_start          = __sealed_steps_table.__auth_start
+    local __sealed_execute_script      = __sealed_steps_table.__execute_script
+    local __sealed_setup_heartbeat     = __sealed_steps_table.__setup_heartbeat
+    local __sealed_hwid_get            = lua_aegis.hwid.get
+
+--# orchestrator: wires the steps into a linear pipeline. early-exits on any false return
+--# (the failing step has already called security.kick_by_key with the appropriate message).
+lua_aegis.bootstrapper.run = function()
+
+    local ctx = {
+
+        config = lua_aegis.config,
+        stdlib = lua_aegis.stdlib,
+
+    }
+
+    if not __sealed_validate_bsdata(ctx)   then return end
+    if not __sealed_resolve_user_key(ctx)  then return end
+    if not __sealed_anti_tamper_gate(ctx)  then return end
+
+    -- - prep state shared across the remaining steps. computed AFTER anti-tamper so a hooked - \
+    -- - environment can never see these intermediate values.                                  - \
+    ctx.key_bytes       = {}
+    for index = 1, #ctx.user_key do ctx.key_bytes[index] = ctx.user_key:byte(index) end
+    ctx.key_length      = #ctx.key_bytes
+    ctx.bsdata_seed     = ctx.bsdata[1] or 0
+    ctx.verifier_a      = ctx.bsdata[6] or 0
+    ctx.verifier_b      = ctx.bsdata[7] or 0
+    ctx.local_hwid      = __sealed_hwid_get()
+    ctx.auth_start_time = os.clock()
+
+    lua_aegis.dev.log('hwid', 'local_hwid=' .. ctx.stdlib.tostring(ctx.local_hwid))
+
+    if not __sealed_cdn_preload(ctx)        then return end
+    if not __sealed_auth_init(ctx)          then return end
+    if not __sealed_build_session_info(ctx) then return end
+    if not __sealed_auth_start(ctx)         then return end
+    if not __sealed_execute_script(ctx)     then return end
+    __sealed_setup_heartbeat(ctx)
+
+end
+
+end -- - close sealed-locals wrap around run() - \
+
+--#================================================================================
+--@ entry — reads _bsdata0 and script_key globals set by entry loader
+
+-- - capture run() as a local before invoking, so a stub planted in lua_aegis.bootstrapper.run - \
+-- - between chunk-load and this line cannot intercept the entry call.                          - \
+do
+    
+    local __sealed_run = lua_aegis.bootstrapper.run
+    -- !!! pcall side-channel: detect pcall hooks that lie about running the function. !!!          - \\
+    -- - honest pcall: run() executes to completion → __init_ok flips to true → loop exits.         - \\
+    -- - hooked pcall (returns success WITHOUT actually invoking fn): __init_ok stays false         - \\
+    -- - → busy loop hangs forever, attacker's stub never gets to mock out the pipeline.            - \\
+    -- - dev_mode bypasses to keep DX usable for devs that pcall-hook for debugging.                - \\
+    -- - reads __sealed_dev_mode (chunk-level upvalue) — see gated_anti_tamper for rationale.       - \\
+    -- - ported from sys/auth.m.luau:4-72.                                                          - \\
+    if __sealed_dev_mode then
+        __sealed_run()
+    else
+        local __init_ok = false
+        lua_aegis.stdlib.pcall(function()
+            __sealed_run()
+            __init_ok = true
+        end)
+        while not __init_ok do task.wait() end
+    end
+
+end

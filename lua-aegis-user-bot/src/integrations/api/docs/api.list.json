@@ -1,0 +1,316 @@
+{
+  "$comment": "Endpoint manifest for the lua-aegis dashboard API as wrapped by the bot's HTTP client. Source of truth lives in the per-endpoint TS files under src/integrations/api/{me,users,sessions,projects}/; if you add an endpoint there, add a matching entry here. {project_uuid}, {identifier}, {session_id} are URL placeholders. {identifier} accepts discord_id (17-20 digits) | script_key (32 alnum) | user_id (UUID).",
+
+  "me": {
+    "account": {
+      "description": "Validate the api_key and return the owning account snapshot. Used by /login to confirm the key works before persisting the guild→account binding.",
+      "endpoint": "/api/v3/me/account",
+      "method": "GET",
+      "parameters": {
+        "Authorization": "Bearer <api_key> (required header)"
+      },
+      "response": {
+        "success": "{ account: { id, discord_id, username, plan, server_region, reg_date_unix, api_key_expire? } }",
+        "error": "401 UNAUTHORIZED on invalid/expired api_key"
+      }
+    },
+    "projects": {
+      "description": "List every project on the bound account, with each project's scripts. Drives the project picker in slash commands and the auto-pick branch when the account has just one project.",
+      "endpoint": "/api/v3/me/projects",
+      "method": "GET",
+      "parameters": {
+        "Authorization": "Bearer <api_key> (required header)"
+      },
+      "response": {
+        "success": "{ projects: [{ uuid, name, description, scripts: [{ uuid, name, version }], user_count? }] }",
+        "error": "401 UNAUTHORIZED on invalid api_key"
+      }
+    }
+  },
+
+  "user_management": {
+    "users_create": {
+      "description": "Single-discord whitelist (v3 redesign). Generates a fresh script_key bound to the discord_id and returns the key + expiry. Used by /whitelist.",
+      "endpoint": "/api/v3/projects/{project_uuid}/users",
+      "method": "POST",
+      "parameters": {
+        "project_uuid": "Path — project to whitelist into.",
+        "discord_id": "Body, required — Discord snowflake (17-20 digits).",
+        "note": "Body, optional — admin-visible note (max 256 chars).",
+        "expire_time": "Body, optional — '+30d' (relative) | unix seconds | omit for permanent."
+      },
+      "response": {
+        "success": "{ success, message, generated_key, key_expire, discord_id }",
+        "error": "409 ALREADY_HAS_KEY (user already redeemed) | 400 NO_SCRIPTS (project has no scripts) | 422 VALIDATION"
+      }
+    },
+    "users_bulk_create": {
+      "description": "Bulk-discord whitelist (v3 redesign). Partial-success endpoint: returns generated[] + skipped[]. Used by /mass_whitelist.",
+      "endpoint": "/api/v3/projects/{project_uuid}/users",
+      "method": "POST",
+      "parameters": {
+        "project_uuid": "Path — project to whitelist into.",
+        "discord_ids": "Body, required — array of Discord snowflakes (max 100).",
+        "note": "Body, optional — admin-visible note applied to every key.",
+        "expire_time": "Body, optional — '+Nd' or unix seconds; omit for permanent."
+      },
+      "response": {
+        "success": "{ success, message, generated: [{ discord_id, generated_key, key_expire }], skipped: [{ discord_id, reason }] }",
+        "error": "400 NO_SCRIPTS | 422 VALIDATION (e.g., array > 100)"
+      }
+    },
+    "users_update": {
+      "description": "Update note / expiry on a script_key. Caller looks up the user's current script_key first via user_get since the dashboard keys updates by script_key, not discord_id. Used by /whitelist failure → Edit User flow.",
+      "endpoint": "/api/v3/projects/{project_uuid}/users",
+      "method": "PATCH",
+      "parameters": {
+        "project_uuid": "Path — project owning the user.",
+        "script_key": "Body, required — the user's current key (lookup via user_get first).",
+        "note": "Body, optional — new note. Omit to leave unchanged.",
+        "expire_time": "Body, optional — '+Nd' | unix seconds | null for permanent. Omit to leave unchanged."
+      },
+      "response": {
+        "success": "{ success, message, user_data }",
+        "error": "404 NOT_FOUND (script_key gone) | 422 VALIDATION"
+      }
+    },
+    "users_delete": {
+      "description": "True-delete the user row (claimed → user row, unclaimed → key row). NOT a ban — buyer can be re-whitelisted with a fresh key later. Caller looks up script_key via user_get first. Used by /un_whitelist.",
+      "endpoint": "/api/v3/projects/{project_uuid}/users",
+      "method": "DELETE",
+      "parameters": {
+        "project_uuid": "Path — project owning the user.",
+        "script_key": "Body, required — the user's current key (lookup via user_get first)."
+      },
+      "response": {
+        "success": "{ success, message }",
+        "error": "404 NOT_FOUND (no row matches script_key)"
+      }
+    },
+    "users_list": {
+      "description": "Paginated user list. Cursor-style pagination via next_offset (null on the last page). Caller passes next_offset back to fetch the next page.",
+      "endpoint": "/api/v3/projects/{project_uuid}/users?limit={limit}&offset={offset}",
+      "method": "GET",
+      "parameters": {
+        "project_uuid": "Path — project to list users in.",
+        "limit": "Query, optional — page size (default server-side).",
+        "offset": "Query, optional — cursor from a prior next_offset."
+      },
+      "response": {
+        "success": "{ users: [...], limit, offset, next_offset }",
+        "error": "401 UNAUTHORIZED | 404 project not found"
+      }
+    },
+    "user_get": {
+      "description": "Full user data + inline active sessions. Identifier-flexible. Server reports back which kind it resolved via identifier.kind.",
+      "endpoint": "/api/v3/projects/{project_uuid}/users/{identifier}",
+      "method": "GET",
+      "parameters": {
+        "project_uuid": "Path — project owning the user.",
+        "identifier": "Path — discord_id | script_key | user_id."
+      },
+      "response": {
+        "success": "{ success, identifier: { kind, raw }, user_data: { id, user_key, discord_id?, status, total_executions, key_expire?, fingerprint?, ... }, sessions: enriched_session[] }",
+        "error": "404 NOT_FOUND (no user matches this identifier in the project)"
+      }
+    },
+    "user_get_sessions_alias": {
+      "description": "Query-string alias for /users/{identifier}/sessions. Nested response shape (sessions[i].session_data) — distinct from the flat shape user_sessions returns.",
+      "endpoint": "/api/v3/projects/{project_uuid}/users/get_sessions?discord_id={identifier}",
+      "method": "GET",
+      "parameters": {
+        "project_uuid": "Path — project.",
+        "discord_id": "Query, required — accepts any of discord_id | script_key | user_id (param name is historical)."
+      },
+      "response": {
+        "success": "{ user_id, sessions: [{ session_id, session_data: { ... } }] }",
+        "error": "404 NOT_FOUND"
+      }
+    },
+    "user_sessions": {
+      "description": "Identifier-flexible active session list. Flat array (one session per row); each row carries enriched metadata resolved server-side: place_name, script_name+version, hwid_hash, ip_hash, roblox username + avatar URL.",
+      "endpoint": "/api/v3/projects/{project_uuid}/users/{identifier}/sessions",
+      "method": "GET",
+      "parameters": {
+        "project_uuid": "Path — project owning the user.",
+        "identifier": "Path — discord_id | script_key | user_id."
+      },
+      "response": {
+        "success": "{ user_id, sessions: [{ session_id, place_id, place_name?, expires_at, executions, started, script_id?, script_name?, script_version?, hwid_hash?, ip_hash?, metadata?, roblox_username?, roblox_avatar_url?, created_at? }] }",
+        "error": "404 NOT_FOUND"
+      }
+    },
+    "user_stats": {
+      "description": "Identifier-flexible curated stats lookup. Returns the bot-friendly shape (derived fingerprint_set + banned bools, plus active_sessions count). Distinct from the raw user row that user_get surfaces.",
+      "endpoint": "/api/v3/projects/{project_uuid}/users/{identifier}/stats",
+      "method": "GET",
+      "parameters": {
+        "project_uuid": "Path — project owning the user.",
+        "identifier": "Path — discord_id | script_key | user_id."
+      },
+      "response": {
+        "success": "{ stats: { user_id, status, total_executions, total_resets, last_seen_at?, last_executor?, last_place_id?, key_expire?, fingerprint_set, key?, last_reset_at?, banned?, ban_reason?, user_note?, active_sessions } }",
+        "error": "404 NOT_FOUND"
+      }
+    },
+    "user_shutdown": {
+      "description": "Sync kill of ALL active sessions for the resolved user. Server polls per-session terminate-ack for up to 25s. Optional ?message= prepends a final toast.",
+      "endpoint": "/api/v3/projects/{project_uuid}/users/{identifier}/shutdown?message={text}",
+      "method": "POST",
+      "parameters": {
+        "project_uuid": "Path — project owning the user.",
+        "identifier": "Path — discord_id | script_key | user_id.",
+        "message": "Query, optional — pre-shutdown toast text (max 256 chars)."
+      },
+      "response": {
+        "success": "{ success, message, terminated, pending, elapsed_time (ms) }",
+        "error": "404 NOT_FOUND (no user) | 200 with pending > 0 (some sessions didn't ack in time)"
+      }
+    },
+    "user_message": {
+      "description": "Sync toast to ALL active sessions for the user. Server enqueues each toast and waits up to 25s for delivery acks.",
+      "endpoint": "/api/v3/projects/{project_uuid}/users/{identifier}/message?title={t}&message={m}",
+      "method": "POST",
+      "parameters": {
+        "project_uuid": "Path — project owning the user.",
+        "identifier": "Path — discord_id | script_key | user_id.",
+        "title": "Query, optional — toast title.",
+        "message": "Query, required — toast body (max 256 chars)."
+      },
+      "response": {
+        "success": "{ success, message, delivered, pending, elapsed_time }",
+        "error": "404 NOT_FOUND | 200 with pending > 0 (some sessions didn't ack)"
+      }
+    },
+    "user_reset_hwid": {
+      "description": "Identifier-flexible HWID reset. Clears stored fingerprint; next loader execution rebinds. On no_hwid_yet:true the buyer redeemed but never executed, so there's nothing to clear.",
+      "endpoint": "/api/v3/projects/{project_uuid}/users/{identifier}/reset-hwid",
+      "method": "POST",
+      "parameters": {
+        "project_uuid": "Path — project owning the user.",
+        "identifier": "Path — discord_id | script_key | user_id."
+      },
+      "response": {
+        "success": "{ reset, no_hwid_yet?, user_id }",
+        "error": "404 NOT_FOUND"
+      }
+    },
+    "user_ban": {
+      "description": "Identifier-flexible ban. Sets status='banned' on the user row + stores optional ban_reason and ban_until. NOT a delete (use users_delete for that). Idempotent: re-banning returns already:true with no DB write. Used by /blacklist.",
+      "endpoint": "/api/v3/projects/{project_uuid}/users/{identifier}/ban",
+      "method": "POST",
+      "parameters": {
+        "project_uuid": "Path — project owning the user.",
+        "identifier": "Path — discord_id | script_key | user_id.",
+        "ban_reason": "Body, optional — ban reason (max 256 chars; truncated server-side).",
+        "ban_until": "Body, optional — unix-seconds expiry. Omit / 0 / non-finite = permanent. Server clamps non-positive values to permanent."
+      },
+      "response": {
+        "success": "{ banned: true, already, user_id }",
+        "error": "404 NOT_FOUND (no user matches identifier)"
+      }
+    },
+    "user_unban": {
+      "description": "Identifier-flexible unban. Restores status='active' (or 'no_hwid' when fingerprint is null) AND removes the orphaned banned_hwids row so the same machine can /v9/init again. Idempotent on already-unbanned rows.",
+      "endpoint": "/api/v3/projects/{project_uuid}/users/{identifier}/unban",
+      "method": "POST",
+      "parameters": {
+        "project_uuid": "Path — project owning the user.",
+        "identifier": "Path — discord_id | script_key | user_id."
+      },
+      "response": {
+        "success": "{ unbanned: true, already, user_id }",
+        "error": "404 NOT_FOUND"
+      }
+    },
+    "user_redeem": {
+      "description": "Claim a script_key for a Discord user. Moves the key from unused_keys → users (if unredeemed) or binds discord_id on a pre-existing row. Used by the panel's Redeem Key button.",
+      "endpoint": "/api/v3/projects/{project_uuid}/users/redeem",
+      "method": "POST",
+      "parameters": {
+        "project_uuid": "Path — project the key belongs to.",
+        "discord_id": "Body, required — Discord snowflake claiming the key.",
+        "key": "Body, required — script_key (32 chars).",
+        "discord_username": "Body, optional — pass-through so the dashboard avoids an extra Discord API call.",
+        "discord_avatar": "Body, optional — pass-through avatar URL."
+      },
+      "response": {
+        "success": "{ redeemed, stage, user_id?, key?, key_note?, key_expire? }",
+        "error": "409 ALREADY_BOUND (key bound to another Discord) | 409 ALREADY_HAS_KEY (Discord already redeemed) | 404 NOT_FOUND (key invalid) | 410 EXPIRED"
+      }
+    }
+  },
+
+  "sessions": {
+    "session_shutdown": {
+      "description": "Force-expire ONE specific session by id (not all of a user's sessions — that's user_shutdown). Used by per-session admin actions and the panel's individual session controls.",
+      "endpoint": "/api/v3/projects/{project_uuid}/sessions/{session_id}/shutdown",
+      "method": "POST",
+      "parameters": {
+        "project_uuid": "Path — project owning the session.",
+        "session_id": "Path — session UUID."
+      },
+      "response": {
+        "success": "{ shutdown: true }",
+        "error": "404 NOT_FOUND (session id missing or already terminated)"
+      }
+    },
+    "session_message": {
+      "description": "Toast ONE specific session. Enqueues the toast; loader picks it up on the next heartbeat (~20s).",
+      "endpoint": "/api/v3/projects/{project_uuid}/sessions/{session_id}/message",
+      "method": "POST",
+      "parameters": {
+        "project_uuid": "Path — project owning the session.",
+        "session_id": "Path — session UUID.",
+        "payload": "Body, required — toast text (1-256 chars)."
+      },
+      "response": {
+        "success": "{ queued: true }",
+        "error": "404 NOT_FOUND | 422 VALIDATION (payload empty/oversize)"
+      }
+    }
+  },
+
+  "projects": {
+    "project_analytics": {
+      "description": "Aggregated project metrics over the chosen window. Shape varies per period and is intentionally returned as a free-form record until specific consumers stabilize what they need.",
+      "endpoint": "/api/v3/projects/{project_uuid}/analytics?period={period}",
+      "method": "GET",
+      "parameters": {
+        "project_uuid": "Path — project.",
+        "period": "Query, optional — '24h' | '7d' | '30d' (default '7d')."
+      },
+      "response": {
+        "success": "Record<string, unknown> — period-dependent metric bag",
+        "error": "401 UNAUTHORIZED | 404 project not found | 422 invalid period"
+      }
+    },
+    "project_webhooks_get": {
+      "description": "Read the project's three webhook slots (exec logs, alert logs, deploy logs). null on each slot means unconfigured.",
+      "endpoint": "/api/v3/projects/{project_uuid}/webhooks",
+      "method": "GET",
+      "parameters": {
+        "project_uuid": "Path — project."
+      },
+      "response": {
+        "success": "{ project_id, exec_logs_wh, alert_logs_wh, deploy_logs_wh }",
+        "error": "401 UNAUTHORIZED | 404 project not found"
+      }
+    },
+    "project_webhooks_update": {
+      "description": "Update one or more of the three webhook slots. Empty string clears a slot; omitting a field leaves it unchanged.",
+      "endpoint": "/api/v3/projects/{project_uuid}/webhooks",
+      "method": "PATCH",
+      "parameters": {
+        "project_uuid": "Path — project.",
+        "exec_logs_wh": "Body, optional — webhook URL or '' to clear.",
+        "alert_logs_wh": "Body, optional — webhook URL or '' to clear.",
+        "deploy_logs_wh": "Body, optional — webhook URL or '' to clear."
+      },
+      "response": {
+        "success": "{ success, project_id, exec_logs_wh, alert_logs_wh, deploy_logs_wh }",
+        "error": "401 UNAUTHORIZED | 404 project not found | 422 invalid URL"
+      }
+    }
+  }
+}

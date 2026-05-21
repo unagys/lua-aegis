@@ -1,0 +1,752 @@
+'use client'
+
+// - lua-aegis scripts page — project + script management - \\
+import { useState, useEffect }              from 'react'
+import { useRouter }                        from 'next/navigation'
+import { FolderOpen,
+         DocumentText,
+         TrashBinTrash,
+         DownloadMinimalistic }            from '@solar-icons/react'
+import { Plus }                            from '@gravity-ui/icons'
+import { cn }                              from '@/lib/utils'
+import { csrf_fetch }                      from '@/lib/utils'
+import { PLAN_LIMITS }                     from '@/lib/plan_limits'
+import { useSession }                      from '@/components/layout/layout_components'
+import { EditScriptModal }                 from '@/components/features/edit_script_modal'
+import { AddScriptModal }                  from '@/components/features/add_script_modal'
+import { ScriptDetailModal }               from './elements/script_detail_modal'
+import { AppModal,
+         useOverlayState }                 from '@hui-component/modal'
+import { Button }                          from '@hui-component/button'
+import { toast }                           from '@hui-component/toast'
+import { Chip }                            from '@hui-component/chip'
+import { Card }                            from '@hui-component/card'
+import { Dropdown, Label }                 from '@hui-component/dropdown'
+import { Table }                           from '@hui-component/table'
+import { Skeleton }                        from '@hui-component/skeleton'
+import { Switch }                          from '@hui-component/switch'
+import { ProgressBar }                     from '@hui-component/progress'
+import type { project_list_item,
+              project_script_item,
+              account_project,
+              account_details_response,
+              account_plan }               from '@/models'
+
+// !!! DATA TRANSFORM !!! \\
+
+/**
+ * @description map account_project (from details endpoint) to project_list_item (UI model)
+ * @param {account_project} p  - raw project from account details
+ * @param {number} index       - array index (used as fallback id)
+ * @returns {project_list_item}
+ */
+function map_to_project(p: account_project, index: number): project_list_item {
+  return {
+    id        : String(index + 1),
+    name      : p.name,
+    uuid      : p.uuid,
+    created_at: p.created_at_unx
+      ? new Date(p.created_at_unx * 1000).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
+      : '—',
+    scripts   : p.scripts.map((s, j): project_script_item => ({
+      id             : String(j + 1),
+      project_id     : String(index + 1),
+      name           : s.name,
+      status         : s.script_enabled ? 'active' : 'inactive',
+      version        : s.version,
+      updated_at     : new Date(s.last_edit_un * 1000).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }),
+      uuid           : s.uuid,
+      created_at     : s.created_at_unx
+        ? new Date(s.created_at_unx * 1000).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
+        : '—',
+      ffa_mode       : s.freeforall,
+      dev_consoles   : s.devconsoles,
+      heartbeat      : s.heartbeat,
+      fast_mode      : s.fastmode,
+      auto_sec_update: s.auto_security_update,
+      project_uuid_raw: p.uuid,
+    })),
+  }
+}
+
+// !!! VERSION FORMATTER !!! \\
+
+/**
+ * @description formats raw version number to dotted semver string
+ * @param {string} v - raw version e.g. "1000"
+ * @returns {string} e.g. "v1.0.0.0"
+ */
+function fmt_version(v: string): string {
+  const n = parseInt(v, 10)
+  if (isNaN(n)) return v
+  return `v${String(n).padStart(4, '0').split('').join('.')}`
+}
+
+// !!! SCRIPT STATUS CHIP !!! \\
+
+/**
+ * @description script status chip — active / inactive / draft
+ * @param {{ status: project_script_item['status'] }} props
+ * @returns {JSX.Element}
+ */
+function ScriptStatusChip({ status }: { status: project_script_item['status'] }) {
+  const map: Record<project_script_item['status'], { label: string; color: 'success' | 'default' | 'warning' }> = {
+    active  : { label: 'Active',   color: 'success' },
+    inactive: { label: 'Inactive', color: 'default' },
+    draft   : { label: 'Draft',    color: 'warning' },
+  }
+  const { label, color } = map[status]
+  return <Chip color={color} variant="soft" size="sm">{label}</Chip>
+}
+
+// !!! LOADING SKELETON !!! \\
+
+/**
+ * @description stat + project card skeletons while data loads
+ * @returns {JSX.Element}
+ */
+function PageSkeleton() {
+  return (
+    <div className="space-y-5">
+
+      {/* - stat cards - */}
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <Card key={i}>
+            <Card.Content className="px-3 py-3 flex flex-col gap-2.5">
+              <Skeleton className="h-3.5 w-28 rounded-md" />
+              <Skeleton className="h-8 w-10 rounded-md" />
+            </Card.Content>
+          </Card>
+        ))}
+      </div>
+
+      {/* - project cards - */}
+      {Array.from({ length: 2 }).map((_, i) => (
+        <Card key={i}>
+
+          {/* - project header skeleton - */}
+          <Card.Header>
+            <div className="flex items-center justify-between w-full">
+              <div className="flex flex-col gap-1.5">
+                <Skeleton className="h-4 w-32 rounded-md" />
+                <Skeleton className="h-3 w-44 rounded-md opacity-60" />
+              </div>
+              <div className="flex items-center gap-2">
+                <Skeleton className="h-7 w-24 rounded-xl" />
+                <Skeleton className="h-7 w-7 rounded-xl" />
+              </div>
+            </div>
+          </Card.Header>
+
+          {/* - table skeleton - */}
+          <Card.Content className="p-0">
+            <div className="px-4">
+
+              {/* - column headers - */}
+              <div className="flex items-center gap-4 py-2.5 border-b border-foreground/[0.06]">
+                <Skeleton className="h-3 w-32 rounded-md" />
+                <Skeleton className="h-3 w-14 rounded-md ml-auto" />
+                <Skeleton className="h-3 w-14 rounded-md" />
+                <Skeleton className="h-3 w-24 rounded-md" />
+                <Skeleton className="h-3 w-5  rounded-md" />
+              </div>
+
+              {/* - table rows - */}
+              {Array.from({ length: i === 0 ? 4 : 2 }).map((_, j) => (
+                <div key={j} className="flex items-center gap-4 py-3 border-b border-foreground/[0.04] last:border-0">
+                  {/* - toggle + name - */}
+                  <div className="flex items-center gap-3 flex-1 min-w-0">
+                    <Skeleton className="h-5 w-9 rounded-full shrink-0" />
+                    <Skeleton className="h-4 w-4 rounded-md shrink-0" />
+                    <div className="flex flex-col gap-1 min-w-0">
+                      <Skeleton className={`h-3.5 rounded-md ${j % 3 === 0 ? 'w-28' : j % 3 === 1 ? 'w-36' : 'w-24'}`} />
+                      <Skeleton className="h-2.5 w-40 rounded-md opacity-50" />
+                    </div>
+                  </div>
+                  {/* - status chip - */}
+                  <Skeleton className="h-5 w-14 rounded-full shrink-0" />
+                  {/* - version - */}
+                  <Skeleton className="h-3.5 w-14 rounded-md shrink-0" />
+                  {/* - last updated - */}
+                  <Skeleton className="h-3.5 w-32 rounded-md shrink-0" />
+                  {/* - actions - */}
+                  <Skeleton className="h-6 w-6 rounded-lg shrink-0" />
+                </div>
+              ))}
+
+            </div>
+          </Card.Content>
+
+        </Card>
+      ))}
+
+    </div>
+  )
+}
+
+// !!! PAGE !!! \\
+
+/**
+ * @description projects page — stat cards + per-project script tables
+ * @returns {JSX.Element}
+ */
+export default function ScriptsPage() {
+  const [projects,       set_projects]       = useState<project_list_item[]>([])
+  const [loading,        set_loading]        = useState(true)
+  const [delete_script,    set_delete_script]    = useState<{ script: project_script_item; project_uuid: string } | null>(null)
+  const [delete_project,   set_delete_project]   = useState<project_list_item | null>(null)
+  const [edit_script,      set_edit_script]       = useState<{ script: project_script_item; project_uuid: string } | null>(null)
+  const [add_project_uuid, set_add_project_uuid]  = useState<string | null>(null)
+  const [detail_script,    set_detail_script]     = useState<{ script: project_script_item; project_uuid: string } | null>(null)
+  const [toggling_ids,     set_toggling_ids]      = useState<Set<string>>(new Set())
+  const [deleting_script,  set_deleting_script]   = useState(false)
+  const [deleting_project, set_deleting_project]  = useState(false)
+  const [downloading,      set_downloading]        = useState<string | null>(null)
+  const [dl_progress,      set_dl_progress]         = useState(0)
+  const [plan,             set_plan]               = useState<account_plan>('free')
+
+  const router               = useRouter()
+  const delete_script_state  = useOverlayState()
+  const delete_project_state = useOverlayState()
+  const add_script_state     = useOverlayState()
+  const download_modal_state = useOverlayState()
+  const detail_modal_state   = useOverlayState()
+  const { user }             = useSession()
+
+  // - AbortController dedupes /details when StrictMode reruns the effect in dev - \\
+  useEffect(() => {
+    if (!user?.sub) return
+
+    const controller = new AbortController()
+
+    fetch(`/api/v3/accounts/${user.sub}/details?ignore=analytics`, { signal: controller.signal })
+      .then(r => r.json())
+      .then((env: { success: boolean; data: account_details_response }) => {
+        if (controller.signal.aborted) return
+        if (env.success && env.data) {
+          set_projects(env.data.projects.map(map_to_project))
+          set_plan(env.data.account?.plan ?? 'free')
+        }
+      })
+      .catch(err => { if (err?.name !== 'AbortError') console.error(err) })
+      .finally(() => { if (!controller.signal.aborted) set_loading(false) })
+
+    return () => controller.abort()
+  }, [user?.sub])
+
+  // - toggle script active / inactive (optimistic) - \\
+  const handle_toggle = async (project_uuid: string, script: project_script_item) => {
+
+    if (toggling_ids.has(script.uuid)) return
+    const new_status = script.status === 'active' ? 'inactive' : 'active'
+
+    set_toggling_ids(prev => new Set(prev).add(script.uuid))
+    set_projects(prev => prev.map(p =>
+      p.uuid !== project_uuid ? p : {
+        ...p,
+        scripts: p.scripts.map(s => s.uuid !== script.uuid ? s : { ...s, status: new_status }),
+      }
+    ))
+
+    try {
+      const res  = await csrf_fetch(`/api/v3/projects/${project_uuid}/scripts/${script.uuid}`, {
+        method : 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body   : JSON.stringify({ status: new_status }),
+      })
+      const json = await res.json()
+      if (!json.success) {
+        // - revert on failure - \\
+        set_projects(prev => prev.map(p =>
+          p.uuid !== project_uuid ? p : {
+            ...p,
+            scripts: p.scripts.map(s => s.uuid !== script.uuid ? s : { ...s, status: script.status }),
+          }
+        ))
+        toast.danger(json.error ?? 'Failed to update script')
+      }
+    } catch {
+      set_projects(prev => prev.map(p =>
+        p.uuid !== project_uuid ? p : {
+          ...p,
+          scripts: p.scripts.map(s => s.uuid !== script.uuid ? s : { ...s, status: script.status }),
+        }
+      ))
+      toast.danger('Network error')
+    } finally {
+      set_toggling_ids(prev => { const s = new Set(prev); s.delete(script.uuid); return s })
+    }
+
+  }
+
+  // - download loader - \\
+  const handle_download = async (project_uuid: string, script: project_script_item) => {
+
+    set_downloading(script.name)
+    set_dl_progress(0)
+    download_modal_state.open()
+
+    // - animate progress to 80% while fetching - \\
+    let __tick = 0
+    const __interval = setInterval(() => {
+      __tick++
+      set_dl_progress(p => {
+        const __target = 80
+        const __step   = (__target - p) * 0.12
+        return Math.min(p + Math.max(__step, 0.5), __target)
+      })
+    }, 80)
+
+    try {
+      const res = await csrf_fetch(`/api/v3/projects/${project_uuid}/scripts/${script.uuid}/loader`)
+      clearInterval(__interval)
+      if (!res.ok) { toast.danger('Download failed'); return }
+      const blob = await res.blob()
+      // - jump to 100 then save - \\
+      set_dl_progress(100)
+      await new Promise<void>(r => setTimeout(r, 600))
+      const url  = URL.createObjectURL(blob)
+      const a    = document.createElement('a')
+      a.href     = url
+      a.download = `${script.name}.lua`
+      a.click()
+      URL.revokeObjectURL(url)
+      await new Promise<void>(r => setTimeout(r, 400))
+      toast.success('Loader downloaded')
+    } catch {
+      clearInterval(__interval)
+      set_dl_progress(0)
+      toast.danger('Network error')
+    } finally {
+      set_downloading(null)
+      set_dl_progress(0)
+      download_modal_state.close()
+    }
+
+  }
+
+  // - delete script - \\
+  const handle_delete_script = async () => {
+
+    if (!delete_script) return
+    const { script, project_uuid } = delete_script
+
+    set_deleting_script(true)
+    try {
+      const res  = await csrf_fetch(`/api/v3/projects/${project_uuid}/scripts/${script.uuid}`, { method: 'DELETE' })
+      const json = await res.json()
+
+      if (!json.success) {
+        toast.danger(json.error ?? 'Failed to delete script')
+        return
+      }
+
+      set_projects(prev => prev.map(p =>
+        p.uuid !== project_uuid ? p : {
+          ...p,
+          scripts: p.scripts.filter(s => s.uuid !== script.uuid),
+        }
+      ))
+      toast.success('Script deleted')
+      delete_script_state.close()
+      set_delete_script(null)
+    } catch {
+      toast.danger('Network error')
+    } finally {
+      set_deleting_script(false)
+    }
+
+  }
+
+  // - delete project - \\
+  const handle_delete_project = async () => {
+
+    if (!delete_project) return
+
+    set_deleting_project(true)
+    try {
+      const res  = await csrf_fetch(`/api/v3/projects/${delete_project.uuid}`, { method: 'DELETE' })
+      const json = await res.json()
+
+      if (!json.success) {
+        toast.danger(json.error ?? 'Failed to delete project')
+        return
+      }
+
+      set_projects(prev => prev.filter(p => p.uuid !== delete_project.uuid))
+      toast.success('Project deleted')
+      delete_project_state.close()
+      set_delete_project(null)
+    } catch {
+      toast.danger('Network error')
+    } finally {
+      set_deleting_project(false)
+    }
+
+  }
+
+  // - derived stats - \\
+  const all_scripts    = projects.flatMap(p => p.scripts)
+  const total_scripts  = all_scripts.length
+  const active_scripts = all_scripts.filter(s => s.status === 'active').length
+  const total_projects = projects.length
+
+  // - sisa monthly obfuscation — derive from current plan limit. backend usage tracking isn't  - \\
+  // - wired yet so remaining == full plan cap until obf_used is added to the accounts table.    - \\
+  // - max plan caps display at 9999 so the card width stays consistent with other stats.        - \\
+  const obf_limit              = PLAN_LIMITS[plan].obfuscations_mo
+  const obf_remaining_display  = obf_limit === Infinity ? '9999x' : `${obf_limit}x`
+
+  if (loading) return (
+    <div className="space-y-5">
+      <div className="flex items-center gap-2.5">
+        <FolderOpen size={18} color="rgba(255,255,255,0.5)" />
+        <span className="text-base font-medium text-white/80" style={{ letterSpacing: '-0.3px' }}>Projects</span>
+      </div>
+      <PageSkeleton />
+    </div>
+  )
+
+  return (
+    <div className="space-y-5">
+
+      {/* - header - */}
+      <div className="flex items-center gap-2.5">
+        <FolderOpen size={18} color="rgba(255,255,255,0.5)" />
+        <span className="text-base font-medium text-white/80" style={{ letterSpacing: '-0.3px' }}>
+          Projects
+        </span>
+      </div>
+
+      {/* - stat cards - */}
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+        {([
+          { label: 'Total Scripts',       value: total_scripts,             accent: false },
+          { label: 'Active Scripts',      value: active_scripts,            accent: true  },
+          { label: 'Obfuscations Left',   value: obf_remaining_display,     accent: false },
+          { label: 'Total Projects',      value: total_projects,            accent: false },
+        ] as const).map(card => (
+          <Card key={card.label} className={cn('relative overflow-hidden', card.accent && 'border-violet-500/20')}>
+            {card.accent && (
+              <div
+                className="absolute -top-8 -right-8 w-24 h-24 rounded-full pointer-events-none"
+                style={{ background: 'radial-gradient(circle, rgba(139,92,246,0.15) 0%, transparent 70%)' }}
+              />
+            )}
+            <Card.Content className="flex flex-col gap-2 px-3 py-3 items-start justify-start">
+              <span className="text-sm text-foreground/40">{card.label}</span>
+              <span className={cn(
+                'text-[2rem] font-medium tracking-tight leading-none',
+                card.accent ? 'text-violet-300' : 'text-foreground',
+              )}>
+                {card.value}
+              </span>
+            </Card.Content>
+          </Card>
+        ))}
+      </div>
+
+      {/* - empty state - */}
+      {projects.length === 0 && (
+        <Card>
+          <Card.Content className="flex flex-col items-center justify-center gap-4 py-16">
+            <div className="flex items-center justify-center w-12 h-12 rounded-2xl bg-white/[0.04]">
+              <FolderOpen size={22} color="rgba(255,255,255,0.2)" />
+            </div>
+            <div className="text-center">
+              <p className="text-sm font-medium text-foreground/50">No projects yet</p>
+              <p className="text-xs text-foreground/25 mt-1">Create a project to start managing your scripts</p>
+            </div>
+            <Button variant="primary" size="sm" onPress={() => router.push('/project')}>
+              <Plus width={13} height={13} />
+              Add Project
+            </Button>
+          </Card.Content>
+        </Card>
+      )}
+
+      {/* - project cards - */}
+      {projects.map(project => (
+        <Card key={project.id}>
+
+            {/* - project header - */}
+            <Card.Header>
+              <div className="flex items-center justify-between w-full">
+                <div>
+                  <Card.Title style={{ letterSpacing: '-0.3px' }}>{project.name}</Card.Title>
+                  {project.created_at !== '—' && (
+                    <Card.Description className="mt-0.5">Created {project.created_at}</Card.Description>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button variant="primary" size="sm" onPress={() => { set_add_project_uuid(project.uuid); add_script_state.open() }}>
+                    <Plus width={13} height={13} />
+                    Add Script
+                  </Button>
+                  <Dropdown>
+                    <Button isIconOnly variant="ghost" size="sm" aria-label="Project actions">
+                      <svg width="15" height="15" viewBox="0 0 15 15" fill="none">
+                        <circle cx="3"   cy="7.5" r="1.3" fill="currentColor" opacity="0.45" />
+                        <circle cx="7.5" cy="7.5" r="1.3" fill="currentColor" opacity="0.45" />
+                        <circle cx="12"  cy="7.5" r="1.3" fill="currentColor" opacity="0.45" />
+                      </svg>
+                    </Button>
+                    <Dropdown.Popover placement="bottom end">
+                      <Dropdown.Menu onAction={key => {
+                        if (key === 'copy-uuid') navigator.clipboard.writeText(project.uuid).then(() => toast.success('Project UUID copied')).catch(() => {})
+                        if (key === 'edit')       router.push(`/project/${project.uuid}`)
+                        if (key === 'delete')   { set_delete_project(project); delete_project_state.open() }
+                      }}>
+                        <Dropdown.Item id="detail"   textValue="Project Detail"><Label>Project Detail</Label></Dropdown.Item>
+                        <Dropdown.Item id="edit"     textValue="Edit Project">  <Label>Edit Project</Label>  </Dropdown.Item>
+                        <Dropdown.Section>
+                          <Dropdown.Item id="copy-uuid" textValue="Copy Project UUID">           <Label>Copy Project UUID</Label>           </Dropdown.Item>
+                          <Dropdown.Item id="delete"    textValue="Delete Project" variant="danger"><Label>Delete Project</Label></Dropdown.Item>
+                        </Dropdown.Section>
+                      </Dropdown.Menu>
+                    </Dropdown.Popover>
+                  </Dropdown>
+                </div>
+              </div>
+            </Card.Header>
+
+          {/* - script table - */}
+          {project.scripts.length === 0 ? (
+              <Card.Content className="px-5 py-12 text-center">
+                <p className="text-sm text-foreground/20">No scripts in this project.</p>
+              </Card.Content>
+            ) : (
+              <Card.Content className="p-0">
+                <Table className="[&_td]:py-2 [&_th]:py-2 [&_th]:font-normal">
+                  <Table.ScrollContainer>
+                    <Table.Content>
+                      <Table.Header>
+                        <Table.Column id="script" isRowHeader>Script</Table.Column>
+                        <Table.Column id="status"            >Status</Table.Column>
+                        <Table.Column id="version"           >Version</Table.Column>
+                        <Table.Column id="updated"           >Last Updated</Table.Column>
+                        <Table.Column id="actions"           >{''}</Table.Column>
+                      </Table.Header>
+                      <Table.Body>
+                        {project.scripts.map(script => (
+                          <Table.Row key={script.id} id={script.id}>
+
+                            {/* - script name + toggle + meta - */}
+                            <Table.Cell>
+                              <div className="flex items-center gap-3">
+                                <Switch
+                                  isSelected={script.status === 'active'}
+                                  isDisabled={toggling_ids.has(script.uuid)}
+                                  onChange  ={() => handle_toggle(project.uuid, script)}
+                                >
+                                  <Switch.Control>
+                                    <Switch.Thumb />
+                                  </Switch.Control>
+                                </Switch>
+                                <DocumentText size={16} color="rgba(255,255,255,0.25)" className="shrink-0" />
+                                <div className="min-w-0">
+                                  <p className="text-sm text-foreground/80 font-normal truncate" style={{ letterSpacing: '-0.2px' }}>
+                                    {script.name}
+                                  </p>
+                                  {script.created_at !== '—' && (
+                                    <p className="text-xs text-foreground/30 mt-0.5 whitespace-nowrap">Created {script.created_at}</p>
+                                  )}
+                                </div>
+                              </div>
+                            </Table.Cell>
+
+                            {/* - status - */}
+                            <Table.Cell>
+                              <ScriptStatusChip status={script.status} />
+                            </Table.Cell>
+
+                            {/* - version - */}
+                            <Table.Cell>
+                              <span className="text-sm text-foreground/50">{fmt_version(script.version)}</span>
+                            </Table.Cell>
+
+                            {/* - last updated - */}
+                            <Table.Cell>
+                              <span className="text-sm text-foreground/35 whitespace-nowrap">{script.updated_at}</span>
+                            </Table.Cell>
+
+                            {/* - actions - */}
+                            <Table.Cell>
+                              <Dropdown>
+                                <Button isIconOnly variant="ghost" size="sm" aria-label="Script actions">
+                                  <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+                                    <circle cx="2.5"  cy="7" r="1.3" fill="currentColor" opacity="0.45" />
+                                    <circle cx="7"    cy="7" r="1.3" fill="currentColor" opacity="0.45" />
+                                    <circle cx="11.5" cy="7" r="1.3" fill="currentColor" opacity="0.45" />
+                                  </svg>
+                                </Button>
+                                <Dropdown.Popover placement="bottom end">
+                                  <Dropdown.Menu onAction={key => {
+                                    if (key === 'detail') { set_detail_script({ script, project_uuid: project.uuid }); detail_modal_state.open() }
+                                    if (key === 'edit')      set_edit_script({ script, project_uuid: project.uuid })
+                                    if (key === 'copy-uuid') {
+                                      if (navigator?.clipboard?.writeText) {
+                                        navigator.clipboard.writeText(script.uuid).then(() => toast.success('Script UUID copied')).catch(() => {})
+                                      } else {
+                                        const _el = document.createElement('textarea')
+                                        _el.value = script.uuid
+                                        _el.style.position = 'fixed'
+                                        _el.style.opacity  = '0'
+                                        document.body.appendChild(_el)
+                                        _el.select()
+                                        document.execCommand('copy')
+                                        document.body.removeChild(_el)
+                                        toast.success('Script UUID copied')
+                                      }
+                                    }
+                                    if (key === 'delete')   { set_delete_script({ script, project_uuid: project.uuid }); delete_script_state.open() }
+                                    if (key === 'download')  handle_download(project.uuid, script)
+                                  }}>
+                                    <Dropdown.Item id="detail"   textValue="Script Detail">  <Label>Script Detail</Label>  </Dropdown.Item>
+                                    <Dropdown.Item id="edit"     textValue="Edit Script">    <Label>Edit Script</Label>    </Dropdown.Item>
+                                    <Dropdown.Item id="download" textValue="Download Loader"><Label>Download Loader</Label></Dropdown.Item>
+                                    <Dropdown.Section>
+                                      <Dropdown.Item id="copy-uuid" textValue="Copy Script UUID">             <Label>Copy Script UUID</Label>             </Dropdown.Item>
+                                      <Dropdown.Item id="delete"    textValue="Delete Script" variant="danger"><Label>Delete Script</Label></Dropdown.Item>
+                                    </Dropdown.Section>
+                                  </Dropdown.Menu>
+                                </Dropdown.Popover>
+                              </Dropdown>
+                            </Table.Cell>
+
+                          </Table.Row>
+                        ))}
+                      </Table.Body>
+                    </Table.Content>
+                  </Table.ScrollContainer>
+                </Table>
+              </Card.Content>
+            )}
+
+        </Card>
+      ))}
+
+      {/* - add project button — only when projects exist, empty state handles the zero case - */}
+      {projects.length > 0 && (
+        <div className="flex justify-center pt-1">
+          <Button variant="primary" onPress={() => router.push('/project')} >
+            <Plus width={13} height={13} />
+            Add Project
+          </Button>
+        </div>
+      )}
+
+      {/* - downloading modal - */}
+      <AppModal
+        state          ={download_modal_state}
+        title          ="Downloading Loader"
+        icon           ={<DownloadMinimalistic size={18} color="currentColor" />}
+        icon_class_name="bg-default/40 text-foreground/70"
+        size           ="sm"
+        dismissable    ={false}
+        footer         ={<></>}
+      >
+        <div className="flex flex-col gap-3 py-1">
+          <p className="text-sm text-foreground/60">
+            Downloading <span className="text-foreground/90 font-medium">{downloading}</span>...
+          </p>
+          <ProgressBar aria-label="Download progress" value={dl_progress} minValue={0} maxValue={100}>
+            <ProgressBar.Track>
+              <ProgressBar.Fill />
+            </ProgressBar.Track>
+          </ProgressBar>
+          <p className="text-xs text-foreground/40 tabular-nums">{Math.round(dl_progress)}%</p>
+        </div>
+      </AppModal>
+
+      {/* - delete script modal - */}
+      <AppModal
+        state          ={delete_script_state}
+        title          ={`Delete "${delete_script?.script.name ?? ''}"`}
+        icon           ={<TrashBinTrash size={18} color="currentColor" />}
+        icon_class_name="bg-danger/10 text-danger"
+        size           ="sm"
+        footer={
+          <>
+            <Button variant="secondary" onPress={() => { delete_script_state.close(); set_delete_script(null) }}>Cancel</Button>
+            <Button variant="danger" isDisabled={deleting_script} onPress={handle_delete_script}>
+              {deleting_script ? 'Deleting...' : 'Delete'}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-foreground/50 leading-relaxed">
+          This script will be permanently deleted and cannot be recovered. Make sure you have a backup.
+        </p>
+      </AppModal>
+
+      {/* - delete project modal - */}
+      <AppModal
+        state          ={delete_project_state}
+        title          ={`Delete "${delete_project?.name ?? ''}"`}
+        icon           ={<TrashBinTrash size={18} color="currentColor" />}
+        icon_class_name="bg-danger/10 text-danger"
+        size           ="sm"
+        footer={
+          <>
+            <Button variant="secondary" onPress={() => { delete_project_state.close(); set_delete_project(null) }}>Cancel</Button>
+            <Button variant="danger" isDisabled={deleting_project} onPress={handle_delete_project}>
+              {deleting_project ? 'Deleting...' : 'Delete'}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-foreground/50 leading-relaxed">
+          This project and all its scripts will be permanently deleted. This action cannot be undone.
+        </p>
+      </AppModal>
+
+      {/* - edit script modal - */}
+      <EditScriptModal
+        plan        ={plan}
+        script      ={edit_script?.script ?? null}
+        project_uuid={edit_script?.project_uuid ?? null}
+        on_close    ={() => set_edit_script(null)}
+        on_saved    ={(updated) => {
+          const p_uuid = edit_script!.project_uuid
+          set_projects(prev => prev.map(p =>
+            p.uuid !== p_uuid ? p : {
+              ...p,
+              scripts: p.scripts.map(s => s.uuid !== updated.uuid ? s : { ...updated, project_uuid_raw: p_uuid }),
+            }
+          ))
+          set_edit_script(null)
+        }}
+      />
+
+      {/* - script detail modal - */}
+      <ScriptDetailModal
+        script      ={detail_script?.script ?? null}
+        project_uuid={detail_script?.project_uuid ?? null}
+        state       ={detail_modal_state}
+      />
+
+      {/* - add script modal - */}
+      <AddScriptModal
+        plan        ={plan}
+        project_uuid={add_project_uuid}
+        state       ={add_script_state}
+        on_created  ={uuid => {
+          set_add_project_uuid(null)
+          // - re-fetch projects to show new script immediately - \\
+          if (!user?.sub) return
+          fetch(`/api/v3/accounts/${user.sub}/details?ignore=analytics`)
+            .then(r => r.json())
+            .then((env: { success: boolean; data: account_details_response }) => {
+              if (env.success && env.data) set_projects(env.data.projects.map(map_to_project))
+            })
+            .catch(() => {})
+        }}
+      />
+
+
+    </div>
+  )
+}
+

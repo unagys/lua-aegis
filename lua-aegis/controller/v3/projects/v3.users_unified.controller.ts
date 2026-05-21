@@ -1,0 +1,424 @@
+import { NextRequest, NextResponse }       from 'next/server'
+import { z }                               from 'zod'
+import { accept_either_auth }              from '@core/security/accept_either_auth'
+import { parse_expire_time }               from '@core/security/parse_expire_time'
+import { discord_user_lookup }             from '@/controller/v3/discord/v3.discord_user.controller'
+import * as projects                       from '@core/database/dal/projects'
+import * as users_dal                      from '@core/database/dal/users'
+import * as unused_keys                    from '@core/database/dal/unused_keys'
+import * as audit                          from '@core/logger/audit'
+import * as models                         from '@/models'
+import type { project_with_scripts }       from '@core/database/dal/projects'
+import { __key_length, __key_alphabet }    from '@/lib/constants'
+
+// - top-level handlers for POST / PATCH / DELETE / GET on /api/v3/projects/{uuid}/users.            - \\
+// - implements the §1 spec from project_api_v3_redesign:                                             - \\
+// -   POST   { discord_id, note?, expire_time? }                  → single whitelist                  - \\
+// -   POST   { discord_ids: [...], note?, expire_time? }          → bulk whitelist                    - \\
+// -   PATCH  { script_key, note?, expire_time? }                  → update note / expiry             - \\
+// -   DELETE { script_key }                                       → delete key (unclaimed) or revoke - \\
+// -   GET    ?limit=&offset=                                      → paginated list (bot-facing)      - \\
+// -                                                                                                    - \\
+// - all routes auth via Bearer api_key + verify project ownership.                                    - \\
+
+const __discord_id_re = /^\d{17,20}$/
+const __key_re        = /^[A-Za-z0-9]{32}$/
+const __max_mass      = 100
+
+interface __ctx_ok {
+  ok        : true
+  account_id: string
+  project   : project_with_scripts
+  hdrs      : Record<string, string>
+}
+
+interface __ctx_err {
+  ok      : false
+  response: NextResponse
+}
+
+/**
+ * @description bearer api_key gate + project ownership check. shared across all unified handlers.
+ * @param {NextRequest} req
+ * @param {string} project_uuid
+ * @param {string} bucket
+ * @returns {Promise<__ctx_ok | __ctx_err>}
+ */
+async function __bot_gate(
+
+  req         : NextRequest,
+  project_uuid: string,
+  bucket      : string,
+
+): Promise<__ctx_ok | __ctx_err> {
+
+  const gate = await accept_either_auth(req, bucket)
+  if (!gate.ok) return gate
+  const { account_id, hdrs } = gate
+
+  const project = await projects.project_by_id(project_uuid, account_id).catch(() => null)
+  if (!project) {
+    return {
+      ok      : false,
+      response: NextResponse.json(
+        models.err_response('Project not found', 'NOT_FOUND'),
+        { status: 404, headers: hdrs },
+      ),
+    }
+  }
+
+  return { ok: true, account_id, project, hdrs }
+
+}
+
+/**
+ * @description fresh 32-char mixed-case license key.
+ * @returns {string}
+ */
+function __gen_key(): string {
+
+  const arr = crypto.getRandomValues(new Uint8Array(__key_length))
+  return Array.from(arr).map(b => __key_alphabet[b % __key_alphabet.length]).join('')
+
+}
+
+/**
+ * @description issue a single key bound to a discord_id by inserting straight into users (status='no_hwid').
+ *   mirrors the path used by handle_bot_whitelist. requires the project to have at least one script.
+ * @returns {Promise<{ ok: true; user: users_dal.user_row } | { ok: false; reason: string }>}
+ */
+async function __issue_key_for_discord(
+
+  project   : project_with_scripts,
+  discord_id: string,
+  note      : string | null,
+  key_expire: number | null,
+
+): Promise<{ ok: true; user: users_dal.user_row } | { ok: false; reason: string }> {
+
+  const __script_id = project.scripts?.[0]?.id
+  if (!__script_id) return { ok: false, reason: 'Project has no scripts to bind keys to' }
+
+  // - resolve Discord username + avatar server-side via the cached /api/v3/discord/user/details core. -\\
+  // -  the bot used to pass these as body fields, but the dashboard now owns the lookup so callers     -\\
+  // -  don't need DISCORD_BOT_TOKEN. cache hit → ~0ms; cold → ~200-500ms (1h TTL). null on Discord     -\\
+  // -  failure → degrade gracefully, the row stores null for both fields and the dashboard falls back -\\
+  // -  to its initial-letter avatar.                                                                   -\\
+  const __dc = await discord_user_lookup(discord_id).catch(() => null)
+
+  const __key = __gen_key()
+  try {
+    const user = await users_dal.user_redeem_key({
+      project_id      : project.id,
+      script_id       : __script_id,
+      user_key        : __key,
+      discord_id,
+      discord_username: __dc?.username   ?? null,
+      discord_avatar  : __dc?.avatar_url ?? null,
+      key_note        : note,
+      key_expire      : key_expire,
+    })
+    return { ok: true, user }
+  } catch (e) {
+    console.log('[ - USERS_ISSUE_KEY - ]', (e as Error).message)
+    return { ok: false, reason: 'Failed to insert key' }
+  }
+
+}
+
+// !!! POST — whitelist (single or bulk depending on body shape) !!! \\
+
+const __post_single_schema = z.object({
+  discord_id : z.string().regex(__discord_id_re),
+  note       : z.string().max(256).optional(),
+  expire_time: z.union([z.string(), z.number()]).optional(),
+})
+
+const __post_bulk_schema = z.object({
+  discord_ids: z.array(z.string().regex(__discord_id_re)).min(1).max(__max_mass),
+  note       : z.string().max(256).optional(),
+  expire_time: z.union([z.string(), z.number()]).optional(),
+})
+
+/**
+ * @description POST /api/v3/projects/:project_uuid/users — body-shape-dispatched whitelist.
+ *   `{ discord_id }` → single key. `{ discord_ids: [...] }` → bulk (max 100).
+ * @param {NextRequest} req
+ * @param {{ project_uuid: string }} params
+ * @returns {Promise<NextResponse>}
+ */
+export async function handle_users_post(
+
+  req   : NextRequest,
+  params: { project_uuid: string },
+
+): Promise<NextResponse> {
+
+  const ctx = await __bot_gate(req, params.project_uuid, 'users_post')
+  if (!ctx.ok) return ctx.response
+  const { account_id, project, hdrs } = ctx
+
+  let body: unknown
+  try { body = await req.json() }
+  catch { return NextResponse.json(models.err_response('Invalid JSON', 'BAD_REQUEST'), { status: 400, headers: hdrs }) }
+
+  const __is_bulk = body && typeof body === 'object' && Array.isArray((body as { discord_ids?: unknown }).discord_ids)
+
+  if (__is_bulk) {
+    const parsed = __post_bulk_schema.safeParse(body)
+    if (!parsed.success) {
+      return NextResponse.json(models.err_response(parsed.error.issues[0].message, 'VALIDATION'), { status: 422, headers: hdrs })
+    }
+    const __exp = parse_expire_time(parsed.data.expire_time)
+    if (!__exp.ok) {
+      return NextResponse.json(models.err_response(__exp.message, 'VALIDATION'), { status: 422, headers: hdrs })
+    }
+
+    const __generated: Array<{ discord_id: string; generated_key: string; key_expire: number | null }> = []
+    const __skipped  : Array<{ discord_id: string; reason: string }> = []
+
+    // - warm the discord lookup cache in parallel for every id in the batch BEFORE the sequential   -\\
+    // -  per-id insert loop. without this each __issue_key_for_discord call would hit the Discord    -\\
+    // -  API serially (100 ids × ~300ms ≈ 30s, blowing the request budget). Promise.allSettled means -\\
+    // -  individual failures don't abort the warmup.                                                  -\\
+    await Promise.allSettled(parsed.data.discord_ids.map(__did => discord_user_lookup(__did)))
+
+    for (const __did of parsed.data.discord_ids) {
+      const __existing = await users_dal.user_by_discord(project.id, __did).catch(() => null)
+      if (__existing) {
+        __skipped.push({ discord_id: __did, reason: 'already_whitelisted' })
+        continue
+      }
+      const __r = await __issue_key_for_discord(project, __did, parsed.data.note ?? null, __exp.expire)
+      if (__r.ok) {
+        __generated.push({ discord_id: __did, generated_key: __r.user.user_key, key_expire: __r.user.key_expire ?? null })
+      } else {
+        __skipped.push({ discord_id: __did, reason: __r.reason })
+      }
+    }
+
+    audit.audit_log({ event: 'key.generate', metadata: { mode: 'bot_bulk', project_id: project.id, count: __generated.length, owner_id: account_id } })
+
+    return NextResponse.json(
+      models.ok_response({ message: 'Bulk whitelist complete', generated: __generated, skipped: __skipped }),
+      { status: 200, headers: hdrs },
+    )
+  }
+
+  // - single -\\
+  const parsed = __post_single_schema.safeParse(body)
+  if (!parsed.success) {
+    return NextResponse.json(models.err_response(parsed.error.issues[0].message, 'VALIDATION'), { status: 422, headers: hdrs })
+  }
+  const __exp = parse_expire_time(parsed.data.expire_time)
+  if (!__exp.ok) {
+    return NextResponse.json(models.err_response(__exp.message, 'VALIDATION'), { status: 422, headers: hdrs })
+  }
+
+  const __existing = await users_dal.user_by_discord(project.id, parsed.data.discord_id).catch(() => null)
+  if (__existing) {
+    return NextResponse.json(
+      models.err_response('User is already whitelisted on this project', 'ALREADY_HAS_KEY'),
+      { status: 409, headers: hdrs },
+    )
+  }
+
+  const __r = await __issue_key_for_discord(project, parsed.data.discord_id, parsed.data.note ?? null, __exp.expire)
+  if (!__r.ok) {
+    return NextResponse.json(models.err_response(__r.reason, 'INTERNAL'), { status: 500, headers: hdrs })
+  }
+
+  audit.audit_log({ event: 'key.generate', metadata: { mode: 'bot_single', project_id: project.id, discord_id: parsed.data.discord_id, owner_id: account_id } })
+
+  return NextResponse.json(
+    models.ok_response({
+      message      : 'Whitelisted',
+      generated_key: __r.user.user_key,
+      key_expire   : __r.user.key_expire ?? null,
+      discord_id   : __r.user.discord_id ?? null,
+    }),
+    { status: 200, headers: hdrs },
+  )
+
+}
+
+// !!! PATCH — update note / expiry on a key !!! \\
+
+const __patch_schema = z.object({
+  script_key  : z.string().regex(__key_re),
+  note        : z.string().max(256).optional(),
+  expire_time : z.union([z.string(), z.number()]).optional(),
+})
+
+/**
+ * @description PATCH /api/v3/projects/:project_uuid/users — update note/expiry on a script_key.
+ *   v1 supports claimed users only (resolves via users table). unclaimed unused_keys mutations
+ *   would need new DAL ops and aren't covered here.
+ * @param {NextRequest} req
+ * @param {{ project_uuid: string }} params
+ * @returns {Promise<NextResponse>}
+ */
+export async function handle_users_patch(
+
+  req   : NextRequest,
+  params: { project_uuid: string },
+
+): Promise<NextResponse> {
+
+  const ctx = await __bot_gate(req, params.project_uuid, 'users_patch')
+  if (!ctx.ok) return ctx.response
+  const { account_id, project, hdrs } = ctx
+
+  let body: unknown
+  try { body = await req.json() }
+  catch { return NextResponse.json(models.err_response('Invalid JSON', 'BAD_REQUEST'), { status: 400, headers: hdrs }) }
+
+  const parsed = __patch_schema.safeParse(body)
+  if (!parsed.success) {
+    return NextResponse.json(models.err_response(parsed.error.issues[0].message, 'VALIDATION'), { status: 422, headers: hdrs })
+  }
+
+  const __exp_provided = parsed.data.expire_time !== undefined
+  let __exp: number | null = null
+  if (__exp_provided) {
+    const __r = parse_expire_time(parsed.data.expire_time)
+    if (!__r.ok) {
+      return NextResponse.json(models.err_response(__r.message, 'VALIDATION'), { status: 422, headers: hdrs })
+    }
+    __exp = __r.expire
+  }
+
+  const __user = await users_dal.user_by_key(project.id, parsed.data.script_key).catch(() => null)
+  if (!__user) {
+    return NextResponse.json(
+      models.err_response('No claimed user matches this key in this project', 'NOT_FOUND'),
+      { status: 404, headers: hdrs },
+    )
+  }
+
+  if (parsed.data.note !== undefined) {
+    await users_dal.user_update_note(__user.id, parsed.data.note ?? null).catch(() => undefined)
+  }
+  if (__exp_provided) {
+    await users_dal.user_update_expire(__user.id, __exp).catch(() => undefined)
+  }
+
+  audit.audit_log({ event: 'user.update', metadata: { project_id: project.id, user_id: __user.id, owner_id: account_id, fields: { note: parsed.data.note !== undefined, expire: __exp_provided } } })
+
+  const __refreshed = await users_dal.user_by_id(__user.id).catch(() => __user)
+  return NextResponse.json(
+    models.ok_response({
+      message  : 'User updated',
+      user_data: __refreshed ?? __user,
+    }),
+    { status: 200, headers: hdrs },
+  )
+
+}
+
+// !!! DELETE — delete key (unclaimed) or delete user row (claimed) !!! \\
+
+const __delete_schema = z.object({
+  script_key: z.string().regex(__key_re),
+})
+
+/**
+ * @description DELETE /api/v3/projects/:project_uuid/users — delete a key by script_key.
+ *   if claimed → users row deleted (cascades via FK).
+ *   if unclaimed → unused_keys row deleted.
+ * @param {NextRequest} req
+ * @param {{ project_uuid: string }} params
+ * @returns {Promise<NextResponse>}
+ */
+export async function handle_users_delete(
+
+  req   : NextRequest,
+  params: { project_uuid: string },
+
+): Promise<NextResponse> {
+
+  const ctx = await __bot_gate(req, params.project_uuid, 'users_delete')
+  if (!ctx.ok) return ctx.response
+  const { account_id, project, hdrs } = ctx
+
+  let body: unknown
+  try { body = await req.json() }
+  catch { return NextResponse.json(models.err_response('Invalid JSON', 'BAD_REQUEST'), { status: 400, headers: hdrs }) }
+
+  const parsed = __delete_schema.safeParse(body)
+  if (!parsed.success) {
+    return NextResponse.json(models.err_response(parsed.error.issues[0].message, 'VALIDATION'), { status: 422, headers: hdrs })
+  }
+
+  const __user = await users_dal.user_by_key(project.id, parsed.data.script_key).catch(() => null)
+  if (__user) {
+    await users_dal.user_delete(__user.id).catch(e => { console.log('[ - USERS_DELETE - ]', (e as Error).message) })
+    audit.audit_log({ event: 'user.delete', metadata: { project_id: project.id, user_id: __user.id, owner_id: account_id, mode: 'claimed' } })
+    return NextResponse.json(
+      models.ok_response({ message: 'Deleted user and revoked key' }),
+      { status: 200, headers: hdrs },
+    )
+  }
+
+  // - unclaimed key: project-scoped check then global delete (unused_delete takes only `key`) -\\
+  const __unused = await unused_keys.unused_get(parsed.data.script_key, project.id).catch(() => null)
+  if (!__unused) {
+    return NextResponse.json(
+      models.err_response('Key not found in this project', 'NOT_FOUND'),
+      { status: 404, headers: hdrs },
+    )
+  }
+  await unused_keys.unused_delete(parsed.data.script_key).catch(e => { console.log('[ - USERS_DELETE_UNUSED - ]', (e as Error).message) })
+
+  audit.audit_log({ event: 'key.revoke', metadata: { project_id: project.id, key: parsed.data.script_key, owner_id: account_id, mode: 'unclaimed' } })
+
+  return NextResponse.json(
+    models.ok_response({ message: 'Deleted unclaimed key' }),
+    { status: 200, headers: hdrs },
+  )
+
+}
+
+// !!! GET — paginated list of users in this project !!! \\
+
+/**
+ * @description GET /api/v3/projects/:project_uuid/users?limit=&offset= — paginated user list (bot-facing).
+ *   default limit 50, max 200. offset-based to match users_dal.users_by_project.
+ * @param {NextRequest} req
+ * @param {{ project_uuid: string }} params
+ * @returns {Promise<NextResponse>}
+ */
+export async function handle_users_get_list(
+
+  req   : NextRequest,
+  params: { project_uuid: string },
+
+): Promise<NextResponse> {
+
+  const ctx = await __bot_gate(req, params.project_uuid, 'users_list')
+  if (!ctx.ok) return ctx.response
+  const { project, hdrs } = ctx
+
+  const __url    = new URL(req.url)
+  const __limit  = Math.min(Math.max(parseInt(__url.searchParams.get('limit')  ?? '50', 10) || 50, 1), 200)
+  const __offset = Math.max(parseInt(__url.searchParams.get('offset') ?? '0',  10) || 0, 0)
+
+  let __rows: users_dal.user_row[] = []
+  try {
+    __rows = await users_dal.users_by_project(project.id, __limit, __offset)
+  } catch (e) {
+    console.log('[ - USERS_GET_LIST - ]', (e as Error).message)
+    return NextResponse.json(models.err_response('Failed to list users', 'INTERNAL'), { status: 500, headers: hdrs })
+  }
+
+  return NextResponse.json(
+    models.ok_response({
+      users      : __rows,
+      limit      : __limit,
+      offset     : __offset,
+      next_offset: __rows.length === __limit ? __offset + __limit : null,
+    }),
+    { status: 200, headers: hdrs },
+  )
+
+}

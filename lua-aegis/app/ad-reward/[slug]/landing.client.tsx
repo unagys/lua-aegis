@@ -1,0 +1,1233 @@
+'use client'
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { motion, AnimatePresence, useReducedMotion } from 'motion/react'
+import Link from 'next/link'
+import Image from 'next/image'
+import { Gift, Copy, ConfoundedSquare, DangerCircle } from '@solar-icons/react'
+import { Table } from '@hui-component/table'
+import { Chip } from '@hui-component/chip'
+import { Button } from '@hui-component/button'
+import { Popover } from '@hui-component/popover'
+import { ScrollShadow } from '@heroui/react'
+import { DotLoader } from './_dot_loader'
+import { compute_fingerprint } from './_fingerprint'
+import { decrypt_bootstrap } from '@/lib/bootstrap_crypto'
+import * as rw from '@/lib/reward_wire'
+import { detect_incognito } from '@/lib/incognito_detect'
+import { AegisLogo } from '@/components/icons/aegis_logo'
+import { discord_avatar_url, normalise_discord_avatar } from '@/lib/discord_avatar'
+
+// - public /r/<slug> — key management surface for the visitor. shows the reward header  - \\
+// - with a START button and a list of keys this visitor has earned for this reward.       - \\
+// -                                                                                          - \\
+// - When reward.require_dc_oauth2=true (the new gated UX):                                   - \\
+// -   - landing page first shows a "Sign in with Discord" card before any START affordance   - \\
+// -   - after Discord OAuth, the __aegis_rwd_dc_user cookie carries the discord identity      - \\
+// -   - key list is server-side, fetched from /api/v3/r/<slug>/my-keys; survives device swap  - \\
+// -                                                                                            - \\
+// - When require_dc_oauth2=false (the anonymous path):                                          - \\
+// -   - no sign-in step — visitor sees START immediately                                          - \\
+// -   - keys are read from /my-keys with no identity → currently returns empty (FingerprintJS     - \\
+// -     integration is deferred per /learned/todo/00-rewards-production-readiness.md P1.5)        - \\
+// -                                                                                                  - \\
+// - style: dark skeuomorphic per todo/SKILL.md — scene #0f0f0f, raised shell                       - \\
+// - #202020→#191919 with top-light inset highlights + black lift, inset wells for the              - \\
+// - progress track and per-key rows.                                                                 - \\
+
+// - wire shape from /b. single opaque field `d` carries the AES-GCM blob with salt + IV + ct+tag - \\
+// - all packed. discord_user + policy flags + session creds all live INSIDE the blob — nothing    - \\
+// - readable on the wire surface. oauth_start_url is not on the wire either; we rebuild it from   - \\
+// - the slug already present in window.location.                                                   - \\
+// - /b response data is `{ [daily_name('d')]: blob }` — the outer JSON key rotates every UTC day. - \\
+// - typed as a permissive record so we can read by the runtime-derived key.                       - \\
+type bootstrap_envelope = Record<string, string>
+
+interface bootstrap_secret {
+  reward_name: string
+  project_name: string
+  total_checkpoints: number
+  require_dc_oauth2: boolean
+  fingerprinting: boolean
+  block_incognito: boolean
+  allow_extend: boolean
+  reward_duration_s: number
+  discord_user: { id: string; username: string; avatar: string | null } | null
+  // - session credentials for the wire-encryption layer. extracted after decrypting /b, stored in - \\
+  // - a useState pair, used by every subsequent reward API call through rw.reward_request().      - \\
+  session_token: string
+  session_key_b64: string
+}
+
+interface bootstrap_data {
+  reward_name: string
+  project_name: string
+  total_checkpoints: number
+  require_dc_oauth2: boolean
+  fingerprinting: boolean
+  block_incognito: boolean
+  allow_extend: boolean
+  reward_duration_s: number
+  discord_user?: { id: string; username: string; avatar: string | null } | null
+  oauth_start_url: string
+}
+
+// - sitekey is bundled into the client via NEXT_PUBLIC_TURNSTILE_SITE_KEY so the verify modal     - \\
+// - can mount Turnstile BEFORE we have a token to spend on /bootstrap. CF sitekeys are public by  - \\
+// - design + hostname-bound, so bundling is safe. empty string = no captcha required.              - \\
+const __sitekey = (process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? '').trim()
+
+interface api_envelope<T> {
+  success: boolean
+  data?: T
+  error?: string
+  code?: string
+  blacklist?: { hours: number; reason: string | null }
+}
+
+interface stored_key {
+  script_key: string
+  expires_at: number
+  issued_at: number
+}
+
+// !!! GLASS TOKENS (SKILL.md → todo/ad-reward-glass.md) — glass-over-photo, matched to Figma !!!
+
+const __scene_fallbk = 'bg-black'
+// - panel per Figma: rgba(33,33,33,0.8) tint + 50px blur. blur lives on this FIXED surface only. - \\
+const __glass_panel = 'bg-[#212121]/80 backdrop-blur-[50px]'
+// - soft float shadow. Figma shows none; a faint one stops the panel looking pasted onto the photo. - \\
+const __glass_panel_x = 'shadow-[0_30px_80px_-40px_#000000aa]'
+// - inset rows / wells — NO backdrop-blur (they sit inside the scroll area; blur there = repaint). - \\
+const __glass_inset = 'bg-white/[0.06]'
+// - white pill CTA (Start + sign-in) per Figma: white fill, black text, hairline edge. - \\
+const __btn_white = 'bg-white text-black border-[0.5px] border-white/20 hover:bg-white/90'
+// - tactile press easing for buttons + rows. - \\
+const __ease = 'ease-[cubic-bezier(0.32,0.72,0,1)]'
+// - legibility for the brand + legal links sitting directly on the (un-scrimmed) photo. - \\
+const __photo_text_shadow: React.CSSProperties = { textShadow: '0 1px 14px rgba(0,0,0,0.55)' }
+
+// - iOS-style continuous-corner smoothing. `corner-shape: squircle` is the proposed CSS standard - \\
+// - that ships behind a flag in Chromium 131+ and is being implemented in WebKit; browsers that  - \\
+// - don't recognise it fall back gracefully to the standard rounded corner.                       - \\
+const __squircle: React.CSSProperties = { cornerShape: 'squircle' } as React.CSSProperties
+
+function fmt_remaining(seconds: number): string {
+
+  if (seconds <= 0) return 'Expired'
+  const d = Math.floor(seconds / 86400)
+  const h = Math.floor((seconds % 86400) / 3600)
+  const m = Math.floor((seconds % 3600) / 60)
+  const s = seconds % 60
+  if (d > 0) return `${d}d ${h}h`
+  if (h > 0) return `${h}h ${m}m`
+  if (m > 0) return `${m}m ${s}s`
+  return `${s}s`
+
+}
+
+// - discord_avatar_url moved to @/lib/discord_avatar so the save-side (OAuth callback) + the     - \\
+// - read-side (users dashboard + this page) all share one implementation.                         - \\
+
+// - lightweight browser-name detect for the "browser blocked" copy (display only; the server's - \\
+// - normalize_browser is the authority for the actual block decision).                          - \\
+function detect_browser_name(): string {
+
+  if (typeof navigator === 'undefined') return 'this browser'
+  const ua = navigator.userAgent
+  if (/Edg\//.test(ua))       return 'Edge'
+  if (/OPR\/|Opera/.test(ua)) return 'Opera'
+  if (/Firefox\//.test(ua))   return 'Firefox'
+  if (/Chrome\//.test(ua))    return 'Chrome'
+  if (/Safari\//.test(ua))    return 'Safari'
+  return 'this browser'
+
+}
+
+export default function RewardLandingClient({ slug, slug_token, not_found = false }: { slug: string; slug_token: string; not_found?: boolean }) {
+
+  // - `slug` is the human-friendly /ad-reward/<slug> page URL piece — kept for hrefs back to the   - \\
+  // - landing page. `slug_token` is the opaque 32-hex used in every public API URL so the network  - \\
+  // - tab never reveals the reward's real slug.                                                     - \\
+
+  const [boot, set_boot] = useState<bootstrap_data | null>(null)
+  // - session credentials handed back inside the encrypted /b response. every subsequent reward    - \\
+  // - call uses these via rw.reward_request(). null until /b succeeds; presence implies "we can    - \\
+  // - talk to the encrypted reward API".                                                            - \\
+  const [session, set_session] = useState<{ session_token: string; session_key: Uint8Array } | null>(null)
+  const [err, set_err] = useState<string | null>(null)
+  // - loading is FALSE initially. /bootstrap is not fetched on mount — fetch only fires after  - \\
+  // - the visitor solves Turnstile + clicks Continue. while the fetch is in flight, loading is  - \\
+  // - true and the skeleton renders. when no captcha is configured (sitekey empty), we kick the  - \\
+  // - fetch immediately and skip the verify gate.                                                 - \\
+  const [loading, set_loading] = useState(false)
+  const [starting, set_starting] = useState(false)
+  const [keys, set_keys] = useState<stored_key[]>([])
+  const [copied_k, set_copied_k] = useState<string | null>(null)
+  const [now_s, set_now_s] = useState(() => Math.floor(Date.now() / 1000))
+  const [turnstile_token, set_turnstile_token] = useState<string | null>(null)
+  // - motion respects the visitor's reduced-motion preference (fade only, no slide/blur). - \\
+  const reduce_motion = useReducedMotion()
+  // - blacklist (fingerprint/ip/discord) — set when /s returns BLACKLISTED. terminal. - \\
+  const [blacklisted, set_blacklisted] = useState<{ hours: number; reason: string | null } | null>(null)
+  const turnstile_widget_ref = useRef<HTMLDivElement | null>(null)
+  // - tracks whether turnstile.render() already ran on this container so StrictMode's double - \\
+  // - effect invocation doesn't try to render a second widget into the same DOM node.        - \\
+  const turnstile_rendered_ref = useRef<boolean>(false)
+  // - entry-gate modal. starts true when a sitekey is bundled (NEXT_PUBLIC_TURNSTILE_SITE_KEY) so - \\
+  // - the visitor sees the captcha BEFORE any /bootstrap fetch fires. closes only after they solve. - \\
+  const [verify_open, set_verify_open] = useState<boolean>(not_found ? false : __sitekey !== '')
+  // - "read me first" privacy gate — shown right after verification, until the visitor accepts. - \\
+  // - default open so content never flashes first; an effect drops it if already accepted.       - \\
+  const [privacy_open, set_privacy_open] = useState<boolean>(true)
+  // - privacy-policy content fetched from /api/v3/r/pp (moved off the client). null = still loading. - \\
+  const [pp, set_pp] = useState<{ title: string; intro: string; sections: { heading: string; body: string[] }[] } | null>(null)
+  // - browser/country block — set when /s returns BROWSER_BLOCKED / COUNTRY_BLOCKED. terminal. - \\
+  const [blocked, set_blocked] = useState<{ kind: 'browser' | 'country'; name?: string } | null>(null)
+
+  // - intermediate-checkpoint return. the /ads callback now bounces the visitor back here with   - \\
+  // - ?cp=<position> instead of redirecting straight to the next step, so we can flash a          - \\
+  // - "Checkpoint N completed!" panel and auto-advance after a 2s beat. next_url is rebuilt from  - \\
+  // - slug_token + position; the click_token still rides the httpOnly cookie the step handler     - \\
+  // - reads. set from the URL in a mount effect (NOT a lazy initializer) so SSR + client agree —  - \\
+  // - reading window.location during render diverges the two trees and trips React hydration.     - \\
+  const [checkpoint_done, set_checkpoint_done] = useState<{ position: number; next_url: string } | null>(null)
+
+  // - flow error surfaced via ?err= when a navigation endpoint (the /ads callback or a /p/[idx]   - \\
+  // - step) found the session expired/finished. instead of dumping raw JSON on those top-level    - \\
+  // - navigations, the server bounces back here with ?err=<code>; we map it to a friendly message - \\
+  // - + show a recoverable error panel. set from the URL in a mount effect (see hydration note     - \\
+  // - above) rather than a lazy initializer.                                                        - \\
+  const [flow_error, set_flow_error] = useState<string | null>(null)
+
+  // - result modal — opens when the callback handler redirected us back with ?ct=<click_token>. - \\
+  // - that means the visitor just finished the chain. we POST /finish, render the issued key in   - \\
+  // - a modal, and let them copy it without leaving the page. dedicated /done route deprecated.    - \\
+  // -                                                                                                - \\
+  // - phase machine: 'verify' (turnstile gate) → 'issuing' (POST /finish in flight) →                 - \\
+  // - 'success' (key returned) | 'error' (server rejected). result_open + result_phase replace the    - \\
+  // - older "is result_key set?" check so the success state never paints until the visitor solves     - \\
+  // - the captcha AND /finish responds successfully.                                                   - \\
+  const [result_open, set_result_open] = useState(false)
+  const [result_phase, set_result_phase] = useState<'verify' | 'issuing' | 'success' | 'error'>('verify')
+  const [result_ct, set_result_ct] = useState<string | null>(null)
+  const [result_err, set_result_err] = useState<string | null>(null)
+  // - no separate Turnstile widget for the result modal: the entry-gate captcha that fires before  - \\
+  // - /b already proved humanity. once /b lands a session, do_finish auto-fires — the result modal  - \\
+  // - just transitions verify → issuing → success/error without a second captcha prompt.            - \\
+  // - incognito gate: proactive block modal. opens once we confirm boot.block_incognito=true   - \\
+  // - AND the browser fingerprint flags incognito. cannot be closed — visitor has to switch to   - \\
+  // - a non-private tab. server-side gate at /start is still in place as defence in depth.       - \\
+  const [incognito_block_open, set_incognito_block_open] = useState(false)
+
+  // - detect ?ct=<click_token> once on mount. opens the result modal in 'verify' phase so the     - \\
+  // - visitor solves a fresh Turnstile widget BEFORE /finish runs. the entry-gate token they used  - \\
+  // - on /bootstrap was consumed there + expired by now (ad chain takes minutes), so we mint a     - \\
+  // - new captcha here. clears ?ct from the URL so a refresh doesn't re-fire the flow.              - \\
+  // -                                                                                                 - \\
+  // - IMPORTANT: do NOT open the result modal here. it would render on top of the entry-gate         - \\
+  // - Turnstile and block the visitor from solving the captcha — they'd be stuck staring at          - \\
+  // - "Preparing your key" forever because /b never fires without a Turnstile token. instead store    - \\
+  // - the click_token only; a separate useEffect (below) opens the modal once /b has handed back a    - \\
+  // - session, by which point we're ready to fire /f immediately.                                      - \\
+  useEffect(() => {
+
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const ct = params.get('ct')
+    if (!ct) return
+
+    // - strip ?ct= from the URL without reloading - \\
+    params.delete('ct')
+    const new_url = window.location.pathname + (params.toString() ? `?${params}` : '')
+    window.history.replaceState({}, '', new_url)
+
+    set_result_ct(ct)
+    set_result_err(null)
+    set_result_phase('verify')
+
+  }, [slug])
+
+  // - checkpoint return (client-only): detect ?cp=, set the completion state + strip ?cp=/?total= - \\
+  // - from the URL so a refresh doesn't re-flash the panel. runs once on mount.                    - \\
+  useEffect(() => {
+
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const cp_raw = params.get('cp')
+    if (!cp_raw) return
+    const position = parseInt(cp_raw, 10)
+    if (!Number.isFinite(position) || position < 1) return
+
+    params.delete('cp')
+    params.delete('total')
+    const new_url = window.location.pathname + (params.toString() ? `?${params}` : '')
+    window.history.replaceState({}, '', new_url)
+
+    set_checkpoint_done({ position, next_url: `/api/v3/r/${slug_token}/p/${position + 1}` })
+
+  }, [slug_token])
+
+  // - once the completion state is set, auto-advance to the next step after a 2s beat. - \\
+  useEffect(() => {
+
+    if (!checkpoint_done) return
+    const t = setTimeout(() => { window.location.href = checkpoint_done.next_url }, 2000)
+    return () => clearTimeout(t)
+
+  }, [checkpoint_done])
+
+  // - flow error (client-only): detect ?err=, map it to a friendly message, strip ?err= from the - \\
+  // - URL so a refresh doesn't re-show the error panel. runs once on mount.                        - \\
+  useEffect(() => {
+
+    if (typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const code = params.get('err')
+    if (!code) return
+
+    params.delete('err')
+    const new_url = window.location.pathname + (params.toString() ? `?${params}` : '')
+    window.history.replaceState({}, '', new_url)
+
+    set_flow_error(code === 'session_expired'
+      ? 'Your session expired or was already completed. Start over to try again.'
+      : 'Something went wrong. Start over to try again.')
+
+  }, [])
+
+  // - open the result modal as soon as we have BOTH the click_token and a session. by waiting for - \\
+  // - the entry-gate Turnstile to complete first, the modal never blocks the captcha. the modal    - \\
+  // - opens straight into 'verify' (briefly) and the existing auto-fire effect transitions it to    - \\
+  // - 'issuing' → success/error.                                                                     - \\
+  useEffect(() => {
+
+    if (!result_ct) return
+    if (!session) return
+    if (result_open) return
+    set_result_open(true)
+
+  }, [result_ct, session, result_open])
+
+  // - actually POST /f — called from on_result_continue once turnstile is solved, OR fired         - \\
+  // - immediately when no sitekey is configured (dev / no-CF setup). the captcha token still rides - \\
+  // - in the X-Aegis-Turnstile header so the server can siteverify (handler doesn't enforce yet — see - \\
+  // - load_reward_or_404 in v3.rewards_public.controller.ts for parity work). the click_token + any  - \\
+  // - other body fields are wrapped in AES-GCM via rw.reward_request().                              - \\
+  // -                                                                                                  - \\
+  // - WARNING: captcha_token (the Turnstile token) is sent as a plain header, NOT inside the          - \\
+  // - encrypted body. that's intentional — server's verify_turnstile reads the header before          - \\
+  // - decrypting anything, so it has to be plaintext-on-the-wire.                                     - \\
+  const do_finish = useCallback(async (captcha_token: string | null) => {
+
+    if (!result_ct) return
+    if (!session) {
+      // - session_key never landed (e.g. /b failed). nothing to encrypt with; bail with a clear     - \\
+      // - error rather than firing a plaintext fallback.                                              - \\
+      set_result_err('Session not initialised')
+      set_result_phase('error')
+      return
+    }
+    set_result_phase('issuing')
+    set_result_err(null)
+
+    try {
+      // - manual fetch so we can attach the X-Aegis-Turnstile header alongside the encrypted body. - \\
+      // - mirrors rw.reward_request internally; we just need header control here. JSON field names  - \\
+      // - rotate daily via rw.daily_name() — both directions.                                        - \\
+      const env = rw.encrypt_payload({ click_token: result_ct }, session.session_key, rw.TAG_F)
+      const f_st = rw.daily_name('st')
+      const f_b = rw.daily_name('b')
+      const f_n = rw.daily_name('n')
+      const headers: HeadersInit = { 'content-type': 'application/json' }
+      if (captcha_token) headers['x-aegis-turnstile'] = captcha_token
+
+      const res = await fetch(`/api/v3/r/${slug_token}/f`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers,
+        body: JSON.stringify({ [f_st]: session.session_token, [f_b]: env.b, [f_n]: env.n }),
+      })
+      const raw = await res.json() as Record<string, string>
+      const r_b = raw[f_b]
+      const r_n = raw[f_n]
+      if (typeof r_b !== 'string' || typeof r_n !== 'string') {
+        set_result_err('Unable to issue key')
+        set_result_phase('error')
+        return
+      }
+      const json = rw.decrypt_payload<api_envelope<{ script_key: string; expires_at: number }>>(
+        { b: r_b, n: r_n },
+        session.session_key,
+        rw.TAG_F,
+      )
+
+      if (!json.success || !json.data) {
+        set_result_err(json.error ?? 'Unable to issue key')
+        set_result_phase('error')
+        return
+      }
+      set_result_phase('success')
+
+      // - surface the freshly-issued key in the main table right away — the panel auto-advances to - \\
+      // - the Get-Key view and /k isn't re-fetched, so add it to `keys` so the visitor doesn't lose it. - \\
+      set_keys(prev => [
+        { script_key: json.data!.script_key, expires_at: json.data!.expires_at, issued_at: Math.floor(Date.now() / 1000) },
+        ...prev.filter(k => k.script_key !== json.data!.script_key),
+      ])
+
+      // - also persist to localStorage so the list survives a reload. value is AES-GCM encrypted - \\
+      // - is AES-GCM encrypted via rw.ls_encrypt — anyone opening DevTools → Application sees    - \\
+      // - only an opaque base64 blob, not the script_key in plaintext.                             - \\
+      try {
+        const ls_k = '__aegis_reward_keys_' + slug_token
+        const cur_raw = window.localStorage.getItem(ls_k)
+        const cur = cur_raw ? (rw.ls_decrypt<Array<{ script_key: string }>>(cur_raw) ?? []) : []
+        const next = [
+          ...(Array.isArray(cur) ? cur : []).filter(x => x.script_key !== json.data!.script_key),
+          { script_key: json.data.script_key, expires_at: json.data.expires_at, issued_at: Math.floor(Date.now() / 1000) },
+        ]
+        window.localStorage.setItem(ls_k, rw.ls_encrypt(next))
+      } catch { /* quota / private — non-fatal */ }
+    } catch {
+      set_result_err('Network error')
+      set_result_phase('error')
+    }
+
+  }, [result_ct, slug_token, session])
+
+  // - auto-fire do_finish once BOTH the click_token (?ct=) and the session (/b) are ready. covers - \\
+  // - both paths: production (entry-gate Turnstile → /b → session) and dev (no sitekey → /b runs   - \\
+  // - immediately on mount). no second captcha in the result modal — the entry-gate already proved - \\
+  // - humanity, and re-prompting would just confuse the visitor.                                    - \\
+  useEffect(() => {
+
+    if (!result_ct) return
+    if (!session) return
+    if (result_phase !== 'verify') return
+    do_finish(null)
+
+  }, [result_ct, session, result_phase, do_finish])
+
+  // - checkpoint-completed → auto-advance to the Get-Key panel ~1s after the key is issued. - \\
+  useEffect(() => {
+
+    if (!result_open)               return
+    if (result_phase !== 'success') return
+    const t = setTimeout(() => {
+      set_result_open(false)
+      set_result_ct(null)
+    }, 1000)
+    return () => clearTimeout(t)
+
+  }, [result_open, result_phase])
+
+  // - parse ?oauth_error= once on mount. independent of /bootstrap fetch so the hint shows even - \\
+  // - while the verify gate is still up.                                                         - \\
+  useEffect(() => {
+
+    if (typeof window === 'undefined') return
+    const oauth_err = new URLSearchParams(window.location.search).get('oauth_error')
+    if (!oauth_err) return
+    set_err(`Discord sign-in failed: ${oauth_err.replace(/_/g, ' ')}`)
+    const url = new URL(window.location.href)
+    url.searchParams.delete('oauth_error')
+    window.history.replaceState({}, '', url.toString())
+
+  }, [])
+
+  // - the bootstrap fetch. only callable after the verify gate clears (or immediately if there's - \\
+  // - no sitekey configured). hits the obfuscated /b endpoint; response carries the AES-GCM blob   - \\
+  // - that holds policy + session_token + session_key. once decrypted, every subsequent reward     - \\
+  // - request (/i, /s, /f, /k) is encrypted with that session_key via rw.reward_request().          - \\
+  const fetch_bootstrap = useCallback(async (captcha_token: string | null) => {
+
+    set_loading(true)
+    set_err(null)
+    try {
+      const headers: HeadersInit = { 'content-type': 'application/json' }
+      if (captcha_token) headers['x-aegis-turnstile'] = captcha_token
+
+      // - /b stays the only plaintext-shape exchange: no session yet, so the body is just the AES- - \\
+      // - GCM envelope with pepper-derived key. parallelism with /k removed — /k needs session     - \\
+      // - credentials that /b is responsible for handing back. response shape is bare              - \\
+      // - `{ [daily_d]: <blob> }` — no success/data/requestid envelope, HTTP status signals errors. - \\
+      const boot_res = await fetch(`/api/v3/r/${slug_token}/b`, { credentials: 'same-origin', headers })
+      if (!boot_res.ok) {
+        set_err('Unable to load reward')
+        return
+      }
+      const boot_json = await boot_res.json() as bootstrap_envelope
+
+      let session_ctx: { session_token: string; session_key: Uint8Array }
+      try {
+        const f_d = rw.daily_name('d')
+        const blob = boot_json[f_d]
+        if (typeof blob !== 'string') {
+          set_err('Unable to verify reward configuration')
+          return
+        }
+        const pol = await decrypt_bootstrap<bootstrap_secret>(blob)
+        const session_key = rw.decode_session_key(pol.session_key_b64)
+        session_ctx = { session_token: pol.session_token, session_key }
+        set_session(session_ctx)
+        set_boot({
+          reward_name: pol.reward_name,
+          project_name: pol.project_name,
+          discord_user: pol.discord_user,
+          // - OAuth start endpoint renamed: /oauth/discord/start → /o/s. the visitor's browser     - \\
+          // - top-level-navigates here so the URL stays plaintext — the rename is the obfuscation. - \\
+          oauth_start_url: `/api/v3/r/${slug_token}/o/s`,
+          total_checkpoints: pol.total_checkpoints,
+          require_dc_oauth2: pol.require_dc_oauth2,
+          fingerprinting: pol.fingerprinting,
+          block_incognito: pol.block_incognito,
+          allow_extend: pol.allow_extend,
+          reward_duration_s: pol.reward_duration_s,
+        })
+      } catch (e) {
+        console.error('[reward] bootstrap decrypt failed:', e)
+        set_err('Unable to verify reward configuration')
+        return
+      }
+
+      // - fetch /k (renamed /my-keys) with the freshly-minted session credentials. encrypted body  - \\
+      // - + encrypted response; the inner payload is still the same { keys: stored_key[] } shape.   - \\
+      try {
+        const inner = await rw.reward_request<{ success: boolean; data?: { keys: stored_key[] } }>(
+          `/api/v3/r/${slug_token}/k`,
+          'GET',
+          session_ctx,
+          rw.TAG_K,
+        )
+        if (inner.success && inner.data) set_keys(inner.data.keys)
+      } catch (e) {
+        console.error('[reward] /k fetch failed:', e)
+      }
+    } catch {
+      set_err('Network error')
+    } finally {
+      set_loading(false)
+    }
+
+  }, [slug_token])
+
+  // - if no sitekey configured, skip the verify gate entirely and fetch immediately. otherwise   - \\
+  // - the gate modal stays up until confirm_verify calls fetch_bootstrap.                         - \\
+  useEffect(() => {
+
+    if (not_found)        return                  // - no reward to bootstrap (unresolved slug)    - \\
+    if (checkpoint_done)  return                  // - bouncing to the next step in 2s — skip /b   - \\
+    if (flow_error)       return                  // - error panel up; "Start over" reloads clean  - \\
+    if (__sitekey !== '') return                  // - verify gate handles the fetch trigger      - \\
+    fetch_bootstrap(null)                         // - no captcha required = direct fetch on mount - \\
+
+  }, [fetch_bootstrap, not_found, checkpoint_done, flow_error])
+
+  // - countdown ticker - \\
+  useEffect(() => {
+
+    const i = setInterval(() => set_now_s(Math.floor(Date.now() / 1000)), 1000)
+    return () => clearInterval(i)
+
+  }, [])
+
+  // - Turnstile widget mounts inside the entry-gate modal. uses NEXT_PUBLIC_TURNSTILE_SITE_KEY  - \\
+  // - (bundled into the client at build time) so the widget can render BEFORE any /bootstrap     - \\
+  // - call — the resulting token then unlocks /bootstrap. explicit-render mode so CF doesn't try - \\
+  // - to auto-mount on .cf-turnstile elements.                                                    - \\
+  useEffect(() => {
+
+    if (!__sitekey) return
+    if (!verify_open) return
+    if (turnstile_widget_ref.current === null) return
+    if (typeof window === 'undefined') return
+
+    console.log('[turnstile] effect run, sitekey:', __sitekey.slice(0, 12) + '…')
+
+    // - inject the script once per page lifetime. no `?onload=` query param: implicit-render -  - \\
+    // - mode auto-fires for any .cf-turnstile element it sees, which we deliberately don't use.  - \\
+    if (!document.querySelector('script[data-aegis-turnstile]')) {
+      const s = document.createElement('script')
+      s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'
+      s.async = true
+      s.defer = true
+      s.onload = () => console.log('[turnstile] script onload fired')
+      s.onerror = (ev) => console.error('[turnstile] script LOAD FAILED — ad blocker / network / CSP blocking challenges.cloudflare.com', ev)
+      s.setAttribute('data-aegis-turnstile', 'true')
+      document.head.appendChild(s)
+      console.log('[turnstile] script tag injected')
+    } else {
+      console.log('[turnstile] script tag already present')
+    }
+
+    const w = window as unknown as {
+      turnstile?: { render: (el: Element, opts: Record<string, unknown>) => string | undefined }
+    }
+
+    // - render exactly once per container. StrictMode runs effects twice in dev → the guard      - \\
+    // - prevents the second invocation from stamping another widget into the same DOM node.      - \\
+    const try_render = () => {
+      if (turnstile_rendered_ref.current) return
+      if (!turnstile_widget_ref.current || !w.turnstile) return
+      // - inline function callbacks (NOT string lookups on window). string callbacks rely on a   - \\
+      // - global symbol that Cloudflare resolves at success-time, which raced our React state and  - \\
+      // - left the widget showing "Success!" while turnstile_token stayed null. function refs       - \\
+      // - close over the setter directly.                                                            - \\
+      const id = w.turnstile.render(turnstile_widget_ref.current, {
+        sitekey: __sitekey,
+        callback: (token: string) => {
+          console.log('[turnstile] solved, token len:', token.length)
+          set_turnstile_token(token)
+        },
+        'error-callback': (code: string) => {
+          console.error('[turnstile] render error code:', code)
+          set_err('Captcha failed to load. Refresh to try again.')
+        },
+        'expired-callback': () => {
+          // - CF tokens expire after ~300s; clear so the Continue button re-disables and visitor - \\
+          // - re-solves on the same widget.                                                        - \\
+          console.log('[turnstile] token expired — clearing')
+          set_turnstile_token(null)
+        },
+        theme: 'dark',
+        size: 'flexible',
+      })
+      // - render() returns undefined when CF rejects the call up-front (e.g. invalid sitekey - \\
+      // - format). non-undefined return = widget mounted, may still error async via callback. - \\
+      if (id === undefined) {
+        console.error('[turnstile] render returned undefined — check sitekey + allowed hostnames in CF dashboard')
+      }
+      turnstile_rendered_ref.current = true
+    }
+
+    // - if the script already loaded, render now. otherwise poll briefly until window.turnstile - \\
+    // - shows up (Cloudflare doesn't expose a stable "ready" event in explicit-render mode).     - \\
+    if (w.turnstile) {
+      console.log('[turnstile] script already loaded — rendering immediately')
+      try_render()
+    } else {
+      console.log('[turnstile] polling for window.turnstile…')
+      let elapsed_ms = 0
+      const handle = setInterval(() => {
+        elapsed_ms += 100
+        if (w.turnstile) {
+          clearInterval(handle)
+          console.log('[turnstile] window.turnstile ready after', elapsed_ms, 'ms — rendering')
+          try_render()
+        }
+      }, 100)
+      // - hard timeout so we don't poll forever if the script never loads (ad blocker etc.) - \\
+      setTimeout(() => {
+        clearInterval(handle)
+        if (!turnstile_rendered_ref.current) {
+          console.error('[turnstile] TIMEOUT — script never made window.turnstile available within 10s. likely cause: ad blocker, network block, or CSP blocking challenges.cloudflare.com')
+        }
+      }, 10_000)
+    }
+
+  }, [verify_open])
+
+  const visible_keys = useMemo(
+    () => keys.slice().sort((a, b) => b.issued_at - a.issued_at),
+    [keys],
+  )
+  const active_count = visible_keys.filter(k => k.expires_at === 0 || k.expires_at > now_s).length
+
+  // - derived auth state - \\
+  const needs_discord = boot?.require_dc_oauth2 === true && !boot?.discord_user
+  const signed_in = Boolean(boot?.discord_user)
+
+  // - actions - \\
+
+  // - drop the privacy gate if the visitor already accepted it (localStorage, client-only). - \\
+  useEffect(() => {
+
+    try {
+      if (window.localStorage.getItem('__ad_privacypolicyaccepted___') === '1') set_privacy_open(false)
+    } catch { /* private mode / disabled storage — keep the gate up */ }
+
+  }, [])
+
+  // - fetch the privacy-policy content (served at /api/v3/r/pp — public GET, no auth). - \\
+  useEffect(() => {
+
+    if (not_found) return
+    let cancelled = false
+    ;(async () => {
+      try {
+        const res  = await fetch('/api/v3/r/pp', { credentials: 'same-origin' })
+        const json = await res.json() as { success?: boolean; data?: { title: string; intro: string; sections: { heading: string; body: string[] }[] } }
+        if (!cancelled && json?.success && json.data) set_pp(json.data)
+      } catch { /* leave pp null → the gate shows the loader */ }
+    })()
+    return () => { cancelled = true }
+
+  }, [not_found])
+
+  // - accept the privacy gate: persist + dismiss so the panel advances to the next state. - \\
+  const accept_privacy = useCallback(() => {
+
+    try { window.localStorage.setItem('__ad_privacypolicyaccepted___', '1') } catch { /* non-fatal */ }
+    set_privacy_open(false)
+
+  }, [])
+
+  // - confirm-verify: visitor solved Turnstile + clicked Continue. closes the gate AND triggers - \\
+  // - the deferred /bootstrap fetch with the token attached (X-Aegis-Turnstile header). NO esc / - \\
+  // - backdrop close — this is an entry gate, not a dialog.                                       - \\
+  const confirm_verify = useCallback(() => {
+
+    if (!turnstile_token) return
+    set_verify_open(false)
+    fetch_bootstrap(turnstile_token)
+
+  }, [turnstile_token, fetch_bootstrap])
+
+  // - auto-advance the in-panel verification (Figma 597:18 has no Continue button): when Turnstile - \\
+  // - hands back a token, fire confirm_verify. the verify_open guard makes it run once —           - \\
+  // - confirm_verify flips verify_open=false, so the effect won't re-fire.                          - \\
+  useEffect(() => {
+
+    if (!verify_open)     return
+    if (!turnstile_token) return
+    confirm_verify()
+
+  }, [verify_open, turnstile_token, confirm_verify])
+
+  // - mount-time fingerprint + /i. fires once after /b returns and the session_key is in hand.    - \\
+  // - computes the FULL fingerprint payload (canvas/audio/fonts/headless/lies/etc), encrypts it,  - \\
+  // - POSTs to the obfuscated /i endpoint so the server stashes the plaintext in cookies. /s      - \\
+  // - later reads the cookie and persists into reward_clicks.fingerprint on insert. also runs     - \\
+  // - the proactive incognito gate against the same fingerprint.                                   - \\
+  useEffect(() => {
+
+    if (!boot) return
+    if (!session) return
+    let cancelled = false
+
+      ; (async () => {
+        const fp = await compute_fingerprint().catch(e => {
+          console.error('[fingerprint] mount compute failed', e)
+          return null
+        })
+        if (cancelled || !fp) return
+
+        // - proactive incognito gate. ORs three independent signal sources so a visitor flagged by   - \\
+        // - ANY single one is blocked:                                                                 - \\
+        // -   · fp.private_mode.is_private — multi-signal heavy probe (OPFS / canvas / WebRTC / etc.) - \\
+        // -   · detect_incognito() — per-engine quota / OPFS / indexedDB tricks (chromium, safari,     - \\
+        // -                          firefox). complementary to the fp probe; catches cases the fp     - \\
+        // -                          probe misses.                                                     - \\
+        // -   · automation tells (webdriver, headless score)                                            - \\
+        // - matches server-side semantics for INCOGNITO_BLOCKED.                                         - \\
+        const engine_incognito = await detect_incognito().catch(() => ({ is_private: false }))
+        const looks_incognito =
+          fp.private_mode.is_private
+          || engine_incognito.is_private
+          || fp.webdriver
+          || fp.headless.score >= 5
+        if (boot.block_incognito && looks_incognito) {
+          set_incognito_block_open(true)
+          return
+        }
+
+        // - POST /i. fire-and-forget; failures fall through to /s's body fields (legacy fallback). - \\
+        try {
+          await rw.reward_request(`/api/v3/r/${slug_token}/i`, 'POST', session, rw.TAG_I, { fingerprint: fp })
+        } catch (e) {
+          console.error('[fingerprint] /i POST failed', e)
+        }
+      })()
+
+    return () => { cancelled = true }
+
+  }, [boot, session, slug_token])
+
+  // - on_start fires the visitor flow. intent decides what happens at /finish when a row for   - \\
+  // - (reward, identity) already exists:                                                        - \\
+  // -   'new'    → user_renew_for_reward replaces user_key + resets key_expire (fresh key)      - \\
+  // -   'extend' → user_extend_expire bumps key_expire (preserves user_key + HWID)               - \\
+  // - bottom CTA ("Get New Key") + row Renew (expired) send 'new'; row +duration sends 'extend'. - \\
+  const on_start = useCallback(async (intent: 'new' | 'extend' = 'new') => {
+
+    if (starting) return
+    if (!boot) return
+    if (!session) return
+    set_starting(true)
+    set_err(null)
+
+    try {
+      // - the full fingerprint payload was already posted to /i at mount time + lives in the    - \\
+      // - __aegis_rwd_fp_<slug> cookie. server reads from cookie and stamps reward_clicks.       - \\
+      // - fingerprint at insert. we still send the short visitor_id + is_incognito in the body   - \\
+      // - so gates run on a stable short identity (32-char hex) without parsing the full JSON.   - \\
+      let visitor_id: string | undefined
+      let is_incognito: boolean | undefined
+      const fp = (await compute_fingerprint().catch(e => {
+        console.error('[fingerprint] compute failed', e)
+        return null
+      })) ?? null
+      if (fp) {
+        visitor_id = fp.visitorId.slice(0, 32)
+        // - same OR composition as the mount-time gate: heavy fp probe + per-engine probe + auto -  - \\
+        // - mation tells. detect_incognito() catches engines the fp probe misses (e.g. Safari       - \\
+        // - private with OPFS quota tells).                                                          - \\
+        const engine = await detect_incognito().catch(() => ({ is_private: false }))
+        is_incognito =
+          fp.private_mode.is_private
+          || engine.is_private
+          || fp.webdriver
+          || fp.headless.score >= 5
+      }
+
+      // - no turnstile_token in this body. /b already gated humanity upstream; /s trusts the     - \\
+      // - visitor by virtue of having reached this point with valid boot state + a session_key.   - \\
+      const json = await rw.reward_request<api_envelope<{ click_token: string; step_url: string }>>(
+        `/api/v3/r/${slug_token}/s`,
+        'POST',
+        session,
+        rw.TAG_S,
+        { visitor_id, is_incognito, intent },
+      )
+      if (!json.success || !json.data) {
+        if (json.code === 'OAUTH_REQUIRED' && boot?.oauth_start_url) {
+          window.location.href = boot.oauth_start_url
+          return
+        }
+        if (json.code === 'BROWSER_BLOCKED') {
+          set_blocked({ kind: 'browser', name: detect_browser_name() })
+          set_starting(false)
+          return
+        }
+        if (json.code === 'COUNTRY_BLOCKED') {
+          set_blocked({ kind: 'country' })
+          set_starting(false)
+          return
+        }
+        if (json.code === 'BLACKLISTED') {
+          set_blacklisted({ hours: json.blacklist?.hours ?? 0, reason: json.blacklist?.reason ?? null })
+          set_starting(false)
+          return
+        }
+        set_err(json.error ?? 'Unable to start')
+        set_starting(false)
+        return
+      }
+      window.location.href = json.data.step_url
+    } catch {
+      set_err('Network error')
+      set_starting(false)
+    }
+
+  }, [slug_token, starting, boot, session])
+
+  // - visitor logout: clear the Discord identity cookie server-side, then reload so /b re-runs - \\
+  // - without the identity → the panel falls back to the sign-in state.                         - \\
+  const do_logout = useCallback(async () => {
+
+    try {
+      await fetch(`/api/v3/r/${slug_token}/o/out`, { method: 'POST', credentials: 'same-origin' })
+    } catch { /* ignore — reload anyway to drop the in-memory identity */ }
+    window.location.reload()
+
+  }, [slug_token])
+
+  const on_copy = async (k: stored_key) => {
+
+    try {
+      await navigator.clipboard.writeText(k.script_key)
+      set_copied_k(k.script_key)
+      setTimeout(() => set_copied_k(prev => prev === k.script_key ? null : prev), 1500)
+    } catch { /* secure-context required */ }
+
+  }
+
+  // - body - \\
+
+  return (
+    <div
+      className={`relative isolate h-dvh w-full overflow-hidden ${__scene_fallbk} text-white`}
+      style={{ '--font-sans': "'Avio Sans', ui-sans-serif, system-ui, sans-serif", fontSynthesis: 'none', letterSpacing: '-0.5px' } as React.CSSProperties}
+    >
+
+      {/* PHOTO BACKDROP — full-bleed, NO scrim (Figma keeps the photo bright). the LCP element; */}
+      {/* next/image serves webp/avif so the large source ships small. behind everything at -z-10. */}
+      <Image
+        src="/musixerexi/adbg.png"
+        alt=""
+        fill
+        priority
+        quality={80}
+        sizes="100vw"
+        className="object-cover -z-10 select-none pointer-events-none"
+      />
+
+      {/* BRAND LOCKUP — top-left, over the photo. */}
+      <header className="absolute top-0 left-0 z-10 p-6 sm:p-9 lg:p-12">
+        <div className="flex items-center gap-3" style={__photo_text_shadow}>
+          <AegisLogo className="w-5 h-6 sm:w-6 sm:h-7 text-white shrink-0" />
+          <span className="text-[17px] sm:text-[20px] font-medium text-white whitespace-nowrap">
+            Lua Aegis - Ad Reward
+          </span>
+        </div>
+      </header>
+
+      {/* LEGAL LINKS — bottom-left, over the photo. */}
+      <footer className="absolute bottom-0 left-0 z-10 p-6 sm:p-9 lg:p-12">
+        <div className="flex items-center gap-6 text-[14px] sm:text-[17px]" style={__photo_text_shadow}>
+          <Link href="/ad-reward/terms" className="text-white/50 hover:text-white transition-colors">Terms of Service</Link>
+          <Link href="/ad-reward/privacy" className="text-white/50 hover:text-white transition-colors">Privacy Policy</Link>
+        </div>
+      </footer>
+
+      {/* GLASS PANEL — right-pinned ~48% on lg, near-full-width on mobile, ~12px margins (Figma). */}
+      {/* the container is pointer-events-none so the exposed photo + brand/footer stay clickable. */}
+      <div className="absolute inset-0 z-20 flex justify-center lg:justify-end items-end lg:items-stretch p-3 sm:p-4 pointer-events-none">
+        <section
+          style={__squircle}
+          className={`pointer-events-auto relative flex flex-col w-full lg:w-[48%] max-w-[860px] h-[60dvh] lg:h-auto rounded-[40px] lg:rounded-[70px] overflow-hidden ${__glass_panel} ${__glass_panel_x}`}
+        >
+
+          {/* PANEL STATE MACHINE — verify (Figma 597:18) → sign-in (597:286) → signed-in, all in-panel (no modals). */}
+          {/* keyed by state so the panel slides in on each transition (e.g. verification → get key). */}
+          <AnimatePresence mode="wait">
+          <motion.div
+            key={not_found ? 'notfound' : flow_error ? 'flowerr' : checkpoint_done ? 'cpdone' : verify_open ? 'verify' : privacy_open ? 'privacy' : incognito_block_open ? 'incognito' : blocked ? 'block' : result_open ? 'result' : loading ? 'loading' : needs_discord ? 'signin' : 'main'}
+            className="flex flex-1 min-h-0 flex-col"
+            initial={reduce_motion ? { opacity: 0 } : { opacity: 0, x: 22, scale: 0.985, filter: 'blur(8px)' }}
+            animate={reduce_motion ? { opacity: 1 } : { opacity: 1, x: 0, scale: 1, filter: 'blur(0px)' }}
+            exit={reduce_motion ? { opacity: 0 } : { opacity: 0, x: -16, scale: 0.99, filter: 'blur(6px)' }}
+            transition={{ duration: reduce_motion ? 0.2 : 0.55, ease: [0.16, 1, 0.3, 1] }}
+          >
+          {not_found ? (
+            <div className="flex-1 flex flex-col justify-center px-9 sm:px-14">
+              {/* file-not-found glyph (inline; Solar's file marks differ from the Figma). */}
+              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" aria-hidden className="text-white/90">
+                <path fill="currentColor" d="M6 2.75A2.25 2.25 0 0 0 3.75 5v14A2.25 2.25 0 0 0 6 21.25h12A2.25 2.25 0 0 0 20.25 19V8.5L14.5 2.75z" />
+                <path fill="currentColor" fillOpacity="0.5" d="M14.25 3v4.5A1.5 1.5 0 0 0 15.75 9h4.4z" />
+                <path stroke="#212121" strokeWidth="1.8" strokeLinecap="round" d="m6.8 14.4 2.7 2.7m0-2.7-2.7 2.7" />
+              </svg>
+              <h1 className="mt-4 text-[20px] sm:text-[24px] font-medium text-white tracking-[-1px]">Reward not found!</h1>
+              <p className="mt-2 text-[15px] sm:text-[17px] text-white/50 max-w-[420px]">
+                We couldn&apos;t find this reward in our database. Check the URL or ask the reward owner.
+              </p>
+            </div>
+          ) : flow_error ? (
+            <div className="flex-1 flex flex-col justify-center px-9 sm:px-14">
+              <DangerCircle size={50} color="currentColor" weight="Bold" className="text-white/85" aria-hidden />
+              <h1 className="mt-4 text-[20px] sm:text-[24px] font-medium text-white tracking-[-1px]">Session expired</h1>
+              <p className="mt-2 text-[15px] sm:text-[17px] text-white/50 max-w-[420px]">{flow_error}</p>
+              <button
+                onClick={() => window.location.reload()}
+                className={`mt-7 w-fit rounded-full ${__btn_white} px-9 py-3 text-[15px] font-medium active:scale-[0.97] transition ${__ease}`}
+              >
+                Start over
+              </button>
+            </div>
+          ) : checkpoint_done ? (
+            <div className="flex-1 flex flex-col justify-center px-9 sm:px-14">
+              {/* check glyph in a muted circle — same treatment as the final-checkpoint success view. */}
+              <div className="flex items-center justify-center w-12 h-12 rounded-full bg-white/10">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className="text-white/90" aria-hidden>
+                  <path d="M5 12.5l4.5 4.5L19 7.5" />
+                </svg>
+              </div>
+              <h1 className="mt-4 text-[20px] sm:text-[24px] font-medium text-white tracking-[-1px]">Checkpoint {checkpoint_done.position} completed!</h1>
+              <p className="mt-2 text-[15px] sm:text-[17px] text-white/50 max-w-[420px]">Taking you to the next checkpoint…</p>
+            </div>
+          ) : verify_open ? (
+            <div className="flex-1 flex flex-col justify-center px-9 sm:px-14">
+              <h1 className="text-[20px] sm:text-[24px] font-medium text-white max-w-[460px] tracking-[-1px]">
+                Complete the Human Verification
+              </h1>
+              {/* Turnstile mounts into this ref via the existing effect (gated on verify_open). */}
+              <div className="mt-6 w-full max-w-[420px] min-h-[68px]">
+                <div ref={turnstile_widget_ref} />
+              </div>
+              {err && <p className="mt-4 text-[13px] text-rose-300/80">{err}</p>}
+            </div>
+          ) : privacy_open ? (
+            <div className="flex-1 flex flex-col min-h-0 px-9 sm:px-12 pt-9 sm:pt-12 pb-7">
+              {/* scrollable policy body; the Ok. button below stays fixed (it lives outside the scroller). */}
+              <ScrollShadow hideScrollBar className="flex-1 min-h-0">
+                {pp ? (
+                  <>
+                    <h1 className="text-[20px] sm:text-[24px] font-medium text-white tracking-[-1px]">{pp.title}</h1>
+                    <div className="mt-4 space-y-5 pb-2">
+                      <p className="text-[14px] sm:text-[15px] leading-relaxed text-white/55">{pp.intro}</p>
+                      {pp.sections.map((s, i) => (
+                        <div key={i} className="space-y-1.5">
+                          <h2 className="text-[15px] sm:text-[16px] font-medium text-white/85">{s.heading}</h2>
+                          {s.body.map((b, j) => (
+                            <p key={j} className="text-[14px] sm:text-[15px] leading-relaxed text-white/55">{b}</p>
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <div className="h-full flex items-center justify-center py-12">
+                    <DotLoader />
+                  </div>
+                )}
+              </ScrollShadow>
+              <div className="shrink-0 flex justify-end pt-4">
+                <button onClick={accept_privacy} className={`rounded-full ${__btn_white} px-9 py-2.5 text-[15px] font-medium active:scale-[0.97] transition ${__ease}`}>Ok.</button>
+              </div>
+            </div>
+          ) : incognito_block_open ? (
+            <div className="flex-1 flex flex-col justify-center px-9 sm:px-14">
+              {/* incognito glyph (hat + glasses) — Solar has none, so inline like the Discord mark. */}
+              <svg width="50" height="50" viewBox="0 0 24 24" fill="currentColor" aria-hidden className="text-white/90">
+                <path d="M7.7 9.3l.8-3C8.8 5 9.7 4.3 11 4.3h2c1.3 0 2.2.7 2.5 2l.8 3z" />
+                <rect x="3.5" y="9.4" width="17" height="1.7" rx="0.85" />
+                <circle cx="7.8" cy="15" r="2.9" />
+                <circle cx="16.2" cy="15" r="2.9" />
+                <rect x="10.4" y="14" width="3.2" height="1.5" rx="0.75" />
+              </svg>
+              <h1 className="mt-4 text-[20px] sm:text-[24px] font-medium text-white tracking-[-1px]">Open this in a regular tab!</h1>
+              <p className="mt-2 text-[15px] sm:text-[17px] text-white/50 max-w-[420px]">
+                This reward can&apos;t run in a private or incognito window. Switch to a normal tab and reload to continue.
+              </p>
+            </div>
+          ) : blocked ? (
+            <div className="flex-1 flex flex-col justify-center px-9 sm:px-14">
+              <ConfoundedSquare size={50} color="currentColor" weight="Bold" className="text-white/85" aria-hidden />
+              <h1 className="mt-4 text-[20px] sm:text-[24px] font-medium text-white tracking-[-1px]">{blocked.kind === 'browser' ? 'Browser Blocked!' : 'Country Blocked!'}</h1>
+              <p className="mt-2 text-[15px] sm:text-[17px] text-white/50 max-w-[420px]">
+                {blocked.kind === 'browser'
+                  ? <>This browser{blocked.name ? <> (<span className="text-white/70">{blocked.name}</span>)</> : ''} is blocked by this reward&apos;s owner. Switch to a different browser to continue.</>
+                  : "This reward isn't available in your region — the owner has blocked it where you are."}
+              </p>
+            </div>
+          ) : blacklisted ? (
+            <div className="flex-1 flex flex-col justify-center px-9 sm:px-14">
+              <ConfoundedSquare size={50} color="currentColor" weight="Bold" className="text-white/85" aria-hidden />
+              <h1 className="mt-4 text-[20px] sm:text-[24px] font-medium text-white tracking-[-1px]">Blacklisted{blacklisted.hours > 0 ? ` for ${blacklisted.hours} Hour${blacklisted.hours === 1 ? '' : 's'}` : ''}!</h1>
+              <p className="mt-2 text-[15px] sm:text-[17px] text-white/50 max-w-[420px]">
+                You&apos;re blacklisted{blacklisted.hours > 0 ? ` for ${blacklisted.hours} hour${blacklisted.hours === 1 ? '' : 's'}` : ''}{blacklisted.reason ? <> due to <span className="text-white/70">‘{blacklisted.reason}’</span> activity</> : ''}.
+              </p>
+            </div>
+          ) : result_open ? (
+            <div className="flex-1 flex flex-col justify-center px-9 sm:px-14">
+              {result_phase === 'error' ? (
+                <>
+                  <DangerCircle size={50} color="currentColor" weight="Bold" className="text-white/85" aria-hidden />
+                  <h1 className="mt-4 text-[20px] sm:text-[24px] font-medium text-white tracking-[-1px]">Couldn&apos;t issue your key</h1>
+                  <p className="mt-2 text-[15px] sm:text-[17px] text-white/50 max-w-[420px]">{result_err ?? 'Something went wrong. Reload and try again.'}</p>
+                </>
+              ) : (
+                <>
+                  {/* check glyph in a muted circle (Figma checkpoint-complete frame). */}
+                  <div className="flex items-center justify-center w-12 h-12 rounded-full bg-white/10">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className="text-white/90" aria-hidden>
+                      <path d="M5 12.5l4.5 4.5L19 7.5" />
+                    </svg>
+                  </div>
+                  <h1 className="mt-4 text-[20px] sm:text-[24px] font-medium text-white tracking-[-1px]">Checkpoint completed!</h1>
+                  <p className="mt-2 text-[15px] sm:text-[17px] text-white/50 max-w-[420px]">You can continue in a second.</p>
+                </>
+              )}
+            </div>
+          ) : loading ? (
+            <div className="flex-1 flex items-center justify-center">
+              <DotLoader />
+            </div>
+          ) : needs_discord ? (
+            <div className="flex-1 flex flex-col justify-center px-9 sm:px-14">
+              <h1 className="text-[22px] sm:text-[27px] font-medium text-white">Sign in first</h1>
+              <p className="mt-2 text-[15px] sm:text-[17px] text-white/50 max-w-[420px]">
+                You need to log in first to claim this reward.
+              </p>
+              <a
+                href={boot?.oauth_start_url}
+                className={`mt-7 inline-flex items-center gap-2.5 w-fit rounded-full ${__btn_white} pl-5 pr-6 py-3 text-[15px] font-medium active:scale-[0.98] transition ${__ease}`}
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+                  <path d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.078.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028 14.09 14.09 0 0 0 1.226-1.994.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.03zM8.02 15.33c-1.182 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z" />
+                </svg>
+                Sign in with Discord
+              </a>
+              {err && <p className="mt-4 text-[13px] text-rose-300/80">{err}</p>}
+            </div>
+          ) : (
+            <>
+              {/* PANEL HEADER */}
+              <div className="relative z-10 shrink-0 px-9 sm:px-14 pt-9 sm:pt-12">
+                {loading ? (
+                  <div className="space-y-2.5">
+                    <div className="h-6 w-56 rounded-lg bg-white/10 animate-pulse" />
+                    <div className="h-4 w-40 rounded-md bg-white/10 animate-pulse" />
+                  </div>
+                ) : (
+                  <>
+                    <h1 className="text-[22px] sm:text-[27px] font-medium text-white truncate tracking-[-1px]">
+                      Get Key for {boot?.reward_name ?? 'Reward'}
+                    </h1>
+                    <p className="mt-1.5 text-[15px] sm:text-[17px] text-white/60 truncate">
+                      {signed_in && boot?.discord_user
+                        ? <>Signed in as {boot.discord_user.username}</>
+                        : (boot?.project_name ?? ' ')}
+                    </p>
+                  </>
+                )}
+              </div>
+
+              {/* PANEL BODY — scrollable. nothing here uses backdrop-blur (scroll-repaint cost). */}
+              <div className="relative z-10 flex-1 min-h-0 overflow-y-auto scrollbar-hide px-9 sm:px-14 py-6">
+
+                {/* LOADING */}
+                {loading && (
+                  <div className="h-full flex flex-col justify-center gap-2.5">
+                    {[0, 1].map(i => (
+                      <div key={i} style={__squircle} className={`rounded-2xl ${__glass_inset} px-4 py-3.5 flex items-center gap-3`}>
+                        <div className="h-3.5 flex-1 rounded-md bg-white/10 animate-pulse" />
+                        <div className="h-3.5 w-16 rounded-md bg-white/10 animate-pulse" />
+                        <div className="h-4 w-14 rounded-lg bg-white/10 animate-pulse" />
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* EMPTY */}
+                {!loading && visible_keys.length === 0 && (
+                  <div className="h-full min-h-[260px] flex flex-col items-center justify-center text-center">
+                    <Gift size={40} color="currentColor" weight="Linear" className="text-white" aria-hidden />
+                    <p className="mt-4 text-[15px] sm:text-[17px] text-white">No keys yet. Press Start to earn one.</p>
+                    {err && <p className="mt-3 text-[13px] text-rose-300/80">{err}</p>}
+                  </div>
+                )}
+
+                {/* WITH KEYS — HeroUI Table, made transparent for the dark glass panel. */}
+                {!loading && visible_keys.length > 0 && (
+                  <>
+                    {err && <p className="pb-2 text-[13px] text-rose-300/80">{err}</p>}
+                    <Table
+                      aria-label="Your reward keys"
+                      className="[&_table]:bg-transparent [&_th]:bg-transparent [&_th]:text-white/45 [&_th]:font-normal [&_th]:text-[12px] [&_th]:normal-case [&_td]:align-middle [&_td]:border-white/[0.06] [&_tr]:bg-transparent"
+                    >
+                      <Table.ScrollContainer>
+                        <Table.Content>
+                          <Table.Header>
+                            <Table.Column id="key" isRowHeader className="whitespace-nowrap">Key</Table.Column>
+                            <Table.Column id="time_left" className="whitespace-nowrap">Time left</Table.Column>
+                            <Table.Column id="status" className="whitespace-nowrap">Status</Table.Column>
+                            <Table.Column id="actions" className="whitespace-nowrap text-right">Actions</Table.Column>
+                          </Table.Header>
+                          <Table.Body>
+                            {visible_keys.map(k => {
+                              const remaining = k.expires_at === 0 ? Infinity : k.expires_at - now_s
+                              const active = remaining > 0
+                              const copied = copied_k === k.script_key
+                              const can_extend = active && boot?.allow_extend === true
+                              const dur_label = boot && boot.reward_duration_s > 0
+                                ? `+${fmt_remaining(boot.reward_duration_s)}`
+                                : '+ extend'
+                              return (
+                                <Table.Row key={k.script_key} id={k.script_key}>
+                                  <Table.Cell>
+                                    <button
+                                      onClick={() => on_copy(k)}
+                                      title={copied ? 'Copied!' : 'Click to copy'}
+                                      className={`group inline-flex items-center gap-2 max-w-[260px] text-left cursor-pointer text-white/45 hover:text-white transition-colors ${__ease}`}
+                                    >
+                                      <Copy size={14} color="currentColor" weight="Linear" aria-hidden />
+                                      <span className="font-mono text-[13px] text-white/85 group-hover:text-white truncate transition-colors">
+                                        {copied ? 'Copied to clipboard' : k.script_key}
+                                      </span>
+                                    </button>
+                                  </Table.Cell>
+                                  <Table.Cell>
+                                    <span className={`text-[13px] tabular-nums ${active ? 'text-white/70' : 'text-white/35'}`}>
+                                      {remaining === Infinity ? 'Perpetual' : fmt_remaining(remaining)}
+                                    </span>
+                                  </Table.Cell>
+                                  <Table.Cell>
+                                    <Chip size="sm" variant="soft" color={active ? 'success' : 'default'}>
+                                      {active ? 'Active' : 'Expired'}
+                                    </Chip>
+                                  </Table.Cell>
+                                  <Table.Cell>
+                                    <div className="flex justify-end">
+                                      {/* row action: expired → Renew (mint fresh), active + extendable → +duration (stack). */}
+                                      <Button
+                                        size="sm"
+                                        variant="secondary"
+                                        onPress={() => on_start(active ? 'extend' : 'new')}
+                                        isDisabled={starting || !boot || verify_open || (active && !can_extend)}
+                                      >
+                                        {!active ? 'Renew' : dur_label}
+                                      </Button>
+                                    </div>
+                                  </Table.Cell>
+                                </Table.Row>
+                              )
+                            })}
+                          </Table.Body>
+                        </Table.Content>
+                      </Table.ScrollContainer>
+                    </Table>
+                  </>
+                )}
+
+              </div>
+
+              {/* PANEL FOOTER — white Start pill (left) + discord chip (right), per Figma. */}
+              <div className="relative z-10 shrink-0 px-9 sm:px-14 pb-9 sm:pb-12 flex items-center justify-between gap-4">
+                {loading ? (
+                  <div className="h-[50px] w-[136px] rounded-full bg-white/10 animate-pulse" />
+                ) : (
+                  <button
+                    onClick={() => on_start('new')}
+                    disabled={starting || !boot || verify_open}
+                    className={`rounded-full ${__btn_white} px-9 py-3 text-[15px] sm:text-[16px] font-medium active:scale-[0.97] disabled:opacity-50 disabled:active:scale-100 transition ${__ease}`}
+                  >
+                    {starting ? 'Starting…' : 'Start'}
+                  </button>
+                )}
+
+                {signed_in && boot?.discord_user && (
+                  <Popover>
+                    <Popover.Trigger>
+                      <button
+                        aria-label="Account menu"
+                        className="flex items-center gap-2.5 min-w-0 cursor-pointer rounded-full transition hover:opacity-80 active:scale-[0.97]"
+                      >
+                        <span className="text-[14px] sm:text-[16px] text-white/50 truncate max-w-[180px]">{boot.discord_user.username}</span>
+                        <img
+                          src={normalise_discord_avatar(boot.discord_user.id, boot.discord_user.avatar) ?? discord_avatar_url(boot.discord_user.id, null)}
+                          alt={boot.discord_user.username}
+                          width={36}
+                          height={36}
+                          className="rounded-full shrink-0 ring-1 ring-white/15"
+                        />
+                      </button>
+                    </Popover.Trigger>
+                    <Popover.Content placement="top end" aria-label="Account menu">
+                      <div className="p-1 min-w-[10rem]">
+                        <button
+                          onClick={do_logout}
+                          className="flex items-center gap-2 w-full px-3 py-2 rounded-lg text-[13px] text-danger hover:bg-foreground/[0.05] transition-colors"
+                        >
+                          Logout
+                        </button>
+                      </div>
+                    </Popover.Content>
+                  </Popover>
+                )}
+              </div>
+            </>
+          )}
+          </motion.div>
+          </AnimatePresence>
+
+        </section>
+      </div>
+
+
+
+    </div>
+  )
+
+}

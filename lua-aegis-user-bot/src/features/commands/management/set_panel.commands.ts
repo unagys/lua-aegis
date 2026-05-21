@@ -1,0 +1,246 @@
+import {
+  ChannelType,
+  ChatInputCommandInteraction,
+  MessageFlags,
+  Role,
+  SlashCommandBuilder,
+  TextChannel,
+  Attachment,
+}                                                            from 'discord.js'
+import { Command }                                            from '@type/command'
+import { component, error }                                   from '@utils'
+import { has_manage_guild, resolve_account }                  from '@utils/permissions'
+import { stash_panel_setup }                                  from '@utils/panel_setup_pending'
+import * as aegis                                             from '@integrations/api/lua_aegis.api'
+
+// - /set_panel — bind a project to a channel-rooted panel (loader + buyer/manager roles + custom    - \\
+// -  title/desc). three-step flow:                                                                    - \\
+// -    1. slash submits → ManageGuild gate, attachment download + UTF-8 + size cap, stash pending,    - \\
+// -        render Setup Project picker.                                                                - \\
+// -    2. setup_project_pick.select-menu → patch pending with project_uuid, open the customize modal. - \\
+// -    3. panel_customize.modal → INSERT bot_guild_panels, post panel message, patch message_id.       - \\
+
+const __max_loader_bytes = 64 * 1024  // - 64KB cap. tame source files; rejects pasted-binary mistakes. -\\
+const __fetch_timeout_ms = 10_000
+
+/**
+ * @description fetch an attachment URL with a hard timeout. throws on non-2xx, > __max_loader_bytes,
+ *   or non-UTF-8 content. returns the decoded source text.
+ * @param {Attachment} attachment
+ * @returns {Promise<string>}
+ */
+async function __download_loader(attachment: Attachment): Promise<string> {
+
+  if (typeof attachment.size === 'number' && attachment.size > __max_loader_bytes) {
+    throw new Error(`loader file too large (${attachment.size} bytes; max ${__max_loader_bytes})`)
+  }
+
+  const __ctrl = new AbortController()
+  const __t    = setTimeout(() => __ctrl.abort(), __fetch_timeout_ms)
+  let __res: Response
+  try {
+    __res = await fetch(attachment.url, { signal: __ctrl.signal })
+  } finally {
+    clearTimeout(__t)
+  }
+
+  if (!__res.ok) throw new Error(`attachment fetch failed: HTTP ${__res.status}`)
+
+  const __buf = Buffer.from(await __res.arrayBuffer())
+  if (__buf.length > __max_loader_bytes) {
+    throw new Error(`loader file too large (${__buf.length} bytes; max ${__max_loader_bytes})`)
+  }
+
+  // - validate UTF-8: round-trip via TextDecoder with fatal:true so binary attachments throw. -\\
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(__buf)
+  } catch {
+    throw new Error('loader file is not valid UTF-8 — upload a plain Lua / Luau source file')
+  }
+
+}
+
+export const command: Command = {
+
+  data: new SlashCommandBuilder()
+    .setName('set_panel')
+    .setDescription('Register a project as a buyer-facing panel in this server')
+    .setDMPermission(false)
+    .addChannelOption(opt =>
+      opt
+        .setName('channel')
+        .setDescription('Channel where the panel message will be posted')
+        .addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
+        .setRequired(true),
+    )
+    .addRoleOption(opt =>
+      opt
+        .setName('manager_role')
+        .setDescription('Role that can run /whitelist, /view_session, etc. for this panel\'s project')
+        .setRequired(true),
+    )
+    .addRoleOption(opt =>
+      opt
+        .setName('buyer_role')
+        .setDescription('Role assigned by the panel\'s "Get Role" button to redeemed buyers')
+        .setRequired(true),
+    )
+    .addAttachmentOption(opt =>
+      opt
+        .setName('loader_file')
+        .setDescription('Lua loader source — served by the "Get Script" button (max 64KB)')
+        .setRequired(true),
+    ),
+
+  execute: async (interaction: ChatInputCommandInteraction): Promise<void> => {
+
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral })
+
+    if (!has_manage_guild(interaction)) {
+      await interaction.editReply({
+        ...component.build_message({
+          components: [
+            component.container({
+              accent_color: component.accent.danger,
+              components  : [component.text('You need the **Manage Server** permission to run /set_panel.')],
+            }),
+          ],
+        }),
+      })
+      return
+    }
+
+    // - spec-aligned not-logged-in failure: override the generic resolve_account response with the   -\\
+    // -  /set_panel-specific "Failed to Create Panel" copy. other resolve_account branches (e.g.,    -\\
+    // -  decryption failure on api_key_ciphertext) also surface here, but the user-facing fix is the  -\\
+    // -  same: rerun /login.                                                                          -\\
+    const acct = await resolve_account(interaction)
+    if (!acct.ok) {
+      await interaction.editReply({
+        ...component.build_message({
+          components: [
+            component.container({
+              components: [component.text('## Failed to Create Panel!\nLooks like you\'re not logged in yet. Run `/login` first!')],
+            }),
+          ],
+        }),
+      })
+      return
+    }
+
+    const __channel       = interaction.options.getChannel('channel', true) as TextChannel
+    const __manager_role  = interaction.options.getRole('manager_role', true) as Role
+    const __buyer_role    = interaction.options.getRole('buyer_role',   true) as Role
+    const __loader_attach = interaction.options.getAttachment('loader_file', true)
+
+    // - download + validate the loader source up-front so we don't stash junk into the pending cache. -\\
+    let __loader_text: string
+    try {
+      __loader_text = await __download_loader(__loader_attach)
+    } catch (err) {
+      const msg = error.extract_err_msg(err)
+      error.debug_err('SET_PANEL_LOADER', err)
+      await interaction.editReply({
+        ...component.build_message({
+          components: [
+            component.container({
+              accent_color: component.accent.danger,
+              components  : [
+                component.text('## Loader Rejected'),
+                component.divider(),
+                component.text(`- Error: \`${msg}\``),
+              ],
+            }),
+          ],
+        }),
+      })
+      return
+    }
+
+    // - fetch the bound account's projects so the user can pick which one this panel manages. -\\
+    let __projects: { uuid: string; name: string }[]
+    try {
+      const r    = await aegis.me_projects(acct.api_key)
+      __projects = (r.projects ?? []).map(p => ({ uuid: p.uuid, name: p.name || 'Untitled Project' }))
+    } catch (err) {
+      const msg = error.extract_err_msg(err)
+      error.debug_err('SET_PANEL_ME_PROJECTS', err)
+      await interaction.editReply({
+        ...component.build_message({
+          components: [
+            component.container({
+              accent_color: component.accent.danger,
+              components  : [
+                component.text('## Could Not List Projects'),
+                component.divider(),
+                component.text(`- Error: \`${msg}\``),
+                component.text('Confirm `/login` is still valid (the API key may have been revoked).'),
+              ],
+            }),
+          ],
+        }),
+      })
+      return
+    }
+
+    if (__projects.length === 0) {
+      await interaction.editReply({
+        ...component.build_message({
+          components: [
+            component.container({
+              accent_color: component.accent.warning,
+              components  : [
+                component.text('## No Projects'),
+                component.divider(),
+                component.text('The account linked to this server has no projects yet. Create one on the dashboard, then re-run `/set_panel`.'),
+              ],
+            }),
+          ],
+        }),
+      })
+      return
+    }
+
+    // - stash everything keyed by nonce. setup_project picker reads the nonce from custom_id, then    -\\
+    // -  the panel_customize modal pops the same nonce on submit and writes the bot_guild_panels row. -\\
+    const __nonce = stash_panel_setup({
+      invoker_id         : interaction.user.id,
+      guild_id           : acct.guild_id,
+      channel_id         : __channel.id,
+      manager_role_id    : __manager_role.id,
+      buyer_role_id      : __buyer_role.id,
+      loader_script_text : __loader_text,
+    })
+
+    // - render the Setup Project picker inline. project_picker_render hard-codes the `project_pick:`  -\\
+    // -  custom_id prefix used by the slash-command flow; the /set_panel flow uses its own              -\\
+    // -  `setup_project:<nonce>` handler so we build the picker message directly here.                   -\\
+    await interaction.editReply({
+      ...component.build_message({
+        components: [
+          component.container({
+            components: [
+              component.text('## Setup Project'),
+              component.text('Bind a project for this panel (Whitelist, Get Script, Reset HWID, etc.).\n\nPanel will get data from the selected project.'),
+            ],
+          }),
+          component.container({
+            components: [
+              component.select_menu(
+                `setup_project:${__nonce}`,
+                'Select project',
+                __projects.slice(0, 25).map(p => ({
+                  label      : p.name.slice(0, 100),
+                  value      : p.uuid,
+                  description: `Project ID: ${p.uuid.slice(0, 12)}…`.slice(0, 100),
+                })),
+              ),
+            ],
+          }),
+        ],
+      }),
+    })
+
+  },
+
+}

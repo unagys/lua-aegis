@@ -1,0 +1,119 @@
+import { get_supabase }                          from '@core/database/supabase'
+import type { account_record,
+              account_invite_history_entry }    from '@/models/db'
+
+// - accounts DAL — all CRUD operations on the accounts table - \\
+
+export type { account_record }
+
+/**
+ * @description find account by Discord snowflake
+ * @param {string} discord_id
+ * @returns {Promise<account_record | null>}
+ */
+export async function account_by_discord(discord_id: string): Promise<account_record | null> {
+  const { data, error } = await get_supabase()
+    .from('accounts')
+    .select('*')
+    .eq('discord_id', discord_id)
+    .maybeSingle()
+
+  if (error) throw error
+  return data
+}
+
+/**
+ * @description find account by account UUID
+ * @param {string} id
+ * @returns {Promise<account_record | null>}
+ */
+export async function account_by_id(id: string): Promise<account_record | null> {
+  const { data, error } = await get_supabase()
+    .from('accounts')
+    .select('*')
+    .eq('id', id)
+    .maybeSingle()
+
+  if (error) throw error
+  return data
+}
+
+/**
+ * @description find account by dashboard API key (for sign-in)
+ * @param {string} api_key
+ * @returns {Promise<account_record | null>}
+ */
+export async function account_by_api_key(api_key: string): Promise<account_record | null> {
+  const { data, error } = await get_supabase()
+    .from('accounts')
+    .select('*')
+    .eq('api_key', api_key)
+    .maybeSingle()
+
+  if (error) throw error
+  return data
+}
+
+/**
+ * @description create a new account record, returns the created row
+ * @param {Omit<account_record, 'id' | 'created_at' | 'updated_at'>} params
+ * @returns {Promise<account_record>}
+ */
+export async function account_create(
+  params: Omit<account_record, 'id' | 'created_at' | 'updated_at'>,
+): Promise<account_record> {
+  const { data, error } = await get_supabase()
+    .from('accounts')
+    .insert(params)
+    .select()
+    .single()
+
+  if (error) throw error
+  return data
+}
+
+/**
+ * @description update account fields by ID
+ * @param {string} id
+ * @param {Partial<account_record>} patch
+ * @returns {Promise<void>}
+ */
+export async function account_update(id: string, patch: Partial<account_record>): Promise<void> {
+  const { error } = await get_supabase()
+    .from('accounts')
+    .update({ ...patch, updated_at: new Date().toISOString() })
+    .eq('id', id)
+
+  if (error) throw error
+}
+
+/**
+ * @description prepend an invite history entry to accounts.invite_history (jsonb array).
+ *   fetches the current array, prepends the new entry, then writes it back.
+ * @param {string} id    - account UUID
+ * @param {account_invite_history_entry} entry
+ * @returns {Promise<void>}
+ */
+export async function account_push_invite_history(id: string, entry: account_invite_history_entry): Promise<void> {
+
+  const { data, error: read_err } = await get_supabase()
+    .from('accounts')
+    .select('invite_history')
+    .eq('id', id)
+    .single()
+
+  if (read_err) throw read_err
+
+  const current = (data?.invite_history ?? []) as account_invite_history_entry[]
+
+  const { error: write_err } = await get_supabase()
+    .from('accounts')
+    .update({
+      invite_history: [entry, ...current],
+      updated_at    : new Date().toISOString(),
+    })
+    .eq('id', id)
+
+  if (write_err) throw write_err
+
+}

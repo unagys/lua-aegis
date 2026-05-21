@@ -1,0 +1,153 @@
+// - cloudflare r2 client — s3-compatible object storage for script files - \\
+
+import { S3Client,
+         PutObjectCommand,
+         GetObjectCommand,
+         DeleteObjectCommand } from '@aws-sdk/client-s3'
+import { env }                 from '@/lib/env'
+
+// - singleton r2 client - \\
+let __r2_client: S3Client | null = null
+
+/**
+ * @description get (or lazily init) the singleton r2/s3 client
+ * @returns {S3Client}
+ */
+function get_r2(): S3Client {
+
+  if (__r2_client) return __r2_client
+
+  __r2_client = new S3Client({
+    region         : env.s3_region,
+    endpoint       : env.s3_endpoint || undefined,
+    credentials    : {
+      accessKeyId    : env.s3_access_key_id,
+      secretAccessKey: env.s3_secret_access_key,
+    },
+    forcePathStyle : true,
+  })
+
+  return __r2_client
+
+}
+
+/**
+ * @description upload a raw script file buffer to R2 and return the object key
+ * @param {string}      project_id  - owning project uuid
+ * @param {string}      script_id   - script uuid (used as filename)
+ * @param {Buffer}      body        - raw file bytes
+ * @param {string}      mime        - content type (e.g. text/plain)
+ * @returns {Promise<string>}       - the stored object key
+ */
+export async function upload_script_file(
+  project_id: string,
+  script_id : string,
+  body      : Buffer,
+  mime      : string,
+): Promise<string> {
+
+  const key = `scripts/${project_id}/${script_id}.lua`
+
+  await get_r2().send(new PutObjectCommand({
+    Bucket     : env.s3_bucket,
+    Key        : key,
+    Body       : body,
+    ContentType: mime,
+  }))
+
+  return key
+
+}
+
+/**
+ * @description upload a pre-wrapped (wrap_script_static output) lua source to R2. this blob is
+ *   fetched per-request by the delivery path /api/v9/pl, AK1-encrypted with cdn_key, and shipped
+ *   to the loader. stored under a separate prefix from raw to make audits + cleanup easier.
+ * @param {string} project_id
+ * @param {string} script_id
+ * @param {Buffer} body  - wrapped lua source as utf-8 bytes
+ * @returns {Promise<string>} stored object key
+ */
+export async function upload_wrapped_file(
+  project_id: string,
+  script_id : string,
+  body      : Buffer,
+): Promise<string> {
+
+  const key = `scripts/wrapped/${project_id}/${script_id}.lua`
+
+  await get_r2().send(new PutObjectCommand({
+    Bucket     : env.s3_bucket,
+    Key        : key,
+    Body       : body,
+    ContentType: 'text/plain; charset=utf-8',
+  }))
+
+  return key
+
+}
+
+/**
+ * @description upload a luraph-obfuscated lua source to R2. preferred by the delivery path over
+ *   the un-obfuscated wrapped blob — see v9.preload.controller.ts fallback chain.
+ * @param {string} project_id
+ * @param {string} script_id
+ * @param {Buffer} body  - obfuscated lua source as utf-8 bytes
+ * @returns {Promise<string>} stored object key
+ */
+export async function upload_obfuscated_file(
+  project_id: string,
+  script_id : string,
+  body      : Buffer,
+): Promise<string> {
+
+  const key = `scripts/obfuscated/${project_id}/${script_id}.lua`
+
+  await get_r2().send(new PutObjectCommand({
+    Bucket     : env.s3_bucket,
+    Key        : key,
+    Body       : body,
+    ContentType: 'text/plain; charset=utf-8',
+  }))
+
+  return key
+
+}
+
+
+/**
+ * @description delete a script file from R2 by its stored key
+ * @param {string} key - the object key previously returned by upload_script_file
+ * @returns {Promise<void>}
+ */
+export async function delete_script_file(key: string): Promise<void> {
+
+  await get_r2().send(new DeleteObjectCommand({
+    Bucket: env.s3_bucket,
+    Key   : key,
+  }))
+
+}
+
+/**
+ * @description download a script file from R2 and return its text content
+ * @param {string} key - the object key (e.g. "scripts/{project}/{script}.lua")
+ * @returns {Promise<string>} raw file content as UTF-8 string
+ */
+export async function get_script_file(key: string): Promise<string> {
+
+  const res = await get_r2().send(new GetObjectCommand({
+    Bucket: env.s3_bucket,
+    Key   : key,
+  }))
+
+  if (!res.Body) throw new Error('R2: empty body for key: ' + key)
+
+  const chunks: Uint8Array[] = []
+  for await (const chunk of res.Body as AsyncIterable<Uint8Array>) {
+    chunks.push(chunk)
+  }
+
+  return Buffer.concat(chunks).toString('utf-8')
+
+}

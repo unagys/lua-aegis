@@ -1,0 +1,409 @@
+import { NextRequest, NextResponse }  from 'next/server'
+import { createHash, randomBytes }    from 'node:crypto'
+import * as rate_limit                from '@core/security/rateLimit'
+import * as middleware                from '@core/security/requestGuard'
+import * as ak1                       from '@core/crypto/ak1'
+import * as hash                      from '@core/crypto/hash'
+import * as audit                     from '@core/logger/audit'
+import * as session_store             from '@core/security/session_store'
+import * as sessions_dal              from '@core/database/dal/sessions'
+import * as activity_dal              from '@core/database/dal/activity'
+import * as users_dal                 from '@core/database/dal/users'
+import * as projects_dal              from '@core/database/dal/projects'
+import { send_ffa_exec_webhook,
+         send_exec_log_webhook }      from '@core/webhooks/discord_exec_webhook'
+import { derive_cdn_key,
+         derive_ffa_cdn_key }         from '@core/crypto/derive_key'
+import { derive_envelope_key }        from '@core/crypto/envelope'
+import { _derive_cdn_marker }         from '@core/loader/wrap_script'
+import * as v9                        from './_v9_envelope'
+import { __auth_uuid_re,
+         __auth_active_session_ttl_s,
+         __rl_auth_start,
+         __rl_script_exec }           from '@/lib/constants'
+import * as env                       from '@/lib/env'
+
+// - v9 nonce TTL for /start. 5min covers the full envelope tolerance window even if the loader        - \\
+// - is delayed between /init and /start by user pause / network hiccup.                                - \\
+const __nonce_ttl_start_s = 5 * 60
+
+// !!! v9 START BODY SHAPE !!! \\
+
+// - v9 drops the legacy {n, ts, s, sd, va, vb} payload — n+ts are envelope fields, s (session sig)    - \\
+// - is replaced by envelope HMAC verification (proof of session_id possession because envelope_key is - \\
+// - derived from session_id). sd/va/vb verifiers stay as inner body fields because they prove the     - \\
+// - bootstrap was server-rendered (separate concern from session liveness).                            - \\
+interface v9_start_body {
+  sd : number             // - bsdata seed                                                              - \\
+  va : number             // - verifier_a = parseInt(md5(secret+sd)[0..8], 16)                          - \\
+  vb : number             // - verifier_b = parseInt(md5(secret+sd)[8..16], 16)                         - \\
+}
+
+/**
+ * @description GET /api/v9/auth/start/:session_id — v9 signed handshake (step 2/2).
+ *   wire: ?t=<ak1+envelope({sd,va,vb})>&i=<ak1(session_info)>
+ *   verifies envelope (HMAC + nonce + ts), validates bsdata verifiers against BOOTSTRAP_SECRET,
+ *   re-checks HWID from executor fingerprint header (NOT skipped in dev — v9 is stricter than v8),
+ *   writes (ip_hash, hwid_hash, executor) onto bound_* columns for heartbeat enforcement, returns
+ *   AK1+envelope-wrapped { k: cdn_key, w: ws_token }.
+ * @param {NextRequest} req
+ * @param {{ session: string }} params
+ * @returns {Promise<NextResponse>}
+ */
+export async function handle_v9_auth_start(
+
+  req   : NextRequest,
+  params: { session: string },
+
+): Promise<NextResponse> {
+
+  const ip   = middleware.get_client_ip(req)
+  const rl   = rate_limit.check_rate_limit(rate_limit.rl_key_ip('v9_start', ip), __rl_auth_start.window_ms, __rl_auth_start.max)
+  const hdrs = rate_limit.rate_limit_headers(__rl_auth_start.max, rl.remaining, rl.reset_ms)
+
+  if (!rl.allowed) return v9.v9_rate_limited(hdrs)
+
+  const { session: session_id } = params
+  const t = req.nextUrl.searchParams.get('t')
+  const i = req.nextUrl.searchParams.get('i')
+
+  const __sec      = env.req_secret('SESSION_SECRET', 'dev-secret-change-me')
+  const __ip_hash  = await hash.hash_ip(ip, __sec)
+
+  // - schema gates BEFORE any DB hit - \\
+  const __opts_pre: v9.v9_parse_opts = { endpoint: 'v9.start', scope: 'start', envelope_key: '', nonce_ttl_s: 0, rate_hdrs: hdrs, extra: { session_id } }
+  if (!t)                                 return v9.v9_unauthorized('schema',           __opts_pre, __ip_hash, { missing: 't' })
+  if (!__auth_uuid_re.test(session_id))   return v9.v9_unauthorized('schema',           __opts_pre, __ip_hash, { reason: 'session_id_format' })
+
+  const session = await session_store.session_get(session_id)
+  if (!session) return v9.v9_unauthorized('session_not_found', __opts_pre, __ip_hash, { session_id })
+
+  // - cross-protocol guard: refuse v8 rows. legacy v8-issued sessions don't carry envelope_key   - \\
+  // - material and would fall apart at the envelope-HMAC check below anyway, but failing fast    - \\
+  // - here keeps audit logs cleaner and prevents a noisy "envelope_sig" tamper trigger on rows   - \\
+  // - that simply came from the wrong protocol.                                                   - \\
+  if (session.protocol_version === 'v8') {
+    return v9.v9_unauthorized('session_not_found', __opts_pre, __ip_hash, { session_id, reason: 'wrong_protocol' })
+  }
+
+  // - derive the per-session envelope key from session_id (deterministic; loader has the same key  - \\
+  // - it received in the /v9/init response).                                                        - \\
+  const __bs_secret  = env.req_secret_strict('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
+  const envelope_key = derive_envelope_key(__bs_secret, session_id, 'session')
+
+  const opts: v9.v9_parse_opts = {
+    endpoint    : 'v9.start',
+    scope       : 'start',
+    envelope_key,
+    nonce_ttl_s : __nonce_ttl_start_s,
+    rate_hdrs   : hdrs,
+    extra       : { session_id },
+  }
+
+  // - parse + verify envelope. AK1 layer uses session.key (the user_key from /init). escalate     - \\
+  // - envelope_sig failures into auto-ban (type 1) since only an attacker can produce a forged sig. - \\
+  const parsed = await v9.parse_v9_request<v9_start_body>(req, session.key, t, opts)
+  if (!parsed.ok) {
+    if (parsed.reason === 'envelope_sig') {
+      const __uname_ts = typeof session.metadata?.roblox_username === 'string' ? session.metadata.roblox_username as string : null
+      return v9.v9_tamper_kick({ type_code: 1, opts, ip_hash: __ip_hash, project_id: session.project_id ?? '', ban_duration_s: null, user_id: session.user_id ?? null, hwid_hash: session.hwid, roblox_username: __uname_ts })
+    }
+    return parsed.response
+  }
+  const { body, ip_hash } = parsed
+
+  // !!! FFA SHORTCUT !!! \\
+  if (session.key_label === 'ffa') {
+
+    const updated_ffa = await session_store.session_start(session_id, __auth_active_session_ttl_s)
+    if (!updated_ffa) return v9.v9_unauthorized('session_expired', opts, ip_hash, { session_id, stage: 'ffa_start' })
+
+    // - bind (ip, hwid, executor) on top-level columns so heartbeat enforces the tuple. - \\
+    let __executor_ffa: string | null = null
+    let session_info_ffa: Record<string, unknown> | null = null
+    if (i) {
+      const raw_si = ak1.ak1_decrypt(i, updated_ffa.key)
+      if (raw_si) { try { session_info_ffa = JSON.parse(raw_si) } catch { session_info_ffa = null } }
+    }
+    if (typeof session_info_ffa?.executor === 'string') __executor_ffa = session_info_ffa.executor
+
+    await sessions_dal.session_set_binding(session_id, updated_ffa.project_id ?? '', {
+      ip_hash,
+      hwid_hash: updated_ffa.hwid,
+      executor : __executor_ffa,
+    }).catch(e => console.log('[ - V9_START - ] ffa session_set_binding failed:', (e as Error).message))
+
+    audit.audit_log({
+      event    : 'auth.whitelist_start',
+      ip_hash,
+      script_id: updated_ffa.script_uuid,
+      metadata : { result: 'ok_ffa', protocol: 'v9', session_id, executions: updated_ffa.executions },
+    })
+
+    const ffa_cdn_key   = derive_ffa_cdn_key(updated_ffa.script_uuid, __bs_secret)
+    const __ws_token_ff = randomBytes(24).toString('base64url')
+
+    try {
+      await session_store.session_set_metadata(session_id, updated_ffa.project_id, {
+        executor: __executor_ffa,
+        uid     : session_info_ffa?.uid != null ? String(session_info_ffa.uid) : null,
+        device  : typeof session_info_ffa?.device === 'string' ? session_info_ffa.device : null,
+        region  : typeof session_info_ffa?.region === 'string' ? session_info_ffa.region : null,
+        place_id: session_info_ffa?.pid    != null ? String(session_info_ffa.pid)        : null,
+        ws_token: __ws_token_ff,
+      })
+    } catch { /* non-fatal — loader falls back to HTTP heartbeat */ }
+
+    void activity_dal.activity_log_event({
+      project_id: updated_ffa.project_id,
+      script_id : updated_ffa.script_uuid,
+      user_id   : null,
+      key_id    : null,
+      hwid_hash : updated_ffa.hwid,
+      ip_hash,
+      executor  : __executor_ffa,
+      device    : typeof session_info_ffa?.device === 'string' ? session_info_ffa.device : null,
+      region    : typeof session_info_ffa?.region === 'string' ? session_info_ffa.region : null,
+      place_id  : session_info_ffa?.pid != null ? String(session_info_ffa.pid) : null,
+      metadata  : { protocol: 'v9', session_id, ffa: true, uid: session_info_ffa?.uid ?? null },
+    })
+
+    // - back LGS_ScriptExecutions macro. fire-and-forget; counter drift is acceptable. - \\
+    void projects_dal.script_increment_total_executions(updated_ffa.script_uuid)
+
+    if (updated_ffa.project_id) {
+      void (async () => {
+        try {
+          const [wh_url, script_row] = await Promise.all([
+            projects_dal.project_exec_logs_wh(updated_ffa.project_id!),
+            projects_dal.script_by_id(updated_ffa.script_uuid),
+          ])
+          if (wh_url) {
+            // - job_id captured at /v9/init from loader's body.j (Roblox game.JobId) and stashed on session metadata. - \\
+            const __job_id_ffa = typeof updated_ffa.metadata?.job_id === 'string' && (updated_ffa.metadata.job_id as string).length > 0
+              ? (updated_ffa.metadata.job_id as string)
+              : null
+            await send_ffa_exec_webhook(wh_url, {
+              hwid       : updated_ffa.hwid,
+              executor   : __executor_ffa,
+              script_name: script_row?.name ?? updated_ffa.script_uuid,
+              script_id  : updated_ffa.script_uuid,
+              session_id ,
+              job_id     : __job_id_ffa,
+            })
+          }
+        } catch { /* webhook errors must never surface */ }
+      })()
+    }
+
+    // - cdn_marker: server-bound binding the script wrapper verifies. without BS_SECRET the loader  - \\
+    // - cannot forge this value, so a leaked cdn_key alone can't run the wrapped script standalone.  - \\
+    const __ffa_marker = _derive_cdn_marker(ffa_cdn_key, updated_ffa.script_uuid, __bs_secret)
+    return v9.seal_v9_response(
+      { k: ffa_cdn_key, w: __ws_token_ff, m: __ffa_marker },
+      updated_ffa.key, envelope_key, hdrs,
+    )
+
+  }
+
+  // !!! WHITELISTED PATH !!! \\
+
+  // - HWID re-check. v9 is STRICT — even in dev mode the executor fingerprint header MUST match the - \\
+  // - hwid bound at /init. v8 had a dev_mode bypass; v9 doesn't (closes audit finding #2).           - \\
+  const fp = middleware.get_executor_fingerprint(req)
+  if (!fp) {
+    return v9.v9_user_kick('hwid_mismatch', opts, ip_hash,
+      'HWID Mismatch, this key is bound to a different device.',
+      { session_id, reason: 'no_fingerprint_header' })
+  }
+  const client_hwid = await hash.hash_hwid(fp.fingerprint, __sec)
+  if (session.hwid !== client_hwid) {
+    return v9.v9_user_kick('hwid_mismatch', opts, ip_hash,
+      'HWID Mismatch, this key is bound to a different device.',
+      { session_id })
+  }
+
+  // - bsdata verifier check (proves the bootstrap was server-rendered with our secret). mismatch = - \\
+  // - forged bootstrap → tamper type 2 → auto-ban.                                                  - \\
+  const md5_hex    = createHash('md5').update(__bs_secret + (body.sd >>> 0)).digest('hex')
+  const expected_a = (parseInt(md5_hex.slice(0,  8), 16)) >>> 0
+  const expected_b = (parseInt(md5_hex.slice(8, 16), 16)) >>> 0
+  if (expected_a !== (body.va >>> 0) || expected_b !== (body.vb >>> 0)) {
+    const __uname_v2 = typeof session.metadata?.roblox_username === 'string' ? session.metadata.roblox_username as string : null
+    return v9.v9_tamper_kick({ type_code: 2, opts, ip_hash, project_id: session.project_id ?? '', ban_duration_s: null, user_id: session.user_id ?? null, hwid_hash: session.hwid, roblox_username: __uname_v2, meta: { sd: body.sd, session_id } })
+  }
+
+  // - per-user execution rate limit (60/min per user, script). fires AFTER the envelope + HWID +    - \\
+  // - verifier checks so we don't burn a slot on a forged request, but BEFORE session_start so a    - \\
+  // - rejected attempt doesn't leave an activated row behind. only enforced for whitelisted sessions - \\
+  // - that have a user_id; FFA is already capped by the per-IP /v9/start limit at the top.           - \\
+  if (session.user_id) {
+    const __exec_rl = rate_limit.check_rate_limit(
+      `script_exec:${session.user_id}:${session.script_uuid}`,
+      __rl_script_exec.window_ms,
+      __rl_script_exec.max,
+    )
+    if (!__exec_rl.allowed) {
+      const __retry_s = Math.ceil(__exec_rl.reset_ms / 1000)
+      return v9.v9_user_kick('rate_limit_script', opts, ip_hash,
+        `You're executing this script too fast. Try again in about ${__retry_s}s.`,
+        { session_id, reason: 'script_exec_rate_limit', user_id: session.user_id })
+    }
+  }
+
+  // - decrypt session info (executor / uid / device / region / place_id) BEFORE session_start so we - \\
+  // - can run rbx_account_limit pre-flight without leaving an orphan started-but-rejected session.   - \\
+  // - session.key is identical to the post-start updated.key (session_start only flips started flag + - \\
+  // - bumps TTL); the AK1 decrypt depends only on the user_key value, not on start state.            - \\
+  let session_info: Record<string, unknown> | null = null
+  if (i) {
+    const raw_si = ak1.ak1_decrypt(i, session.key)
+    if (raw_si) { try { session_info = JSON.parse(raw_si) } catch { session_info = null } }
+  }
+
+  // - rbx_account_limit pre-flight. lifetime distinct-Roblox-uid registry on users.roblox_uids is    - \\
+  // - what we cap against; new uids only count when they would push the array past the project's     - \\
+  // - limit, so re-using an already-registered uid never trips this.                                  - \\
+  if (session.user_id && session.project_id) {
+    const __rbx_uid_pf = session_info?.uid != null ? String(session_info.uid) : ''
+    if (__rbx_uid_pf) {
+      const [__user_row_pf, __settings_pf] = await Promise.all([
+        users_dal.user_by_id(session.user_id).catch(() => null),
+        projects_dal.project_settings_by_id(session.project_id).catch(() => null),
+      ])
+      const __existing_uids = __user_row_pf?.roblox_uids ?? []
+      const __limit         = __settings_pf?.rbx_account_limit ?? Infinity
+      const __already_in    = __existing_uids.includes(__rbx_uid_pf)
+      if (!__already_in && __limit > 0 && __existing_uids.length >= __limit) {
+        return v9.v9_user_kick('key_invalid', opts, ip_hash,
+          `Roblox account limit reached (${__existing_uids.length} / ${__limit}). This key is already linked to the maximum number of Roblox accounts.`,
+          { session_id, reason: 'rbx_account_limit', limit: __limit, current: __existing_uids.length })
+      }
+    }
+  }
+
+  const updated = await session_store.session_start(session_id, __auth_active_session_ttl_s)
+  if (!updated) return v9.v9_unauthorized('session_expired', opts, ip_hash, { session_id })
+
+  const __executor: string | null = typeof session_info?.executor === 'string' ? session_info.executor : null
+
+  // - persist session binding for heartbeat enforcement - \\
+  await sessions_dal.session_set_binding(session_id, updated.project_id ?? '', {
+    ip_hash,
+    hwid_hash: updated.hwid,
+    executor : __executor,
+  }).catch(e => console.log('[ - V9_START - ] session_set_binding failed:', (e as Error).message))
+
+  audit.audit_log({
+    event    : 'auth.whitelist_start',
+    ip_hash,
+    key_id   : updated.key_id ?? undefined,
+    hwid     : updated.hwid,
+    script_id: updated.script_uuid,
+    metadata : { result: 'ok', protocol: 'v9', session_id, executions: updated.executions },
+  })
+
+  // - cdn_key derivation. ffa_mode script with a whitelisted user_key still needs the FFA-derived  - \\
+  // - key because preload picks based on script_row.ffa_mode.                                       - \\
+  const __script = await projects_dal.script_by_id(updated.script_uuid).catch(() => null)
+  const cdn_key  = __script?.ffa_mode
+    ? derive_ffa_cdn_key(updated.script_uuid, __bs_secret)
+    : derive_cdn_key(body.sd >>> 0, body.va >>> 0, body.vb >>> 0, __bs_secret)
+
+  const __ws_token = randomBytes(24).toString('base64url')
+
+  // - back LGS_ScriptExecutions macro. runs for both whitelist + FFA-with-script_key paths in the    - \\
+  // - whitelist branch. fire-and-forget. - \\
+  void projects_dal.script_increment_total_executions(updated.script_uuid)
+
+  if (updated.user_id) {
+    void users_dal.user_increment_exec(updated.user_id)
+    void users_dal.user_set_last_exec(updated.user_id, {
+      executor: __executor,
+      place_id: session_info?.pid != null ? String(session_info.pid) : null,
+    })
+    // - lifetime distinct-Roblox-account registry. survives sessions/activity retention so the - \\
+    // - dashboard's total_roblox_accounts doesn't regress when older rows get purged.            - \\
+    const __rbx_uid = session_info?.uid != null ? String(session_info.uid) : ''
+    if (__rbx_uid) void users_dal.user_track_roblox_uid(updated.user_id, __rbx_uid)
+  }
+
+  // - critical write: ws_token MUST land BEFORE the response returns. await this. - \\
+  try {
+    await session_store.session_set_metadata(session_id, updated.project_id, {
+      executor: __executor,
+      uid     : session_info?.uid    != null ? String(session_info.uid)    : null,
+      device  : typeof session_info?.device === 'string' ? session_info.device : null,
+      region  : typeof session_info?.region === 'string' ? session_info.region : null,
+      place_id: session_info?.pid    != null ? String(session_info.pid)    : null,
+      ws_token: __ws_token,
+    })
+  } catch { /* non-fatal — WS upgrade just won't authenticate */ }
+
+  void activity_dal.activity_log_event({
+    project_id: updated.project_id,
+    script_id : updated.script_uuid,
+    user_id   : updated.user_id,
+    key_id    : updated.key_id,
+    hwid_hash : updated.hwid,
+    ip_hash,
+    executor  : __executor,
+    device    : typeof session_info?.device === 'string' ? session_info.device : null,
+    region    : typeof session_info?.region === 'string' ? session_info.region : null,
+    place_id  : session_info?.pid != null ? String(session_info.pid) : null,
+    metadata  : { protocol: 'v9', session_id, uid: session_info?.uid ?? null },
+  })
+
+  // - whitelisted execution-log webhook. fire-and-forget: 3 DB lookups (webhook url, script row,    - \\
+  // - user row, active sessions list, account counts) all happen off the response path. errors are   - \\
+  // - swallowed — webhooks must never surface to the loader.                                          - \\
+  // - displayed total_executions = user_row.total_executions + 1: the increment above is fire-and-    - \\
+  // - forget so user_row hasn't been re-read post-increment; +1 reflects this just-fired execution.   - \\
+  if (updated.user_id && updated.project_id) {
+    const __user_id_wl    = updated.user_id
+    const __project_id_wl = updated.project_id
+    const __script_uuid   = updated.script_uuid
+    const __hwid_wl       = updated.hwid
+    void (async () => {
+      try {
+        const [wh_url, script_row, user_row, active_sessions, account_counts] = await Promise.all([
+          projects_dal.project_exec_logs_wh(__project_id_wl),
+          projects_dal.script_by_id(__script_uuid),
+          users_dal.user_by_id(__user_id_wl),
+          sessions_dal.sessions_active_by_user(__user_id_wl),
+          sessions_dal.roblox_account_counts_by_user_ids([__user_id_wl]),
+        ])
+        if (!wh_url || !user_row) return
+        const __job_id_wl = typeof updated.metadata?.job_id === 'string' && (updated.metadata.job_id as string).length > 0
+          ? (updated.metadata.job_id as string)
+          : null
+        await send_exec_log_webhook(wh_url, {
+          hwid               : __hwid_wl,
+          executor           : __executor,
+          discord_id         : user_row.discord_id ?? null,
+          user_key           : user_row.user_key,
+          total_executions   : user_row.total_executions + 1,
+          registered_accounts: account_counts.get(__user_id_wl) ?? 0,
+          active_sessions    : active_sessions.length,
+          session_id         ,
+          job_id             : __job_id_wl,
+          script_name        : script_row?.name ?? __script_uuid,
+          script_id          : __script_uuid,
+          fingerprint_inputs : {
+            country   : typeof session_info?.region === 'string' ? session_info.region : '',
+            executor  : __executor ?? '',
+            ip        : ip_hash,
+            roblox_uid: session_info?.uid != null ? String(session_info.uid) : '',
+          },
+        })
+      } catch { /* webhook errors must never surface */ }
+    })()
+  }
+
+  const __wl_marker = _derive_cdn_marker(cdn_key, updated.script_uuid, __bs_secret)
+  return v9.seal_v9_response(
+    { k: cdn_key, w: __ws_token, m: __wl_marker },
+    updated.key, envelope_key, hdrs,
+  )
+
+}

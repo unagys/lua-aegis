@@ -1,0 +1,31 @@
+{
+  "compilerOptions": {
+    "target"                          : "ES2022",
+    "module"                          : "commonjs",
+    "lib"                             : ["ES2022"],
+    "outDir"                          : "./dist",
+    "rootDir"                         : "./src",
+    "baseUrl"                         : "./src",
+    "paths": {
+      "@startup/*"     : ["startup/*"],
+      "@bot/*"         : ["*"],
+      "@discord/*"     : ["discord/*"],
+      "@commands/*"    : ["features/commands/*"],
+      "@integrations/*": ["integrations/*"],
+      "@utils"         : ["shared/utils/index"],
+      "@utils/*"       : ["shared/utils/*"],
+      "@managers/*"    : ["shared/managers/*"],
+      "@type/*"        : ["shared/types/*"]
+    },
+    "strict"                          : true,
+    "esModuleInterop"                 : true,
+    "skipLibCheck"                    : true,
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule"               : true,
+    "sourceMap"                       : false,
+    "declaration"                     : false,
+    "removeComments"                  : true
+  },
+  "include" : ["src/**/*"],
+  "exclude" : ["node_modules", "dist"]
+}

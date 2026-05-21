@@ -1,0 +1,199 @@
+// - lua-aegis environment helper — validates required env vars at startup - \\
+
+/**
+ * @description get a required env var, throw if missing
+ * @param {string} key
+ * @returns {string}
+ */
+function require_env(key: string): string {
+  const value = process.env[key]
+  if (!value) throw new Error(`Missing required env var: ${key}`)
+  return value
+}
+
+/**
+ * @description get an optional env var with a default fallback
+ * @param {string} key
+ * @param {string} fallback
+ * @returns {string}
+ */
+function optional_env(key: string, fallback: string): string {
+  return process.env[key] ?? fallback
+}
+
+/**
+ * @description get a required public URL — throws in production if the env var is absent so a
+ *   deploy never silently advertises a private/LAN fallback origin to clients. dev keeps the
+ *   fallback for local work.
+ * @param {string} name - env var name
+ * @param {string} dev_fallback - value used only in development when the var is not set
+ * @returns {string}
+ */
+function require_url_in_prod(name: string, dev_fallback: string): string {
+  const val = process.env[name]
+  if (val) return val
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error(`[ - ENV - ] missing required url: ${name} — set the public https origin in production`)
+  }
+  return dev_fallback
+}
+
+// - known-weak fallback strings that have shipped historically. the strong-secret enforcement below - \\
+// - refuses to return any of these in production EVEN IF the env var is set to one of them — so a    - \\
+// - deploy that accidentally copies a dev .env file to prod fails fast instead of silently           - \\
+// - downgrading crypto.                                                                              - \\
+const __known_weak_secrets: ReadonlySet<string> = new Set([
+  'dev-secret-change-me',
+  'dev-secret',
+  'changeme',
+  'secret',
+  'lua-aegis-dev-bootstrap',
+  'dev-lua-aegis-session-secret-change-in-production-0000000000000000000000',
+  'dev-lua-aegis-encrypt-key-0000000',
+  'dev-lua-aegis-hmac-secret-0000000',
+  '',
+])
+
+// - security-critical secret names. ANY read of these via req_secret (not just req_secret_strict)    - \\
+// - is held to the strong-secret bar in production, so the ~50 existing req_secret('JWT_SECRET', …)   - \\
+// - call sites can't silently run on a weak/short key. dev is unaffected.                             - \\
+const __critical_secret_names: ReadonlySet<string> = new Set([
+  'JWT_SECRET',
+  'JWT_REFRESH_SECRET',
+  'SESSION_SECRET',
+  'SCRIPT_ENCRYPTION_KEY',
+  'SCRIPT_HMAC_SECRET',
+  'REWARDS_HMAC_SECRET',
+  'SIGNUP_TOKEN_SECRET',
+  'BOOTSTRAP_SECRET',
+  'CRON_SECRET',
+  'INTERNAL_API_KEY',
+])
+
+/**
+ * @description in production, reject a secret value that is a known-weak dev fallback or shorter than
+ *   32 chars. no-op outside production. throws on violation.
+ * @param {string} name - env var name (for the error message)
+ * @param {string} val - the resolved secret value
+ * @returns {void}
+ */
+function __enforce_strong_secret(name: string, val: string): void {
+
+  if (process.env.NODE_ENV !== 'production') return
+  if (__known_weak_secrets.has(val)) {
+    throw new Error(`[ - ENV - ] secret ${name} matches a known-weak dev fallback string — set a real value`)
+  }
+  if (val.length < 32) {
+    throw new Error(`[ - ENV - ] secret ${name} is too short (<32 chars) — use 32+ random bytes`)
+  }
+
+}
+
+/**
+ * @description get a required secret — throws in production if the env var is absent, returns
+ *   dev_fallback in non-production only. for security-critical names (see __critical_secret_names)
+ *   a value that IS set is additionally held to the strong-secret bar in production.
+ * @param {string} name - env var name
+ * @param {string} dev_fallback - value used only in development when the var is not set
+ * @returns {string}
+ */
+export function req_secret(name: string, dev_fallback: string): string {
+
+  const val = process.env[name]
+  if (val) {
+    if (__critical_secret_names.has(name)) __enforce_strong_secret(name, val)
+    return val
+  }
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error(`[ - ENV - ] missing required secret: ${name}`)
+  }
+  return dev_fallback
+
+}
+
+/**
+ * @description like req_secret but ALWAYS enforces the strong-secret bar in production (not just for
+ *   names in __critical_secret_names). used by endpoints where a missed/weak env var would silently
+ *   downgrade a wire-protocol HMAC to a guessable key.
+ * @param {string} name - env var name
+ * @param {string} dev_fallback - value used only in development
+ * @returns {string}
+ */
+export function req_secret_strict(name: string, dev_fallback: string): string {
+
+  const val = process.env[name]
+  if (!val) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error(`[ - ENV - ] missing required secret: ${name} (strict)`)
+    }
+    return dev_fallback
+  }
+  __enforce_strong_secret(name, val)
+  return val
+
+}
+
+/**
+ * @description parse AUTH_NODES (a JSON array of base-URL strings) into the regional node list the
+ *   /server/sync endpoint hands to the SDK. invalid / empty → a single-node list of [fallback].
+ *   trailing slashes are kept as authored (the SDK normalizes them when building URLs).
+ * @param {string} key - env var name (AUTH_NODES)
+ * @param {string} fallback - base url used when the var is unset/invalid (the app's own origin)
+ * @returns {string[]}
+ */
+function parse_nodes(key: string, fallback: string): string[] {
+  const raw = process.env[key]
+  if (!raw) return [fallback]
+  try {
+    const parsed = JSON.parse(raw)
+    if (Array.isArray(parsed)) {
+      const urls = parsed.filter((u): u is string => typeof u === 'string' && /^https?:\/\//.test(u))
+      if (urls.length > 0) return urls
+    }
+  } catch {
+    // - malformed json → fall through to single-node default - \\
+  }
+  return [fallback]
+}
+
+export const env = {
+  // - supabase - \\
+  supabase_url          : require_env('NEXT_PUBLIC_SUPABASE_URL'),
+  supabase_service_key  : require_env('SUPABASE_SERVICE_ROLE_KEY'),
+  supabase_anon_key     : require_env('SUPABASE_ANON_KEY'),
+
+  // - jwt - \\
+  jwt_secret            : require_env('JWT_SECRET'),
+  jwt_refresh_secret    : require_env('JWT_REFRESH_SECRET'),
+  jwt_expires_in        : optional_env('JWT_EXPIRES_IN',         '15m'),
+  jwt_refresh_expires_in: optional_env('JWT_REFRESH_EXPIRES_IN', '7d'),
+
+  // - internal - \\
+  internal_api_key      : require_env('INTERNAL_API_KEY'),
+
+  // - crypto - \\
+  encryption_key        : require_env('SCRIPT_ENCRYPTION_KEY'),
+  hmac_secret           : require_env('SCRIPT_HMAC_SECRET'),
+
+  // - redis - \\
+  redis_url             : optional_env('REDIS_URL', 'redis://localhost:6379'),
+
+  // - cloudflare r2 (s3-compatible) - \\
+  s3_bucket             : req_secret('R2_BUCKET',             'lua-aegis-scripts'),
+  s3_region             : optional_env('R2_REGION',           'auto'),
+  s3_access_key_id      : req_secret('R2_ACCESS_KEY_ID',      ''),
+  s3_secret_access_key  : req_secret('R2_SECRET_ACCESS_KEY',  ''),
+  s3_endpoint           : req_secret('R2_ENDPOINT',           ''),
+  r2_public_url         : optional_env('R2_PUBLIC_URL',       ''),
+
+  // - rate limiting - \\
+  rate_limit_window_ms  : parseInt(optional_env('RATE_LIMIT_WINDOW_MS',   '60000'), 10),
+  rate_limit_max        : parseInt(optional_env('RATE_LIMIT_MAX_REQUESTS', '60'),   10),
+
+  // - app — prod-required so we never advertise a private/LAN origin to clients or the loader - \\
+  app_url          : require_url_in_prod('NEXT_PUBLIC_APP_URL', 'http://192.168.1.5:3000'),
+  loader_base_url  : require_url_in_prod('LOADER_BASE_URL',     'http://192.168.1.5:3000'),
+  // - regional auth nodes the /sync endpoint advertises (SDK random-picks one). default = [app_url]. - \\
+  auth_nodes       : parse_nodes('AUTH_NODES', require_url_in_prod('NEXT_PUBLIC_APP_URL', 'http://192.168.1.5:3000')),
+  is_production    : process.env.NODE_ENV === 'production',
+} as const

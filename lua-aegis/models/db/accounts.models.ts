@@ -1,0 +1,31 @@
+import type { account_plan } from '@/models/idx/account.models'
+
+// - accounts DB row interface - \\
+
+export interface account_invite_history_entry {
+  invite_code: string
+  plan       : account_plan
+  invited_by : string
+  redeemed_at: number
+}
+
+export interface account_record {
+  id              : string
+  discord_id      : string
+  username        : string
+  handle          : string | null
+  email           : string | null
+  avatar          : string | null
+  plan            : account_plan
+  api_key         : string | null
+  api_key_rotated_at: number
+  server_region   : string
+  reg_date_unix   : number
+  expiry_date_unix: number
+  invite_history  : account_invite_history_entry[]
+  // - per-owner opaque token for the /ads/postback/<token> URL pasted into providers - \\
+  // - that use server-to-server postback (Lootlabs). lazy-created via ensure_postback_token. - \\
+  postback_token  ?: string | null
+  created_at      : string
+  updated_at      : string
+}

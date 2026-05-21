@@ -1,0 +1,296 @@
+// - luraph obfuscation client wrapper. wraps the official `luraph` npm package with: lazy        - \\
+// - singleton init, env-driven feature flag, sensible defaults, soft-fail (never throws — returns - \\
+// - { ok: false } on any error so the calling controller can fall back to the un-obfuscated wrap). - \\
+// -                                                                                                  - \\
+// - flow:                                                                                             - \\
+// -   getNodes() → pick recommended (or LURAPH_NODE_ID override)                                       - \\
+// -     ↓                                                                                                - \\
+// -   createNewJob(node, script, file_name, options=__default_options, useTokens=false, enforceSettings=false) - \\
+// -     ↓                                                                                                       - \\
+// -   getJobStatus(jobId) — blocks up to 60s, retried up to 2× (total ≤ 2 min)                                   - \\
+// -     ↓                                                                                                         - \\
+// -   downloadResult(jobId) → return { data: obfuscated_lua }                                                      - \\
+// -                                                                                                                  - \\
+// - WHY explicit options:                                                                                              - \\
+// -   wrap_script_static produces a chunk that does dynamic env injection via `setfenv(1, ...)` and reads cdn_key       - \\
+// -   from `...` (varargs). luraph's default node options trend towards static-env optimizations that BREAK this.        - \\
+// -   the API also emits "setting missing" warnings when options aren't supplied. we explicitly pin values that:          - \\
+// -     - keep dynamic env / setfenv working           → STATIC_ENVIRONMENT=false, HARDCODE_GLOBALS=false                   - \\
+// -     - target Roblox Luau                           → TARGET_VERSION="Luau" (or "LuaU" depending on node)                - \\
+// -     - skip Roblox-incompatible features            → ENABLE_FFI_LIBRARY=false                                            - \\
+// -     - keep our anti-tamper checks working          → USE_DEBUG_LIBRARY=true                                                - \\
+// -                                                                                                                              - \\
+// - DROPDOWN values (TARGET_VERSION, OPTIMIZATION_LEVEL) can vary by node revision. if a value below is rejected by the API,    - \\
+// - run `npx tsx scripts/inspect_luraph_node.ts` to dump the node's exact `choices` list, then override via LURAPH_OPTIONS env. - \\
+// -                                                                                                                                - \\
+// - per-call overrides: set LURAPH_OPTIONS to a JSON object — values are merged on top of __default_options.                         - \\
+
+import { Luraph } from 'luraph'
+import type { LuraphOptionList, LuraphOptionValue } from 'luraph'
+import { __branding } from '@core/loader/branding'
+
+// - lazy-loaded heavy imports. R2 + DAL transitively import @/lib/env which validates Supabase /     - \\
+// - JWT / etc env vars at module load and throws if missing. CLI scripts (build_loader.ts) only call - \\
+// - obfuscate_lua and don't need R2/DAL — keeping these top-level would block them with env errors.   - \\
+type R2_module = typeof import('@core/storage/r2')
+type DAL_module = typeof import('@core/database/dal/projects')
+
+let __r2_mod : R2_module  | null = null
+let __dal_mod: DAL_module | null = null
+
+async function __get_r2_mod(): Promise<R2_module> {
+  if (!__r2_mod) __r2_mod = await import('@core/storage/r2')
+  return __r2_mod
+}
+async function __get_dal_mod(): Promise<DAL_module> {
+  if (!__dal_mod) __dal_mod = await import('@core/database/dal/projects')
+  return __dal_mod
+}
+
+// !!! DEFAULT OPTIONS !!! \\
+// - tuned for: Roblox executor target + dynamic-env wrapper compatibility + reasonable obfuscation strength. - \\
+// - exact DROPDOWN values verified against the dashboard. flip via LURAPH_OPTIONS env var (JSON) without code. - \\
+// -                                                                                                              - \\
+// - per-option reasoning:                                                                                          - \\
+// -                                                                                                                  - \\
+// -   TARGET_VERSION = 'Roblox' — the dashboard distinguishes 'Roblox' (Luau + Roblox globals like game/task/        - \\
+// -     workspace) from generic 'Luau' (vanilla Luau without Roblox additions). pick 'Roblox' so the obfuscator       - \\
+// -     recognizes Roblox-specific globals during AST analysis (don't treat them as unknowns).                          - \\
+// -                                                                                                                       - \\
+// -   STATIC_ENVIRONMENT = false — CRITICAL. our wrapper does setfenv(1, ...) at runtime. setting this to true lets       - \\
+// -     Luraph assume env is fixed at obfuscation time and bake env-related lookups into bytecode → runtime setfenv      - \\
+// -     becomes a no-op or undefined behavior. previously suspected freeze cause.                                          - \\
+// -                                                                                                                          - \\
+// -   HARDCODE_GLOBALS = false — CRITICAL for the same reason. Luraph would inline _G.type / _G.print etc. at obfuscation - \\
+// -     time. our snapshotted T_/PC/etc. work either way (we capture the reference once at startup), but env injection    - \\
+// -     would break for user code expecting access to cdn_key by name.                                                     - \\
+// -                                                                                                                          - \\
+// -   ENABLE_FFI_LIBRARY = false — Roblox executors don't expose FFI. enabling adds dead code to the VM.                    - \\
+// -                                                                                                                            - \\
+// -   ENABLE_COMPATIBILITY_MODE = true — broader executor compatibility (Synapse-style vs Krampus-style differences).        - \\
+// -                                                                                                                              - \\
+// -   ENABLE_GC_FIXES = true — safer GC behavior across executor variants.                                                       - \\
+// -                                                                                                                                - \\
+// -   INTENSE_VM_STRUCTURE = true — more aggressive VM transformation. larger output but harder to devirtualize.                   - \\
+// -                                                                                                                                  - \\
+// -   VM_COMPRESSION = true — compresses bytecode tables; smaller wire size.                                                          - \\
+// -                                                                                                                                    - \\
+// -   DISABLE_LINE_INFORMATION = true — strip line numbers from bytecode. anti-debug. small size win.                                   - \\
+// -                                                                                                                                      - \\
+// -   USE_DEBUG_LIBRARY = true — KEEP. our wrapper does NOT use debug.*, but Roblox user scripts often do. disabling                    - \\
+// -     would break a chunk of legitimate scripts (e.g. `debug.traceback` for stack dumps).                                              - \\
+// -                                                                                                                                        - \\
+// -   SMALL_INTEGERS = false — Roblox uses doubles for all numbers (no separate int type). enabling would cause                            - \\
+// -     mis-representation of large constants.                                                                                              - \\
+// -                                                                                                                                          - \\
+// -   OPTIMIZATION_LEVEL = OMITTED — node-default applies because we pass enforceSettings=false. v14 nodes use a DROPDOWN with mixed         - \\
+// -     numeric/text labels that vary by revision; hardcoding any specific value risks API rejection. override via LURAPH_OPTIONS env if    - \\
+// -     a specific level is desired.                                                                                                          - \\
+const __default_options: LuraphOptionList = {
+
+  TARGET_VERSION           : 'Roblox',
+
+  // - dynamic-env compatibility (CRITICAL for our wrapper) - \\
+  STATIC_ENVIRONMENT       : false,
+  HARDCODE_GLOBALS         : false,
+
+  // - Roblox compat - \\
+  ENABLE_FFI_LIBRARY       : false,
+  ENABLE_COMPATIBILITY_MODE: true,
+  ENABLE_GC_FIXES          : true,
+
+  // - obfuscation strength - \\
+  INTENSE_VM_STRUCTURE     : true,
+  VM_COMPRESSION           : true,
+
+  // - anti-debug - \\
+  DISABLE_LINE_INFORMATION : true,
+  USE_DEBUG_LIBRARY        : true,
+
+  // - other - \\
+  SMALL_INTEGERS           : false,
+  // - OPTIMIZATION_LEVEL omitted on purpose; see comment above - \\
+
+}
+
+/**
+ * @description merge __default_options with the LURAPH_OPTIONS env var (if set, JSON object).
+ *   env var values WIN over defaults — lets ops override without code change.
+ * @returns {LuraphOptionList} effective options dict for createNewJob
+ */
+function __resolve_options(): LuraphOptionList {
+
+  const raw = process.env.LURAPH_OPTIONS
+  if (!raw) return { ...__default_options }
+
+  let parsed: Record<string, unknown>
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    console.log('[ - LURAPH - ] LURAPH_OPTIONS is not valid JSON, using defaults only')
+    return { ...__default_options }
+  }
+
+  if (typeof parsed !== 'object' || parsed === null) {
+    console.log('[ - LURAPH - ] LURAPH_OPTIONS must be a JSON object, using defaults only')
+    return { ...__default_options }
+  }
+
+  const merged: LuraphOptionList = { ...__default_options }
+  for (const [k, v] of Object.entries(parsed)) {
+    if (typeof v === 'string' || typeof v === 'boolean') {
+      merged[k] = v as LuraphOptionValue
+    }
+  }
+  return merged
+
+}
+
+let __client: Luraph | null = null
+
+function __get_client(): Luraph | null {
+
+  if (__client) return __client
+
+  const key = process.env.LURAPH_API_KEY
+  if (!key) return null
+
+  __client = new Luraph(key)
+  return __client
+
+}
+
+/**
+ * @description check whether luraph integration is enabled. requires both LURAPH_ENABLED=1 and
+ *   LURAPH_API_KEY to be set. falsy if either is missing — calling code should treat obfuscation
+ *   as opt-in and gracefully degrade to the un-obfuscated wrap when disabled.
+ * @returns {boolean} true when both env vars are present and enabled
+ */
+export function is_luraph_enabled(): boolean {
+
+  return process.env.LURAPH_ENABLED === '1' && Boolean(process.env.LURAPH_API_KEY)
+
+}
+
+export type obfuscate_result =
+  | { ok: true ; data: string }
+  | { ok: false; error: string }
+
+/**
+ * @description obfuscate a lua script via the luraph cloud API. soft-fail on any error: returns
+ *   { ok: false, error } instead of throwing, so the caller can fall back to the un-obfuscated
+ *   wrap. polls getJobStatus up to 2 times (≤ 2 min total) before giving up.
+ *
+ *   call this AFTER wrap_script_static + validate_wrapped — luraph operates on the wrapped output
+ *   so the auth gate bytes also get obfuscated, making the gate harder to locate and patch out.
+ *
+ * @param {string} source     - lua source to obfuscate (typically wrap_script_static output)
+ * @param {string} file_name  - up to 255 chars, used by luraph for log/diagnostic purposes
+ * @returns {Promise<obfuscate_result>} obfuscated source on success, error string on failure
+ */
+export async function obfuscate_lua(source: string, file_name: string): Promise<obfuscate_result> {
+
+  if (!is_luraph_enabled()) {
+    return { ok: false, error: 'luraph_disabled' }
+  }
+
+  const client = __get_client()
+  if (!client) return { ok: false, error: 'luraph_no_api_key' }
+
+  try {
+
+    const { nodes, recommendedId } = await client.getNodes()
+    const node_id = process.env.LURAPH_NODE_ID || recommendedId
+    if (!node_id || !nodes[node_id]) {
+      return { ok: false, error: 'luraph_no_node' }
+    }
+
+    const options = __resolve_options()
+
+    const { jobId } = await client.createNewJob(
+      node_id,
+      source,
+      file_name,
+      options,
+      false,   // - useTokens — bill against subscription, not tokens - \\
+      false,   // - enforceSettings — let node fill missing options with defaults; we still pass our preferred set - \\
+    )
+
+    // - poll up to 2× (each call blocks up to 60s) before giving up. luraph allows up to 3 polls per - \\
+    // - job, but 2 minutes total wait is already a lot for an upload — skip after 2 retries.          - \\
+    let last_error = 'luraph_timeout'
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const status = await client.getJobStatus(jobId)
+      if (status.success) {
+        const { data } = await client.downloadResult(jobId)
+        return { ok: true, data: typeof data === 'string' ? data : String(data) }
+      }
+      last_error = status.error || 'unknown'
+      if (last_error !== 'luraph_timeout' && last_error.toLowerCase().indexOf('not finished') === -1) {
+        // - hard error (not a still-processing signal) — abort retry loop - \\
+        break
+      }
+    }
+
+    return { ok: false, error: last_error }
+
+  } catch (e) {
+    return { ok: false, error: (e as Error).message || 'luraph_exception' }
+  }
+
+}
+
+/**
+ * @description fire-and-forget background obfuscation. returns immediately. obfuscate_lua + R2
+ *   upload + DB update all run inside the background promise. delivery falls back to
+ *   wrapped_file_path until obfuscated_file_path is populated, so this never blocks the user-facing
+ *   upload latency. errors are logged only — caller cannot await or recover.
+ *
+ *   IMPORTANT: in serverless / edge runtimes, the host may kill the function before this promise
+ *   completes if the response has already returned. for self-hosted Next.js (long-lived process),
+ *   the promise runs to completion. if running on Vercel/edge, prefer a real job queue.
+ *
+ * @param {string} project_id    - script's owning project, used for the R2 key
+ * @param {string} script_id     - DB id of the script row to update
+ * @param {string} wrapped_text  - wrap_script_static output to feed into luraph
+ */
+export function schedule_obfuscation_async(
+  project_id  : string,
+  script_id   : string,
+  wrapped_text: string,
+): void {
+
+  if (!is_luraph_enabled()) return
+
+  ;(async () => {
+
+    const __started = Date.now()
+    const obf       = await obfuscate_lua(wrapped_text, `${script_id}.lua`)
+    if (!obf.ok) {
+      console.log(`[ - LURAPH BG - ] ${script_id} skipped (${Date.now() - __started}ms): ${obf.error}`)
+      return
+    }
+
+    try {
+      // - prepend branding to the obfuscated output. luraph strips Lua comments during AST parsing,    - \\
+      // - so any branding inside the input wrapped blob does NOT survive obfuscation; we re-prepend    - \\
+      // - here so the served obfuscated blob carries the credit / copyright header.                    - \\
+      const branded = __branding + obf.data
+      const obf_buf = Buffer.from(branded, 'utf-8')
+      const __r2  = await __get_r2_mod()
+      const __dal = await __get_dal_mod()
+      const obf_key = await __r2.upload_obfuscated_file(project_id, script_id, obf_buf)
+      await __dal.script_set_obfuscated_artifacts(script_id, project_id, {
+        obfuscated_file_path: obf_key,
+        obfuscated_file_size: obf_buf.length,
+      })
+      console.log(`[ - LURAPH BG - ] ${script_id} done (${Date.now() - __started}ms) → ${obf_key}`)
+    } catch (e) {
+      console.log(`[ - LURAPH BG - ] ${script_id} persist failed (${Date.now() - __started}ms): ${(e as Error).message}`)
+    }
+
+  })().catch((e) => {
+    console.log(`[ - LURAPH BG - ] ${script_id} fatal: ${(e as Error).message}`)
+  })
+
+}

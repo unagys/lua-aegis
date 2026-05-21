@@ -1,0 +1,289 @@
+import { NextRequest, NextResponse } from 'next/server'
+import * as jose                      from 'jose'
+import * as env                        from '@/lib/env'
+import * as rewards                    from '@core/database/dal/rewards'
+import { discord_avatar_url }          from '@/lib/discord_avatar'
+import * as models                     from '@/models'
+
+// - visitor-side Discord OAuth for the rewards public flow. SEPARATE from the dashboard       - \\
+// - sign-in flow at /api/v3/auth/by-discord — that one mints a dashboard JWT session;          - \\
+// - this one mints a visitor-scoped cookie that the public reward handlers read to enforce      - \\
+// - the per-reward `require_dc_oauth2` setting.                                                  - \\
+// -                                                                                                - \\
+// - flow:                                                                                            - \\
+// -   1. visitor lands on /r/<slug>, sees Sign in with Discord card if the reward is gated           - \\
+// -   2. clicks → GET /api/v3/r/<slug>/oauth/discord/start                                            - \\
+// -      → 302 to discord.com/oauth2/authorize?scope=identify&state=<signed JWT containing slug>    - \\
+// -   3. Discord redirects back to GET /api/v3/r/oauth/discord/callback?code=&state=                - \\
+// -   4. verify state JWT → exchange code → fetch /users/@me → set visitor cookie                    - \\
+// -   5. 302 back to /r/<slug>                                                                        - \\
+
+const __discord_client_id     = process.env.DISCORD_CLIENT_ID     ?? ''
+const __discord_client_secret = process.env.DISCORD_CLIENT_SECRET ?? ''
+
+const __discord_auth_url  = 'https://discord.com/api/oauth2/authorize'
+const __discord_token_url = 'https://discord.com/api/oauth2/token'
+const __discord_user_url  = 'https://discord.com/api/users/@me'
+
+// - identify scope only. NOT 'email' — visitor flow doesn't need it and broader scopes erode trust. - \\
+const __discord_scope = 'identify'
+
+// - state is a short-lived signed JWT (5 min) containing { slug, nonce, purpose }. signed with    - \\
+// - JWT_SECRET so it can't be forged. carrying slug in state lets the callback be slug-agnostic    - \\
+// - (one registered redirect_uri on Discord's side).                                                - \\
+const __state_ttl_s        = 300
+const __visitor_cookie_ttl = 24 * 60 * 60       // - visitor stays signed in for 24h - \\
+const __visitor_cookie_key = '__aegis_rwd_dc_user'
+const __oauth_state_cookie = '__aegis_rwd_oauth_state'
+
+export interface visitor_discord_identity {
+  discord_id: string
+  username  : string
+  avatar    : string | null
+}
+
+// !!! HELPERS !!! \\
+
+function get_base_url(): string {
+
+  // - config-pinned ONLY — never derived from the Host header. reading req.headers.get('host')     - \\
+  // - here would let an attacker poison the OAuth redirect_uri / the failure redirect (open         - \\
+  // - redirect). NEXT_PUBLIC_WEB_URL is the canonical public origin; app_url is prod-required in    - \\
+  // - lib/env.ts so neither silently falls back to a private origin in production.                   - \\
+  return (process.env.NEXT_PUBLIC_WEB_URL || env.env.app_url).replace(/\/+$/, '')
+
+}
+
+function get_redirect_uri(): string {
+
+  // - stays at the original path because Discord's OAuth requires an EXACT match against a URL   - \\
+  // - registered in the Developer Portal. obfuscating this one would force every owner to update  - \\
+  // - their Discord OAuth2 → Redirects entry, which is annoying and breaks existing installs.     - \\
+  // - the rest of the reward API is obfuscated; this is the one allowed exception (it's the URL   - \\
+  // - Discord itself redirects to, never one a visitor types).                                     - \\
+  return `${get_base_url()}/api/v3/r/oauth/discord/callback`
+
+}
+
+function jwt_secret(): Uint8Array {
+
+  return new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
+
+}
+
+/**
+ * @description read the visitor-side Discord identity from the __aegis_rwd_dc_user cookie.
+ *   verifies the JWT signature; returns null when cookie is absent, expired, or tampered.
+ *   used by handle_bootstrap / handle_start / handle_my_keys in v3.rewards_public.controller.ts.
+ * @param {NextRequest} req
+ * @returns {Promise<visitor_discord_identity | null>}
+ */
+export async function read_visitor_discord(req: NextRequest): Promise<visitor_discord_identity | null> {
+
+  const raw = req.cookies.get(__visitor_cookie_key)?.value
+  if (!raw) return null
+  try {
+    const { payload } = await jose.jwtVerify(raw, jwt_secret(), { algorithms: ['HS256'] })
+    if (typeof payload.discord_id !== 'string' || typeof payload.username !== 'string') return null
+    return {
+      discord_id: payload.discord_id,
+      username  : payload.username,
+      avatar    : (payload.avatar as string | null | undefined) ?? null,
+    }
+  } catch {
+    return null
+  }
+
+}
+
+// !!! /api/v3/r/[slug]/oauth/discord/start !!! \\
+
+/**
+ * @description GET /api/v3/r/<slug>/oauth/discord/start — redirect the visitor to Discord's
+ *   authorize page. state JWT carries slug + a nonce that's also cookied; callback verifies
+ *   both match.
+ * @param {NextRequest}       req
+ * @param {{ slug: string }}  params
+ * @returns {Promise<NextResponse>}
+ */
+export async function handle_oauth_start(req: NextRequest, params: { slug: string }): Promise<NextResponse> {
+
+  // - reward must exist + actually require oauth before we send a visitor through. params.slug    - \\
+  // - is the opaque slug_token from the URL — look up via reward_by_slug_token so the human-       - \\
+  // - friendly slug never appears in the API path.                                                  - \\
+  const r = await rewards.reward_by_slug_token(params.slug).catch(() => null)
+  if (!r) return new NextResponse('reward not found', { status: 404 })
+
+  if (!__discord_client_id) {
+    return new NextResponse('Discord OAuth not configured', { status: 500 })
+  }
+
+  // - state JWT carries the REAL slug so the /o/c callback (which doesn't have URL params) can     - \\
+  // - look up the reward + redirect back to the right /ad-reward/<slug> page after OAuth. visitor   - \\
+  // - never sees the state JWT contents — it's signed + opaque.                                      - \\
+  const nonce = crypto.randomUUID()
+  const state = await new jose.SignJWT({ slug: r.slug, slug_token: r.slug_token, nonce, purpose: 'visitor_oauth' })
+    .setProtectedHeader({ alg: 'HS256' })
+    .setIssuedAt()
+    .setExpirationTime(`${__state_ttl_s}s`)
+    .sign(jwt_secret())
+
+  const url = new URL(__discord_auth_url)
+  url.searchParams.set('client_id'    , __discord_client_id)
+  url.searchParams.set('redirect_uri' , get_redirect_uri())
+  url.searchParams.set('response_type', 'code')
+  url.searchParams.set('scope'        , __discord_scope)
+  url.searchParams.set('state'        , state)
+
+  const res = NextResponse.redirect(url, { status: 302 })
+  // - the cookie nonce is the CSRF anchor — must match the nonce inside the signed state JWT - \\
+  // - on callback. signed-state-alone would be replayable; cookie binds it to this visitor.    - \\
+  res.cookies.set(__oauth_state_cookie, nonce, {
+    httpOnly: true,
+    secure  : process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path    : '/',
+    maxAge  : __state_ttl_s,
+  })
+  return res
+
+}
+
+// !!! /api/v3/r/oauth/discord/callback !!! \\
+
+interface discord_me_response {
+  id          : string
+  username    : string
+  global_name?: string | null
+  avatar     ?: string | null
+}
+
+/**
+ * @description GET /api/v3/r/oauth/discord/callback?code=&state= — Discord OAuth callback.
+ *   verifies state JWT + cookie nonce, exchanges code, fetches /users/@me, sets visitor cookie,
+ *   302s back to /r/<slug>. single global endpoint — slug comes from the state JWT.
+ * @param {NextRequest} req
+ * @returns {Promise<NextResponse>}
+ */
+export async function handle_oauth_callback(req: NextRequest): Promise<NextResponse> {
+
+  const code  = req.nextUrl.searchParams.get('code')  ?? ''
+  const state = req.nextUrl.searchParams.get('state') ?? ''
+
+  const fail = (reason: string, slug?: string): NextResponse => {
+
+    // - on failure, send the visitor back to the slug if we know it, else /forbidden. attach    - \\
+    // - ?oauth_error=<reason> so the landing page can render an inline message.                   - \\
+    const url = new URL(slug ? `/ad-reward/${slug}` : '/forbidden', get_base_url())
+    if (slug) url.searchParams.set('oauth_error', reason)
+    const r = NextResponse.redirect(url, { status: 302 })
+    r.cookies.delete(__oauth_state_cookie)
+    return r
+
+  }
+
+  if (!code || !state) return fail('missing_code_or_state')
+
+  // - verify state JWT + cookie nonce - \\
+  let slug: string
+  try {
+    const { payload } = await jose.jwtVerify(state, jwt_secret(), { algorithms: ['HS256'] })
+    if (payload.purpose !== 'visitor_oauth' || typeof payload.slug !== 'string' || typeof payload.nonce !== 'string') {
+      return fail('bad_state')
+    }
+    const cookie_nonce = req.cookies.get(__oauth_state_cookie)?.value
+    if (!cookie_nonce || cookie_nonce !== payload.nonce) return fail('csrf_mismatch', payload.slug)
+    slug = payload.slug
+  } catch {
+    return fail('invalid_state')
+  }
+
+  if (!__discord_client_id || !__discord_client_secret) return fail('oauth_not_configured', slug)
+
+  // - exchange code → access_token - \\
+  let access_token: string
+  try {
+    const tok_res = await fetch(__discord_token_url, {
+      method : 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body   : new URLSearchParams({
+        client_id    : __discord_client_id,
+        client_secret: __discord_client_secret,
+        grant_type   : 'authorization_code',
+        code,
+        redirect_uri : get_redirect_uri(),
+      }),
+    })
+    if (!tok_res.ok) return fail('token_exchange_failed', slug)
+    const tok = await tok_res.json() as { access_token?: string }
+    if (!tok.access_token) return fail('token_exchange_failed', slug)
+    access_token = tok.access_token
+  } catch {
+    return fail('discord_unreachable', slug)
+  }
+
+  // - fetch /users/@me - \\
+  let me: discord_me_response
+  try {
+    const me_res = await fetch(__discord_user_url, {
+      headers: { Authorization: `Bearer ${access_token}` },
+    })
+    if (!me_res.ok) return fail('user_fetch_failed', slug)
+    me = await me_res.json() as discord_me_response
+  } catch {
+    return fail('discord_unreachable', slug)
+  }
+
+  // - mint the visitor cookie — signed JWT containing the identity fields the landing page  - \\
+  // - and the public flow handlers care about. 24h TTL — re-OAuth required after.            - \\
+  // -                                                                                          - \\
+  // - me.avatar from Discord's /users/@me is the BARE HASH, not a URL. expand it to the full   - \\
+  // - CDN URL at save time so every downstream consumer (cookie reader, /finish DB write, the   - \\
+  // - users-dashboard renderer) gets a value that's directly usable as <img src>. legacy rows   - \\
+  // - with bare hashes are still in the DB; the dashboard normalises them at render time.       - \\
+  const cookie_jwt = await new jose.SignJWT({
+    discord_id: me.id,
+    username  : me.global_name ?? me.username,
+    avatar    : discord_avatar_url(me.id, me.avatar ?? null),
+    purpose   : 'visitor_oauth',
+  })
+    .setProtectedHeader({ alg: 'HS256' })
+    .setIssuedAt()
+    .setExpirationTime(`${__visitor_cookie_ttl}s`)
+    .sign(jwt_secret())
+
+  const out = NextResponse.redirect(new URL(`/ad-reward/${slug}`, get_base_url()), { status: 302 })
+  out.cookies.set(__visitor_cookie_key, cookie_jwt, {
+    httpOnly: true,
+    secure  : process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path    : '/',
+    maxAge  : __visitor_cookie_ttl,
+  })
+  out.cookies.delete(__oauth_state_cookie)
+  return out
+
+}
+
+// !!! /api/v3/r/<slug>/o/out — visitor logout !!! \\
+
+/**
+ * @description POST /api/v3/r/<slug>/o/out — clears the visitor's Discord identity cookie so the
+ *   reward page drops back to the signed-out (sign-in) state. slug-agnostic; the cookie is global.
+ * @param {NextRequest} _req - incoming request (unused; the cookie is cleared regardless)
+ * @returns {Promise<NextResponse>}
+ */
+export async function handle_visitor_logout(_req: NextRequest): Promise<NextResponse> {
+
+  const res = NextResponse.json(models.msg_response('Logged out'))
+  res.cookies.set(__visitor_cookie_key, '', {
+    httpOnly: true,
+    secure  : process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path    : '/',
+    maxAge  : 0,
+  })
+  res.cookies.delete(__oauth_state_cookie)
+  return res
+
+}

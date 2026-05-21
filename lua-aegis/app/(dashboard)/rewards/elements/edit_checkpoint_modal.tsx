@@ -1,0 +1,755 @@
+'use client'
+
+// - checkpoint modal — single shell used for BOTH create and edit (mode prop). same form, same  - \\
+// - provider panels; create POSTs a new checkpoint, edit PUTs the existing one. the body is one  - \\
+// - scrollable column; the underline tab bar is omitted so the modal stays compact. each provider - \\
+// - gets a per-integration-model panel:                                                            - \\
+// -   callback-hash  → Anti-Bypass token field + opaque /ads/callback/<...>/<...> URL panel        - \\
+// -   postback       → API token field + per-owner /ads/postback/<...> URL panel                    - \\
+// -   no-verify      → "Unverifiable — pays out on trust" badge (no token field)                     - \\
+// -   experimental   → reduced UI + "Wire format unconfirmed" / "No public API docs" badge           - \\
+// - the callback URL needs a finish_token that only exists after insert, so create mode shows a      - \\
+// - short "available after you add it" note instead of the live URL.                                  - \\
+import { useEffect, useMemo, useState }   from 'react'
+import { Modal as HuiModal,
+         useOverlayState }                from '@hui-component/modal'
+import { Button }                         from '@hui-component/button'
+import { Input }                          from '@hui-component/input'
+import { Switch }                         from '@hui-component/switch'
+import { Dropdown, Label }                from '@hui-component/dropdown'
+import { toast }                          from '@hui-component/toast'
+import { Xmark }                          from '@gravity-ui/icons'
+import { AltArrowDown,
+         Copy,
+         DangerCircle,
+         InfoCircle,
+         LinkRound,
+         PenNewSquare,
+         ShieldCheck }                    from '@solar-icons/react'
+import { csrf_fetch }                     from '@/lib/utils'
+import type { reward_provider }           from '@/models'
+
+// !!! TYPES !!! \\
+
+export interface edit_checkpoint_modal_checkpoint {
+  id            : string
+  reward_id     : string
+  order         : number
+  checkpoint    : string
+  url           : string
+  provider      : string
+  provider_token: string
+  finish_token  : string                                  // - 32-hex; second path segment of opaque /ads/callback URL - \\
+  anti_bypass   : boolean
+  flags         : Record<string, unknown>                 // - per-provider sub-flags (e.g. lootlabs_advanced) - \\
+}
+
+// - shared props between the two public wrappers. reward_start_token / postback_token / owner_id  - \\
+// - drive the callback + postback URL panels exactly as before.                                    - \\
+interface checkpoint_modal_common {
+  state             : ReturnType<typeof useOverlayState>
+  // - parent reward's start_token (32-hex). first path segment of the opaque callback URL    - \\
+  // - we render for callback-hash providers (Linkvertise, Work.ink, Lockr.so). null skips     - \\
+  // - the callback panel entirely.                                                             - \\
+  reward_start_token: string | null
+  // - per-owner Lootlabs postback URL slug. one URL for the whole account; null hides the    - \\
+  // - postback panel.                                                                          - \\
+  postback_token    : string | null
+  owner_id          : string | undefined
+  on_saved          : () => void | Promise<void>
+}
+
+export interface edit_checkpoint_modal_props extends checkpoint_modal_common {
+  checkpoint: edit_checkpoint_modal_checkpoint | null
+}
+
+export interface create_checkpoint_modal_props extends checkpoint_modal_common {
+  // - which reward the new checkpoint attaches to. null while no reward is targeted (modal closed). - \\
+  reward_id: string | null
+}
+
+// - internal impl props: edit passes `checkpoint`, create passes `reward_id`. - \\
+interface checkpoint_modal_props extends checkpoint_modal_common {
+  mode      : 'create' | 'edit'
+  checkpoint: edit_checkpoint_modal_checkpoint | null
+  reward_id : string | null
+}
+
+// - dropdown list (edit). only providers with a working setup path live here. Shrtfly / ShrinkEarn / - \\
+// - Rinku.pro / BstShrt were never finished (stub adapters with no real verification or owner-setup    - \\
+// - story) and are hidden from new checkpoints. they remain in the reward_provider type union and      - \\
+// - PROVIDER_ADAPTERS registry so legacy DB rows still render — the dropdown just won't offer them.     - \\
+const __provider_options: { id: reward_provider; name: string }[] = [
+  { id: 'Linkvertise', name: 'Linkvertise' },
+  { id: 'Work.ink',    name: 'Work.ink'    },
+  { id: 'Lootlabs',    name: 'Lootlabs'    },
+  { id: 'Lockr.so',    name: 'Lockr'       },
+]
+
+// - create additionally offers Demo (dev-only auto-complete with no ad). edit hides it so an owner - \\
+// - can't switch a live checkpoint onto the no-verify Demo adapter by mistake.                       - \\
+const __create_provider_options: { id: reward_provider; name: string }[] = [
+  ...__provider_options,
+  { id: 'Demo', name: 'Demo (no ad, dev only)' },
+]
+
+// !!! PROVIDER PANEL CONFIG (per integration model) !!! \\
+// - drives which sub-panels render below the provider dropdown. classification comes from   - \\
+// - /learned/skills/00-README.md.                                                              - \\
+
+type provider_panel_mode = 'callback-hash' | 'postback' | 'no-verify' | 'experimental'
+
+interface provider_panel_config {
+  mode          : provider_panel_mode
+  section_title : string
+  toggle_label ?: string                                  // - label next to the toggle. defaults to "Anti-Bypass". - \\
+  toggle_desc  ?: string                                  // - present when mode renders a toggle (callback-hash / postback) - \\
+  token_label  ?: string                                  // - present when a token field renders - \\
+  token_help   ?: string
+  badge        ?: { text: string; tone: 'warn' | 'info' } // - present for no-verify + experimental modes - \\
+  callback_panel: 'callback-url' | 'postback-url' | 'none'
+}
+
+const __provider_panel: Partial<Record<reward_provider, provider_panel_config>> = {
+  Linkvertise: {
+    mode          : 'callback-hash',
+    section_title : 'Linkvertise Settings',
+    toggle_desc   : 'Turn this on after enabling Anti-Bypass in your Linkvertise settings.',
+    token_label   : 'Anti-Bypass token',
+    token_help    : 'Required when Anti-Bypass is on. Find it in your Linkvertise settings after enabling Anti-Bypass.',
+    callback_panel: 'callback-url',
+  },
+  'Work.ink': {
+    mode          : 'callback-hash',
+    section_title : 'Work.ink Settings',
+    toggle_desc   : 'Required by Work.ink to verify completions. Enable in your Work.ink publisher settings first.',
+    token_label   : 'API key',
+    token_help    : 'Required. Copy from your Work.ink publisher dashboard.',
+    callback_panel: 'callback-url',
+  },
+  Lootlabs: {
+    mode          : 'postback',
+    section_title : 'Lootlabs Settings',
+    // - the basic Redirect-API toggle was removed per P2.10 audit (trivially forgeable, no - \\
+    // - real security). Only Advanced Anti Bypass (postback) is exposed. token_label still   - \\
+    // - renders so the owner can paste their Lootlabs API token (currently unused for verify  - \\
+    // - but reserved for future SDK-driven endpoints).                                          - \\
+    token_label   : 'API token',
+    token_help    : 'Optional. Copy from your Lootlabs panel under Profile Settings. Reserved for future features.',
+    callback_panel: 'postback-url',
+  },
+  'Lockr.so': {
+    // - experimental mode + no token_label = the body block (token field + helper text) skips     - \\
+    // - rendering entirely. only the section header (title + badge) and the callback URL panel    - \\
+    // - below render. Lockr is configured directly on lockr.net; we don't accept an API key.       - \\
+    mode          : 'experimental',
+    section_title : 'Lockr Settings',
+    badge         : { text: '', tone: 'info' },
+    callback_panel: 'callback-url',
+  },
+  Demo: {
+    mode          : 'no-verify',
+    section_title : 'Demo (no ad)',
+    badge         : { text: 'Dev only — auto-completes without an ad', tone: 'warn' },
+    callback_panel: 'none',
+  },
+}
+
+// - small relative-time helper for the P2.11 postback diagnostic. seconds/minutes/hours/days. - \\
+function __relative_time(iso: string): string {
+
+  const diff_ms = Date.now() - new Date(iso).getTime()
+  if (diff_ms < 0)             return 'just now'
+  const s = Math.floor(diff_ms / 1000)
+  if (s < 60)                  return `${s}s ago`
+  const m = Math.floor(s / 60)
+  if (m < 60)                  return `${m}m ago`
+  const h = Math.floor(m / 60)
+  if (h < 24)                  return `${h}h ago`
+  const d = Math.floor(h / 24)
+  return `${d}d ago`
+
+}
+
+// !!! CHECKPOINT MODAL (shared impl) !!! \\
+
+/**
+ * @description shared create/edit checkpoint modal. owns its own form state; resets on every open.
+ *   edit populates from the `checkpoint` prop and PUTs to /checkpoints/<cp>; create starts blank and
+ *   POSTs to /checkpoints. both send { name, url, provider, anti_bypass, provider_token, provider_flags }
+ *   and refetch the parent on success.
+ * @param {checkpoint_modal_props} props
+ * @returns {JSX.Element}
+ */
+function CheckpointModal({
+  state,
+  mode,
+  checkpoint,
+  reward_id,
+  reward_start_token,
+  postback_token,
+  owner_id,
+  on_saved,
+}: checkpoint_modal_props) {
+
+  const [name,             set_name]             = useState('')
+  const [url,              set_url]              = useState('')
+  const [provider,         set_provider]         = useState<reward_provider | null>(null)
+  const [anti_bypass,      set_anti_bypass]      = useState(true)
+  const [provider_token,   set_provider_token]   = useState('')
+  // - Lootlabs only: Advanced Anti Bypass toggle (Postback API). when off, the adapter is    - \\
+  // - skipped entirely (basic-mode blob check was removed per P2.10 audit).                   - \\
+  const [lootlabs_advanced, set_lootlabs_advanced] = useState(false)
+  // - P2.11: latest postback diagnostic. ISO timestamp; null = never received any postback. - \\
+  const [last_postback_at, set_last_postback_at] = useState<string | null>(null)
+  const [saving,           set_saving]           = useState(false)
+  const [copied,           set_copied]           = useState<'callback' | 'postback' | null>(null)
+
+  // - the reward this checkpoint belongs to. edit derives it from the checkpoint; create takes  - \\
+  // - the targeted reward_id prop.                                                                - \\
+  const effective_reward_id = mode === 'edit' ? (checkpoint?.reward_id ?? null) : reward_id
+
+  // - create requires a real link for ad providers (Demo auto-redirects, so it stays optional). - \\
+  const url_required = provider !== 'Demo'
+
+  // - reset on every open. edit hydrates from the checkpoint + target change; create blanks out. - \\
+  useEffect(() => {
+
+    if (!state.isOpen) return
+
+    if (mode === 'edit') {
+      if (!checkpoint) return
+      set_name             (checkpoint.checkpoint)
+      set_url              (checkpoint.url)
+      set_provider         ((checkpoint.provider as reward_provider) ?? null)
+      set_anti_bypass      (checkpoint.anti_bypass)
+      set_provider_token   (checkpoint.provider_token ?? '')
+      set_lootlabs_advanced(checkpoint.flags?.lootlabs_advanced === true)
+    } else {
+      set_name             ('')
+      set_url              ('')
+      set_provider         (null)
+      set_anti_bypass      (true)
+      set_provider_token   ('')
+      set_lootlabs_advanced(false)
+    }
+    set_last_postback_at (null)
+    set_copied           (null)
+
+  }, [state.isOpen, checkpoint, mode])
+
+  // - P2.11: postback diagnostic — fetch the latest received postback so the owner can confirm  - \\
+  // - their Lootlabs Postback URL is actually wired into the provider dashboard. only runs for   - \\
+  // - Lootlabs with Advanced toggle on (the only postback-mode provider today).                    - \\
+  useEffect(() => {
+
+    if (!state.isOpen)               return
+    if (!owner_id)                   return
+    if (provider !== 'Lootlabs')     return
+    if (!lootlabs_advanced)          return
+
+    let cancelled = false
+    ;(async () => {
+      try {
+        const res = await fetch(`/api/v3/rewards/${owner_id}/postbacks?limit=20`)
+        if (!res.ok)                 return
+        const json = await res.json() as { success: boolean; data?: { rows: { provider: string; created_at: string }[] } }
+        if (!json.success || !json.data) return
+        const latest = json.data.rows.find(r => r.provider === 'Lootlabs')
+        if (cancelled) return
+        set_last_postback_at(latest?.created_at ?? null)
+      } catch { /* fetch failure is non-fatal — diagnostic is best-effort */ }
+    })()
+    return () => { cancelled = true }
+
+  }, [state.isOpen, owner_id, provider, lootlabs_advanced])
+
+  // - opaque callback URL: /ads/callback/<reward.start_token>/<checkpoint.finish_token>.  - \\
+  // - both segments are 32-hex generated at insert time (~128 bits entropy each). create   - \\
+  // - has no finish_token yet, so this is empty there (we show a note instead).            - \\
+  const callback_url = useMemo(() => {
+
+    if (!reward_start_token || !checkpoint?.finish_token) return ''
+    if (typeof window === 'undefined')                    return ''
+    return `${window.location.origin}/ads/callback/${reward_start_token}/${checkpoint.finish_token}`
+
+  }, [reward_start_token, checkpoint?.finish_token])
+
+  // - Lootlabs Postback URL the owner pastes into their Advanced tab. trailing query string is - \\
+  // - Lootlabs's macro syntax — they substitute {CLICK_ID} / {IP} / {UNIQUE_ID} server-side at   - \\
+  // - firing time. without these macros the postback arrives with no payload and verify_via_     - \\
+  // - postback can't match the click row.                                                         - \\
+  // -                                                                                              - \\
+  // - origin priority: NEXT_PUBLIC_PUBLIC_URL (Cloudflare Tunnel / prod domain) → fall back to     - \\
+  // - window.location.origin. Lootlabs fires postback from public internet, so a LAN IP here       - \\
+  // - silently fails — owner copies the URL but Lootlabs can never reach it.                       - \\
+  const postback_url = useMemo(() => {
+
+    if (!postback_token)                  return ''
+    if (typeof window === 'undefined')    return ''
+    const public_url = (process.env.NEXT_PUBLIC_PUBLIC_URL ?? '').replace(/\/$/, '')
+    const origin     = public_url || window.location.origin
+    return `${origin}/ads/postback/${postback_token}`
+         + `?click_id={CLICK_ID}&ip={IP}&unique_id={UNIQUE_ID}`
+
+  }, [postback_token])
+
+  const on_copy = async (which: 'callback' | 'postback', value: string) => {
+
+    if (!value) return
+    try {
+      await navigator.clipboard.writeText(value)
+      set_copied(which)
+      setTimeout(() => set_copied(prev => prev === which ? null : prev), 1500)
+    } catch { /* secure-context only */ }
+
+  }
+
+  const handle_save = async () => {
+
+    if (!owner_id || !effective_reward_id || !name.trim() || !provider) return
+    if (url_required && !url.trim()) return
+    set_saving(true)
+    try {
+      // - per-provider flags: today only Lootlabs uses one (lootlabs_advanced). edit preserves any - \\
+      // - other flags already on the checkpoint so we don't accidentally wipe future fields; create - \\
+      // - starts from an empty object.                                                               - \\
+      const provider_flags = mode === 'edit' ? { ...(checkpoint?.flags ?? {}) } : {}
+      if (provider === 'Lootlabs') {
+        (provider_flags as Record<string, unknown>).lootlabs_advanced = lootlabs_advanced
+      }
+
+      // - P0.1: no-verify providers (Shrtfly / ShrinkEarn / Rinku.pro) have a stub adapter   - \\
+      // - that returns false from verify_completion. if anti_bypass stays true (the default   - \\
+      // - on create), every visitor flow hard-blocks. force false on save so the controller's - \\
+      // - should_verify check is bypassed → adapter never runs → trust the redirect.           - \\
+      // -                                                                                       - \\
+      // - Lootlabs: anti_bypass IS the Basic Anti Bypass (Redirect API / URL Encryptor) toggle.  - \\
+      // - we no longer force it to false — it independently controls whether the server pre-     - \\
+      // - encrypts our /ads/callback as the destination. lootlabs_advanced controls Postback API. - \\
+      const __panel_mode = __provider_panel[provider]?.mode
+      const effective_anti_bypass = __panel_mode === 'no-verify'
+        ? false
+        : anti_bypass
+
+      const endpoint = mode === 'edit'
+        ? `/api/v3/rewards/${owner_id}/${effective_reward_id}/checkpoints/${checkpoint!.id}`
+        : `/api/v3/rewards/${owner_id}/${effective_reward_id}/checkpoints`
+
+      const res  = await csrf_fetch(endpoint, {
+        method : mode === 'edit' ? 'PUT' : 'POST',
+        headers: { 'content-type': 'application/json' },
+        body   : JSON.stringify({
+          name          : name.trim(),
+          url           : url.trim(),
+          provider,
+          anti_bypass  : effective_anti_bypass,
+          provider_token: provider_token.trim() || null,
+          provider_flags,
+        }),
+      })
+      const json = await res.json()
+      if (!json.success) { toast.danger(json.error ?? (mode === 'edit' ? 'Save failed' : 'Add failed')); return }
+      toast.success(mode === 'edit' ? 'Checkpoint updated' : 'Checkpoint added')
+      state.close()
+      await on_saved()
+    } catch {
+      toast.danger('Network error')
+    } finally {
+      set_saving(false)
+    }
+
+  }
+
+  const panel   = provider ? __provider_panel[provider] ?? null : null
+  const options = mode === 'create' ? __create_provider_options : __provider_options
+  // - edit guards the body on a present checkpoint so we never render a half-populated form;   - \\
+  // - create is always ready once open.                                                         - \\
+  const ready   = mode === 'create' ? true : !!checkpoint
+
+  return (
+    <HuiModal state={state}>
+      <HuiModal.Backdrop isDismissable>
+        <HuiModal.Container placement="center">
+          <HuiModal.Dialog className="!p-0 overflow-hidden liquid-glass-border sm:!max-w-[520px] max-h-[calc(100dvh-2rem)] flex flex-col">
+            {ready && (
+              <div className="flex flex-col relative flex-1 min-h-0">
+
+                {/* close button */}
+                <Button
+                  isIconOnly
+                  variant   ="ghost"
+                  size      ="sm"
+                  aria-label="Close"
+                  onPress   ={state.close}
+                  className ="absolute top-3 right-3 z-20 bg-default/40 backdrop-blur-md hover:bg-default/65 liquid-glass-border"
+                >
+                  <Xmark />
+                </Button>
+
+                {/* header */}
+                <div className="px-5 pt-5 pb-3 border-b border-separator">
+                  <p className="text-[17px] font-normal text-foreground/95 truncate leading-tight pr-10" style={{ letterSpacing: '-0.2px' }}>
+                    {mode === 'create' ? 'Add Checkpoint' : 'Edit Checkpoint'}
+                  </p>
+                </div>
+
+                {/* body */}
+                <div className="px-5 py-4 overflow-y-auto" style={{ maxHeight: 'min(560px, calc(100dvh - 240px))' }}>
+                  <div className="space-y-4">
+
+                    {/* name */}
+                    <div className="flex flex-col gap-1.5">
+                      <label className="flex items-center gap-1.5 text-[11px] text-foreground/50">
+                        <PenNewSquare size={11} color="currentColor" weight="Bold" />
+                        Checkpoint name
+                      </label>
+                      <Input
+                        aria-label ="Checkpoint name"
+                        placeholder="e.g. Step 1 — Linkvertise"
+                        value      ={name}
+                        onChange   ={e => set_name(e.target.value)}
+                        className  ="bg-white/[0.06]"
+                      />
+                    </div>
+
+                    {/* short url */}
+                    <div className="flex flex-col gap-1.5">
+                      <label className="flex items-center gap-1.5 text-[11px] text-foreground/50">
+                        <LinkRound size={11} color="currentColor" weight="Bold" />
+                        Short URL
+                        {url_required && <span className="text-rose-400">*</span>}
+                      </label>
+                      <Input
+                        aria-label ="Short URL"
+                        placeholder="https://linkvertise.com/..."
+                        value      ={url}
+                        onChange   ={e => set_url(e.target.value)}
+                        className  ="bg-white/[0.06]"
+                      />
+                      <p className="px-1 text-[11px] text-foreground/35">
+                        {provider === 'Demo'
+                          ? 'Optional for Demo — it auto-completes without an ad.'
+                          : "The link you copied from your provider's dashboard."}
+                      </p>
+                    </div>
+
+                    {/* provider — action row with single-select dropdown */}
+                    <div className="rounded-2xl bg-default/30 border border-separator overflow-hidden">
+                      <div className="px-4 py-3 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <ShieldCheck size={15} color="currentColor" weight="Bold" className="text-foreground/45 shrink-0" />
+                          <div className="min-w-0">
+                            <p className="text-[13px] text-foreground/85">Provider</p>
+                            <p className="text-[11px] text-foreground/40 truncate">{provider ?? 'Pick one'}</p>
+                          </div>
+                        </div>
+                        <Dropdown>
+                          <Button variant="secondary" size="sm" className="w-44 justify-between shrink-0 bg-white/[0.06] hover:bg-white/[0.09]">
+                            <span className="truncate text-foreground/70">{provider ?? 'Select...'}</span>
+                            <AltArrowDown size={13} className="opacity-40 shrink-0" />
+                          </Button>
+                          <Dropdown.Popover placement="bottom end">
+                            <Dropdown.Menu
+                              selectionMode    ="single"
+                              selectedKeys     ={provider ? new Set([provider]) : new Set()}
+                              onSelectionChange={keys => set_provider((Array.from(keys as Set<string>)[0] as reward_provider | undefined) ?? null)}
+                            >
+                              {options.map(p => (
+                                <Dropdown.Item key={p.id} id={p.id} textValue={p.name}><Label>{p.name}</Label></Dropdown.Item>
+                              ))}
+                            </Dropdown.Menu>
+                          </Dropdown.Popover>
+                        </Dropdown>
+                      </div>
+                    </div>
+
+                    {/* per-provider panel */}
+                    {panel && (
+                      <div className="rounded-2xl bg-default/30 border border-separator overflow-hidden">
+
+                        {/* section title + optional badge */}
+                        <div className="px-4 py-3 border-b border-separator/60 flex items-center gap-2">
+                          <ShieldCheck size={14} color="currentColor" weight="Bold" className="text-foreground/55 shrink-0" />
+                          <p className="text-[13px] text-foreground/85 flex-1">{panel.section_title}</p>
+                          {panel.badge && panel.badge.text && (
+                            <span className={`
+                              text-[10.5px] font-medium px-2 py-0.5 rounded-md uppercase tracking-wide
+                              ${panel.badge.tone === 'warn'
+                                ? 'bg-warning/10 text-warning'
+                                : 'bg-default/40 text-foreground/55'}
+                            `}>
+                              {panel.badge.text}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* mode-specific body. callback-hash gets the toggle + token grid here.   */}
+                        {/* Lootlabs (postback) renders its own 2-col Basic-toggle+token row below   */}
+                        {/* — skip this generic grid so the token field doesn't render twice.        */}
+                        {(panel.mode === 'callback-hash' || (panel.mode === 'postback' && provider !== 'Lootlabs')) && (
+                          <div className="px-4 py-3 grid grid-cols-1 sm:grid-cols-2 gap-4">
+
+                            {panel.mode === 'callback-hash' && (
+                            <div className="flex flex-col gap-1.5">
+                              <div className="flex items-center gap-2">
+                                <Switch
+                                  isSelected={anti_bypass}
+                                  onChange   ={set_anti_bypass}
+                                  className  ="shrink-0 overflow-visible"
+                                >
+                                  <Switch.Control className="!overflow-visible"><Switch.Thumb /></Switch.Control>
+                                </Switch>
+                                <span className="text-[13px] text-foreground/85">{panel.toggle_label ?? 'Anti-Bypass'}</span>
+                              </div>
+                              {panel.toggle_desc && (
+                                <p className="text-[11px] text-foreground/40 leading-relaxed">{panel.toggle_desc}</p>
+                              )}
+                            </div>
+                            )}
+
+                            {panel.token_label && (
+                              <div className="flex flex-col gap-1.5">
+                                <label className="text-[11px] text-foreground/50">{panel.token_label}</label>
+                                <Input
+                                  aria-label ={panel.token_label}
+                                  placeholder="paste token..."
+                                  value      ={provider_token}
+                                  onChange   ={e => set_provider_token(e.target.value)}
+                                  disabled   ={panel.mode === 'callback-hash' && !anti_bypass}
+                                  className  ="bg-white/[0.06] font-mono text-[12px]"
+                                />
+                                {panel.token_help && (
+                                  <p className="text-[11px] text-foreground/40 leading-relaxed">{panel.token_help}</p>
+                                )}
+                              </div>
+                            )}
+
+                          </div>
+                        )}
+
+                        {panel.mode === 'no-verify' && (
+                          <div className="px-4 py-3 flex items-start gap-2">
+                            <DangerCircle size={13} color="currentColor" weight="Bold" className="text-warning mt-0.5 shrink-0" />
+                            <p className="text-[12px] text-foreground/55 leading-relaxed">
+                              This provider does not tell us when a visitor completes, so we trust the redirect. Bypass tools that hit the callback URL directly will pass through. Use only for low-value rewards or alongside other checkpoints.
+                            </p>
+                          </div>
+                        )}
+
+                        {panel.mode === 'experimental' && panel.token_label && (
+                          <div className="px-4 py-3 flex flex-col gap-1.5">
+                            {panel.toggle_desc && (
+                              <p className="text-[11px] text-foreground/40 leading-relaxed">{panel.toggle_desc}</p>
+                            )}
+                            <label className="text-[11px] text-foreground/50 mt-1">{panel.token_label}</label>
+                            <Input
+                              aria-label ={panel.token_label}
+                              placeholder="paste token..."
+                              value      ={provider_token}
+                              onChange   ={e => set_provider_token(e.target.value)}
+                              className  ="bg-white/[0.06] font-mono text-[12px]"
+                            />
+                            {panel.token_help && (
+                              <p className="text-[11px] text-foreground/40 leading-relaxed">{panel.token_help}</p>
+                            )}
+                          </div>
+                        )}
+
+                        {/* callback panel — edit shows the live opaque URL; create explains it's   */}
+                        {/* generated on save (no finish_token exists yet).                          */}
+                        {panel.callback_panel === 'callback-url' && reward_start_token && mode === 'edit' && callback_url && (
+                          <div className="px-4 py-3 border-t border-separator/60">
+                            <div className="flex items-center gap-2 text-[12px] text-foreground/80">
+                              <LinkRound size={13} color="currentColor" weight="Bold" className="text-foreground/55 shrink-0" />
+                              <code className="font-mono truncate flex-1 text-foreground/80">{callback_url}</code>
+                              <button
+                                onClick   ={() => on_copy('callback', callback_url)}
+                                className ="shrink-0 rounded-md px-2 py-1 text-[10.5px] uppercase tracking-wide bg-white/[0.06] hover:bg-white/[0.10] text-foreground/70 hover:text-foreground/90 transition flex items-center gap-1"
+                                aria-label="Copy callback URL"
+                              >
+                                <Copy size={11} color="currentColor" weight="Bold" />
+                                {copied === 'callback' ? 'Copied' : 'Copy'}
+                              </button>
+                            </div>
+                            <p className="text-[11px] text-foreground/40 mt-2 leading-relaxed flex items-start gap-1.5">
+                              <InfoCircle size={11} color="currentColor" weight="Bold" className="text-foreground/35 mt-0.5 shrink-0" />
+                              Paste this URL into your provider's dashboard as the destination of the link. Visitors land here after they finish.
+                            </p>
+                          </div>
+                        )}
+
+                        {panel.callback_panel === 'callback-url' && mode === 'create' && (
+                          <div className="px-4 py-3 border-t border-separator/60 flex items-start gap-1.5">
+                            <InfoCircle size={11} color="currentColor" weight="Bold" className="text-foreground/35 mt-0.5 shrink-0" />
+                            <p className="text-[11px] text-foreground/40 leading-relaxed">
+                              A unique callback URL is generated once you add this checkpoint. Open it from Edit afterward to paste into your provider's dashboard.
+                            </p>
+                          </div>
+                        )}
+
+                        {/* Lootlabs only — two independent anti-bypass toggles. matches Lootlabs's own  */}
+                        {/* dashboard which exposes both:                                                 */}
+                        {/*   Basic (Redirect API)    → on save we call URL Encryptor with our /ads/      */}
+                        {/*                              callback as destination_url, then append the     */}
+                        {/*                              returned `&data=` to the link. Lootlabs honours  */}
+                        {/*                              the encrypted destination instead of the         */}
+                        {/*                              dashboard's preset destination.                  */}
+                        {/*   Advanced (Postback API) → S2S callback fires per completion; we verify by   */}
+                        {/*                              polling reward_postbacks for the matching row.   */}
+                        {provider === 'Lootlabs' && (
+                          <>
+                            <div className="px-4 py-3 border-t border-separator/60 grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+                              <div className="flex flex-col gap-1.5">
+                                <div className="flex items-center gap-2">
+                                  <Switch
+                                    isSelected={anti_bypass}
+                                    onChange   ={set_anti_bypass}
+                                    className  ="shrink-0 overflow-visible"
+                                  >
+                                    <Switch.Control className="!overflow-visible"><Switch.Thumb /></Switch.Control>
+                                  </Switch>
+                                  <span className="text-[13px] text-foreground/85">Anti Bypass <span className="text-foreground/40 font-normal">(Basic)</span></span>
+                                </div>
+                                <p className="text-[11px] text-foreground/40 leading-relaxed">
+                                  Visitors auto-redirect back to your reward after completing ads. Requires the API token on the right.
+                                </p>
+                              </div>
+                              {panel.token_label && (
+                                <div className="flex flex-col gap-1.5">
+                                  <label className="text-[11px] text-foreground/50">{panel.token_label}</label>
+                                  <Input
+                                    aria-label ={panel.token_label}
+                                    placeholder="paste token..."
+                                    value      ={provider_token}
+                                    onChange   ={e => set_provider_token(e.target.value)}
+                                    className  ="bg-white/[0.06] font-mono text-[12px]"
+                                  />
+                                  {panel.token_help && (
+                                    <p className="text-[11px] text-foreground/40 leading-relaxed">{panel.token_help}</p>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                            <div className="px-4 py-3 border-t border-separator/60 flex flex-col gap-1.5">
+                              <div className="flex items-center gap-2">
+                                <Switch
+                                  isSelected={lootlabs_advanced}
+                                  onChange   ={set_lootlabs_advanced}
+                                  className  ="shrink-0 overflow-visible"
+                                >
+                                  <Switch.Control className="!overflow-visible"><Switch.Thumb /></Switch.Control>
+                                </Switch>
+                                <span className="text-[13px] text-foreground/85">Advanced Anti Bypass <span className="text-foreground/40 font-normal">(Strong)</span></span>
+                              </div>
+                              <p className="text-[11px] text-foreground/40 leading-relaxed">
+                                Lootlabs sends us a private notification for every completion, which we verify before issuing a key. Stack with Basic Anti Bypass above for stronger protection.
+                              </p>
+                            </div>
+                          </>
+                        )}
+
+                        {/* postback URL panel — only shown when the advanced toggle is on. */}
+                        {panel.callback_panel === 'postback-url' && postback_url && lootlabs_advanced && (
+                          <div className="px-4 py-3 border-t border-separator/60">
+                            <p className="text-[12px] font-medium text-foreground/85 mb-2">
+                              Advanced Anti Bypass (Postback API)
+                            </p>
+                            <div className="flex items-center gap-2 text-[12px] text-foreground/80">
+                              <LinkRound size={13} color="currentColor" weight="Bold" className="text-foreground/55 shrink-0" />
+                              <code className="font-mono truncate flex-1 text-foreground/80">{postback_url}</code>
+                              <button
+                                onClick   ={() => on_copy('postback', postback_url)}
+                                className ="shrink-0 rounded-md px-2 py-1 text-[10.5px] uppercase tracking-wide bg-white/[0.06] hover:bg-white/[0.10] text-foreground/70 hover:text-foreground/90 transition flex items-center gap-1"
+                                aria-label="Copy postback URL"
+                              >
+                                <Copy size={11} color="currentColor" weight="Bold" />
+                                {copied === 'postback' ? 'Copied' : 'Copy'}
+                              </button>
+                            </div>
+                            <p className="text-[11px] text-foreground/40 mt-2 leading-relaxed">
+                              Paste this URL into your Lootlabs dashboard{' '}
+                              <a
+                                href      ="https://creators.lootlabs.gg/"
+                                target    ="_blank"
+                                rel       ="noopener noreferrer"
+                                className ="underline underline-offset-2 text-foreground/65 hover:text-foreground/85"
+                              >
+                                here
+                              </a>. <span className="font-medium text-warning/90">Do not share it</span> — anyone with this URL can fake completions.
+                            </p>
+                            <div className="mt-3 flex items-center gap-2 text-[11px]">
+                              <span
+                                className={
+                                  'inline-block w-1.5 h-1.5 rounded-full '
+                                  + (last_postback_at ? 'bg-success' : 'bg-foreground/30')
+                                }
+                              />
+                              <span className="text-foreground/55">
+                                {last_postback_at
+                                  ? <>Last postback received <span className="text-foreground/80">{__relative_time(last_postback_at)}</span></>
+                                  : 'No postbacks received yet — paste the URL above into Lootlabs to start receiving them'}
+                              </span>
+                            </div>
+                          </div>
+                        )}
+
+                      </div>
+                    )}
+
+                  </div>
+                </div>
+
+                {/* footer */}
+                <div className="px-5 py-3 border-t border-separator flex items-center justify-end gap-2 shrink-0">
+                  <Button variant="secondary" size="sm" onPress={state.close} isDisabled={saving}>
+                    Cancel
+                  </Button>
+                  <Button
+                    variant   ="primary"
+                    size      ="sm"
+                    isDisabled={saving || !name.trim() || !provider || (url_required && !url.trim())}
+                    onPress   ={handle_save}
+                  >
+                    {mode === 'create'
+                      ? (saving ? 'Adding...'  : 'Add Checkpoint')
+                      : (saving ? 'Saving...'  : 'Save Changes')}
+                  </Button>
+                </div>
+
+              </div>
+            )}
+          </HuiModal.Dialog>
+        </HuiModal.Container>
+      </HuiModal.Backdrop>
+    </HuiModal>
+  )
+
+}
+
+// !!! PUBLIC WRAPPERS !!! \\
+
+/**
+ * @description per-checkpoint edit modal. populates from the `checkpoint` prop and PUTs to
+ *   /api/v3/rewards/<owner>/<reward>/checkpoints/<cp>, then refetches the parent.
+ * @param {edit_checkpoint_modal_props} props
+ * @returns {JSX.Element}
+ */
+export function EditCheckpointModal(props: edit_checkpoint_modal_props) {
+
+  return <CheckpointModal {...props} mode="edit" reward_id={null} />
+
+}
+
+/**
+ * @description create-checkpoint modal. starts blank and POSTs a new checkpoint to
+ *   /api/v3/rewards/<owner>/<reward>/checkpoints (reward_id prop), then refetches the parent.
+ *   the Short URL is required for ad providers (Demo stays optional).
+ * @param {create_checkpoint_modal_props} props
+ * @returns {JSX.Element}
+ */
+export function CreateCheckpointModal(props: create_checkpoint_modal_props) {
+
+  return <CheckpointModal {...props} mode="create" checkpoint={null} />
+
+}

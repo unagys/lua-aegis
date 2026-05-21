@@ -1,0 +1,461 @@
+import { NextRequest, NextResponse }  from 'next/server'
+import { createHash }                 from 'node:crypto'
+import * as jose                      from 'jose'
+import * as rate_limit                from '@core/security/rateLimit'
+import * as middleware                from '@core/security/requestGuard'
+import * as models                    from '@/models'
+import { __rl_api_public,
+         __auth_uuid_re }            from '@/lib/constants'
+import * as env                       from '@/lib/env'
+import * as projects                  from '@core/database/dal/projects'
+import * as account_registry          from '@core/database/dal/account_registry'
+import { plan_allows_ffa }            from '@/lib/plan_limits'
+import * as sessions_dal              from '@core/database/dal/sessions'
+import * as outbound                  from '@core/database/dal/outbound_messages'
+import * as r2                        from '@core/storage/r2'
+import { z }                          from 'zod'
+import { script_cache_invalidate }    from '@core/cache/script_cache'
+import { account_details_cache_invalidate } from '@core/cache/account_details_cache'
+import { wrap_script_static }        from '@core/loader/wrap_script'
+import { validate_wrapped }          from '@core/loader/validate_wrapped'
+import { schedule_obfuscation_async } from '@core/loader/luraph'
+import type { project_script_item }  from '@/models'
+
+// - shared session verify helper - \\
+async function verify_session(req: NextRequest): Promise<string | null> {
+
+  const token = req.cookies.get('__atmc__sess__')?.value
+  if (!token) return null
+
+  try {
+    const secret      = new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
+    const { payload } = await jose.jwtVerify(token, secret, { algorithms: ['HS256'] })
+    return payload.sub as string
+  } catch {
+    return null
+  }
+
+}
+
+// - map db script_row to project_script_item UI model - \\
+function _to_script_item(row: any, project_uuid_raw: string): project_script_item {
+
+  return {
+    id             : row.id,
+    project_id     : row.project_id,
+    name           : row.name,
+    status         : row.status as project_script_item['status'],
+    version        : row.version,
+    uuid           : row.id,
+    updated_at     : new Date(row.updated_at).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
+    created_at     : new Date(row.created_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
+    ffa_mode       : row.ffa_mode       ?? false,
+    dev_consoles   : row.dev_consoles   ?? false,
+    heartbeat      : row.heartbeat      ?? true,
+    fast_mode      : row.fast_mode      ?? false,
+    auto_sec_update: row.auto_sec_update ?? false,
+    project_uuid_raw,
+  } as project_script_item & { project_uuid_raw: string }
+
+}
+
+/**
+ * @description DELETE /api/v3/projects/:project_uuid/scripts/:script_uuid
+ *   delete a single script owned by the authed user
+ * @param {NextRequest} req
+ * @param {{ project_uuid: string; script_uuid: string }} params
+ * @returns {NextResponse} 200 | 401 | 404 | 429 | 500
+ */
+export async function handle_delete_script(
+  req   : NextRequest,
+  params: { project_uuid: string; script_uuid: string },
+): Promise<NextResponse> {
+
+  const ip   = middleware.get_client_ip(req)
+  const rl   = rate_limit.check_rate_limit(`script_delete:${ip}`, __rl_api_public.window_ms, __rl_api_public.max)
+  const hdrs = rate_limit.rate_limit_headers(__rl_api_public.max, rl.remaining, rl.reset_ms)
+
+  if (!rl.allowed) {
+    return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })
+  }
+
+  const owner_id = await verify_session(req)
+  if (!owner_id) {
+    return NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
+  }
+
+  const { project_uuid, script_uuid } = params
+
+  // - defense-in-depth: validate UUID shape BEFORE building any R2 key. R2 delete is .catch(()=>{}) - \\
+  // - so even a Postgres UUID validation reject still ran the unconstrained R2 delete on a path the - \\
+  // - attacker controlled (URL-encoded slashes etc). today the DAL gate catches it; this regex      - \\
+  // - precheck is the second barrier so a future refactor can't reintroduce the path-traversal hazard. - \\
+  if (!__auth_uuid_re.test(script_uuid) || !__auth_uuid_re.test(project_uuid)) {
+    return NextResponse.json(models.err_response('Bad request', 'BAD_REQUEST'), { status: 400, headers: hdrs })
+  }
+
+  // - verify project ownership - \\
+  let project: Awaited<ReturnType<typeof projects.project_by_id>>
+  try {
+    project = await projects.project_by_id(project_uuid, owner_id)
+  } catch {
+    return NextResponse.json(models.err_response('Internal server error', 'INTERNAL'), { status: 500, headers: hdrs })
+  }
+
+  if (!project) {
+    return NextResponse.json(models.err_response('Project not found', 'NOT_FOUND'), { status: 404, headers: hdrs })
+  }
+
+  try {
+    // - DAL returns silently if the script doesn't exist for this project (tenant pre-flight        - \\
+    // - inside script_delete). only run the R2 delete AFTER we've confirmed the row was ours by      - \\
+    // - re-checking the script existed under (id, project_id) — otherwise an attacker could pass a   - \\
+    // - victim's UUID and (if R2 path validation ever weakens) trigger blob deletion.                  - \\
+    const __was_present = await projects.script_by_id(script_uuid).catch(() => null)
+    await projects.script_delete(script_uuid, project.id)
+    if (__was_present && __was_present.project_id === project.id) {
+      await r2.delete_script_file(`scripts/${project.id}/${script_uuid}.lua`).catch(() => {})
+    }
+    await Promise.all([
+      script_cache_invalidate(script_uuid),
+      account_details_cache_invalidate(owner_id),
+    ])
+  } catch {
+    return NextResponse.json(models.err_response('Failed to delete script', 'INTERNAL'), { status: 500, headers: hdrs })
+  }
+
+  return NextResponse.json(models.ok_response({ deleted: true }), { headers: hdrs })
+
+}
+
+/**
+ * @description PATCH /api/v3/projects/:project_uuid/scripts/:script_uuid
+ *   update script settings (ffa_mode, dev_consoles, heartbeat, fast_mode, auto_sec_update)
+ *   and optionally replace the script file (multipart/form-data).
+ *   also accepts status-only JSON for toggle compatibility.
+ *   name is immutable — rename is not allowed.
+ * @param {NextRequest} req  - multipart/form-data with JSON "settings" field, or JSON body
+ * @param {{ project_uuid: string; script_uuid: string }} params
+ * @returns {NextResponse} 200 { script: project_script_item } | 400 | 401 | 404 | 429 | 500
+ */
+export async function handle_patch_script(
+  req   : NextRequest,
+  params: { project_uuid: string; script_uuid: string },
+): Promise<NextResponse> {
+
+  const ip   = middleware.get_client_ip(req)
+  const rl   = rate_limit.check_rate_limit(`script_patch:${ip}`, __rl_api_public.window_ms, __rl_api_public.max)
+  const hdrs = rate_limit.rate_limit_headers(__rl_api_public.max, rl.remaining, rl.reset_ms)
+
+  if (!rl.allowed) {
+    return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })
+  }
+
+  const owner_id = await verify_session(req)
+  if (!owner_id) {
+    return NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
+  }
+
+  const { project_uuid, script_uuid } = params
+
+  // - verify project ownership - \\
+  let project: Awaited<ReturnType<typeof projects.project_by_id>>
+  try {
+    project = await projects.project_by_id(project_uuid, owner_id)
+  } catch {
+    return NextResponse.json(models.err_response('Internal server error', 'INTERNAL'), { status: 500, headers: hdrs })
+  }
+
+  if (!project) {
+    return NextResponse.json(models.err_response('Project not found', 'NOT_FOUND'), { status: 404, headers: hdrs })
+  }
+
+  const ct = req.headers.get('content-type') ?? ''
+
+  // - status-only toggle (used by script table switch) - \\
+  if (ct.includes('application/json')) {
+    let body: { status?: string }
+    try {
+      body = await req.json()
+    } catch {
+      return NextResponse.json(models.err_response('Invalid JSON body', 'BAD_REQUEST'), { status: 400, headers: hdrs })
+    }
+
+    const { status } = body
+
+    if (status !== 'active' && status !== 'inactive') {
+      return NextResponse.json(models.err_response('status must be active or inactive', 'BAD_REQUEST'), { status: 400, headers: hdrs })
+    }
+
+    let row: Awaited<ReturnType<typeof projects.script_set_status>>
+    try {
+      row = await projects.script_set_status(script_uuid, project.id, status)
+    } catch {
+      return NextResponse.json(models.err_response('Failed to update script', 'INTERNAL'), { status: 500, headers: hdrs })
+    }
+    await Promise.all([
+      script_cache_invalidate(script_uuid),
+      account_details_cache_invalidate(owner_id),
+    ])
+
+    const script = _to_script_item(row, project_uuid)
+    return NextResponse.json(models.ok_response({ script }), { headers: hdrs })
+  }
+
+  // - full edit: multipart/form-data — settings JSON + optional file - \\
+  let form: FormData
+  try {
+    form = await req.formData()
+  } catch {
+    return NextResponse.json(models.err_response('Invalid form data', 'BAD_REQUEST'), { status: 400, headers: hdrs })
+  }
+
+  let settings: {
+    ffa_mode?      : boolean
+    dev_consoles?  : boolean
+    heartbeat?     : boolean
+    fast_mode?     : boolean
+    auto_sec_update?: boolean
+  }
+  try {
+    const raw = form.get('settings')
+    settings  = raw ? JSON.parse(String(raw)) : {}
+  } catch {
+    return NextResponse.json(models.err_response('Invalid settings JSON', 'BAD_REQUEST'), { status: 400, headers: hdrs })
+  }
+
+  const patch: Partial<Pick<Awaited<ReturnType<typeof projects.script_update>>, 'ffa_mode' | 'dev_consoles' | 'heartbeat' | 'fast_mode'>> = {}
+  if (typeof settings.ffa_mode     === 'boolean') patch.ffa_mode     = settings.ffa_mode
+  if (typeof settings.dev_consoles === 'boolean') patch.dev_consoles = settings.dev_consoles
+  if (typeof settings.heartbeat    === 'boolean') patch.heartbeat    = settings.heartbeat
+  if (typeof settings.fast_mode    === 'boolean') patch.fast_mode    = settings.fast_mode
+
+  // - FFA mode is gated by plan (Pro and above). reject true-writes for ineligible plans; allow      - \\
+  // - false-writes on any plan so downgraded users can clear the flag.                                 - \\
+  if (patch.ffa_mode === true) {
+    const acct = await account_registry.registry_by_uuid(owner_id)
+    if (!plan_allows_ffa(acct?.plan ?? 'free')) {
+      return NextResponse.json(
+        models.err_response('FFA mode requires a Pro plan or higher', 'UPGRADE_REQUIRED'),
+        { status: 402, headers: hdrs },
+      )
+    }
+  }
+
+  // - tenant pre-flight: confirm script_uuid actually belongs to this project. without this an     - \\
+  // - attacker who owns project A could PATCH /api/v3/projects/<A>/scripts/<VICTIM_SCRIPT> and     - \\
+  // - cross-tenant-overwrite the victim's wrap_artifacts (DAL filter catches it too — this is      - \\
+  // - belt-and-suspenders so we don't even spend an R2 upload + Luraph job on a non-owned target).  - \\
+  let __script_check: Awaited<ReturnType<typeof projects.script_by_id>>
+  try {
+    __script_check = await projects.script_by_id(script_uuid)
+  } catch {
+    return NextResponse.json(models.err_response('Internal server error', 'INTERNAL'), { status: 500, headers: hdrs })
+  }
+  if (!__script_check || __script_check.project_id !== project.id) {
+    return NextResponse.json(models.err_response('Script not found', 'NOT_FOUND'), { status: 404, headers: hdrs })
+  }
+
+  // - upload new script file if provided. wrap-once: wrap + validate FIRST before touching R2.     - \\
+  // - on validation failure → 422 with diagnostics; the existing wrapped blob stays intact so       - \\
+  // - delivery keeps working.                                                                        - \\
+  const file_entry = form.get('file')
+  if (file_entry && file_entry instanceof Blob) {
+    let raw_buf = Buffer.from(await file_entry.arrayBuffer())
+
+    if (raw_buf.length > 0) {
+
+      if (raw_buf[0] === 0x1B) {
+        return NextResponse.json(
+          models.err_response('Lua bytecode is not supported. Upload plain-text .lua source.', 'BAD_REQUEST'),
+          { status: 400, headers: hdrs },
+        )
+      }
+
+      let raw_text = raw_buf.toString('utf-8')
+      if (raw_text.charCodeAt(0) === 0xFEFF) {
+        raw_text = raw_text.slice(1)
+        raw_buf  = Buffer.from(raw_text, 'utf-8')
+      }
+
+      if (raw_text.trim().length === 0) {
+        return NextResponse.json(models.err_response('Empty script cannot be uploaded.', 'BAD_REQUEST'), { status: 400, headers: hdrs })
+      }
+
+      let wrapped_text: string
+      let injection_id: string
+      try {
+        ({ wrapped: wrapped_text, injection_id } = wrap_script_static(raw_text))
+      } catch (e) {
+        console.log('[ - PATCH SCRIPT - ] wrap_script_static threw:', (e as Error).message)
+        return NextResponse.json(models.err_response('Failed to wrap script', 'INTERNAL'), { status: 500, headers: hdrs })
+      }
+
+      const validation = validate_wrapped(wrapped_text, raw_text)
+      if (!validation.ok) {
+        return NextResponse.json(
+          {
+            ok      : false,
+            error   : 'script_syntax_error',
+            message : validation.message,
+            source_line: validation.user_source_line,
+            column  : validation.column,
+            context : validation.context,
+          },
+          { status: 422, headers: hdrs },
+        )
+      }
+
+      const wrapped_buf  = Buffer.from(wrapped_text, 'utf-8')
+      const raw_checksum = createHash('sha256').update(raw_buf)    .digest('hex')
+      const wrapped_sha  = createHash('sha256').update(wrapped_buf).digest('hex')
+
+      try {
+        const raw_key     = await r2.upload_script_file (project.id, script_uuid, raw_buf,     'text/plain')
+        const wrapped_key = await r2.upload_wrapped_file(project.id, script_uuid, wrapped_buf)
+
+        await projects.script_set_wrap_artifacts(script_uuid, project.id, {
+          file_path        : raw_key,
+          file_size_bytes  : raw_buf.length,
+          checksum         : raw_checksum,
+          wrapped_file_path: wrapped_key,
+          wrapped_file_size: wrapped_buf.length,
+          wrapped_checksum : wrapped_sha,
+          injection_id     ,
+        })
+      } catch {
+        return NextResponse.json(models.err_response('Failed to upload script file', 'INTERNAL'), { status: 500, headers: hdrs })
+      }
+
+      // - re-run luraph in background. existing obfuscated_file_path may still point to stale code  - \\
+      // - briefly until the new obfuscation completes (~30-60s). delivery prefers obfuscated, so     - \\
+      // - users may serve old obfuscated code during the transition window. if you need atomicity,    - \\
+      // - null obfuscated_file_path here first so delivery falls back to wrapped immediately.          - \\
+      schedule_obfuscation_async(project.id, script_uuid, wrapped_text)
+    }
+  }
+
+  let row: Awaited<ReturnType<typeof projects.script_update>>
+  try {
+    row = await projects.script_update(script_uuid, project.id, patch)
+  } catch {
+    return NextResponse.json(models.err_response('Failed to update script', 'INTERNAL'), { status: 500, headers: hdrs })
+  }
+  await Promise.all([
+    script_cache_invalidate(script_uuid),
+    account_details_cache_invalidate(owner_id),
+  ])
+
+  const script = _to_script_item(row, project_uuid)
+  return NextResponse.json(models.ok_response({ script }), { headers: hdrs })
+
+}
+
+// !!! BROADCAST MESSAGE TO ALL ACTIVE SESSIONS OF A SCRIPT !!! \\
+
+const __broadcast_schema = z.object({
+  title: z.string().min(1).max(64),
+  desc : z.string().min(1).max(256),
+})
+
+/**
+ * @description POST /api/v3/projects/:project_uuid/scripts/:script_uuid/broadcast
+ *   queue one toast message for every currently-active session running this script. used by the
+ *   "Message All Active Users" button in the script detail modal. visitor receives the same
+ *   toast their `loader.message` callback handles for the per-session endpoint — same payload
+ *   shape, same delivery path (WS push or HTTP heartbeat drain). non-blocking on the response:
+ *   we don't wait for delivered_at like the per-session endpoint does, because waiting for N
+ *   heartbeats serially would make the request hang for the slowest visitor.
+ * @param {NextRequest} req
+ * @param {{ project_uuid: string; script_uuid: string }} params
+ * @returns {Promise<NextResponse>} 200 { queued, total_sessions } | 4xx
+ */
+export async function handle_script_broadcast(
+
+  req   : NextRequest,
+  params: { project_uuid: string; script_uuid: string },
+
+): Promise<NextResponse> {
+
+  const ip   = middleware.get_client_ip(req)
+  const rl   = rate_limit.check_rate_limit(`script_broadcast:${ip}`, __rl_api_public.window_ms, __rl_api_public.max)
+  const hdrs = rate_limit.rate_limit_headers(__rl_api_public.max, rl.remaining, rl.reset_ms)
+
+  if (!rl.allowed) {
+    return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })
+  }
+
+  const owner_id = await verify_session(req)
+  if (!owner_id) {
+    return NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
+  }
+
+  const { project_uuid, script_uuid } = params
+  if (!__auth_uuid_re.test(project_uuid) || !__auth_uuid_re.test(script_uuid)) {
+    return NextResponse.json(models.err_response('Bad request', 'BAD_REQUEST'), { status: 400, headers: hdrs })
+  }
+
+  // - verify project ownership + script belongs to project. mirrors the gate on other script    - \\
+  // - mutations so the broadcast surface can't be abused to spam someone else's visitors.        - \\
+  const project = await projects.project_by_id(project_uuid, owner_id).catch(() => null)
+  if (!project) {
+    return NextResponse.json(models.err_response('Project not found', 'NOT_FOUND'), { status: 404, headers: hdrs })
+  }
+  const script = await projects.script_by_id(script_uuid).catch(() => null)
+  if (!script || script.project_id !== project.id) {
+    return NextResponse.json(models.err_response('Script not found', 'NOT_FOUND'), { status: 404, headers: hdrs })
+  }
+
+  const guard = middleware.guard_request(req, { require_json: true })
+  if (!guard.ok) {
+    return NextResponse.json(models.err_response(guard.error, 'BAD_REQUEST'), { status: 400, headers: hdrs })
+  }
+
+  let body: unknown
+  try { body = await req.json() }
+  catch { return NextResponse.json(models.err_response('Invalid JSON', 'BAD_REQUEST'), { status: 400, headers: hdrs }) }
+
+  const parsed = __broadcast_schema.safeParse(body)
+  if (!parsed.success) {
+    return NextResponse.json(models.err_response(parsed.error.issues[0].message, 'VALIDATION'), { status: 422, headers: hdrs })
+  }
+
+  // - look up active sessions for THIS script under THIS project. owner gate above already      - \\
+  // - covers cross-project leakage; the (script_id, project_id) WHERE clause is defense-in-depth. - \\
+  const sessions = await sessions_dal.sessions_active_by_script(script_uuid, project.id).catch(() => [])
+  if (sessions.length === 0) {
+    return NextResponse.json(
+      models.ok_response({ queued: 0, total_sessions: 0 }),
+      { status: 200, headers: hdrs },
+    )
+  }
+
+  // - structured payload format matches the per-session /actions message branch: the loader   - \\
+  // - json-decodes `{t,d}` into Title + Text. plain-string fallback consumers see "title: desc". - \\
+  const __title   = parsed.data.title.trim()
+  const __desc    = parsed.data.desc.trim()
+  const __payload = JSON.stringify({ t: __title, d: __desc })
+
+  // - bulk insert one outbound row per session. errors thrown by the DAL bubble to the catch    - \\
+  // - below so the response surfaces a meaningful 500 instead of a silent 0.                     - \\
+  let queued = 0
+  try {
+    queued = await outbound.outbound_enqueue_bulk({
+      rows   : sessions.map(s => ({
+        session_id: s.session_id,
+        project_id: project.id,
+        user_id   : s.user_id,
+      })),
+      payload: __payload,
+    })
+  } catch (e) {
+    console.log('[ - SCRIPT_BROADCAST - ] bulk enqueue failed:', (e as Error).message)
+    return NextResponse.json(models.err_response('Failed to queue broadcast', 'INTERNAL'), { status: 500, headers: hdrs })
+  }
+
+  return NextResponse.json(
+    models.ok_response({ queued, total_sessions: sessions.length }),
+    { status: 200, headers: hdrs },
+  )
+
+}

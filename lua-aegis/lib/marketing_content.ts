@@ -1,0 +1,319 @@
+// - lua-aegis marketing copy. all sections live here as constants — components in components/        - \\
+// -  marketing/ pull strings from this file so copy edits don't require touching JSX.                   - \\
+// -  copy is value-led — outcomes over mechanisms. every numeric claim still maps to a real           - \\
+// -  primitive in the codebase; the surface language stays high-level and platform-positioned.         - \\
+
+// !!! HERO !!! \\
+
+// - headline + brand on its own emerald line. line1 reads as a verb-phrase, line2_brand completes it. - \\
+export const MARKETING_HERO = {
+  headline : {
+    line1     : 'Protect your Roblox scripts with',
+    line2_brand: 'Lua Aegis',
+  },
+  // - subhead is platform-positioning: one product covering the full lifecycle of a Roblox script. - \\
+  subhead  : 'Run your Roblox script like a real product. Protection, keys, dashboards, the lot.',
+  primary  : { label: 'Get started', href: '/login?tab=signup' },
+  secondary: { label: 'Sign in',     href: '/login'            },
+}
+
+// !!! IN-GAME MESSAGING (section 2) !!! \\
+
+export const MARKETING_TELEMETRY = {
+  headline_line1: 'Shutdown users.',
+  headline_line2: 'Not your scripts.',
+  subhead       : 'Kick a session with your own custom message. No script push, no redeploy.',
+
+  preview: {
+    src   : '/assets/rewards/landing/preview1.png',
+    width : 1236,
+    height: 811,
+    alt   : 'Shutdown Session modal next to the matching in-game Roblox kick toast',
+  },
+}
+
+// !!! SCRIPT MANAGEMENT (section 3) !!! \\
+
+export const MARKETING_MANAGEMENT = {
+  headline_line1: 'Your entire library.',
+  headline_line2: 'In a single workspace.',
+  subhead       : 'Every script you’ve published lives in one workspace. Push updates, flip settings, or shut something down without tab-hopping.',
+
+  preview: {
+    src   : '/assets/rewards/landing/wowtiah.svg',
+    width : 1673,
+    height: 1481,
+    alt   : 'Projects dashboard with rotated Manage modal floating top-left and Overview modal bottom-right',
+  },
+}
+
+// !!! USER MODERATION (section 4) !!! \\
+
+export const MARKETING_USERS = {
+  headline_line1: 'Know your audience.',
+  headline_line2: 'Act on what you see.',
+  subhead       : 'See what each user is doing and deal with the noisy ones from the dashboard.',
+
+  preview: {
+    src   : '/assets/rewards/landing/section3.png',
+    width : 2130,
+    height: 1767,
+    alt   : 'Users dashboard with floating profile, manage, and active-sessions modal cards',
+  },
+}
+
+// !!! ANALYTICS (section 5) !!! \\
+
+export interface MarketingAnalyticsStat {
+  label      : string
+  value      : string
+  color_class: string
+}
+
+export const MARKETING_ANALYTICS = {
+  headline_line1: 'Analytics',
+  headline_line2: 'From every angle.',
+  subhead       : 'Where your users are, what they’re playing, and which executor they’re using. Per user, per script, per day.',
+
+  axis: ['60 days ago', '30 days ago', 'Today'],
+
+  // - 4 dimensions surfaced in the dashboard. labels stay product-honest about what's rendered. - \\
+  stats: [
+    { label: 'Device Split',   value: 'Desktop / Mobile',   color_class: 'text-white'        },
+    { label: 'Top Games',      value: 'Top 10',        color_class: 'text-emerald-400'  },
+    { label: 'Top Executors',  value: 'Top 10',        color_class: 'text-violet-400'   },
+    { label: 'Top Regions',    value: 'Top 10',  color_class: 'text-amber-400'   },
+  ] satisfies MarketingAnalyticsStat[],
+}
+
+// !!! PRICING (section 6) !!! \\
+
+// - 4 tiers (Starter / Pro / Pro+ / Max), Pro+ highlighted as "Popular". each tier surfaces both       - \\
+// -  USD and IDR prices (lua-aegis is ID-first, IDR is the friendlier number for local creators).      - \\
+// -  layout uses borderless cards in a 4-col grid with vertical dividers + an "All X features, plus:"   - \\
+// -  inheritance line on tiers 2-4. limits below are the planned tier ceilings — keep this copy in sync  - \\
+// -  with the rollout schedule.                                                                          - \\
+
+export type MarketingPricingFeatureIcon =
+  | 'key' | 'shield' | 'code' | 'folder' | 'server' | 'link'
+  | 'user-block' | 'crown' | 'infinity' | 'bolt' | 'headphones'
+
+export interface MarketingPricingFeature {
+  icon : MarketingPricingFeatureIcon
+  label: string
+}
+
+export interface MarketingPricingTier {
+  name         : string
+  description  : string
+  price_usd    : number
+  price_idr    : string
+  highlighted  : boolean
+  inherits_from: string | null
+  cta_label    : string
+  cta_href     : string
+  cta_variant  : 'ghost' | 'emerald' | 'white'
+  features     : MarketingPricingFeature[]
+}
+
+export const MARKETING_PRICING = {
+  headline_line1: 'Plans for every stage.',
+  headline_line2: 'Pick what fits.',
+  subhead       : 'Start small and upgrade when you outgrow it. Every plan ships with the full toolkit; the ceilings are what change.',
+
+  tiers: [
+    {
+      name         : 'Starter',
+      description  : 'Solo creators putting their first script out.',
+      price_usd    : 7,
+      price_idr    : 'Rp 115K',
+      highlighted  : false,
+      inherits_from: null,
+      cta_label    : 'Start with Starter',
+      cta_href     : 'https://discord.gg/getsades',
+      cta_variant  : 'ghost',
+      features     : [
+        { icon: 'key',    label: '500 active keys'           },
+        { icon: 'shield', label: '100 obfuscations / month'  },
+        { icon: 'code',   label: '4 active scripts'          },
+        { icon: 'folder', label: '1 project folder'          },
+        { icon: 'server', label: 'Full developer access'     },
+        { icon: 'link',   label: 'Webhook integrations'      },
+      ],
+    },
+    {
+      name         : 'Pro',
+      description  : 'Developers running a growing catalog.',
+      price_usd    : 15,
+      price_idr    : 'Rp 245K',
+      highlighted  : false,
+      inherits_from: 'Everything in Starter, plus:',
+      cta_label    : 'Upgrade to Pro',
+      cta_href     : 'https://discord.gg/getsades',
+      cta_variant  : 'ghost',
+      features     : [
+        { icon: 'key',        label: '2,000 active keys'        },
+        { icon: 'shield',     label: '500 obfuscations / month' },
+        { icon: 'code',       label: '10 active scripts'        },
+        { icon: 'folder',     label: '5 project folders'        },
+        { icon: 'crown',      label: 'Free-For-All mode'        },
+        { icon: 'user-block', label: 'Custom shutdown messages' },
+      ],
+    },
+    {
+      name         : 'Pro+',
+      description  : 'Studios with paying customers and a real community.',
+      price_usd    : 29,
+      price_idr    : 'Rp 475K',
+      highlighted  : true,
+      inherits_from: 'Everything in Pro, plus:',
+      cta_label    : 'Upgrade to Pro+',
+      cta_href     : 'https://discord.gg/getsades',
+      cta_variant  : 'emerald',
+      features     : [
+        { icon: 'key',    label: '15,000 active keys'         },
+        { icon: 'shield', label: '2,000 obfuscations / month'  },
+        { icon: 'code',   label: '25 active scripts'           },
+        { icon: 'folder', label: '15 project folders'          },
+      ],
+    },
+    {
+      name         : 'Max',
+      description  : 'Studios pushing serious traffic every day.',
+      price_usd    : 59,
+      price_idr    : 'Rp 965K',
+      highlighted  : false,
+      inherits_from: 'Everything in Pro+, plus:',
+      cta_label    : 'Get Max',
+      cta_href     : 'https://discord.gg/getsades',
+      cta_variant  : 'white',
+      features     : [
+        { icon: 'key',        label: '150,000 active keys'         },
+        { icon: 'infinity',   label: 'Unlimited obfuscations'      },
+        { icon: 'folder',     label: 'Unlimited scripts + folders' },
+        { icon: 'bolt',       label: 'Priority developer access'   },
+        { icon: 'headphones', label: 'Priority support'            },
+      ],
+    },
+  ] satisfies MarketingPricingTier[],
+}
+
+// !!! FAQ (section 7) !!! \\
+
+export interface MarketingFAQItem {
+  question: string
+  answer  : string
+}
+
+export const MARKETING_FAQ = {
+  headline_line1: 'Common questions.',
+  headline_line2: 'Clear answers.',
+  subhead       : 'Stuff people ask before signing up.',
+
+  items: [
+    {
+      question: 'How does Lua Aegis protect my scripts?',
+      answer  : 'Every script gets obfuscated through Luraph before it ships. We don’t roll our own — Luraph is what serious studios use.',
+    },
+    {
+      question: 'How is my source code handled?',
+      answer  : 'Your source gets discarded the moment obfuscation finishes. What we keep is the protected build.',
+    },
+    {
+      question: 'Does Lua Aegis store my source code?',
+      answer  : 'No. We keep the obfuscated output, not the source.',
+    },
+    {
+      question: 'Which regions does Lua Aegis operate from?',
+      answer  : 'Singapore, Jakarta, and Sydney. Requests go to whichever one is closest to you.',
+    },
+  ] satisfies MarketingFAQItem[],
+}
+
+// !!! FINAL CTA (section 8) !!! \\
+
+// - closing pitch right before the footer. one big display headline + two CTAs, no subhead.            - \\
+// -  headline is two beats: ship → keep. names the lua-aegis value prop in plain words.                  - \\
+
+export const MARKETING_CTA_FINAL = {
+  headline : {
+    line1     : 'Ship it once.',
+    line2_brand: 'Keep it yours.',
+  },
+  primary  : { label: 'Get started', href: '/login?tab=signup' },
+  secondary: { label: 'Sign in',     href: '/login'            },
+}
+
+// !!! FOOTER !!! \\
+
+// - inset-card footer at the bottom of the marketing page. brand block (mark + name + tagline +       - \\
+// -  socials) on the left, three link columns on the right, divider, then copyright + legal links      - \\
+// -  on the bottom row. a giant faded brand wordmark sits behind/below the card as decoration.          - \\
+// -                                                                                                      - \\
+// - link routing notes:                                                                                  - \\
+// -   - #pricing / #faq are anchors and require id="pricing" / id="faq" on those section components.    - \\
+// -   - /api, /about, /discord, /contact are confirmed routes in app/.                                    - \\
+// -   - /privacy, /terms, /cookies are stub pages still TBD — kept here because every production         - \\
+// -     marketing site is expected to have them; build the stubs before launch.                           - \\
+
+export interface MarketingFooterLink {
+  label: string
+  href : string
+}
+
+export interface MarketingFooterColumn {
+  heading: string
+  links  : MarketingFooterLink[]
+}
+
+export type MarketingFooterSocialIcon = 'discord' | 'x' | 'github'
+
+export interface MarketingFooterSocial {
+  label: string
+  href : string
+  icon : MarketingFooterSocialIcon
+}
+
+export const MARKETING_FOOTER = {
+  brand      : 'Lua Aegis',
+  tagline    : 'Roblox script protection and the dashboards that go with it.\n\nthank u becca.',
+  copyright  : `© ${new Date().getFullYear()} Synced Luar Pergi Corp. All rights reserved.`,
+
+  socials: [
+    { label: 'Discord', href: '/discord', icon: 'discord' },
+    { label: 'X',       href: '/x',       icon: 'x'       },
+    { label: 'GitHub',  href: '/github',  icon: 'github'  },
+  ] satisfies MarketingFooterSocial[],
+
+  columns: [
+    {
+      heading: 'Product',
+      links  : [
+        { label: 'Pricing',     href: '#pricing'           },
+        { label: 'FAQ',         href: '#faq'               },
+        { label: 'Get started', href: '/login?tab=signup'  },
+      ],
+    },
+    {
+      heading: 'Resources',
+      links  : [
+        { label: 'API',     href: '/api'     },
+        { label: 'Discord', href: '/discord' },
+        { label: 'Sign in', href: '/login'   },
+      ],
+    },
+    {
+      heading: 'Company',
+      links  : [
+        { label: 'About',   href: '/about'   },
+        { label: 'Contact', href: '/contact' },
+      ],
+    },
+  ] satisfies MarketingFooterColumn[],
+
+  legal_links: [
+    { label: 'Privacy Policy',   href: '/privacy' },
+    { label: 'Terms of Service', href: '/terms'   },
+    { label: 'Cookies Settings', href: '/cookies' },
+  ] satisfies MarketingFooterLink[],
+}

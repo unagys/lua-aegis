@@ -1,0 +1,148 @@
+@import "tailwindcss";
+@import "@heroui/styles";
+
+/* - Avio Sans — landing-client only (applied via --font-sans on the page root). a single Regular - */
+/* - face is mapped across the whole weight range so font-medium/semibold still render Regular   - */
+/* - (no faux bold). pair with font-synthesis:none on the root.                                   - */
+@font-face {
+  font-family : 'Avio Sans';
+  src         : url('/fonts/AvioSans-v0.8/AvioSans-Regular.woff2') format('woff2'),
+                url('/fonts/AvioSans-v0.8/AvioSans-Regular.woff') format('woff');
+  font-weight : 100 900;
+  font-style  : normal;
+  font-display: swap;
+}
+
+/* - circular dot-matrix loader (DotLoader): a chasing opacity pulse around the ring of dots. - */
+@keyframes dmx-ring {
+  0%, 100% { opacity: 0.2; }
+  45%      { opacity: 1; }
+}
+.animate-dmx-ring { animation: dmx-ring 1.2s ease-in-out infinite; }
+
+@theme inline {
+  --font-sans : var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono : var(--font-sans), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+@layer base {
+  * {
+    font-family: var(--font-sans);
+  }
+
+  ::-webkit-scrollbar       { width: 4px; height: 4px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 9999px; }
+}
+
+/* - login page mobile glow — pseudo-element on parent, paints above bg but below content - */
+@media (max-width: 639px) {
+  .login-mobile-glow::before {
+    content        : '';
+    position       : absolute;
+    bottom         : 0;
+    left           : 0;
+    right          : 0;
+    height         : 60vh;
+    background     : radial-gradient(ellipse 70% 90% at 50% 100%, rgba(74,222,128,0.18) 0%, rgba(74,222,128,0.06) 40%, transparent 75%);
+    pointer-events : none;
+  }
+}
+
+/* - liquid-glass gradient stroke — 1.2px ring at the inner edge of a rounded element.    - */
+/* - background, blur, and fill are intentionally left untouched: this paints only the    - */
+/* - border via mask-composite so it works on top of any surface (modal, card, panel).    - */
+/* - usage: add `liquid-glass-border` to a relatively/absolutely positioned, rounded box. - */
+@layer utilities {
+  .liquid-glass-border::before {
+    content        : '';
+    position       : absolute;
+    inset          : 0;
+    border-radius  : inherit;
+    padding        : 1.2px;
+    background     : linear-gradient(
+      135deg,
+      rgba(255,255,255,0.18) 0%,
+      rgba(255,255,255,0.03) 30%,
+      rgba(255,255,255,0.03) 70%,
+      rgba(255,255,255,0.18) 100%
+    );
+    -webkit-mask           : linear-gradient(#fff 0 0) content-box,
+                             linear-gradient(#fff 0 0);
+            mask           : linear-gradient(#fff 0 0) content-box,
+                             linear-gradient(#fff 0 0);
+    -webkit-mask-composite : xor;
+            mask-composite : exclude;
+    pointer-events         : none;
+  }
+
+  /* - squircle-aware suppress: when the host element has an inline `clip-path` (set by - */
+  /* - SquircleDialog), the pseudo ring would clip to a rounded-rect inside the squircle - */
+  /* - shape. SquircleDialog renders a precise 1.2px gradient stroke as an inline <svg>   - */
+  /* - <path>, so the pseudo-element is redundant. hide it ONLY on those hosts; chips +   - */
+  /* - cards + close-button overlays that use liquid-glass-border without clip-path keep   - */
+  /* - the original behavior.                                                                - */
+  .liquid-glass-border[style*='clip-path']::before {
+    display: none;
+  }
+
+  .scrollbar-hide {
+    -ms-overflow-style: none;
+    scrollbar-width   : none;
+  }
+  .scrollbar-hide::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* - marquee animation for long script-key cells. lives here (one stylesheet rule) instead of - */
+  /* - being re-injected as a <style> tag per UserRow render. parent uses plain `.marquee-host`   - */
+  /* - (NOT Tailwind's `group/key`) so the hover selector matches reliably — Tailwind v4 doesn't  - */
+  /* - guarantee the `\/` escape survives its CSS pipeline, which was leaving the animation       - */
+  /* - permanently paused even on hover.                                                            - */
+  @keyframes marquee-lr {
+    0%   { transform: translateX(0); }
+    20%  { transform: translateX(0); }
+    80%  { transform: translateX(calc(-100% + 140px)); }
+    100% { transform: translateX(calc(-100% + 140px)); }
+  }
+  .marquee-key {
+    display             : inline-block;
+    white-space         : nowrap;
+    animation           : marquee-lr 4s ease-in-out infinite alternate;
+    animation-play-state: paused;
+  }
+  .marquee-host:hover .marquee-key {
+    animation-play-state: running;
+  }
+
+  /* - text-selection inside react-aria Table cells. react-aria applies user-select: none on - */
+  /* - rows when selectionMode != 'none' so a drag inside a cell can't accidentally clip the   - */
+  /* - row-click toggle. that also blocks the user from copying script keys / discord IDs out  - */
+  /* - of cells. enable text selection on data cells AND row headers; the row checkbox column  - */
+  /* - keeps its click-to-toggle behavior (click event fires regardless of user-select).        - */
+  /* - overscroll-behavior-x: contain on the horizontal scroll container prevents the page      - */
+  /* - from scrolling vertically when drag-selecting text bleeds past a cell's edge — keeps     - */
+  /* - the horizontal table scroll independent from the page scroll.                              - */
+  [role='grid'] [role='rowheader'],
+  [role='grid'] [role='gridcell'] {
+    -webkit-user-select: text;
+            user-select: text;
+  }
+  [role='grid'] {
+    overscroll-behavior-x: contain;
+  }
+
+  /* - marketing landing — single soft emerald radial centered above the headline. matches the    - */
+  /* - Sirius reference: pure black bg + one diffuse green halo + a wave at the bottom (separate). - */
+  .marketing-hero-glow {
+    position       : absolute;
+    inset          : 0;
+    pointer-events : none;
+    background     : radial-gradient(
+      ellipse 70% 55% at 50% 0%,
+      rgba(34,197,94,0.22) 0%,
+      rgba(34,197,94,0.06) 35%,
+      transparent          70%
+    );
+  }
+}

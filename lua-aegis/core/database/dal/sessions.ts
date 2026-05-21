@@ -1,0 +1,681 @@
+import { get_supabase }              from '@core/database/supabase'
+import type { session_row }           from '@/models/db'
+import { session_cache_seed,
+         session_cache_refresh_ttl,
+         session_cache_invalidate,
+         session_cache_get }            from '@core/cache/session_cache'
+
+// - sessions DAL — ephemeral session state for pre-auth + active runs - \\
+// - HWID binding is NOT the source of truth here; it lives on users (durable) - \\
+// - if a session row vanishes, the users row keeps the binding intact - \\
+// -                                                                                              - \\
+// - P0.2 (round 6): Redis row cache offloads heartbeat refresh egress. session_refresh tries      - \\
+// - Redis EXPIRE first (atomic TTL extend on cached row) — if cache alive, no PG write at all.     - \\
+// - PG fallback runs on cache miss + re-seeds. invalidation on force-expire + delete + metadata     - \\
+// - mutations keeps cache coherent. graceful: when Redis unavailable, all paths fall through to PG.   - \\
+
+export interface session_create_input {
+  session_id      : string
+  project_id     ?: string | null
+  script_id      ?: string | null
+  user_id        ?: string | null
+  key_id         ?: string | null
+  hwid_hash      ?: string | null
+  ip_hash        ?: string | null
+  place_id       ?: string | null
+  metadata       ?: Record<string, unknown> | null
+  expires_at      : number    // - unix seconds - \\
+  protocol_version: 'v8' | 'v9'
+}
+
+/**
+ * @description insert a new session row with TTL. protocol_version is REQUIRED — the auth-time
+ *   handler creating the session row stamps which protocol issued it. /v8/heartbeat refuses v9
+ *   rows outright, /v8/auth/start refuses v9 rows, /v9/auth/start refuses v8 rows. without this
+ *   tag a leaked v9 user_key let attackers downgrade to v8 to skip envelope HMAC verification.
+ * @param {session_create_input} input
+ * @returns {Promise<session_row>}
+ */
+export async function session_create(input: session_create_input): Promise<session_row> {
+
+  const { data, error } = await get_supabase()
+    .from('sessions')
+    .insert({
+      session_id      : input.session_id,
+      project_id      : input.project_id ?? null,
+      script_id       : input.script_id  ?? null,
+      user_id         : input.user_id    ?? null,
+      key_id          : input.key_id     ?? null,
+      hwid_hash       : input.hwid_hash  ?? null,
+      ip_hash         : input.ip_hash    ?? null,
+      place_id        : input.place_id   ?? null,
+      metadata        : input.metadata   ?? null,
+      expires_at      : input.expires_at,
+      started         : false,
+      executions      : 0,
+      protocol_version: input.protocol_version,
+    })
+    .select()
+    .single()
+
+  if (error) throw error
+  return data as session_row
+
+}
+
+/**
+ * @description fetch a non-expired session row by session_id. Redis-first (round 8): the cached
+ *   row carries the same TTL as the PG `expires_at` column (seeded at session_start, refreshed on
+ *   heartbeat). cache hit → no PG roundtrip; cache miss → PG fallback + re-seed.
+ * @param {string} session_id
+ * @returns {Promise<session_row | null>}
+ */
+export async function session_get(session_id: string): Promise<session_row | null> {
+
+  // - try Redis cache first. session_cache_get returns null on miss / Redis down. cached rows are - \\
+  // - auto-evicted by TTL, so anything we get back is guaranteed to be "not expired" per the      - \\
+  // - cached snapshot. PG fallback still does the > expires_at filter for safety.                  - \\
+  const cached = await session_cache_get(session_id)
+  if (cached) {
+    // - extra safety: if cache somehow outlived the PG row's actual expiry (race during update),  - \\
+    // - reject. expires_at is unix seconds matching server clock.                                  - \\
+    const __now_s = Math.floor(Date.now() / 1000)
+    if (cached.expires_at > __now_s) return cached
+  }
+
+  const __now = Math.floor(Date.now() / 1000)
+  const { data, error } = await get_supabase()
+    .from('sessions')
+    .select('*')
+    .eq('session_id', session_id)
+    .gt('expires_at', __now)
+    .maybeSingle()
+
+  if (error) throw error
+  const row = (data as session_row | null) ?? null
+
+  // - seed cache for the WS-tick / heartbeat reads that will follow. TTL = remaining seconds until - \\
+  // - expires_at, with a floor of 30s so we don't make tiny pointless cache rows.                    - \\
+  if (row) {
+    const ttl = Math.max(30, row.expires_at - __now)
+    await session_cache_seed(row, ttl)
+  }
+  return row
+
+}
+
+/**
+ * @description mark started, set executions=1, extend TTL
+ * @param {string} session_id
+ * @param {number} extend_s
+ * @returns {Promise<session_row | null>}
+ */
+export async function session_start(
+
+  session_id: string,
+  extend_s  : number,
+
+): Promise<session_row | null> {
+
+  const __now        = Math.floor(Date.now() / 1000)
+  const __expires_at = __now + extend_s
+
+  const { data, error } = await get_supabase()
+    .from('sessions')
+    .update({ started: true, executions: 1, expires_at: __expires_at })
+    .eq('session_id', session_id)
+    .gt('expires_at', __now)
+    .select()
+    .maybeSingle()
+
+  if (error) throw error
+  const row = (data as session_row | null) ?? null
+
+  // - P0.2: eagerly seed cache so the FIRST heartbeat already hits Redis (skip the PG fallback - \\
+  // - on the first heartbeat after start). TTL matches the session's lifetime window.            - \\
+  if (row) await session_cache_seed(row, extend_s)
+
+  return row
+
+}
+
+/**
+ * @description merge a metadata patch into the session's JSONB metadata.
+ *   non-null patch values overwrite; null entries are skipped (preserves existing).
+ *   `place_id` (top-level column) is also written when supplied so dashboards / analytics
+ *   that read the column directly stay in sync.
+ *   scoped by project_id so cross-tenant writes are impossible.
+ * @param {string} session_id
+ * @param {string | null | undefined} project_id
+ * @param {Record<string, unknown> & { place_id?: string | null }} patch
+ * @returns {Promise<void>}
+ */
+export async function session_set_metadata(
+
+  session_id : string,
+  project_id : string | null | undefined,
+  patch      : Record<string, unknown> & { place_id?: string | null },
+
+): Promise<void> {
+
+  const __sb = get_supabase()
+
+  // - read existing metadata (and verify project ownership) - \\
+  let __existing_query = __sb.from('sessions').select('metadata').eq('session_id', session_id)
+  if (project_id) __existing_query = __existing_query.eq('project_id', project_id)
+
+  const { data: __existing, error: __read_err } = await __existing_query.maybeSingle()
+  if (__read_err) throw __read_err
+  if (!__existing) return
+
+  // - drop null / undefined keys from patch so we don't clobber prior values - \\
+  const __clean_patch: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(patch)) {
+    if (v != null) __clean_patch[k] = v
+  }
+
+  const __merged = { ...((__existing.metadata as Record<string, unknown> | null) ?? {}), ...__clean_patch }
+
+  const __update: Record<string, unknown> = { metadata: __merged }
+  if (typeof patch.place_id === 'string' && patch.place_id.length > 0) {
+    __update.place_id = patch.place_id
+  }
+
+  let __update_query = __sb.from('sessions').update(__update).eq('session_id', session_id)
+  if (project_id) __update_query = __update_query.eq('project_id', project_id)
+
+  const { error: __write_err } = await __update_query
+  if (__write_err) throw __write_err
+
+  // - P0.2: cached row's metadata/place_id is now stale. invalidate so next heartbeat re-pulls   - \\
+  // - from PG. cheap (one DEL) vs the alternative of caching every mutation back into Redis.      - \\
+  await session_cache_invalidate(session_id)
+
+}
+
+/**
+ * @description heartbeat keepalive: extend TTL only (caller must verify started=true).
+ *   P0.2 (round 6): Redis-first — tries `EXPIRE sess:row:<id>` to atomically refresh the cached
+ *   row's TTL. on hit: returns cached row with bumped expires_at, ZERO PG roundtrip. on miss
+ *   (cache empty / Redis down): PG fallback runs the original UPDATE and seeds Redis for next
+ *   heartbeat. graceful at every step.
+ * @param {string} session_id
+ * @param {number} extend_s
+ * @returns {Promise<session_row | null>}
+ */
+export async function session_refresh(
+
+  session_id: string,
+  extend_s  : number,
+
+): Promise<session_row | null> {
+
+  const __now        = Math.floor(Date.now() / 1000)
+  const __expires_at = __now + extend_s
+
+  // - Redis-first path: atomic TTL refresh on cached row. saves 1 PG UPDATE per heartbeat.       - \\
+  const __cache_hit = await session_cache_refresh_ttl(session_id, extend_s)
+  if (__cache_hit) {
+    const cached = await session_cache_get(session_id)
+    if (cached) {
+      // - return cached row with bumped expires_at. PG row stays stale until the cache eventually - \\
+      // - evicts and PG fallback re-syncs; dashboard "active sessions" tolerates this minor drift - \\
+      // - because expires_at on PG is the original (still > now() in the near term).               - \\
+      return { ...cached, expires_at: __expires_at }
+    }
+  }
+
+  // - PG fallback: original UPDATE path. fires when Redis is unavailable, cache evicted, or first - \\
+  // - heartbeat after session_start (cache not yet seeded).                                        - \\
+  const { data, error } = await get_supabase()
+    .from('sessions')
+    .update({ expires_at: __expires_at })
+    .eq('session_id', session_id)
+    .gt('expires_at', __now)
+    .select()
+    .maybeSingle()
+
+  if (error) throw error
+  const row = (data as session_row | null) ?? null
+
+  // - seed cache on PG success so next heartbeats stay on the Redis path. - \\
+  if (row) await session_cache_seed(row, extend_s)
+
+  return row
+
+}
+
+/**
+ * @description delete expired sessions in one batch (default 5000 oldest first).
+ *   batching prevents long-running transactions on high-volume tables.
+ * @param {number} limit - max rows to delete per call (default 5000)
+ * @returns {Promise<void>}
+ */
+export async function sessions_purge_expired(limit = 5000): Promise<void> {
+
+  const __now = Math.floor(Date.now() / 1000)
+
+  // - fetch oldest expired session_ids up to limit, then delete by PK — avoids full-table lock - \\
+  const { data, error: fetch_err } = await get_supabase()
+    .from('sessions')
+    .select('session_id')
+    .lt('expires_at', __now)
+    .order('expires_at', { ascending: true })
+    .limit(limit)
+
+  if (fetch_err) throw fetch_err
+  if (!data?.length) return
+
+  const ids = data.map((r: { session_id: string }) => r.session_id)
+
+  const { error: del_err } = await get_supabase()
+    .from('sessions')
+    .delete()
+    .in('session_id', ids)
+
+  if (del_err) throw del_err
+
+}
+
+/**
+ * @description list active (started, not expired) sessions for a given user_id
+ * @param {string} user_id
+ * @returns {Promise<session_row[]>}
+ */
+/**
+ * @description bulk variant of sessions_active_by_user — single query for an array of user_ids,
+ *   used by the dashboard project listing to avoid N+1 fetches when populating __instance per row.
+ *   returns Map keyed by user_id; users with no live sessions are absent from the map.
+ * @param {string[]} user_ids
+ * @returns {Promise<Map<string, session_row[]>>}
+ */
+export async function sessions_active_by_user_ids(user_ids: string[]): Promise<Map<string, session_row[]>> {
+
+  const __out = new Map<string, session_row[]>()
+  if (user_ids.length === 0) return __out
+
+  const __now = Math.floor(Date.now() / 1000)
+
+  const { data, error } = await get_supabase()
+    .from('sessions')
+    .select('*')
+    .in('user_id', user_ids)
+    .eq('started', true)
+    .gt('expires_at', __now)
+    .order('expires_at', { ascending: false })
+
+  if (error) throw error
+
+  for (const __row of (data as session_row[]) ?? []) {
+    if (!__row.user_id) continue
+    const __existing = __out.get(__row.user_id)
+    if (__existing) __existing.push(__row)
+    else __out.set(__row.user_id, [__row])
+  }
+  return __out
+
+}
+
+/**
+ * @description count the distinct Roblox uids each user has ever logged a session under.
+ *   reads users.roblox_uids — a lifetime registry written by user_track_roblox_uid() at every
+ *   successful /v8/start + /v9/start (whitelisted path). this is the source of truth instead of
+ *   sessions.metadata.uid because sessions are auto-purged (sessions_purge_expired) and activity
+ *   has 24h retention, so deriving from those tables makes the count silently regress over time.
+ *   returns Map keyed by user_id; users with zero recorded uids are absent (treat as 0).
+ * @param {string[]} user_ids
+ * @returns {Promise<Map<string, number>>}
+ */
+export async function roblox_account_counts_by_user_ids(user_ids: string[]): Promise<Map<string, number>> {
+
+  const __out = new Map<string, number>()
+  if (user_ids.length === 0) return __out
+
+  const { data, error } = await get_supabase()
+    .from('users')
+    .select('id, roblox_uids')
+    .in('id', user_ids)
+
+  if (error) throw error
+
+  for (const __row of (data ?? []) as { id: string; roblox_uids: string[] | null }[]) {
+    const __uids = __row.roblox_uids ?? []
+    if (__uids.length > 0) __out.set(__row.id, __uids.length)
+  }
+  return __out
+
+}
+
+export async function sessions_active_by_user(user_id: string): Promise<session_row[]> {
+
+  const __now = Math.floor(Date.now() / 1000)
+
+  const { data, error } = await get_supabase()
+    .from('sessions')
+    .select('*')
+    .eq('user_id', user_id)
+    .eq('started', true)
+    .gt('expires_at', __now)
+    .order('expires_at', { ascending: false })
+
+  if (error) throw error
+  return (data as session_row[]) ?? []
+
+}
+
+// !!! v9 SESSION BINDING (heartbeat enforcement) !!! \\
+
+/**
+ * @description write the (ip_hash, hwid_hash, executor) tuple onto top-level columns at /v9/start.
+ *   these columns are immutable from /actions (which only mutates metadata), so a bot/dashboard
+ *   call cannot accidentally clear the binding. heartbeat compares against these on every call.
+ * @param {string} session_id
+ * @param {string} project_id - tenant scope guard
+ * @param {{ ip_hash: string; hwid_hash: string; executor: string | null }} binding
+ * @returns {Promise<boolean>} true when row was found and updated
+ */
+export async function session_set_binding(
+
+  session_id : string,
+  project_id : string,
+  binding    : { ip_hash: string; hwid_hash: string; executor: string | null },
+
+): Promise<boolean> {
+
+  const { data, error } = await get_supabase()
+    .from('sessions')
+    .update({
+      bound_ip_hash  : binding.ip_hash,
+      bound_hwid_hash: binding.hwid_hash,
+      bound_executor : binding.executor,
+    })
+    .eq('session_id', session_id)
+    .eq('project_id', project_id)
+    .select('session_id')
+    .maybeSingle()
+
+  if (error) throw error
+  // - P0.2: binding fields are part of the cached row's shape; mutation = stale cache. - \\
+  if (data) await session_cache_invalidate(session_id)
+  return !!data
+
+}
+
+/**
+ * @description constant-time check of an inbound (ip_hash, hwid_hash) tuple against the values
+ *   bound at /v9/start. returns 'unbound' for sessions created before migration 034 (or via v8) so
+ *   callers can decide whether to fail-closed (v9 controllers) or skip the check (v8 fallback).
+ *   the check uses Buffer.compare-style timing-safe equality at the application layer; the columns
+ *   are already hashed (sha256 hex), so leaking length is non-meaningful.
+ * @param {string} session_id
+ * @param {string} project_id
+ * @param {{ ip_hash: string; hwid_hash: string }} probe
+ * @returns {Promise<'match' | 'mismatch' | 'unbound' | 'not_found'>}
+ */
+export async function session_check_binding(
+
+  session_id : string,
+  project_id : string,
+  probe      : { ip_hash: string; hwid_hash: string },
+
+): Promise<'match' | 'mismatch' | 'unbound' | 'not_found'> {
+
+  const { data, error } = await get_supabase()
+    .from('sessions')
+    .select('bound_ip_hash, bound_hwid_hash')
+    .eq('session_id', session_id)
+    .eq('project_id', project_id)
+    .maybeSingle()
+
+  if (error) throw error
+  if (!data) return 'not_found'
+
+  const __ip_b   = data.bound_ip_hash   as string | null
+  const __hwid_b = data.bound_hwid_hash as string | null
+
+  // - v8 sessions or pre-migration rows have no binding; caller decides policy. - \\
+  if (__ip_b == null || __hwid_b == null) return 'unbound'
+
+  // - constant-time string comparison. lengths must match (both sha256 hex = 64 chars).      - \\
+  // - if lengths somehow differ we treat as mismatch rather than throwing — fail-closed.     - \\
+  if (__ip_b.length !== probe.ip_hash.length || __hwid_b.length !== probe.hwid_hash.length) {
+    return 'mismatch'
+  }
+  let __diff = 0
+  for (let i = 0; i < __ip_b.length;   i++) __diff |= __ip_b.charCodeAt(i)   ^ probe.ip_hash.charCodeAt(i)
+  for (let i = 0; i < __hwid_b.length; i++) __diff |= __hwid_b.charCodeAt(i) ^ probe.hwid_hash.charCodeAt(i)
+  return __diff === 0 ? 'match' : 'mismatch'
+
+}
+
+/**
+ * @description hard-delete a session row by session_id. used by the WS `sessionkill` path —
+ *   the loader sends this frame the instant the LocalPlayer is removed from the Roblox game
+ *   (PlayerRemoving / AncestryChanged), so the row should leave the DB immediately rather than
+ *   linger as an expired ghost. NOT project-scoped because the only caller is the WS handler,
+ *   which already authenticated the upgrade with the per-session ws_token.
+ * @param {string} session_id
+ * @returns {Promise<boolean>} true when a row was deleted, false when the session was already gone
+ */
+export async function session_delete_by_id(session_id: string): Promise<boolean> {
+
+  const { data, error } = await get_supabase()
+    .from('sessions')
+    .delete()
+    .eq('session_id', session_id)
+    .select('session_id')
+    .maybeSingle()
+
+  if (error) throw error
+  // - P0.2: invalidate cache so subsequent heartbeats fall through to PG (which returns null = - \\
+  // - kick). without this, cached row TTL could keep the session alive in Redis after PG delete. - \\
+  await session_cache_invalidate(session_id)
+  return !!data
+
+}
+
+/**
+ * @description force-expire a session by setting expires_at to past — next heartbeat returns 401.
+ *   scoped by project_id so the bot can only kill sessions belonging to its own project.
+ * @param {string} session_id
+ * @param {string} project_id
+ * @returns {Promise<boolean>} true when a row was actually expired, false when not found / already dead
+ */
+export async function session_force_expire(
+
+  session_id: string,
+  project_id: string,
+
+): Promise<boolean> {
+
+  const __past = Math.floor(Date.now() / 1000) - 1
+
+  const { data, error } = await get_supabase()
+    .from('sessions')
+    .update({ expires_at: __past })
+    .eq('session_id', session_id)
+    .eq('project_id', project_id)
+    .select('session_id')
+    .maybeSingle()
+
+  if (error) throw error
+  // - P0.2: invalidate cache so cached row's TTL doesn't outlive the force-expire signal. - \\
+  if (data) await session_cache_invalidate(session_id)
+  return !!data
+
+}
+
+/**
+ * @description fetch a session row by session_id without TTL filter — used by bot to inspect/operate
+ *   on sessions regardless of liveness. scoped by project_id for ownership.
+ * @param {string} session_id
+ * @param {string} project_id
+ * @returns {Promise<session_row | null>}
+ */
+export async function session_get_in_project(
+
+  session_id: string,
+  project_id: string,
+
+): Promise<session_row | null> {
+
+  const { data, error } = await get_supabase()
+    .from('sessions')
+    .select('*')
+    .eq('session_id', session_id)
+    .eq('project_id', project_id)
+    .maybeSingle()
+
+  if (error) throw error
+  return (data as session_row | null) ?? null
+
+}
+
+/**
+ * @description count active (started, not expired) sessions for a given script
+ * @param {string} script_id
+ * @returns {Promise<number>}
+ */
+export async function session_active_count_by_script(script_id: string): Promise<number> {
+
+  const __now = Math.floor(Date.now() / 1000)
+
+  const { count, error } = await get_supabase()
+    .from('sessions')
+    .select('*', { count: 'exact', head: true })
+    .eq('script_id', script_id)
+    .eq('started', true)
+    .gt('expires_at', __now)
+
+  if (error) return 0
+  return count ?? 0
+
+}
+
+/**
+ * @description bulk-expire every active session for a single script. used by the dashboard's
+ *   "Restart Script" action (kicks all loaders) and the scheduled-restart variant (set future expires_at).
+ *   only touches rows where current expires_at > new value, so re-running with the same `at` is a no-op.
+ *   scoped by project_id for ownership check.
+ * @param {string} script_id
+ * @param {string} project_id
+ * @param {number} expires_at - unix seconds; pass `Date.now()/1000 - 1` for immediate restart
+ * @returns {Promise<number>} number of session rows updated
+ */
+export async function sessions_force_expire_by_script(
+
+  script_id : string,
+  project_id: string,
+  expires_at: number,
+
+): Promise<number> {
+
+  const { data, error } = await get_supabase()
+    .from('sessions')
+    .update({ expires_at })
+    .eq('script_id',  script_id)
+    .eq('project_id', project_id)
+    .eq('started',    true)
+    .gt('expires_at', expires_at)
+    .select('session_id')
+
+  if (error) throw error
+  return (data as { session_id: string }[] | null)?.length ?? 0
+
+}
+
+/**
+ * @description list active (started, not expired) session IDs for a single script. used by the
+ *   dashboard's "Restart Script" action to enumerate targets — the controller then enqueues a kick
+ *   toast for each ID and pushes via WS before bulk-expiring. small projection (id + user_id only)
+ *   keeps the payload tiny even with thousands of live sessions.
+ * @param {string} script_id
+ * @param {string} project_id
+ * @returns {Promise<Array<{session_id: string; user_id: string | null}>>}
+ */
+export async function sessions_active_by_script(
+
+  script_id : string,
+  project_id: string,
+
+): Promise<Array<{ session_id: string; user_id: string | null }>> {
+
+  const __now = Math.floor(Date.now() / 1000)
+
+  const { data, error } = await get_supabase()
+    .from('sessions')
+    .select('session_id, user_id')
+    .eq('script_id',  script_id)
+    .eq('project_id', project_id)
+    .eq('started',    true)
+    .gt('expires_at', __now)
+
+  if (error) throw error
+  return (data as { session_id: string; user_id: string | null }[] | null) ?? []
+
+}
+
+/**
+ * @description count of currently-active (started + non-expired) sessions for a user within one
+ *   project. backs the project's `instance_limit` setting: if this count >= limit, reject the new
+ *   /init before creating another session.
+ * @param {string} user_id
+ * @param {string} project_id
+ * @returns {Promise<number>}
+ */
+export async function sessions_active_count_by_user_project(
+
+  user_id   : string,
+  project_id: string,
+
+): Promise<number> {
+
+  const __now = Math.floor(Date.now() / 1000)
+
+  const { count, error } = await get_supabase()
+    .from('sessions')
+    .select('session_id', { count: 'exact', head: true })
+    .eq('user_id',    user_id)
+    .eq('project_id', project_id)
+    .eq('started',    true)
+    .gt('expires_at', __now)
+
+  if (error) throw error
+  return count ?? 0
+
+}
+
+/**
+ * @description true when the user has at least one currently-active session whose ip_hash does NOT
+ *   match the incoming one. backs the `allow_hwid_cloned_keys` setting: when that setting is OFF
+ *   (default), each key is constrained to a single physical machine at a time, so a request from a
+ *   different IP than the bound one should be rejected. when ON, this check is skipped so a key
+ *   spoofed onto multiple VPSes with the same HWID can run in parallel.
+ * @param {string} user_id
+ * @param {string} project_id
+ * @param {string} incoming_ip_hash
+ * @returns {Promise<boolean>}
+ */
+export async function user_has_active_session_other_ip(
+
+  user_id         : string,
+  project_id      : string,
+  incoming_ip_hash: string,
+
+): Promise<boolean> {
+
+  const __now = Math.floor(Date.now() / 1000)
+
+  const { count, error } = await get_supabase()
+    .from('sessions')
+    .select('session_id', { count: 'exact', head: true })
+    .eq('user_id',    user_id)
+    .eq('project_id', project_id)
+    .eq('started',    true)
+    .neq('ip_hash',   incoming_ip_hash)
+    .gt('expires_at', __now)
+
+  if (error) throw error
+  return (count ?? 0) > 0
+
+}

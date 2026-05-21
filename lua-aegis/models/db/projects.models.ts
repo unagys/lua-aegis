@@ -1,0 +1,69 @@
+// - projects and scripts DB row interfaces - \\
+
+export interface project_settings {
+  instance_limit        : number
+  rbx_account_limit     : number
+  hwid_reset_cd_h       : number
+  allow_hwid_reset      : boolean
+  allow_hwid_cloned_keys: boolean
+  hwidless              : boolean
+  exec_logs_wh          : string | null
+  alert_logs_wh         : string | null
+  deploy_logs_wh        : string | null
+}
+
+export const __default_settings: project_settings = {
+  instance_limit        : 10,
+  rbx_account_limit     : 10,
+  hwid_reset_cd_h       : 24,
+  allow_hwid_reset      : true,
+  allow_hwid_cloned_keys: false,
+  hwidless              : false,
+  exec_logs_wh          : null,
+  alert_logs_wh         : null,
+  deploy_logs_wh        : null,
+}
+
+export interface project_row {
+  id         : string
+  owner_id   : string
+  name       : string
+  description: string | null
+  settings   : project_settings
+  created_at : string
+  updated_at : string
+}
+
+export interface script_row {
+  id                   : string
+  project_id           : string
+  name                 : string
+  version              : string
+  status               : 'active' | 'inactive' | 'draft'
+  ffa_mode             : boolean
+  dev_consoles         : boolean
+  heartbeat            : boolean
+  fast_mode            : boolean
+  auto_sec_update      : boolean
+  file_path            : string | null
+  file_size_bytes      : number | null
+  checksum             : string | null
+  // - wrap-once artifacts: populated at upload time by wrap_script_static. the delivery path     - \\
+  // - reads obfuscated_file_path first (luraph, future) and falls back to wrapped_file_path.       - \\
+  wrapped_file_path    : string | null
+  wrapped_file_size    : number | null
+  wrapped_checksum     : string | null
+  obfuscated_file_path : string | null
+  obfuscated_file_size : number | null
+  injection_id         : string | null
+  // - script-wide scheduled restart (independent of session count). per-session metadata.kick_at - \\
+  // - is still written for runtime enforcement; this is the dashboard's source of truth.          - \\
+  scheduled_restart_at : number | null
+  scheduled_restart_key: string | null
+  created_at           : string
+  updated_at           : string
+}
+
+export interface project_with_scripts extends project_row {
+  scripts: script_row[]
+}

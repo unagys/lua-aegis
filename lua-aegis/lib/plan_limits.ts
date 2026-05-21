@@ -1,0 +1,132 @@
+// - single source of truth for per-plan limits + gate helpers. all controllers / UI - \\
+// - components that need to enforce or display plan limits import from here.          - \\
+import type { account_plan } from '@/models'
+
+export interface plan_limit_row {
+  active_keys        : number   // - Infinity for max - \\
+  obfuscations_mo    : number
+  scripts            : number
+  projects           : number
+  checkpoints        : number   // - 0 for free (feature locked); Infinity for max - \\
+  ffa_mode           : boolean
+  registered_visitors: number   // - reward funnel visitor cap. 0 for free. - \\
+}
+
+export const PLAN_LIMITS: Record<account_plan, plan_limit_row> = {
+  free: {
+    active_keys        : 0,
+    obfuscations_mo    : 0,
+    scripts            : 0,
+    projects           : 0,
+    checkpoints        : 0,
+    ffa_mode           : false,
+    registered_visitors: 0,
+  },
+  starter: {
+    active_keys        : 500,
+    obfuscations_mo    : 100,
+    scripts            : 4,
+    projects           : 1,
+    checkpoints        : 15,
+    ffa_mode           : false,
+    registered_visitors: 125_000,
+  },
+  pro: {
+    active_keys        : 2_000,
+    obfuscations_mo    : 500,
+    scripts            : 10,
+    projects           : 5,
+    checkpoints        : 50,
+    ffa_mode           : true,
+    registered_visitors: 200_000,
+  },
+  pro_plus: {
+    active_keys        : 15_000,
+    obfuscations_mo    : 2_000,
+    scripts            : 25,
+    projects           : 15,
+    checkpoints        : 70,
+    ffa_mode           : true,
+    registered_visitors: 200_000,
+  },
+  max: {
+    active_keys        : 150_000,
+    obfuscations_mo    : Infinity,
+    scripts            : Infinity,
+    projects           : Infinity,
+    checkpoints        : Infinity,
+    ffa_mode           : true,
+    registered_visitors: 200_000,
+  },
+}
+
+// - tier rank used by is_at_least. free < starter < pro < pro_plus < max - \\
+const __PLAN_RANK: Record<account_plan, number> = {
+  free    : 0,
+  starter : 1,
+  pro     : 2,
+  pro_plus: 3,
+  max     : 4,
+}
+
+/**
+ * @description true when `have` is at the same tier or higher than `need`
+ * @param {account_plan} have - the user's current plan
+ * @param {account_plan} need - the minimum plan required
+ * @returns {boolean}
+ */
+export function is_at_least(have: account_plan, need: account_plan): boolean {
+
+  return __PLAN_RANK[have] >= __PLAN_RANK[need]
+
+}
+
+/**
+ * @description whether the given plan can toggle FFA mode on a script
+ * @param {account_plan} plan
+ * @returns {boolean}
+ */
+export function plan_allows_ffa(plan: account_plan): boolean {
+
+  return PLAN_LIMITS[plan].ffa_mode
+
+}
+
+/**
+ * @description checkpoint cap per reward for the given plan. Infinity for max.
+ * @param {account_plan} plan
+ * @returns {number}
+ */
+export function plan_checkpoint_cap(plan: account_plan): number {
+
+  return PLAN_LIMITS[plan].checkpoints
+
+}
+
+/**
+ * @description registered-visitor cap for the given plan. 0 for free.
+ * @param {account_plan} plan
+ * @returns {number}
+ */
+export function plan_registered_visitors_cap(plan: account_plan): number {
+
+  return PLAN_LIMITS[plan].registered_visitors
+
+}
+
+/**
+ * @description display label for the plan ('Starter' / 'Pro' / 'Pro+' / 'Max' / 'Free')
+ * @param {account_plan} plan
+ * @returns {string}
+ */
+export function plan_label(plan: account_plan): string {
+
+  switch (plan) {
+    case 'free'    : return 'Free'
+    case 'starter' : return 'Starter'
+    case 'pro'     : return 'Pro'
+    case 'pro_plus': return 'Pro+'
+    case 'max'     : return 'Max'
+  }
+
+}

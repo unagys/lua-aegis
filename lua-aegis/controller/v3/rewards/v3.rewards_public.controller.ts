@@ -1,0 +1,1327 @@
+import { NextRequest, NextResponse }       from 'next/server'
+import * as models                          from '@/models'
+import * as middleware                      from '@core/security/requestGuard'
+import * as rate_limit                      from '@core/security/rateLimit'
+import { __rl_ads_callback,
+         __rl_ads_postback }                from '@/lib/constants'
+import * as env                             from '@/lib/env'
+import * as rewards                         from '@core/database/dal/rewards'
+import * as reward_checkpoints              from '@core/database/dal/reward_checkpoints'
+import * as reward_credentials              from '@core/database/dal/reward_provider_credentials'
+import * as reward_clicks                   from '@core/database/dal/reward_clicks'
+import * as reward_completions              from '@core/database/dal/reward_completions'
+import * as reward_blacklist                from '@core/database/dal/reward_blacklist'
+import * as reward_postbacks                from '@core/database/dal/reward_postbacks'
+import * as reward_signal_log                from '@core/database/dal/reward_signal_log'
+import { read_visitor_discord }              from '@/controller/v3/rewards/v3.rewards_oauth.controller'
+import { evaluate_signals }                  from '@core/security/userscript_defense'
+import { detect_bot_signals,
+         type bot_verdict }                  from '@core/security/bot_signals'
+import { proj_users_cache_invalidate }       from '@core/cache/projects_users_cache'
+import { account_details_cache_invalidate }  from '@core/cache/account_details_cache'
+import { rewards_overview_cache_invalidate } from '@core/cache/rewards_overview_cache'
+import { hmac_sign, sha256 }                  from '@core/crypto/hash'
+import * as projects                        from '@core/database/dal/projects'
+import * as users                           from '@core/database/dal/users'
+import { hash_ip }                          from '@core/crypto/hash'
+import { get_provider_adapter }             from '@core/integrations/rewards'
+import { check_vpn, vpn_verdict }            from '@core/integrations/rewards/vpn_custom'
+import { verify_turnstile }                  from '@core/integrations/rewards/turnstile'
+import { generate_hex_token,
+         generate_script_key }              from '@core/integrations/rewards/key_gen'
+import { normalize_browser,
+         detect_device_type }               from '@core/integrations/rewards/ua_detect'
+import type { reward_row,
+              reward_click_row }            from '@/models/db'
+import type { reward_bootstrap_secret,
+              reward_start_response,
+              reward_finish_response,
+              reward_my_keys_entry }        from '@/models'
+import { encrypt_bootstrap }                 from '@/lib/bootstrap_crypto'
+import * as wire                              from '@core/integrations/rewards/wire_crypto'
+
+// - public flow controllers — no JWT cookie, no CSRF. each endpoint is gated through         - \\
+// - middleware.ts's __public_paths allowlist. auth is via the per-session click_token        - \\
+// - which the visitor carries from /start through every /step + /callback.                   - \\
+// -                                                                                          - \\
+// - Phase 1 + Phase 2 scope: no Turnstile / IPQS / FingerprintJS / Discord OAuth gates       - \\
+// - yet. their call sites exist as `// TODO v1.1` markers and the in-place feature flags     - \\
+// - leave the flow open for trusted traffic. each marker is the seam to drop the verify      - \\
+// - call into.                                                                               - \\
+
+// !!! HELPERS !!! \\
+
+const __SESSION_SECRET = () => env.req_secret('SESSION_SECRET', 'dev-session-secret-change-me-0000')
+const __APP_URL        = () => env.req_secret('APP_URL', 'http://localhost:3000')
+
+// - cookie that carries the click_token across the provider redirect. Linkvertise (and most  - \\
+// - lockers) only accept a static destination URL — the owner can't preset a per-visitor ct  - \\
+// - in the query, so we stash it here at /start and read it on /callback as a fallback.      - \\
+const __ct_cookie = (slug: string) => `__aegis_rwd_ct_${slug}`
+
+// - per-slug fingerprint cookie. carries the FULL JSON payload posted to /init so /start can         - \\
+// - read it ONCE to derive the short visitor_id (32-hex identity used by blacklist/cooldown/cap      - \\
+// - lookups). full payload is NOT persisted to DB (migration 062 dropped reward_clicks.fingerprint). - \\
+// - ~1-2KB JSON per visitor; well under the 4KB cookie limit. httpOnly so client JS can't tamper.    - \\
+const __fp_cookie      = (slug: string) => `__aegis_rwd_fp_${slug}`
+const __session_cookie = (slug: string) => `__aegis_rwd_session_${slug}`
+const __FP_COOKIE_MAX_BYTES = 3500    // - safety margin below the 4KB browser cookie cap - \\
+
+/**
+ * @description compose the per-checkpoint effective config — checkpoint.provider_token takes
+ *   precedence over the linked credential's config because that's the simpler one-token-per-
+ *   checkpoint UX exposed in the dashboard. callers pass the merged object to the adapter.
+ *   `owner_id` is injected automatically so Lootlabs's postback-lookup path knows whose
+ *   reward_postbacks rows to scan.
+ * @param {reward_row}                          reward
+ * @param {string | null | undefined}           provider_token
+ * @param {Record<string, unknown> | undefined} cred_config
+ * @returns {Record<string, unknown>}
+ */
+function resolve_provider_config(
+  reward        : reward_row,
+  provider_token: string | null | undefined,
+  cred_config   : Record<string, unknown> | undefined,
+): Record<string, unknown> {
+
+  // - reward_start_token surfaced for adapters that need to build URLs back into our own         - \\
+  // - /ads/callback path (e.g. the Demo adapter that skips the third-party ad hop).              - \\
+  const base: Record<string, unknown> = {
+    ...(cred_config ?? {}),
+    owner_id          : reward.owner_id,
+    reward_start_token: reward.start_token,
+  }
+  if (provider_token && provider_token.length > 0) {
+    // - map a raw inline token to the keys the existing adapters look up. Linkvertise reads        - \\
+    // - anti_bypass_token; Work.ink reads api_key; Lootlabs reads api_token. setting all three     - \\
+    // - keeps the inline path provider-agnostic without per-provider branching in the controller.  - \\
+    return { ...base, anti_bypass_token: provider_token, api_key: provider_token, api_token: provider_token }
+  }
+  return base
+
+}
+
+/**
+ * @description strip the full /init fingerprint payload to a compact, signal-bearing subset
+ *   before persisting to reward_clicks.fingerprint. drops ~80% of byte count by removing
+ *   spoofable/low-signal fields (fonts list, vendorFlavors, languages, hwConcurrency, etc.).
+ *   keeps visitor hash + headless evidence + stable platform anchors — everything downstream
+ *   probes / forensics actually need. used by /start to slim the cookie payload at persistence.
+ * @param {Record<string, unknown> | null} fp  raw payload as posted to /init
+ * @returns {Record<string, unknown> | null}   slim payload (or null pass-through)
+ */
+function slim_fingerprint(
+  fp : Record<string, unknown> | null,
+  bot?: bot_verdict | null,
+): Record<string, unknown> | null {
+
+  // - return the bot verdict on its own when the client posted no fingerprint cookie. otherwise the - \\
+  // - http-layer signals (which we want to persist regardless of fp_payload availability) get lost. - \\
+  if (!fp) {
+    if (!bot) return null
+    return {
+      v         : 1,
+      bot_score : bot.score,
+      bot_sigs  : bot.signals,
+      bot_verdict: bot.verdict,
+      bot_ua_class: bot.ua_class,
+    }
+  }
+  const fpjs     = (fp.fpjsComponents ?? {}) as Record<string, unknown>
+  const headless = (fp.headless       ?? {}) as { score?: number; signals?: string[] }
+  const priv     = (fp.private_mode   ?? {}) as { is_private?: boolean; score?: number; signals?: string[] }
+  return {
+    v             : 1,
+    hash          : fp.hash,
+    visitorId     : fp.visitorId,
+    confidence    : fp.confidence,
+    headless_score: headless.score   ?? 0,
+    headless_sigs : headless.signals ?? [],
+    // - persist the private-mode detector verdict + which tell fired (quota_low, safari_open-    - \\
+    // - database_throw, chrome_filesystem_blocked). gives us forensic clustering material and    - \\
+    // - lets us tune the threshold without redeploying.                                          - \\
+    is_private    : priv.is_private  ?? false,
+    private_score : priv.score       ?? 0,
+    private_sigs  : priv.signals     ?? [],
+    // - http-layer bot detector output (core/security/bot_signals.ts). hard signals (curl /        - \\
+    // - python-requests / Selenium / Playwright UA) block at /start; soft signals (missing sec-     - \\
+    // - fetch-* on a Chrome 90+ UA) are persisted but stay below the block threshold by design.    - \\
+    bot_score    : bot?.score    ?? 0,
+    bot_sigs     : bot?.signals  ?? [],
+    bot_verdict  : bot?.verdict  ?? 'allow',
+    bot_ua_class : bot?.ua_class ?? 'unknown',
+    webdriver     : fp.webdriver,
+    lies          : fp.lies          ?? [],
+    platform      : fp.platform,
+    tz            : fp.timezone,
+    tz_offset     : fp.timezoneOffset,
+    screen        : fpjs.screenResolution,
+    color_depth   : fpjs.colorDepth,
+    touch         : fpjs.touchSupport,
+    audio         : fpjs.audio,
+    canvas_hash   : fp.canvasHash,
+    wd            : `${fp.webglVendor ?? ''}|${fp.webglRenderer ?? ''}`,
+  }
+
+}
+
+/**
+ * @description compute the 16-hex-char UA hash used by sv-header-consistency probe. binds the
+ *   visitor's (user-agent, sec-ch-ua-platform) tuple at /start and compares against the same
+ *   hash computed at /callback. 16 bytes = 8 hash bits per char × 16 = 64 bits of UA fingerprint
+ *   — collision-resistant at our scale, 92% smaller than persisting raw UA.
+ * @param {string} ua        from req.headers.get('user-agent')
+ * @param {string} platform  from req.headers.get('sec-ch-ua-platform')
+ * @returns {Promise<string>} 16-hex-char prefix of sha256(`${ua}|${platform}`)
+ */
+async function compute_ua_hash(ua: string, platform: string): Promise<string> {
+  return (await sha256(`${ua}|${platform}`)).slice(0, 16)
+}
+
+/**
+ * @description derive the 32-hex visitor_id from the per-slug fingerprint cookie /init stashed.
+ *   /start uses the same fallback chain (body.visitor_id || fp.visitorId.slice(0,32)) to populate
+ *   reward_clicks.visitor_id, so /my-keys (and any other server-side identity-by-fp lookup) MUST
+ *   reuse this derivation or anon flows (require_dc_oauth2=false) end up unreachable.
+ * @param {NextRequest} req
+ * @param {string}      slug  reward slug · the fp cookie is namespaced per-slug
+ * @returns {string | null}   32-hex visitor_id, or null when cookie is missing / malformed / lacks visitorId
+ */
+function __visitor_id_from_fp_cookie(req: NextRequest, slug: string): string | null {
+
+  const raw = req.cookies.get(__fp_cookie(slug))?.value ?? ''
+  if (!raw) return null
+  // - cookie value is AES-GCM ciphertext via wire.cookie_encrypt (handle_init write site). decrypt - \\
+  // - before JSON parsing. plaintext fallback removed — cookies set before the encryption rollout   - \\
+  // - will fail to decrypt and be treated as missing, which is the safe default.                    - \\
+  const pt = wire.cookie_decrypt(raw)
+  if (!pt) return null
+  try {
+    const fp = JSON.parse(pt) as Record<string, unknown>
+    const v  = typeof fp.visitorId === 'string' ? fp.visitorId.slice(0, 32) : null
+    return v && v.length > 0 ? v : null
+  } catch {
+    return null
+  }
+
+}
+
+/**
+ * @description load a reward by its opaque slug_token (the value in /api/v3/r/<slug_token>/*) and
+ *   reject early if missing. shared by every public-flow handler so the rejection envelope is
+ *   uniform. the human-friendly `slug` does NOT travel under public API URLs anymore — only the
+ *   page route /ad-reward/<slug> uses it, and the server component resolves it to slug_token
+ *   before any client API call fires.
+ * @param {string} slug_token  32-char hex; comes from URL params (still keyed `slug` in routes
+ *                              for Next.js param-name continuity but semantically a token)
+ * @returns {Promise<reward_row | { error: NextResponse }>}
+ */
+async function load_reward_or_404(slug_token: string): Promise<reward_row | { error: NextResponse }> {
+
+  const r = await rewards.reward_by_slug_token(slug_token).catch(() => null)
+  if (!r) return { error: NextResponse.json(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 }) }
+  // - active flag is no longer gated on the visitor flow — every reward is treated as live so the - \\
+  // - public /ad-reward/<slug> link works without the owner needing to flip a hidden switch. the    - \\
+  // - column is retained for potential future "primary reward per project" semantics in the          - \\
+  // - dashboard but does not affect visitor delivery.                                                 - \\
+  return r
+
+}
+
+function redirect(req: NextRequest, url: string): NextResponse {
+
+  // - 302 instead of 307: the visitor's GET → GET redirect is the only flow here, and 302 is - \\
+  // - what the provider's anti-bypass docs assume. NextResponse.redirect coerces to 307 by    - \\
+  // - default; pass status explicitly.                                                         - \\
+  // -                                                                                           - \\
+  // - NextResponse.redirect requires absolute URLs (since Next 14). resolve relative paths     - \\
+  // - against the actual `Host` header — NOT req.nextUrl, which the custom server (server.ts)  - \\
+  // - locks to the bind address `0.0.0.0` regardless of the inbound Host. otherwise visitors    - \\
+  // - land on `http://0.0.0.0:3000/r/.../done` and the browser can't resolve that.               - \\
+  if (/^https?:\/\//.test(url)) {
+    return NextResponse.redirect(url, { status: 302 })
+  }
+  const fwd_host  = req.headers.get('x-forwarded-host')
+  const fwd_proto = req.headers.get('x-forwarded-proto')
+  const host      = fwd_host ?? req.headers.get('host') ?? req.nextUrl.host
+  const host_only = host.split(':')[0]
+  const is_private =
+    host_only === 'localhost' ||
+    host_only.startsWith('127.') ||
+    host_only.startsWith('10.') ||
+    host_only.startsWith('192.168.') ||
+    host_only === '0.0.0.0' ||
+    /^172\.(1[6-9]|2[0-9]|3[01])\./.test(host_only)
+  const proto    = fwd_proto ?? (is_private ? 'http' : 'https')
+  const absolute = `${proto}://${host}${url.startsWith('/') ? url : `/${url}`}`
+  return NextResponse.redirect(absolute, { status: 302 })
+
+}
+
+// !!! /init !!! \\
+
+/**
+ * @description POST /api/v3/r/<slug>/init — accepts the visitor's full fingerprint payload
+ *   from app/r/[slug]/_fingerprint.ts. generates a session UUID, stamps two cookies (session +
+ *   fingerprint JSON), and returns { session }. /start reads the fingerprint cookie ONCE to
+ *   derive the short visitor_id (32-hex identity) — the full payload is never persisted to DB.
+ *
+ *   no DB write happens here. the full payload is read-once-and-discarded at /start.
+ *
+ *   the cookie carries the full JSON (~1-2 KB). guarded by __FP_COOKIE_MAX_BYTES — oversize
+ *   payloads are rejected so we don't risk hitting the 4 KB browser cookie limit and silently
+ *   dropping the cookie.
+ *
+ * @param {NextRequest} req
+ * @param {{ slug: string }} params
+ * @returns {Promise<NextResponse>}
+ */
+export async function handle_init(req: NextRequest, params: { slug: string }): Promise<NextResponse> {
+
+  // - decrypt the request envelope FIRST so every subsequent response (success or error) can be   - \\
+  // - encrypted with the per-session key. shape-level failures get a generic plaintext 400 — same - \\
+  // - body for every cause so probers can't distinguish "missing st" from "decrypt failed".        - \\
+  const req_env = await wire.read_encrypted_request<{ fingerprint?: Record<string, unknown> }>(req, wire.TAG_I)
+  if (!req_env.ok) return req_env.err
+  const { body, session_key } = req_env
+  const enc = (payload: unknown, init?: ResponseInit) => wire.wrap_encrypted_response(payload, session_key, wire.TAG_I, init)
+
+  const r = await load_reward_or_404(params.slug)
+  if ('error' in r) return enc(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 })
+
+  if (!body.fingerprint || typeof body.fingerprint !== 'object') {
+    return enc(models.err_response('fingerprint required', 'BAD_REQUEST'), { status: 400 })
+  }
+
+  // - re-serialize so cookie value is deterministic + we can size-check post-stringify. - \\
+  const fp_json = JSON.stringify(body.fingerprint)
+  if (fp_json.length > __FP_COOKIE_MAX_BYTES) {
+    return enc(models.err_response('Fingerprint too large', 'BAD_REQUEST'), { status: 413 })
+  }
+
+  const session = crypto.randomUUID()
+
+  const out = enc(models.ok_response({ session }))
+  out.cookies.set(__session_cookie(params.slug), session, {
+    httpOnly: true,
+    secure  : process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path    : '/',
+    maxAge  : 30 * 60,
+  })
+  out.cookies.set(__fp_cookie(params.slug), wire.cookie_encrypt(fp_json), {
+    httpOnly: true,
+    secure  : process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path    : '/',
+    maxAge  : 30 * 60,
+  })
+  return out
+
+}
+
+// !!! /bootstrap !!! \\
+
+/**
+ * @description GET /api/v3/r/<slug>/bootstrap — return the encrypted policy envelope needed by
+ *   the landing page (reward + project names, total checkpoints, gating flags). Only
+ *   discord_user stays plaintext.
+ * @param {NextRequest} req
+ * @param {{ slug: string }} params
+ * @returns {Promise<NextResponse>}
+ */
+export async function handle_bootstrap(req: NextRequest, params: { slug: string }): Promise<NextResponse> {
+
+  const r = await load_reward_or_404(params.slug)
+  if ('error' in r) return r.error
+
+  // - Turnstile entry gate. bypassers used to probe /bootstrap to read sitekey + flags; now the - \\
+  // - encrypted payload only ships AFTER the visitor solves the widget client-side and presents - \\
+  // - the token via the X-Aegis-Turnstile header. gated on TURNSTILE_SECRET_KEY env — unset =   - \\
+  // - dev / no-CF setup, skip the check entirely. when set, missing or invalid token → 403.     - \\
+  if (process.env.TURNSTILE_SECRET_KEY) {
+    const token = req.headers.get('x-aegis-turnstile') ?? ''
+    const ok    = await verify_turnstile(token, middleware.get_client_ip(req)).catch(() => false)
+    if (!ok) {
+      return NextResponse.json(
+        models.err_response('Captcha verification required', 'CAPTCHA_REQUIRED'),
+        { status: 403 },
+      )
+    }
+  }
+
+  const [proj, total, discord] = await Promise.all([
+    projects.project_by_id(r.project_id, r.owner_id).catch(() => null),
+    reward_checkpoints.checkpoint_count(r.id),
+    read_visitor_discord(req).catch(() => null),
+  ])
+
+  // - encrypt every policy / display field so the wire response carries no readable hints about - \\
+  // - the reward configuration. only Discord identity stays plaintext (visitor already saw it    - \\
+  // - in the OAuth roundtrip — encrypting it adds zero security). OAuth start URL is dropped     - \\
+  // - entirely: the landing page rebuilds it from `slug` (already in window.location) so we don't - \\
+  // - need to ship it. less wire surface = less for a bypasser to fingerprint.                    - \\
+  // - mint a fresh per-page-load session_token + derive the AES key. both ship inside the         - \\
+  // - already-encrypted bootstrap payload so they never travel in clear. every subsequent request - \\
+  // - carries `st=<session_token>` and we re-derive the key statelessly.                           - \\
+  const session_token   = wire.gen_session_token()
+  const session_key     = wire.derive_session_key(session_token)
+  const session_key_b64 = wire.session_key_to_b64u(session_key)
+
+  const sensitive: reward_bootstrap_secret = {
+    reward_name      : r.name,
+    project_name     : proj?.name ?? 'Unknown project',
+    total_checkpoints: total,
+    require_dc_oauth2: r.require_dc_oauth2,
+    fingerprinting   : r.fingerprinting,
+    block_incognito  : r.block_incognito,
+    allow_extend     : r.allow_extend,
+    reward_duration_s: r.reward_duration_s,
+    discord_user     : discord ? { id: discord.discord_id, username: discord.username, avatar: discord.avatar } : null,
+    session_token,
+    session_key_b64,
+  }
+  // - single combined base64 blob carrying salt + IV + ciphertext+tag. discord identity, policy    - \\
+  // - flags, session creds — all sealed inside. the /b wire response is `{ [daily_d]: <this> }`     - \\
+  // - directly — NO api envelope (no `success`, no `data`, no `requestid`). the outer shape is just  - \\
+  // - the rotating field key + ciphertext, nothing else to fingerprint.                               - \\
+  const blob = await encrypt_bootstrap(sensitive)
+
+  return NextResponse.json({ [wire.daily_name('d')]: blob })
+
+}
+
+// !!! /start !!! \\
+
+interface start_body {
+  // - Turnstile gate moved upstream to /bootstrap — by the time /start is called, the visitor   - \\
+  // - has already presented a valid token and decrypted the policy blob. no need to recheck.    - \\
+  visitor_id     ?: string                   // - 32-char hex sha256 from app/r/[slug]/_fingerprint.ts - \\
+  is_incognito   ?: boolean                  // - heuristic via navigator.storage.estimate().quota     - \\
+  // - 'new' (visitor clicked Get New Key / Renew) or 'extend' (visitor clicked +duration on a   - \\
+  // - row). default 'new'. plumbed via __aegis_rwd_intent_<slug> cookie so /finish branches:     - \\
+  //   - intent='extend' + existing row → user_extend_expire (bump key_expire)                    - \\
+  //   - intent='new'    + existing row → user_renew_for_reward (replace user_key + reset expire) - \\
+  //   - no existing row              → mint fresh                                                 - \\
+  intent         ?: 'new' | 'extend'
+}
+
+/**
+ * @description POST /api/v3/r/<slug>/start — open a session. validates the visitor through
+ *   start-gate checks (blacklist, cooldown, daily cap, blocked country/browser), inserts a
+ *   reward_clicks row, and returns the click_token + first step URL. anti-bypass external
+ *   calls (Turnstile, IPQS, FingerprintJS) are stubbed in v1; the seams remain for v1.1.
+ * @param {NextRequest} req
+ * @param {{ slug: string }} params
+ * @returns {Promise<NextResponse>}
+ */
+export async function handle_start(req: NextRequest, params: { slug: string }): Promise<NextResponse> {
+
+  // - decrypt request envelope first so every downstream response can be encrypted with session_key. - \\
+  const req_env = await wire.read_encrypted_request<start_body>(req, wire.TAG_S)
+  if (!req_env.ok) return req_env.err
+  const { body, session_key } = req_env
+  const enc = (payload: unknown, init?: ResponseInit) => wire.wrap_encrypted_response(payload, session_key, wire.TAG_S, init)
+
+  const r = await load_reward_or_404(params.slug)
+  if ('error' in r) return enc(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 })
+
+  const total = await reward_checkpoints.checkpoint_count(r.id)
+  if (total === 0) {
+    return enc(models.err_response('Reward has no checkpoints', 'INVALID_STATE'), { status: 409 })
+  }
+
+  // - http-layer bot detector. SHADOW MODE by default · signals are computed + persisted into          - \\
+  // - fingerprint.bot_sigs for every /start, but verdict='block' only short-circuits when             - \\
+  // - REWARDS_BOT_DEFENSE === 'enforce' is set explicitly (mirrors REWARDS_USERSCRIPT_DEFENSE pattern  - \\
+  // - in core/security/userscript_defense.ts). this avoids false-positive blocks during owner testing  - \\
+  // - via Postman / curl / their own dev tooling — the operator reviews bot_sigs distribution in       - \\
+  // - Supabase first, then flips enforce when confident.                                                - \\
+  const __bot         = detect_bot_signals(req.headers)
+  const __bot_enforce = process.env.REWARDS_BOT_DEFENSE === 'enforce'
+  if (__bot.verdict === 'block') {
+    if (__bot_enforce) {
+      return enc(models.err_response('Automated traffic is not allowed', 'BOT_BLOCKED'), { status: 403 })
+    }
+    console.log(`[ - REWARDS - ] bot shadow-block · score=${__bot.score} ua_class=${__bot.ua_class} sigs=${__bot.signals.join(',')}`)
+  }
+
+  // - Discord gate: when require_dc_oauth2=true on the reward, the visitor must hit          - \\
+  // - /api/v3/r/<slug>/oauth/discord/start first. handle_callback sets __aegis_rwd_dc_user.   - \\
+  // - read_visitor_discord verifies the JWT in that cookie.                                    - \\
+  const discord = await read_visitor_discord(req).catch(() => null)
+  if (r.require_dc_oauth2 && !discord) {
+    return enc(models.err_response('Sign in with Discord to continue', 'OAUTH_REQUIRED'), { status: 401 })
+  }
+
+  // - Turnstile gate ran at /bootstrap time; if we got here the visitor's token already   - \\
+  // - cleared siteverify. stamp the click row's turnstile_ok = true when env is configured  - \\
+  // - so the analytics rollup's "Clean / VPN" cut stays accurate.                            - \\
+  const turnstile_ok: boolean | null = process.env.TURNSTILE_SECRET_KEY ? true : null
+
+  // - signals - \\
+  const ip       = middleware.get_client_ip(req)
+  const ip_hash_ = await hash_ip(ip, __SESSION_SECRET())
+  const ua       = req.headers.get('user-agent')
+  const browser  = normalize_browser(ua)
+  const device   = detect_device_type(ua)
+
+  // - country detection · cf-ipcountry header is the fast path when running behind Cloudflare.   - \\
+  // - In any non-Cloudflare environment (LAN dev, port-forwarded, behind nginx-only, behind a    - \\
+  // - different CDN) the header is absent and country would always be null — the dashboard's Top  - \\
+  // - Region map then receives no data. fall back to ip-api via check_vpn (already cached 6h by   - \\
+  // - IP, honours DEV_VPN_OVERRIDE_IP) so country gets populated regardless of CF.                  - \\
+  let country: string | null = req.headers.get('cf-ipcountry')
+  let vpn: Awaited<ReturnType<typeof check_vpn>> | null = null
+
+  // - run check_vpn ONCE if we need its country, its block verdict, or both. cached internally so - \\
+  // - subsequent visitors from the same IP skip the network round-trip. when neither is needed     - \\
+  // - (CF country header present AND block_vpn off) we skip entirely.                                - \\
+  if (!country || r.block_vpn) {
+    vpn = await check_vpn(ip).catch(() => null)
+    if (!country && vpn?.country) country = vpn.country
+  }
+
+  // - blocked browsers / countries (settings live on the reward row) - \\
+  if (browser && r.blocked_browsers.includes(browser)) {
+    return enc(models.err_response('Your browser is not supported for this reward', 'BROWSER_BLOCKED'), { status: 403 })
+  }
+  if (country && r.blocked_countries.includes(country)) {
+    return enc(models.err_response('Reward is not available in your region', 'COUNTRY_BLOCKED'), { status: 403 })
+  }
+
+  // - P0.2: custom VPN check (gated on r.block_vpn). uses the same `vpn` lookup hoisted above so  - \\
+  // - we don't double-hit ip-api.com. ASN blocklist — zero-cost, ~80% coverage of reward-fraud     - \\
+  // - traffic. when both sources fail we let the visitor through ('unavailable') — graceful         - \\
+  // - degradation.                                                                                   - \\
+  let vpn_score : number | null = null
+  let vpn_flagged                = false
+  if (r.block_vpn && vpn) {
+    vpn_score   = vpn.score
+    vpn_flagged = vpn.is_vpn
+    const verdict = vpn_verdict(r.block_vpn, vpn)
+    if (verdict === 'vpn_blocked') {
+      return enc(models.err_response('VPN / proxy traffic is not allowed on this reward', 'VPN_BLOCKED'), { status: 403 })
+    }
+    if (verdict === 'high_risk') {
+      return enc(models.err_response('IP flagged as high-risk', 'FRAUD_SCORE_HIGH'), { status: 403 })
+    }
+  }
+
+  // - P0.2: incognito gate (gated on r.block_incognito). Defense-in-depth via THREE sources:      - \\
+  // -   1. body.is_incognito (client-reported · fast, trusts the JS to be honest)                  - \\
+  // -   2. fp_payload.private_mode (server-derived from the HttpOnly fp cookie · multi-signal       - \\
+  // -      score that catches Firefox / Safari / older Chrome / headless).                          - \\
+  // -   3. hw_hash variance: same hardware-stable hash with ≥ 2 distinct visitor_ids in last 1 h     - \\
+  // -      = same device cycled through fingerprints = canonical Chrome 147+ incognito signature.    - \\
+  // - We parse the fp cookie + extract hw_hash now (originally further down for click_insert) so     - \\
+  // - the block path has access to the same signals as the persistence path.                          - \\
+  const __fp_cookie_raw_early = req.cookies.get(__fp_cookie(params.slug))?.value ?? ''
+  let __fp_payload_early: Record<string, unknown> | null = null
+  if (__fp_cookie_raw_early) {
+    // - decrypt the AES-GCM cookie value first. null on failed-decrypt is treated as "no cookie". - \\
+    const pt = wire.cookie_decrypt(__fp_cookie_raw_early)
+    if (pt) {
+      try { __fp_payload_early = JSON.parse(pt) as Record<string, unknown> }
+      catch { __fp_payload_early = null }
+    }
+  }
+  const __fp_incognito_early = __fp_payload_early && typeof __fp_payload_early === 'object'
+    ? ((__fp_payload_early.headless as { score?: number } | undefined)?.score ?? 0) >= 5
+      || __fp_payload_early.webdriver === true
+      || (__fp_payload_early.private_mode as { is_private?: boolean } | undefined)?.is_private === true
+    : false
+
+  // - hw_hash variance query · catches the bleeding-edge case (Chrome 147+ where the client looks - \\
+  // - identical to a normal first-time user). Skipped when r.block_incognito is off so we don't pay   - \\
+  // - the indexed roundtrip on rewards that don't care about incognito.                                - \\
+  const __hw_hash_early = typeof __fp_payload_early?.hw_hash === 'string'
+    ? (__fp_payload_early.hw_hash as string)
+    : null
+  let __hw_variance = 0
+  if (r.block_incognito && __hw_hash_early) {
+    __hw_variance = await reward_clicks.click_visitor_variance_for_hw_hash(
+      r.id,
+      __hw_hash_early,
+      3600,                                         // - 1 hour look-back window - \\
+      body.visitor_id ?? null,                      // - exclude in-flight visitor so first attempt isn't self-counted - \\
+    ).catch(() => 0)
+  }
+  const __hw_variance_blocks = __hw_variance >= 1   // - any prior different visitor_id from same hw → block - \\
+
+  if (r.block_incognito && (body.is_incognito === true || __fp_incognito_early === true || __hw_variance_blocks)) {
+    return enc(models.err_response('Private / incognito browsing is not allowed on this reward', 'INCOGNITO_BLOCKED'), { status: 403 })
+  }
+
+  // - blacklist (visitor / ip / discord). cached bool for the fast path; on a hit, fetch the    - \\
+  // - entry (uncached) to surface the remaining hours + ban reason to the visitor.               - \\
+  let bl_kind : 'visitor' | 'ip' | 'discord' | null = null
+  let bl_value = ''
+  if (body.visitor_id && await reward_blacklist.blacklist_check(r.id, 'visitor', body.visitor_id)) { bl_kind = 'visitor'; bl_value = body.visitor_id }
+  else if (await reward_blacklist.blacklist_check(r.id, 'ip', ip_hash_))                            { bl_kind = 'ip';      bl_value = ip_hash_ }
+  else if (discord?.discord_id && await reward_blacklist.blacklist_check(r.id, 'discord', discord.discord_id)) { bl_kind = 'discord'; bl_value = discord.discord_id }
+  if (bl_kind) {
+    const entry = await reward_blacklist.blacklist_active_entry(r.id, bl_kind, bl_value).catch(() => null)
+    const hours = entry?.expires_at
+      ? Math.max(1, Math.ceil((new Date(entry.expires_at).getTime() - Date.now()) / 3_600_000))
+      : 0
+    return enc({ ...models.err_response('You are temporarily blacklisted from this reward', 'BLACKLISTED'), blacklist: { hours, reason: entry?.reason ?? null } }, { status: 403 })
+  }
+
+  // - resolve flow intent: 'extend' (top up existing key's expire) vs 'new' (mint a fresh key  - \\
+  // - value, replacing if a row exists). default 'new' — the bottom CTA + Renew button on the   - \\
+  // - landing page sends 'new'; row-level +duration buttons send 'extend'. cooldown + daily-cap - \\
+  // - gates apply only to 'new' claims that would actually mint or rotate a key.                - \\
+  const intent      = body.intent === 'extend' ? 'extend' : 'new'
+  let   will_extend = false
+
+  // - Round 8 (item 5): merged users_active_for_reward call. previously hit PG twice (extend     - \\
+  // - resolve + cap check). single call now, both paths read from the same array. saves ~50% of  - \\
+  // - users-table egress on every /start.                                                         - \\
+  const __need_active_lookup = (intent === 'extend' && r.allow_extend) || (r.max_keys_per_day > 0)
+  const __active_users = __need_active_lookup
+    ? await users.users_active_for_reward({
+        reward_id : r.id,
+        discord_id: discord?.discord_id  ?? null,
+        visitor_id: body.visitor_id      ?? null,
+      }).catch(() => [])
+    : []
+
+  if (intent === 'extend' && r.allow_extend) {
+    if (__active_users[0]) will_extend = true
+  }
+
+  // - cooldown — only completed claims count. anchor the wait calc on `finished_at` (when the - \\
+  // - key was issued), not `started_at`, otherwise a long ad flow makes wait_s misleading.    - \\
+  // - skip when the visitor is on an extend path: cooldown is a "wait before issuing a NEW key" - \\
+  // - gate, and extends top up an existing key (no new issuance).                                - \\
+  if (!will_extend && r.cooldown_s > 0) {
+    const recent = await reward_clicks.click_within_cooldown(r.id, {
+      visitor_id: body.visitor_id ?? null,
+      ip_hash   : ip_hash_,
+    }, r.cooldown_s)
+    if (recent) {
+      const anchor_iso = recent.finished_at ?? recent.started_at
+      const wait_s     = Math.max(0, r.cooldown_s - Math.floor((Date.now() - new Date(anchor_iso).getTime()) / 1000))
+      return enc(models.err_response(`Cooldown active — try again in ${wait_s}s`, 'COOLDOWN_ACTIVE'), { status: 429 })
+    }
+  }
+
+  // - max_keys_per_day — "Max keys per visitor" cap (legacy column name; semantic is per-visitor - \\
+  // - active key count, NOT per-day). counts ACTIVE (non-expired) users rows for this visitor's   - \\
+  // - identity on this reward — what the visitor literally sees in their "Your Keys" list.         - \\
+  // - extends don't increment because no new row is inserted (top-up on existing row).              - \\
+  if (!will_extend && r.max_keys_per_day > 0) {
+    if (__active_users.length >= r.max_keys_per_day) {
+      return enc(models.err_response('Max keys reached for this reward', 'MAX_KEYS_REACHED'), { status: 429 })
+    }
+  }
+
+  // - all anti-bypass gates (Turnstile, VPN, incognito, Discord OAuth) wired above. the only - \\
+  // - remaining seam is FingerprintJS-Pro-equivalent server-side validation, which we replace - \\
+  // - by trusting the client-computed visitor_id + is_incognito (zero-cost vs $200/mo Pro).    - \\
+
+  // - reuse the fp_payload + fp_incognito derived early (before the incognito block path) so we    - \\
+  // - don't parse the cookie twice. slim_fingerprint + is_incognito column population reads from    - \\
+  // - the same source as the block check above — single source of truth.                            - \\
+  const fp_payload   = __fp_payload_early
+  const fp_incognito = __fp_incognito_early
+
+  // - ua_hash for sv-header-consistency probe: 16-hex-char prefix of sha256(UA|platform). compared  - \\
+  // - at /callback. preserves anti-bypass defense without storing raw UA (~200B saved/row).          - \\
+  const __ua_now       = req.headers.get('user-agent')          ?? ''
+  const __platform_now = req.headers.get('sec-ch-ua-platform')  ?? ''
+  const ua_hash        = await compute_ua_hash(__ua_now, __platform_now)
+
+  const click_token = generate_hex_token()
+  await reward_clicks.click_insert({
+    reward_id      : r.id,
+    click_token,
+    // - one source of truth shared with /my-keys via __visitor_id_from_fp_cookie. body.visitor_id - \\
+    // - still wins when the client sends it explicitly (FingerprintJS-enabled landing page paths). - \\
+    visitor_id     : body.visitor_id
+                     ?? __visitor_id_from_fp_cookie(req, params.slug),
+    // - persist the hardware-stable hash so future /start requests can detect incognito-cycling   - \\
+    // - via the variance index added in migration 070.                                              - \\
+    hw_hash        : __hw_hash_early,
+    ip_hash        : ip_hash_,
+    country_code   : country,
+    browser,
+    device_tab_type: device,
+    vpn_score      : vpn_score,
+    vpn_flagged    : vpn_flagged,
+    is_incognito   : body.is_incognito ?? fp_incognito ?? null,
+    turnstile_ok   : turnstile_ok,
+    discord_user_id: discord?.discord_id ?? null,
+    ua_hash        : ua_hash,
+    fingerprint    : slim_fingerprint(fp_payload, __bot),
+  })
+
+  const resp: reward_start_response = {
+    click_token,
+    // - step_url points at the obfuscated /p/[idx]?t=<token> endpoint. visitor's browser     - \\
+    // - top-level-navigates here (it's not a fetch), so the URL itself stays readable, but    - \\
+    // - the rename hides the original /step naming convention from drive-by inspection.       - \\
+    step_url: `/api/v3/r/${params.slug}/p/1?t=${click_token}`,
+  }
+  const out = enc(models.ok_response(resp))
+  // - stash the click_token so /callback can recover it after the provider's static redirect. - \\
+  // - lax sameSite: the visitor leaves to linkvertise.com and comes back — strict would drop  - \\
+  // - the cookie on the inbound 302. http-only protects against opportunistic JS reads.       - \\
+  out.cookies.set(__ct_cookie(params.slug), click_token, {
+    httpOnly: true,
+    secure  : process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path    : '/',
+    maxAge  : 30 * 60,
+  })
+  // - persist intent so /finish can branch (extend existing key vs mint a fresh one). short    - \\
+  // - lived; reset on each /start call so a later click overrides.                              - \\
+  out.cookies.set(`__aegis_rwd_intent_${params.slug}`, intent, {
+    httpOnly: true,
+    secure  : process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path    : '/',
+    maxAge  : 30 * 60,
+  })
+  return out
+
+}
+
+// !!! /step/[idx] !!! \\
+
+/**
+ * @description GET /api/v3/r/<slug>/step/<idx>?ct=<click_token> — 302 to provider URL
+ * @param {NextRequest} req
+ * @param {{ slug: string; idx: string }} params
+ * @returns {Promise<NextResponse>}
+ */
+export async function handle_step(req: NextRequest, params: { slug: string; idx: string }): Promise<NextResponse> {
+
+  // - click_token from `t` query param on first step (set by handle_start's step_url), cookie on  - \\
+  // - subsequent steps (handle_callback_opaque redirects to /p/N+1 without re-attaching the token). - \\
+  // - this is a navigation endpoint (top-level GET → 302), not a fetch, so the token has to ride   - \\
+  // - in the URL — but the param name is renamed from ct to t for parity with the route shortening. - \\
+  const ct  = req.nextUrl.searchParams.get('t') ?? req.cookies.get(__ct_cookie(params.slug))?.value ?? ''
+  const idx = parseInt(params.idx, 10)
+  if (!ct || !Number.isFinite(idx) || idx < 1) {
+    return NextResponse.json(models.err_response('Bad step request', 'BAD_REQUEST'), { status: 400 })
+  }
+
+  const click = await reward_clicks.click_by_token(ct).catch(() => null)
+  if (!click || click.status !== 'in_progress') {
+    // - session gone (expired / already finished). navigation endpoint → bounce to the landing    - \\
+    // - page with ?err= rather than dumping JSON. params.slug is the slug_token, so resolve the    - \\
+    // - human slug (landing route is keyed on it). fall back to JSON only if even that fails.       - \\
+    const r0 = await rewards.reward_by_slug_token(params.slug).catch(() => null)
+    if (r0) return redirect(req, `/ad-reward/${r0.slug}?err=session_expired`)
+    return NextResponse.json(models.err_response('Session not found or finished', 'NOT_FOUND'), { status: 404 })
+  }
+
+  const r = await rewards.reward_by_id(click.reward_id).catch(() => null)
+  // - params.slug is the URL segment which is the slug_token (not the human slug). compare against - \\
+  // - r.slug_token so the click + reward identity check actually passes after the slug_token rollout. - \\
+  if (!r || r.slug_token !== params.slug) {
+    return NextResponse.json(models.err_response('Session mismatch', 'NOT_FOUND'), { status: 404 })
+  }
+
+  const cp = await reward_checkpoints.checkpoint_at_position(r.id, idx).catch(() => null)
+  if (!cp) return NextResponse.json(models.err_response('Checkpoint not found', 'NOT_FOUND'), { status: 404 })
+
+  const adapter = get_provider_adapter(cp.provider)
+  if (!adapter) {
+    return NextResponse.json(models.err_response('Provider adapter missing', 'INTERNAL'), { status: 500 })
+  }
+
+  // - look up credential (may be null for stub providers / when owner hasn't picked one) - \\
+  const cred = cp.credential_id
+    ? await reward_credentials.credential_by_id(cp.credential_id).catch(() => null)
+    : null
+  const effective_config = resolve_provider_config(r, cp.provider_token, cred?.config)
+
+  const url = adapter.build_redirect_url(cp, click.click_token, effective_config)
+  return redirect(req, url)
+
+}
+
+// !!! /ads/callback/<start_token>/<finish_token> !!! \\
+
+/**
+ * @description GET /ads/callback/<start_token>/<finish_token>?hash=<...> — opaque callback.
+ *   the two path segments encode (reward, checkpoint) identity without leaking slug or
+ *   position. click_token is recovered from the per-slug cookie set at /start so the URL
+ *   stays static per checkpoint (matches Linkvertise's "set one destination URL" model and
+ *   most other lockers' constraints).
+ * @param {NextRequest}                                       req
+ * @param {{ start_token: string; finish_token: string }}     params
+ * @returns {Promise<NextResponse>}
+ */
+export async function handle_callback_opaque(
+  req   : NextRequest,
+  params: { start_token: string; finish_token: string },
+): Promise<NextResponse> {
+
+  // - P1.7: rate limit per IP. provider redirects naturally rate-limit themselves; this    - \\
+  // - protects against an attacker brute-forcing the (start_token, finish_token) tuples.    - \\
+  const ip = middleware.get_client_ip(req)
+  const rl = rate_limit.check_rate_limit(`ads_cb:${ip}`, __rl_ads_callback.window_ms, __rl_ads_callback.max)
+  if (!rl.allowed) {
+    return NextResponse.json(
+      models.err_response('Rate limit exceeded', 'RATE_LIMIT'),
+      { status: 429, headers: rate_limit.rate_limit_headers(__rl_ads_callback.max, rl.remaining, rl.reset_ms) },
+    )
+  }
+
+  // - resolve (reward, checkpoint) via the opaque tokens. defense-in-depth: assert the   - \\
+  // - checkpoint actually belongs to the reward — without this, an attacker who knew      - \\
+  // - one valid start_token and one valid finish_token from a different reward could      - \\
+  // - splice them.                                                                         - \\
+  const r = await rewards.reward_by_start_token(params.start_token).catch(() => null)
+  if (!r) return NextResponse.json(models.err_response('Callback not found', 'NOT_FOUND'), { status: 404 })
+
+  const cp = await reward_checkpoints.checkpoint_by_finish_token(params.finish_token).catch(() => null)
+  if (!cp || cp.reward_id !== r.id) {
+    return NextResponse.json(models.err_response('Callback mismatch', 'NOT_FOUND'), { status: 404 })
+  }
+
+  // - ct can come from query (legacy stepping) or from the cookie set at /start (the      - \\
+  // - typical path — provider destination URLs are static and can't carry a per-visitor    - \\
+  // - token). cookie name uses slug_token to match /start (which keys cookies on the URL    - \\
+  // - param, not the DB slug).                                                                - \\
+  const ct = req.nextUrl.searchParams.get('ct') ?? req.cookies.get(__ct_cookie(r.slug_token))?.value ?? ''
+  // - providers spell the proof differently: ?hash= (Linkvertise), ?key= / ?token=         - \\
+  // - (Work.ink), ?data= (Lootlabs Redirect API). Lootlabs Postback path doesn't put       - \\
+  // - anything on the redirect — we still accept the empty string and let the adapter      - \\
+  // - look up the postback row by click_token.                                              - \\
+  const hash = req.nextUrl.searchParams.get('hash')
+            ?? req.nextUrl.searchParams.get('key')
+            ?? req.nextUrl.searchParams.get('token')
+            ?? req.nextUrl.searchParams.get('data')
+            ?? ''
+
+  if (!ct) {
+    // - no session cookie. visitor either hit /callback directly (shared/bookmarked link) or  - \\
+    // - the browser dropped the cookie across the provider's redirect. send them back to the   - \\
+    // - landing page rather than returning JSON 400 — they arrived here via a top-level         - \\
+    // - navigation and expect an HTML response, plus the landing page can restart the flow.    - \\
+    return redirect(req, `/ad-reward/${r.slug}`)
+  }
+
+  const click = await reward_clicks.click_by_token(ct).catch(() => null)
+  if (!click || click.status !== 'in_progress' || click.reward_id !== r.id) {
+    // - session gone: expired, already finished, or the cookie was spliced from another reward.   - \\
+    // - this is a top-level navigation (provider redirected the browser here), so bounce back to   - \\
+    // - the landing page with ?err= instead of dumping raw JSON. the landing page surfaces a       - \\
+    // - friendly message + lets the visitor restart the flow.                                       - \\
+    return redirect(req, `/ad-reward/${r.slug}?err=session_expired`)
+  }
+
+  // - tuple-binding: ip_hash MUST match the value stamped at /start. previously the comment claimed   - \\
+  // - this but the check was missing — the callback handler accepted any IP. that let bypassers fire   - \\
+  // - callbacks from a different network than the one /s ran on. now enforced explicitly. set           - \\
+  // - REWARDS_IP_BINDING_OFF=1 to disable (only useful when ISP-NAT churn breaks legit visitors).        - \\
+  const current_ip_hash = await hash_ip(middleware.get_client_ip(req), __SESSION_SECRET())
+  if (
+    process.env.REWARDS_IP_BINDING_OFF !== '1' &&
+    click.ip_hash &&
+    click.ip_hash !== current_ip_hash
+  ) {
+    await reward_clicks.click_update(click.id, { status: 'blocked', abandoned_at: new Date().toISOString() })
+    return NextResponse.json(models.err_response('Origin mismatch', 'BLOCKED'), { status: 403 })
+  }
+
+  const adapter = get_provider_adapter(cp.provider)
+  if (!adapter) return NextResponse.json(models.err_response('Provider adapter missing', 'INTERNAL'), { status: 500 })
+
+  // - P1.5: userscript-bypass defense (server-side probes). evaluate_signals runs all 8       - \\
+  // - probes; we persist every row to reward_signal_log regardless of shadow mode so the      - \\
+  // - dashboard's per-probe trigger-rate chart has data for tuning before enforce is flipped.   - \\
+  // - P2.12 HMAC is verified inside the sv-hmac probe.                                            - \\
+  const callback_sig = req.nextUrl.searchParams.get('sig') ?? undefined
+  const expected_sig = await hmac_sign(
+    `${r.start_token}:${cp.finish_token}`,
+    env.req_secret('REWARDS_HMAC_SECRET', '72e089c9-8b8c-4a1c-9fbb-cc214d0c8b3'),
+  )
+  const verdict = await evaluate_signals({
+    req,
+    reward         : r,
+    checkpoint     : cp,
+    click,
+    request_ip_hash: current_ip_hash,
+    expected_sig,
+    callback_sig,
+  })
+
+  // - signal log policy (aggregate schema, migrations 061 + 063 + 066):                              - \\
+  // -   default → write ONE aggregate row per (click_token, checkpoint_id). UNIQUE constraint        - \\
+  // -             (migration 066) dedupes retries / refreshes idempotently.                           - \\
+  // -             schema: (reward_id, click_token, checkpoint_id, shadow_mode, triggered_probes[],    - \\
+  // -             total_score, blocked, block_reason). per-probe debug evidence (raw) → server log.   - \\
+  // -   tuning escape hatch: SIGNAL_LOG_VERBOSE=1 ALSO writes the aggregate row even when nothing      - \\
+  // -                        triggered (false-positive baseline) and emits per-probe scores via        - \\
+  // -                        console.log → PM2/journalctl. NOT written to DB.                           - \\
+  const __signal_log_verbose = process.env.SIGNAL_LOG_VERBOSE === '1'
+  const __triggered_probes   = verdict.probes.filter(p => p.triggered).map(p => p.probe_id)
+  if (__triggered_probes.length > 0 || __signal_log_verbose) {
+    await reward_signal_log.signal_log_insert_one({
+      reward_id       : r.id,
+      click_token     : click.click_token,
+      checkpoint_id   : cp.id,
+      shadow_mode     : verdict.shadow_mode,
+      triggered_probes: __triggered_probes,
+      total_score     : verdict.score,
+      blocked         : verdict.block,
+      block_reason    : verdict.block ? verdict.reason : null,
+    }).catch(() => {})
+  }
+  if (__signal_log_verbose) {
+    for (const p of verdict.probes) {
+      console.log(
+        `[ - SIGNAL_LOG VERBOSE - ] click=${click.click_token} probe=${p.probe_id} triggered=${p.triggered} score=${p.score_contrib} mode=${p.mode}`,
+        p.raw ?? {},
+      )
+    }
+  }
+
+  if (verdict.block) {
+    await reward_clicks.click_update(click.id, { status: 'blocked', abandoned_at: new Date().toISOString() })
+    return NextResponse.json(models.err_response(`Blocked: ${verdict.reason}`, 'BLOCKED'), { status: 403 })
+  }
+
+  const cred = cp.credential_id
+    ? await reward_credentials.credential_by_id(cp.credential_id).catch(() => null)
+    : null
+  // - inject the click row's ip_hash so postback-model adapters (Lootlabs) can       - \\
+  // - cross-check it against the IP the provider reported. matches because both use  - \\
+  // - hash_ip() with __SESSION_SECRET as the salt.                                    - \\
+  // - also surface the per-checkpoint provider_flags so adapters with provider-specific  - \\
+  // - sub-flags (Lootlabs.lootlabs_advanced) can pick which path(s) to enforce.            - \\
+  const provider_flags    = cp.provider_flags ?? {}
+  const effective_config  = {
+    ...resolve_provider_config(r, cp.provider_token, cred?.config),
+    expected_ip_hash: click.ip_hash ?? null,
+    ...provider_flags,
+  }
+
+  // - Lootlabs has two independent anti-bypass mechanisms:                                       - \\
+  // -   Basic (Redirect API / URL Encryptor):                                                     - \\
+  // -     destination is encrypted server-side at save time (provider_flags.lootlabs_data) and    - \\
+  // -     bound to the owner's api_token. visitor landing on /ads/callback already proves         - \\
+  // -     Lootlabs decrypted our token correctly — there's no separate verify step. trust it.     - \\
+  // -   Advanced (Postback API):                                                                   - \\
+  // -     Lootlabs hits our /ads/postback/<owner_token> S2S after completion. requires a public    - \\
+  // -     URL (won't reach a LAN IP from Lootlabs's server). verify_via_postback polls for the     - \\
+  // -     matching row up to 8s.                                                                    - \\
+  // -                                                                                                - \\
+  // - so for Lootlabs we ONLY call the adapter (which polls postback) when Advanced is explicit.    - \\
+  // - Basic-only Lootlabs = trust the encrypted redirect. owners can stack both for defence in      - \\
+  // - depth in production; dev typically runs Basic-only because Lootlabs can't reach localhost.    - \\
+  const lootlabs_advanced = provider_flags.lootlabs_advanced === true
+  const is_lootlabs       = cp.provider === 'Lootlabs'
+  const should_verify     =
+    is_lootlabs
+      ? lootlabs_advanced                       // - Lootlabs: only postback (Advanced) goes through the adapter - \\
+      : cp.anti_bypass                          // - other providers use the callback-hash flow gated on anti_bypass - \\
+  let ok = true
+  if (should_verify) {
+    ok = await adapter.verify_completion(click.click_token, hash, effective_config).catch(() => false)
+  }
+  if (!ok) {
+    await reward_clicks.click_update(click.id, { status: 'blocked', abandoned_at: new Date().toISOString() })
+    return NextResponse.json(models.err_response('Verification failed', 'BLOCKED'), { status: 403 })
+  }
+
+  // - persist the pass. duplicate (click_id, checkpoint_id) is unique-indexed; swallow as     - \\
+  // - idempotent success so a refreshed callback URL doesn't 500.                              - \\
+  // - dispute evidence captured: provider_hash (provider's signed proof), duration_s (elapsed   - \\
+  // - between /start and this /callback), raw_response (provider callback body, often null      - \\
+  // - until provider-specific wiring populates it). all nullable, minimal-byte adds.             - \\
+  try {
+    const __started_ms = new Date(click.started_at).getTime()
+    await reward_completions.completion_insert({
+      click_id     : click.id,
+      checkpoint_id: cp.id,
+      provider_hash: hash || null,
+      duration_s   : Math.max(0, Math.floor((Date.now() - __started_ms) / 1000)),
+      raw_response : null,
+    })
+  } catch (e) {
+    const msg = (e as Error).message ?? ''
+    if (!msg.includes('duplicate') && !msg.includes('23505')) throw e
+  }
+
+  const total = await reward_checkpoints.checkpoint_count(r.id)
+  if (cp.position < total) {
+    // - intermediate checkpoint passed: bounce back to the landing page with ?cp=<position>     - \\
+    // - so it can flash "Checkpoint N completed!" before auto-advancing to the next step. the    - \\
+    // - landing page rebuilds the next-step URL (/p/[idx]) from slug_token + position; the        - \\
+    // - click_token still rides the httpOnly __aegis_rwd_ct_<slug> cookie the step handler reads. - \\
+    return redirect(req, `/ad-reward/${r.slug}?cp=${cp.position}&total=${total}`)
+  }
+
+  // - chain complete: send the visitor back to /r/<slug>?ct=<click_token>. the landing page    - \\
+  // - detects ?ct= on mount, POSTs /finish, then renders a "Reward complete" modal with the     - \\
+  // - issued key — no dedicated /done route. ct in the URL is consumed once + cleared via       - \\
+  // - history.replaceState so a refresh doesn't re-trigger the modal.                            - \\
+  return redirect(req, `/ad-reward/${r.slug}?ct=${encodeURIComponent(click.click_token)}`)
+
+}
+
+// !!! /ads/postback/<postback_token> !!! \\
+
+/**
+ * @description GET /ads/postback/<postback_token>?click_id=<>&ip=<>&unique_id=<> — Lootlabs
+ *   S2S postback intake. Lootlabs hits this when a visitor completes the ad chain. owner
+ *   pasted this URL into Lootlabs → Advanced → Postback URL (one URL per account; not
+ *   per-reward).
+ *
+ *   keep this fast: Lootlabs retries on non-2xx, and slow responses cause duplicate fires
+ *   even with the (provider, unique_id) UNIQUE constraint. no DB joins, no auth beyond the
+ *   token lookup, no audit log.
+ *
+ * @param {NextRequest}                  req
+ * @param {{ postback_token: string }}   params
+ * @returns {Promise<NextResponse>}
+ */
+export async function handle_postback(
+  req   : NextRequest,
+  params: { postback_token: string },
+): Promise<NextResponse> {
+
+  // - P1.7: rate-limit postback intake by source IP. legit providers fire at most a few per - \\
+  // - second; bursty 30/10s covers Lootlabs reasonable retry behavior + leaves room for the  - \\
+  // - rare flow flood without enabling brute-force of postback_token guessing.                - \\
+  const ip = middleware.get_client_ip(req)
+  const rl = rate_limit.check_rate_limit(`ads_pb:${ip}`, __rl_ads_postback.window_ms, __rl_ads_postback.max)
+  if (!rl.allowed) {
+    return new NextResponse('rate_limited', { status: 429 })
+  }
+
+  const sb = (await import('@core/database/supabase')).get_supabase()
+  // - direct supabase query — no DAL function for this since it's only called from here, - \\
+  // - and we want the smallest possible code path.                                         - \\
+  const { data, error } = await sb
+    .from('accounts')
+    .select('id')
+    .eq('postback_token', params.postback_token)
+    .maybeSingle()
+
+  if (error || !data) {
+    // - 404 (not 401) — postback URLs are unguessable; a bad token means the owner          - \\
+    // - rotated theirs or pasted a stale value. don't confirm or deny existence.            - \\
+    return new NextResponse('not_found', { status: 404 })
+  }
+
+  const click_id  = req.nextUrl.searchParams.get('click_id')  ?? ''
+  const ip_raw    = req.nextUrl.searchParams.get('ip')        ?? ''
+  const unique_id = req.nextUrl.searchParams.get('unique_id') ?? ''
+
+  if (!click_id || !unique_id) {
+    return new NextResponse('bad', { status: 400 })
+  }
+
+  // - hash the IP with the same salt the click row used at /start so verify_completion's   - \\
+  // - IP cross-check is a hash-to-hash comparison. raw IP never persists.                    - \\
+  const ip_hash = ip_raw ? await hash_ip(ip_raw, __SESSION_SECRET()) : null
+
+  await reward_postbacks.postback_insert_or_ignore({
+    owner_id : (data as { id: string }).id,
+    provider : 'Lootlabs',
+    click_id,
+    ip_hash,
+    unique_id,
+    raw_query: req.nextUrl.search.slice(1) || null,
+  }).catch(e => {
+    console.log(`[ - REWARDS - ] postback insert failed`, (e as Error).message)
+  })
+
+  // - Lootlabs only checks status code; an empty 200 body keeps the response cheap. - \\
+  return new NextResponse('ok', { status: 200 })
+
+}
+
+// !!! /finish !!! \\
+
+interface finish_body {
+  click_token: string
+}
+
+/**
+ * @description POST /api/v3/r/<slug>/finish — verify every checkpoint completed, mint a
+ *   users row, and return the script_key. Loader-compatible: the row enters users with
+ *   status='no_hwid' so the v9 loader binds on first execution.
+ * @param {NextRequest} req
+ * @param {{ slug: string }} params
+ * @returns {Promise<NextResponse>}
+ */
+export async function handle_finish(req: NextRequest, params: { slug: string }): Promise<NextResponse> {
+
+  const req_env = await wire.read_encrypted_request<finish_body>(req, wire.TAG_F)
+  if (!req_env.ok) return req_env.err
+  const { body, session_key } = req_env
+  const enc = (payload: unknown, init?: ResponseInit) => wire.wrap_encrypted_response(payload, session_key, wire.TAG_F, init)
+
+  if (!body?.click_token) {
+    return enc(models.err_response('click_token required', 'BAD_REQUEST'), { status: 400 })
+  }
+
+  const click = await reward_clicks.click_by_token(body.click_token).catch(() => null)
+  if (!click) return enc(models.err_response('Session not found', 'NOT_FOUND'), { status: 404 })
+
+  const r = await rewards.reward_by_id(click.reward_id).catch(() => null)
+  // - params.slug is the slug_token (URL segment) not the human slug — compare against r.slug_token. - \\
+  if (!r || r.slug_token !== params.slug) {
+    return enc(models.err_response('Session mismatch', 'NOT_FOUND'), { status: 404 })
+  }
+
+  // - idempotent return: if /finish ran already, look up the issued users row and return it. - \\
+  if (click.status === 'completed') {
+    return await respond_with_existing(click, session_key)
+  }
+  if (click.status !== 'in_progress') {
+    return enc(models.err_response('Session is not active', 'INVALID_STATE'), { status: 409 })
+  }
+
+  const total = await reward_checkpoints.checkpoint_count(r.id)
+  const done  = await reward_completions.completion_count_by_click(click.id)
+  if (done < total) {
+    return enc(models.err_response('Checkpoints incomplete', 'INVALID_STATE'), { status: 409 })
+  }
+
+  // - VELOCITY FLOOR: even when the provider has no anti-bypass, a bypasser can capture all the     - \\
+  // - (start_token, finish_token) pairs from one legit run and then fire /ads/callback for each on  - \\
+  // - subsequent runs without ever visiting the provider. they DID hit /s (so click_token is real)   - \\
+  // - but the elapsed time between /s and /f reveals it — a human can't watch 3 ads in 2 seconds.    - \\
+  // - the floor is N seconds per checkpoint. tune via env REWARDS_MIN_SECONDS_PER_CHECKPOINT.        - \\
+  const __min_per_cp_s = Math.max(0, parseInt(process.env.REWARDS_MIN_SECONDS_PER_CHECKPOINT ?? '5', 10) || 5)
+  const __elapsed_s    = Math.floor((Date.now() - new Date(click.started_at).getTime()) / 1000)
+  const __min_total_s  = total * __min_per_cp_s
+  if (__elapsed_s < __min_total_s) {
+    await reward_clicks.click_update(click.id, { status: 'blocked', abandoned_at: new Date().toISOString() })
+    return enc(models.err_response('Completed too quickly', 'VELOCITY_FAIL'), { status: 403 })
+  }
+
+  // - pick script_id: reward.script_id wins; otherwise project's first script - \\
+  let script_id = r.script_id ?? null
+  if (!script_id) {
+    const proj = await projects.project_by_id(r.project_id, r.owner_id).catch(() => null)
+    script_id  = proj?.scripts?.[0]?.id ?? null
+  }
+  if (!script_id) {
+    return enc(models.err_response('No script available to issue key for', 'NO_SCRIPT'), { status: 409 })
+  }
+
+  // - clamp duration by max_hours_ceiling - \\
+  const max_s        = r.max_hours_ceiling > 0 ? r.max_hours_ceiling * 3600 : Infinity
+  const duration_s   = Math.min(r.reward_duration_s, max_s)
+  const expires_at_s = Math.floor(Date.now() / 1000) + duration_s
+
+  // - read intent cookie stamped at /start: 'extend' (top up existing key) or 'new' (insert a  - \\
+  // - fresh key row). default 'new' if unset (older sessions / direct API hits).                 - \\
+  const intent_cookie = req.cookies.get(`__aegis_rwd_intent_${params.slug}`)?.value
+  const intent        = intent_cookie === 'extend' ? 'extend' : 'new'
+
+  // - lookup existing rows. with the per-reward unique index dropped (migration 056), multiple  - \\
+  // - active rows can exist for the same (reward, identity). 'extend' picks the most recent      - \\
+  // - row to top up; 'new' always inserts.                                                        - \\
+  let script_key  : string
+  let final_expire: number
+
+  const existing = (await users.users_active_for_reward({
+    reward_id : r.id,
+    discord_id: click.discord_user_id ?? null,
+    visitor_id: click.visitor_id      ?? null,
+  }).catch(() => []))[0]
+
+  if (existing && intent === 'extend' && r.allow_extend) {
+    // - stack: bump key_expire by duration_s, clamped to max_hours_ceiling. preserves user_key, - \\
+    // - HWID bind, execution counters. example: max=12h, remaining=11h, add=5h → final=12h.      - \\
+    const max_total_s = r.max_hours_ceiling > 0 ? r.max_hours_ceiling * 3600 : 0
+    const extended    = await users.user_extend_expire(existing.id, duration_s, max_total_s, click.visitor_id ?? null)
+    if (!extended) {
+      return enc(models.err_response('Extend failed', 'INTERNAL'), { status: 500 })
+    }
+    script_key   = extended.user_key
+    final_expire = extended.key_expire ?? expires_at_s
+    // - the issuing owner is the reward owner. busts the owner's dashboard caches so the renewed - \\
+    // - expiry shows up immediately in /api/v3/projects/users + /api/v3/accounts/<id>/details +   - \\
+    // - /api/v3/rewards/<id> (reward analytics show today's completions).                          - \\
+    await Promise.all([
+      proj_users_cache_invalidate(r.owner_id),
+      account_details_cache_invalidate(r.owner_id),
+      rewards_overview_cache_invalidate(r.owner_id),
+    ])
+  } else {
+    // - first-time issue: mint a fresh row. status='no_hwid' so the v9 loader binds on first exec. - \\
+    // - P2.14: pull the visitor's Discord profile from the OAuth cookie so the issued users row    - \\
+    // - lands with username + avatar prefilled. avoids an extra Discord API roundtrip — the values   - \\
+    // - are already inside the verified JWT we minted at /oauth/discord/callback.                     - \\
+    const dc_profile = click.discord_user_id
+      ? await read_visitor_discord(req).catch(() => null)
+      : null
+    script_key   = generate_script_key()
+    final_expire = expires_at_s
+    await users.user_create_from_reward({
+      project_id     : r.project_id,
+      script_id,
+      user_key        : script_key,
+      reward_id       : r.id,
+      reward_click_id : click.id,
+      key_expire      : expires_at_s,
+      // - source tag visible in the admin users view + bot redeem flow. literal string —      - \\
+      // - reward identification is functional via the reward_id FK column above; key_note is   - \\
+      // - purely cosmetic for the dashboard "where did this key come from?" affordance.         - \\
+      key_note        : 'Ad Reward',
+      discord_id      : click.discord_user_id ?? null,
+      discord_username: dc_profile?.username ?? null,
+      discord_avatar  : dc_profile?.avatar   ?? null,
+      // - pass visitor_id so the visitor-keyed users_active cache is invalidated alongside the  - \\
+      // - discord-keyed one. fixes /my-keys returning stale `[]` for up to 60s after issuance    - \\
+      // - on require_dc_oauth2=false flows.                                                       - \\
+      visitor_id      : click.visitor_id ?? null,
+    })
+    // - new whitelist row → owner's dashboard caches (users list, account details, rewards    - \\
+    // - overview) all become stale. fan-out invalidation matches the user_extend_expire path.   - \\
+    await Promise.all([
+      proj_users_cache_invalidate(r.owner_id),
+      account_details_cache_invalidate(r.owner_id),
+      rewards_overview_cache_invalidate(r.owner_id),
+    ])
+  }
+
+  await reward_clicks.click_update(click.id, {
+    status     : 'completed',
+    finished_at: new Date().toISOString(),
+  })
+
+  const resp: reward_finish_response = { script_key, expires_at: final_expire }
+  return enc(models.ok_response(resp))
+
+}
+
+/**
+ * @description on idempotent retry of /finish, fetch the already-issued users row and reply
+ *   with the same shape. lookup by (reward_id, reward_click_id) — both indexed in migration 046.
+ *   session_key is threaded in from the caller so the response can be encrypted with the same
+ *   key as the rest of the /f exchange.
+ * @param {reward_click_row} click
+ * @param {Uint8Array}       session_key  per-session AES key from wire.read_encrypted_request
+ * @returns {Promise<NextResponse>}
+ */
+async function respond_with_existing(click: reward_click_row, session_key: Uint8Array): Promise<NextResponse> {
+
+  const enc = (payload: unknown, init?: ResponseInit) => wire.wrap_encrypted_response(payload, session_key, wire.TAG_F, init)
+
+  // - direct query via supabase (cheap; no new DAL function for a single retry path) - \\
+  const sb = (await import('@core/database/supabase')).get_supabase()
+  const { data, error } = await sb
+    .from('users')
+    .select('user_key, key_expire')
+    .eq('reward_click_id', click.id)
+    .maybeSingle()
+
+  if (error || !data) {
+    return enc(models.err_response('Issued key not found', 'NOT_FOUND'), { status: 404 })
+  }
+
+  const out: reward_finish_response = {
+    script_key: (data as { user_key: string }).user_key,
+    expires_at: (data as { key_expire: number | null }).key_expire ?? 0,
+  }
+  return enc(models.ok_response(out))
+
+}
+
+// !!! /my-keys !!! \\
+
+/**
+ * @description GET /api/v3/r/<slug>/my-keys — list active keys for the current visitor.
+ *   identity = Discord cookie when present (Discord-gated rewards), else the visitor_id passed
+ *   via ?visitor_id= (anonymous flow — comes from FingerprintJS on the landing page; for now
+ *   accepted as a plain query param, will be hardened in v1.1).
+ *
+ *   returns ALL active (key_expire > now) users rows for this reward + identity. visitor's
+ *   key history lives server-side here, not in localStorage — sign in on phone, see keys
+ *   earned on desktop.
+ *
+ * @param {NextRequest}      req
+ * @param {{ slug: string }} params
+ * @returns {Promise<NextResponse>}
+ */
+export async function handle_my_keys(req: NextRequest, params: { slug: string }): Promise<NextResponse> {
+
+  // - GET with no encrypted body — just `?st=<session_token>`. visitor_id query param (if any) - \\
+  // - rides inside the encrypted `b=` envelope when the client wants to scope by an explicit id. - \\
+  const req_env = await wire.read_encrypted_request<{ visitor_id?: string }>(req, wire.TAG_K)
+  if (!req_env.ok) return req_env.err
+  const { body, session_key } = req_env
+  const enc = (payload: unknown, init?: ResponseInit) => wire.wrap_encrypted_response(payload, session_key, wire.TAG_K, init)
+
+  const r = await load_reward_or_404(params.slug)
+  if ('error' in r) return enc(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 })
+
+  const discord = await read_visitor_discord(req).catch(() => null)
+
+  // - smart visitor_id resolution: encrypted body wins (explicit · backwards-compat), then fall  - \\
+  // - back to the SAME fp-cookie derivation /start uses to populate reward_clicks.visitor_id.     - \\
+  // - this is what fixes anon (require_dc_oauth2=false) flows: the HttpOnly fp cookie is set on    - \\
+  // - every /init, so any returning visitor is identifiable without needing the client to know      - \\
+  // - or pass its own visitor_id.                                                                    - \\
+  const visitor_id = body.visitor_id
+                     ?? __visitor_id_from_fp_cookie(req, params.slug)
+
+  // - require SOME identity. anon visitors with no Discord and no visitor_id see empty list - \\
+  // - rather than 401 — keeps the landing page simple (it can call /my-keys unconditionally). - \\
+  if (!discord && !visitor_id) {
+    return enc(models.ok_response({ keys: [] as reward_my_keys_entry[] }))
+  }
+
+  const rows = await users.users_active_for_reward({
+    reward_id : r.id,
+    discord_id: discord?.discord_id ?? null,
+    visitor_id,
+  }).catch(() => [])
+
+  const keys: reward_my_keys_entry[] = rows.map(u => ({
+    script_key: u.user_key,
+    expires_at: u.key_expire ?? 0,
+    issued_at : Math.floor(new Date(u.created_at).getTime() / 1000),
+  }))
+
+  return enc(models.ok_response({ keys }))
+
+}
+
+// - keep __APP_URL referenced so unused-import warnings don't fire; the constant is        - \\
+// - present for future use (when /finish needs to construct an absolute /r/<slug>/done URL - \\
+// - for share-back UX). currently the redirect path is relative and the symbol exists for  - \\
+// - the seam.                                                                                - \\
+void __APP_URL
+
+// - ad-reward privacy policy — static, public content served at GET /api/v3/r/pp. lives here so - \\
+// - the copy can change without redeploying the client. English-only per product copy rules.    - \\
+const __privacy_policy = {
+  title : 'Privacy Policy',
+  intro : "To use this key system, we need to collect a little non-personal information from your browser. That way, when you reload the page, you can still see the keys you've already generated and you won't lose your checkpoint progress.",
+  sections: [
+    { heading: 'What we collect',     body: ["Once you start a reward session, our API records your browser's IP address and gives your browser a randomly generated ID, which we store in your browser's localStorage (kind of like a cookie). We use that ID to remember your session and how far you've gotten. The script owner never sees any of it."] },
+    { heading: 'Shared IP addresses', body: ["Any device on the same public IP as your browser gets the same ID. So if someone else is behind that IP, they'll see your progress too."] },
+    { heading: 'Where it goes',       body: ['None of this is shared. It stays inside Lua Aegis and never goes to any third parties.'] },
+    { heading: 'How long we keep it', body: ['Your IP address and browser ID are deleted from our server after 7 to 10 days of inactivity on the session. Some setups also give you a "Forget Browser" option, which does the same thing as clearing your session data.'] },
+    { heading: 'Your choice',         body: [
+      "You're free to turn this down. That said, almost every site online does some version of this kind of fingerprinting, so it's really not a big deal.",
+      "If you keep using the site, we'll take that as you accepting how we handle privacy and personal data. If you have any questions about what we do with your information, get in touch.",
+    ] },
+  ],
+}
+
+/**
+ * @description serve the ad-reward privacy policy as JSON (static, public). GET /api/v3/r/pp.
+ * @param {NextRequest} _req - incoming request (unused; the content is static)
+ * @returns {Promise<NextResponse>}
+ */
+export async function handle_privacy_policy(_req: NextRequest): Promise<NextResponse> {
+
+  return NextResponse.json(models.ok_response(__privacy_policy))
+
+}

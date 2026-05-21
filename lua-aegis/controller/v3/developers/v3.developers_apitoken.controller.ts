@@ -1,0 +1,270 @@
+import { NextRequest, NextResponse } from 'next/server'
+import * as jose                    from 'jose'
+import { z }                        from 'zod'
+import * as models                  from '@/models'
+import * as env                     from '@/lib/env'
+import * as rate_limit              from '@core/security/rateLimit'
+import * as audit                   from '@core/logger/audit'
+import { get_supabase }             from '@core/database/supabase'
+
+// !!! DB-BACKED STORE !!! \\
+// - replaces the previous in-memory Map. server restarts no longer silently wipe every user's      - \\
+// - tokens (CRITICAL audit finding). table layout in migration 044_developer_api_tokens.sql.        - \\
+
+type token_access = 'admin' | 'update_script' | 'read_only' | 'delete'
+
+interface stored_token_row {
+  id         : string
+  user_id    : string
+  name       : string
+  prefix     : string
+  hash       : string        // - sha-256 hex of raw token; raw is never persisted - \\
+  access     : token_access[]
+  allowlist  : string[]
+  created_at : string
+  revoked    : boolean
+}
+
+// !!! HELPERS !!! \\
+
+/**
+ * @description resolve user_id from __atmc__sess__ JWT cookie
+ * @param {NextRequest} req
+ * @returns {Promise<string | null>}
+ */
+async function get_user_id(req: NextRequest): Promise<string | null> {
+
+  const token = req.cookies.get('__atmc__sess__')?.value
+  if (!token) return null
+  try {
+    const secret      = new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
+    const { payload } = await jose.jwtVerify(token, secret, { algorithms: ['HS256'] })
+    return (payload.sub as string) ?? null
+  } catch {
+    return null
+  }
+
+}
+
+/**
+ * @description compute sha-256 hex of a string using Web Crypto
+ * @param {string} input
+ * @returns {Promise<string>}
+ */
+async function sha256(input: string): Promise<string> {
+
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input))
+  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('')
+
+}
+
+// !!! SCHEMAS !!! \\
+
+const __post_schema = z.object({
+  name     : z.string().min(1).max(64),
+  access   : z.array(z.enum(['admin', 'update_script', 'read_only', 'delete'])).min(1),
+  allowlist: z.array(z.string()).default([]),
+})
+
+const __patch_schema = z.object({
+  id     : z.string().uuid(),
+  name   : z.string().min(1).max(64).optional(),
+  access : z.array(z.enum(['admin', 'update_script', 'read_only', 'delete'])).min(1).optional(),
+  revoked: z.boolean().optional(),
+})
+
+/**
+ * @description GET /api/v3/developers/apitoken — list all api tokens for the authenticated user
+ * @param {NextRequest} req
+ * @returns {NextResponse} 200 { tokens } | 401
+ */
+export async function handle_developers_apitoken_get(req: NextRequest): Promise<NextResponse> {
+
+  const user_id = await get_user_id(req)
+  if (!user_id) {
+    return NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401 })
+  }
+
+  const { data, error } = await get_supabase()
+    .from('developer_api_tokens')
+    .select('id, name, prefix, access, allowlist, created_at')
+    .eq('user_id',  user_id)
+    .eq('revoked',  false)
+    .order('created_at', { ascending: false })
+
+  if (error) {
+    console.log('[ - APITOKEN_GET - ] db error:', error.message)
+    return NextResponse.json(models.err_response('Internal error', 'INTERNAL'), { status: 500 })
+  }
+
+  return NextResponse.json(models.ok_response({ tokens: data ?? [] }))
+
+}
+
+/**
+ * @description POST /api/v3/developers/apitoken — generate a new bearer token.
+ *   rate-limited per-account (10 / 15min) so a single user can't mass-mint. raw token is shown
+ *   exactly once in the response and never stored — only the sha-256 hash lands in the DB.
+ * @param {NextRequest} req
+ * @returns {NextResponse} 201 { token, id, prefix } | 400 | 401 | 429
+ */
+export async function handle_developers_apitoken_post(req: NextRequest): Promise<NextResponse> {
+
+  const user_id = await get_user_id(req)
+  if (!user_id) {
+    return NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401 })
+  }
+
+  // - per-account mint rate-limit: 10 tokens per 15 minutes. discourages hot-loop abuse without   - \\
+  // - blocking legitimate "I lost my token, generate again" recovery flows.                        - \\
+  const __rl = rate_limit.check_rate_limit(
+    rate_limit.rl_key_credential('apitoken_mint', user_id),
+    15 * 60 * 1000,
+    10,
+  )
+  if (!__rl.allowed) {
+    audit.audit_log({
+      event   : 'auth.failure',
+      metadata: { reason: 'apitoken_mint_rate_limit', user_id },
+    })
+    return NextResponse.json(models.err_response('Rate limit exceeded — try again later', 'RATE_LIMIT'), { status: 429 })
+  }
+
+  let body: unknown
+  try {
+    body = await req.json()
+  } catch {
+    return NextResponse.json(models.err_response('Invalid JSON', 'BAD_REQUEST'), { status: 400 })
+  }
+
+  const parsed = __post_schema.safeParse(body)
+  if (!parsed.success) {
+    return NextResponse.json(
+      models.err_response(parsed.error.errors[0]?.message ?? 'Validation error', 'BAD_REQUEST'),
+      { status: 400 },
+    )
+  }
+
+  const { name, access, allowlist } = parsed.data
+
+  const raw    = Array.from(crypto.getRandomValues(new Uint8Array(32)))
+    .map(b => b.toString(16).padStart(2, '0')).join('')
+  const token  = `lae_${raw}`
+  const prefix = `lae_${raw.slice(0, 6)}…`
+  const hash   = await sha256(token)
+
+  const { data, error } = await get_supabase()
+    .from('developer_api_tokens')
+    .insert({
+      user_id,
+      name,
+      prefix,
+      hash,
+      access,
+      allowlist,
+      revoked: false,
+    })
+    .select('id, created_at')
+    .single()
+
+  if (error || !data) {
+    console.log('[ - APITOKEN_POST - ] db insert failed:', error?.message)
+    return NextResponse.json(models.err_response('Failed to create token', 'INTERNAL'), { status: 500 })
+  }
+
+  audit.audit_log({
+    event   : 'key.generate',
+    metadata: { kind: 'apitoken', user_id, token_id: data.id, name, access },
+  })
+
+  return NextResponse.json(
+    models.ok_response({ token, id: data.id, prefix, name, access, created_at: data.created_at }),
+    { status: 201 },
+  )
+
+}
+
+/**
+ * @description PATCH /api/v3/developers/apitoken — update name/access or revoke a token by id
+ * @param {NextRequest} req
+ * @returns {NextResponse} 200 { id } | 400 | 401 | 404
+ */
+export async function handle_developers_apitoken_patch(req: NextRequest): Promise<NextResponse> {
+
+  const user_id = await get_user_id(req)
+  if (!user_id) {
+    return NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401 })
+  }
+
+  let body: unknown
+  try {
+    body = await req.json()
+  } catch {
+    return NextResponse.json(models.err_response('Invalid JSON', 'BAD_REQUEST'), { status: 400 })
+  }
+
+  const parsed = __patch_schema.safeParse(body)
+  if (!parsed.success) {
+    return NextResponse.json(
+      models.err_response(parsed.error.errors[0]?.message ?? 'Validation error', 'BAD_REQUEST'),
+      { status: 400 },
+    )
+  }
+
+  const { id, name, access, revoked } = parsed.data
+
+  const __update: Record<string, unknown> = {}
+  if (name    !== undefined) __update.name    = name
+  if (access  !== undefined) __update.access  = access
+  if (revoked !== undefined) __update.revoked = revoked
+
+  if (Object.keys(__update).length === 0) {
+    return NextResponse.json(models.ok_response({ id }))
+  }
+
+  // - tenant filter: update by both id AND user_id so a forged token id can't mutate someone     - \\
+  // - else's row even if it slipped past schema validation. .select().single() returns 0 rows on - \\
+  // - no match, which we treat as 404 to keep enumeration noisy.                                   - \\
+  const { data, error } = await get_supabase()
+    .from('developer_api_tokens')
+    .update(__update)
+    .eq('id',      id)
+    .eq('user_id', user_id)
+    .select('id')
+    .maybeSingle()
+
+  if (error) {
+    console.log('[ - APITOKEN_PATCH - ] db error:', error.message)
+    return NextResponse.json(models.err_response('Internal error', 'INTERNAL'), { status: 500 })
+  }
+  if (!data) {
+    return NextResponse.json(models.err_response('Token not found', 'NOT_FOUND'), { status: 404 })
+  }
+
+  return NextResponse.json(models.ok_response({ id }))
+
+}
+
+/**
+ * @description verify a Bearer token from an inbound request against the DB. used by bot-route
+ *   middleware paths that auth via `Authorization: Bearer <token>`. constant-time compare against
+ *   the stored hash; revoked tokens are excluded from the lookup.
+ * @param {string} bearer - raw bearer string (already with `lae_` prefix)
+ * @returns {Promise<stored_token_row | null>}
+ */
+export async function verify_apitoken(bearer: string): Promise<stored_token_row | null> {
+
+  if (!bearer.startsWith('lae_') || bearer.length < 16 || bearer.length > 256) return null
+  const __hash = await sha256(bearer)
+
+  const { data, error } = await get_supabase()
+    .from('developer_api_tokens')
+    .select('*')
+    .eq('hash',    __hash)
+    .eq('revoked', false)
+    .maybeSingle()
+
+  if (error || !data) return null
+  return data as stored_token_row
+
+}

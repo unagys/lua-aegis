@@ -1,0 +1,156 @@
+import { NextRequest, NextResponse } from 'next/server'
+import * as rate_limit               from '@core/security/rateLimit'
+import * as middleware               from '@core/security/requestGuard'
+import * as models                   from '@/models'
+import * as hash                     from '@core/crypto/hash'
+import * as users_dal                from '@core/database/dal/users'
+import * as unused_keys              from '@core/database/dal/unused_keys'
+import * as projects                 from '@core/database/dal/projects'
+import { sdk_verify }                from '@core/security/sdk_hash'
+import { __rl_execute,
+         __key_pattern }             from '@/lib/constants'
+import * as env                      from '@/lib/env'
+
+// - SDK key-check (Luarmor-style). a READ-ONLY pre-flight: the public library.lua calls this so a   - \\
+// - script can show a friendly message ("key expired", "wrong HWID", …) BEFORE running the protected - \\
+// - loader, instead of being kicked. it is NOT the security boundary — the loader's own whitelist     - \\
+// - still gates execution — so this never claims a key, binds HWID, or increments executions.          - \\
+// -                                                                                                     - \\
+// - shape mirrors Luarmor: data = { code, message, data? }. code is one of:                             - \\
+// -   KEY_VALID | KEY_INCORRECT | KEY_HWID_LOCKED | KEY_EXPIRED | KEY_BANNED                             - \\
+// - always HTTP 200 (except rate-limit/internal) so game:HttpGet doesn't throw on a non-2xx.            - \\
+
+type check_code = 'KEY_VALID' | 'KEY_INCORRECT' | 'KEY_HWID_LOCKED' | 'KEY_EXPIRED' | 'KEY_BANNED'
+
+interface check_status {
+  code    : check_code
+  message : string
+  data   ?: {
+    auth_expire     : number          // - unix s; 0 = permanent. script does data.auth_expire - os.time() - \\
+    total_executions: number
+    note            : string | null   // - key_note (e.g. 'Ad Reward') - \\
+    hwid_locked     : boolean
+  }
+}
+
+// - lookups can leak existence via latency; flatten every path to this floor (matches key_resolver). - \\
+const __min_latency_ms = 30
+
+/**
+ * @description GET /api/v3/keys/check?script_id=<uuid>&key=<32>&hwid=<raw> — read-only key status
+ *   for the public SDK library. never mutates (no claim / no HWID bind / no exec increment).
+ * @param {NextRequest} req
+ * @returns {NextResponse} 200 ok_response<check_status> | 429 | 500
+ */
+export async function handle_keys_check(req: NextRequest): Promise<NextResponse> {
+
+  const ip   = middleware.get_client_ip(req)
+  const rl   = rate_limit.check_rate_limit(`key_check:${ip}`, __rl_execute.window_ms, __rl_execute.max)
+  const hdrs = rate_limit.rate_limit_headers(__rl_execute.max, rl.remaining, rl.reset_ms)
+
+  if (!rl.allowed) {
+    return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })
+  }
+
+  const __floor   = new Promise<void>(r => setTimeout(r, __min_latency_ms))
+  const __status  = await resolve_status(req)
+  await __floor
+
+  return NextResponse.json(models.ok_response(__status), { status: 200, headers: hdrs })
+
+}
+
+/**
+ * @description core read-only resolution → a check_status. uniform KEY_INCORRECT for any "not a real
+ *   key for this script" case so callers can't enumerate valid keys/scripts.
+ * @param {NextRequest} req
+ * @returns {Promise<check_status>}
+ */
+async function resolve_status(req: NextRequest): Promise<check_status> {
+
+  const __incorrect: check_status = { code: 'KEY_INCORRECT', message: 'Key is wrong or deleted.' }
+
+  const sp        = req.nextUrl.searchParams
+  const script_id = (sp.get('script_id') ?? '').trim()
+  const key       = (sp.get('key')       ?? '').trim()
+
+  // - shape gate: bad key / script id reads as "incorrect" (no distinct error → no enumeration). - \\
+  if (!__key_pattern.test(key))                            return __incorrect
+  if (!/^[0-9a-f-]{36}$/i.test(script_id))                 return __incorrect
+
+  // - request signature: the SDK library signs every check with a time-stamped custom hash over    - \\
+  // - (key, version, script_id, time). reject forged / replayed / direct calls BEFORE touching the  - \\
+  // - DB. fully generic failure (KEY_INCORRECT) so an attacker can't tell a bad sig from a bad key.  - \\
+  const __signed = sdk_verify({
+    key,
+    script_id,
+    client_time: req.headers.get('_clienttime') ?? '',
+    signature  : req.headers.get('_7s')         ?? '',
+    signature2 : req.headers.get('_z')          ?? '',
+  })
+  if (!__signed) return __incorrect
+
+  const script = await projects.script_by_id(script_id).catch(() => null)
+  if (!script) return __incorrect
+
+  const __now   = Math.floor(Date.now() / 1000)
+
+  // - HWID source-of-truth = the executor-injected `<executor>-fingerprint` header (same one the   - \\
+  // - loader binds against), hashed with SESSION_SECRET. the SDK library rides the executor's       - \\
+  // - request() so the header arrives automatically. when absent (e.g. plain HttpGet) we simply     - \\
+  // - skip the HWID-lock check — this is a UX pre-flight, the loader is the real gate.              - \\
+  const __exec_fp = middleware.get_executor_fingerprint(req)
+  const __hwid    = __exec_fp
+    ? await hash.hash_hwid(__exec_fp.fingerprint, env.req_secret('SESSION_SECRET', 'dev-lua-aegis-session-secret-change-in-production-0000000000000000000000')).catch(() => null)
+    : null
+
+  // - 1. claimed key (users table). check ban → expiry → HWID lock. - \\
+  const u = await users_dal.user_by_key(script.project_id, key).catch(() => null)
+  if (u) {
+
+    if (u.status === 'banned' || (u.ban_until != null && u.ban_until > __now)) {
+      return { code: 'KEY_BANNED', message: u.ban_reason ? `Banned: ${u.ban_reason}` : 'This key is banned.' }
+    }
+
+    if (u.key_expire != null && u.key_expire < __now) {
+      return { code: 'KEY_EXPIRED', message: 'This key has expired.' }
+    }
+
+    // - only flag HWID lock when the key is actually bound AND the caller sent a HWID to compare. - \\
+    if (u.fingerprint && __hwid && u.fingerprint !== __hwid) {
+      return { code: 'KEY_HWID_LOCKED', message: 'Key is linked to a different HWID. Reset it to continue.' }
+    }
+
+    return {
+      code   : 'KEY_VALID',
+      message: 'Key is valid.',
+      data   : {
+        auth_expire     : u.key_expire ?? 0,
+        total_executions: u.total_executions,
+        note            : u.key_note ?? null,
+        hwid_locked     : Boolean(u.fingerprint),
+      },
+    }
+  }
+
+  // - 2. unclaimed key (unused_keys). valid until claimed; HWID not bound yet. - \\
+  const unclaimed = await unused_keys.unused_get(key, script.project_id).catch(() => null)
+  if (unclaimed) {
+    if (unclaimed.key_expire != null && unclaimed.key_expire < __now) {
+      return { code: 'KEY_EXPIRED', message: 'This key has expired.' }
+    }
+    return {
+      code   : 'KEY_VALID',
+      message: 'Key is valid.',
+      data   : {
+        auth_expire     : unclaimed.key_expire ?? 0,
+        total_executions: 0,
+        note            : unclaimed.key_note ?? null,
+        hwid_locked     : false,
+      },
+    }
+  }
+
+  return __incorrect
+
+}

@@ -1,0 +1,520 @@
+import { NextRequest, NextResponse }  from 'next/server'
+import * as rate_limit                from '@core/security/rateLimit'
+import * as middleware                from '@core/security/requestGuard'
+import * as hash                      from '@core/crypto/hash'
+import * as audit                     from '@core/logger/audit'
+import * as session_store             from '@core/security/session_store'
+import type { whitelist_init_response } from '@/models'
+import * as projects_dal              from '@core/database/dal/projects'
+import * as users_dal                 from '@core/database/dal/users'
+import * as sessions_dal              from '@core/database/dal/sessions'
+import { banned_hwid_check }          from '@core/database/dal/banned_hwids'
+import { resolve_key }                from '@core/auth/key_resolver'
+import { resolve_or_fetch_discord_profile } from '@/controller/v3/discord/v3.discord_user.controller'
+import { resolve_country }            from '@core/security/geo'
+import { createHmac }                 from 'node:crypto'
+import * as v9                        from './_v9_envelope'
+import { derive_envelope_key }        from '@core/crypto/envelope'
+import { send_hwid_reset_alert_webhook } from '@core/webhooks/discord_alert_webhook'
+import { __auth_key_len,
+         __auth_uuid_re,
+         __auth_pre_session_ttl_s,
+         __rl_auth_init }             from '@/lib/constants'
+import * as env                       from '@/lib/env'
+
+// - v9 nonce TTLs. >= 5min so a captured envelope cannot be replayed during the timestamp tolerance - \\
+// - window even if the original request's session has long since expired.                            - \\
+const __nonce_ttl_init_s = 5 * 60
+
+// - loader-side tamper TTLs. type 4 (bsdata HMAC fail) is more bypass-prone (loader controls when - \\
+// - to report) so shorter ban; type 5 (anti-tamper hook detect) is harder to fake so longer ban.   - \\
+const __TAMPER_TTL_TYPE_4_S = 24 * 60 * 60        // - 24h - \\
+const __TAMPER_TTL_TYPE_5_S = 42 * 60 * 60        // - 42h - \\
+
+// !!! v9 INIT BODY SHAPE !!! \\
+
+interface v9_init_body {
+  p      : string             // - "<script_uuid>|<place_id>"                                       - \\
+  h      : string             // - client hwid (executor or backup)                                  - \\
+  d     ?: string             // - executor label                                                    - \\
+  r     ?: string             // - client region (ISO-2)                                             - \\
+  v      : string             // - loader version (numeric, no dots)                                  - \\
+  u     ?: string             // - DATA-ONLY: roblox username (player.Name). stashed on session       - \\
+                              // - metadata + on any banned_hwid row written for this session — helps  - \\
+                              // - admins identify WHO got banned without cross-referencing by hash.    - \\
+  j     ?: string             // - DATA-ONLY: Roblox game.JobId (server-instance UUID). stashed on    - \\
+                              // - session.metadata.job_id for inclusion in execution-log webhooks.    - \\
+                              // - empty string in Studio; server treats as "unknown" in payload.       - \\
+  tamper?: number             // - LOADER-SIDE TAMPER REPORT (4=bsdata hmac fail, 5=anti-tamper hook). - \\
+                              // - presence of this field reroutes the request from normal /init to    - \\
+                              // - the tamper-ban path. opaque on the wire (envelope-encrypted).        - \\
+}
+
+// - sanitize the loader-supplied username before storing/displaying. roblox usernames are 3-20 - \\
+// - chars [A-Za-z0-9_], but we accept up to 32 + a wider charset to absorb display-name fallbacks - \\
+// - and whitespace. anything else → null (we never want garbage in admin-facing UI).               - \\
+function __safe_username(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const __trimmed = raw.trim()
+  if (__trimmed.length === 0 || __trimmed.length > 64) return null
+  if (!/^[A-Za-z0-9_ .\-]+$/.test(__trimmed))           return null
+  return __trimmed
+}
+
+/**
+ * @description GET /api/v9/auth/init — v9 signed handshake (step 1/2).
+ *   wire shape: ?t=<ak1(envelope_json)>&k=<user_key>
+ *   envelope is HMAC-signed with derive_envelope_key(BOOTSTRAP_SECRET, user_key, 'init').
+ *   on success returns AK1+envelope-wrapped whitelist_init_response.
+ *   on any auth failure returns generic 401 + audit_auth_failure log entry.
+ * @param {NextRequest} req
+ * @returns {Promise<NextResponse>}
+ */
+export async function handle_v9_auth_init(req: NextRequest): Promise<NextResponse> {
+
+  const ip   = middleware.get_client_ip(req)
+  const rl   = rate_limit.check_rate_limit(rate_limit.rl_key_ip('v9_init', ip), __rl_auth_init.window_ms, __rl_auth_init.max)
+  const hdrs = rate_limit.rate_limit_headers(__rl_auth_init.max, rl.remaining, rl.reset_ms)
+
+  if (!rl.allowed) return v9.v9_rate_limited(hdrs)
+
+  const url = req.nextUrl
+  const t   = url.searchParams.get('t')
+  const k   = url.searchParams.get('k')
+
+  // - both params required; key length must match before we waste a DB hit on nonce_consume - \\
+  if (!t || !k) {
+    const __sec = env.req_secret('SESSION_SECRET', 'dev-secret-change-me')
+    const __ip_hash = await hash.hash_ip(ip, __sec)
+    return v9.v9_unauthorized('schema', { endpoint: 'v9.init', scope: 'init', envelope_key: '', nonce_ttl_s: 0, rate_hdrs: hdrs }, __ip_hash, { missing: !t ? 't' : 'k' })
+  }
+  if (k.length !== __auth_key_len) {
+    const __sec = env.req_secret('SESSION_SECRET', 'dev-secret-change-me')
+    const __ip_hash = await hash.hash_ip(ip, __sec)
+    return v9.v9_unauthorized('schema', { endpoint: 'v9.init', scope: 'init', envelope_key: '', nonce_ttl_s: 0, rate_hdrs: hdrs }, __ip_hash, { reason: 'key_len' })
+  }
+
+  // - per-key + per-source rate-limit. defeats IP-rotation key bruteforce.                          - \\
+  const __rl_key = rate_limit.check_rate_limit(rate_limit.rl_key_credential('v9_init', k), 5 * 60_000, 6)
+  if (!__rl_key.allowed) {
+    const __sec = env.req_secret('SESSION_SECRET', 'dev-secret-change-me')
+    const __ip_hash = await hash.hash_ip(ip, __sec)
+    audit.audit_auth_failure({ reason: 'rate_limit_key', endpoint: 'v9.init', ip_hash: __ip_hash, key_prefix: k.slice(0, 12) })
+    return v9.v9_rate_limited(hdrs)
+  }
+
+  // - /v9/init envelope key: same shared master key the loader has baked in. derived from           - \\
+  // - BOOTSTRAP_SECRET via 'bsdata-master-v1' (matches luaegisinit.luau / patch_loader.ts / build_   - \\
+  // - bootstrap.ts substitution). hex form to align with derive_envelope_key signature; the loader   - \\
+  // - hex-decodes any 64-char hex key inside hmac_sha256.hex().                                       - \\
+  const __bs_secret    = env.req_secret_strict('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
+  const envelope_key   = createHmac('sha256', __bs_secret).update('bsdata-master-v1').digest('hex')
+
+  const opts: v9.v9_parse_opts = {
+    endpoint    : 'v9.init',
+    scope       : 'init',
+    envelope_key,
+    nonce_ttl_s : __nonce_ttl_init_s,
+    rate_hdrs   : hdrs,
+    extra       : { key_prefix: k.slice(0, 12) },
+  }
+
+  // - parse + verify envelope, consume nonce. on any failure returns pre-built 401. - \\
+  const parsed = await v9.parse_v9_request<v9_init_body>(req, k, t, opts)
+  if (!parsed.ok) return parsed.response
+  const { body, ip_hash } = parsed
+
+  // - body shape validation - \\
+  if (!body.p || typeof body.p !== 'string' || !body.v || typeof body.v !== 'string' || !/^\d{1,16}$/.test(body.v)) {
+    return v9.v9_unauthorized('schema', opts, ip_hash, { reason: 'body_shape' })
+  }
+
+  const __pipe_idx = body.p.indexOf('|')
+  if (__pipe_idx === -1) return v9.v9_unauthorized('schema', opts, ip_hash, { reason: 'p_format' })
+  const script_uuid = body.p.slice(0, __pipe_idx)
+  const place_id    = body.p.slice(__pipe_idx + 1)
+  if (!__auth_uuid_re.test(script_uuid)) return v9.v9_unauthorized('schema', opts, ip_hash, { reason: 'uuid_format' })
+  if (!/^\d{1,20}$/.test(place_id))       return v9.v9_unauthorized('schema', opts, ip_hash, { reason: 'place_id_format' })
+
+  const __raw_hwid     = (typeof body.h === 'string' && /^[0-9a-v?]{1,32}$/.test(body.h)) ? body.h : '?'
+  const __roblox_uname = __safe_username(body.u)                       // - data-only label, may be null - \\
+
+  // - per-script bucket — wide-radius brake against enumeration scans hitting one script with many keys - \\
+  const __rl_script = rate_limit.check_rate_limit(rate_limit.rl_key_script('v9_init', script_uuid), 60_000, 200)
+  if (!__rl_script.allowed) {
+    audit.audit_auth_failure({ reason: 'rate_limit_script', endpoint: 'v9.init', ip_hash, key_prefix: k.slice(0, 12), metadata: { script_uuid } })
+    return v9.v9_rate_limited(hdrs)
+  }
+
+  const __iso2_re    = /^[A-Z]{2}$/
+  const __ip_country = __iso2_re.test((body.r ?? '').toUpperCase())
+    ? (body.r as string).toUpperCase()
+    : await resolve_country(req)
+
+  // - HWID: prefer executor-injected fingerprint header (matches /v9/start re-validation source).  - \\
+  const __sec      = env.req_secret('SESSION_SECRET', 'dev-secret-change-me')
+  const __exec_fp  = middleware.get_executor_fingerprint(req)
+  const __raw_for  = __exec_fp?.fingerprint ?? __raw_hwid
+  const hwid       = await hash.hash_hwid(__raw_for, __sec)
+
+  const script_row = await projects_dal.script_by_id(script_uuid).catch(() => null)
+
+  // !!! TAMPER-REPORT BRANCH (loader-side detection escalation) !!! \\
+  // - if body.tamper ∈ {4, 5}, treat this /init as a tamper report instead of a real auth attempt.  - \\
+  // - hidden inside normal /init traffic so an attacker can't drop tamper signals selectively.       - \\
+  if (typeof body.tamper === 'number' && (body.tamper === 4 || body.tamper === 5)) {
+    const __tamper_code = body.tamper as 4 | 5
+    const __ttl_s       = __tamper_code === 4 ? __TAMPER_TTL_TYPE_4_S : __TAMPER_TTL_TYPE_5_S
+    // - resolve user (best-effort) so whitelisted execs get user_ban + HWID ban; FFA gets HWID only - \\
+    const __resolved_for_ban = await resolve_key(k, script_uuid, hwid).catch(() => null)
+    return v9.v9_tamper_kick({
+      type_code      : __tamper_code,
+      opts,
+      ip_hash,
+      project_id     : script_row?.project_id ?? '',
+      ban_duration_s : __ttl_s,
+      user_id        : __resolved_for_ban?.user_id ?? null,
+      hwid_hash      : hwid,
+      roblox_username: __safe_username(body.u),
+      meta           : { reported_via: 'init', script_uuid, key_prefix: k.slice(0, 12) },
+    })
+  }
+
+  // !!! HWID BLACKLIST GATE !!! \\
+  // - check banned_hwids BEFORE the (more expensive) resolve_key call. lookup is a single indexed   - \\
+  // - row and avoids paying the 30ms timing-floor on a banned HWID. surface the actual ban_reason   - \\
+  // - + remaining-time so legitimate users (e.g. someone who got hit by a false positive) know what - \\
+  // - happened instead of staring at a generic message and re-trying forever.                        - \\
+  if (script_row?.project_id) {
+    const __ban_row = await banned_hwid_check(script_row.project_id, hwid).catch(() => null)
+    if (__ban_row) {
+      const __reason_text = __ban_row.ban_reason ?? 'Tampering detected'
+      let __duration_text: string
+      if (__ban_row.ban_until == null) {
+        __duration_text = 'Permanent'
+      } else {
+        const __remaining_s = __ban_row.ban_until - Math.floor(Date.now() / 1000)
+        if (__remaining_s <= 0) {
+          // - shouldn't reach here (banned_hwid_check filters expired) but defensive fallback - \\
+          __duration_text = 'Expiring'
+        } else if (__remaining_s < 60 * 60) {
+          __duration_text = `${Math.max(1, Math.ceil(__remaining_s / 60))} Minute${__remaining_s < 120 ? '' : 's'}`
+        } else if (__remaining_s < 24 * 60 * 60) {
+          const __hours = Math.max(1, Math.ceil(__remaining_s / 3600))
+          __duration_text = `${__hours} Hour${__hours === 1 ? '' : 's'}`
+        } else {
+          const __days = Math.max(1, Math.ceil(__remaining_s / 86400))
+          __duration_text = `${__days} Day${__days === 1 ? '' : 's'}`
+        }
+      }
+      // - same generic wording as the key_banned branch above. attacker can't tell whether the - \\
+      // - ban hit HWID or key just from the kick text. real source stays in the audit log only.    - \\
+      return v9.v9_user_kick('hwid_mismatch', opts, ip_hash,
+        `You have been blacklisted. Reason: ${__reason_text}. Blacklisted for ${__duration_text}.`,
+        { script_uuid, ban_source: __ban_row.source, ban_until: __ban_row.ban_until })
+    }
+  }
+
+  const resolved = await resolve_key(k, script_uuid, hwid)
+
+  if (!resolved) {
+
+    // - FFA fallback: only when key truly doesn't exist AND script allows ffa_mode - \\
+    if (script_row?.ffa_mode) {
+      const hwid_ffa   = __raw_hwid !== '?' ? hwid : 'ffa'
+      const session_id = crypto.randomUUID()
+      const expires_at = Math.floor(Date.now() / 1000) + __auth_pre_session_ttl_s
+
+      await session_store.session_create({
+        session_id,
+        script_uuid,
+        key             : k,
+        hwid            : hwid_ffa,
+        key_id          : null,
+        user_id         : null,
+        project_id      : script_row.project_id,
+        key_label       : 'ffa',
+        expires_at,
+        protocol_version: 'v9',
+      })
+
+      // - stash roblox username (data-only) so server-detected tampers later in the session lifecycle - \\
+      // - can label the resulting banned_hwid row. non-fatal — username is purely for admin visibility. - \\
+      // - also stash job_id (Roblox game.JobId) for inclusion in the FFA execution webhook payload at    - \\
+      // - /v9/start time. empty string from Studio testing maps to falsy in the webhook formatter.        - \\
+      const __job_id_ffa = typeof body.j === 'string' && body.j.length > 0 ? body.j : null
+      if (__roblox_uname || __job_id_ffa) {
+        const __meta_patch: Record<string, unknown> = {}
+        if (__roblox_uname) __meta_patch.roblox_username = __roblox_uname
+        if (__job_id_ffa)   __meta_patch.job_id          = __job_id_ffa
+        await sessions_dal.session_set_metadata(session_id, script_row.project_id, __meta_patch).catch(() => {})
+      }
+
+      if (Math.random() < 0.02) session_store.purge_expired().catch(() => {})
+
+      // - issue the per-session envelope key the loader uses for /v9/start, /v9/heartbeat, etc. - \\
+      const __session_env_key_ffa = derive_envelope_key(__bs_secret, session_id, 'session')
+
+      const ffa_payload: whitelist_init_response & { __envelope_key: string } = {
+        __status          : 'ok',
+        __session_token   : session_id,
+        __hwid            : hwid_ffa,
+        __key_label       : 'ffa',
+        __key_status      : 'active',
+        __key_expire      : null,
+        __total_executions: 0,
+        __script_name     : script_row.name,
+        __script_version  : script_row.version,
+        __expires_at      : expires_at,
+        __server_time     : Math.floor(Date.now() / 1000),
+        __dev_consoles    : script_row.dev_consoles,
+        __fast_mode       : script_row.fast_mode,
+        __heartbeat       : script_row.heartbeat,
+        __region          : __ip_country.toUpperCase(),
+        __discord_id      : '',
+        __discord_username: 'Unknown',
+        // - LGS_* macro feeds. FFA users have no user_id → no note, not whitelisted, zero sessions. - \\
+        // - LGS_ScriptExecutions still tracks the script-level counter though, since every FFA hit  - \\
+        // - increments it the same as a whitelisted hit.                                              - \\
+        __user_note        : '',
+        __is_whitelisted   : false,
+        __total_sessions   : 0,
+        __script_executions: (script_row as { total_executions?: number }).total_executions ?? 0,
+        // - v9: per-session envelope key. NEVER logged. loader stores in upvalue + drops global ref. - \\
+        __envelope_key    : __session_env_key_ffa,
+      }
+
+      return v9.seal_v9_response(ffa_payload, k, envelope_key, hdrs)
+    }
+
+    return v9.v9_user_kick('key_invalid', opts, ip_hash,
+      'Key Invalid, make sure you have entered the correct script key.',
+      { script_uuid, version: body.v })
+  }
+
+  const key_row = resolved.result
+
+  if (key_row.status === 'banned') {
+    const __ban_reason = key_row.ban_reason ?? 'No reason provided'
+    const __ban_days   = key_row.ban_until
+      ? Math.max(1, Math.ceil((key_row.ban_until - Math.floor(Date.now() / 1000)) / 86400))
+      : null
+    const __ban_dur    = __ban_days !== null ? `${__ban_days} Day${__ban_days !== 1 ? 's' : ''}` : 'Permanent'
+    // - generic "You have been blacklisted" wording — does NOT reveal whether the ban hit on the    - \\
+    // - users row (key) or project_banned_hwids (HWID). attacker probing /init can't tell which     - \\
+    // - credential to rotate to bypass the ban; both legitimate cases show the same message.         - \\
+    return v9.v9_user_kick('key_banned', opts, ip_hash,
+      `You have been blacklisted. Reason: ${__ban_reason}. Blacklisted for ${__ban_dur}.`,
+      { key_id: key_row.id, script_uuid })
+  }
+  if (key_row.status === 'expired') {
+    return v9.v9_user_kick('key_expired', opts, ip_hash,
+      'Key Expired.',
+      { key_id: key_row.id, script_uuid })
+  }
+
+  // - load project settings once. drives the next 4 enforcement blocks (hwidless, hwid binding,    - \\
+  // - cloned-keys, instance_limit). single fetch keeps the auth-init latency under control.        - \\
+  const __proj_settings = await projects_dal.project_settings_by_id(key_row.project_id).catch(() => null)
+  const __settings      = __proj_settings ?? null
+
+  // - hwidless: skip the bind/check entirely. anyone holding the key + the script's HMAC can run.  - \\
+  // - we still keep the hashed `hwid` value flowing for audit + executor-fingerprint dedup, just    - \\
+  // - don't enforce equality and never write a binding.                                              - \\
+  const __hwidless = __settings?.hwidless === true
+
+  // - HWID binding gate. v8 logic preserved, augmented with hwidless skip. - \\
+  if (!__hwidless) {
+    if (key_row.hwid === null) {
+      if (resolved.source === 'users' && resolved.user_id) {
+        await users_dal.user_set_fingerprint(resolved.user_id, hwid).catch(() => {})
+      }
+    } else if (key_row.hwid !== hwid) {
+      // - dev diag: log both hashes + raw inputs so the user can see WHY the bind from a previous run - \\
+      // - doesn't match the current attempt. NEVER ship this in production — leaks key fingerprint.    - \\
+      if (process.env.NODE_ENV !== 'production') {
+        console.log('[ - V9_INIT - ] hwid_mismatch debug:', JSON.stringify({
+          bound_hwid : key_row.hwid,
+          probe_hwid : hwid,
+          raw_source : __exec_fp ? `header:${__exec_fp.header_name}` : 'body.h',
+          raw_value  : __exec_fp ? __exec_fp.fingerprint : __raw_hwid,
+          body_h     : __raw_hwid,
+          key_id     : key_row.id,
+        }))
+      }
+      return v9.v9_user_kick('hwid_mismatch', opts, ip_hash,
+        'HWID Mismatch, this key is bound to a different device.',
+        { key_id: key_row.id, script_uuid, source: resolved.source })
+    }
+  }
+
+  // - per-key concurrency gates. both checks require resolved.user_id (whitelist path); FFA already - \\
+  // - returned earlier without a user_id so this block is a no-op for FFA.                          - \\
+  if (resolved.user_id && __settings) {
+
+    // - allow_hwid_cloned_keys = false (default): the key may only run on one physical machine at a  - \\
+    // - time. reject if any currently-active session for this user comes from a different ip_hash.   - \\
+    // - = true (server-hopping VPS scripts): skip the check, multiple IPs can run concurrently.       - \\
+    if (!__settings.allow_hwid_cloned_keys) {
+      const __other_ip = await sessions_dal.user_has_active_session_other_ip(
+        resolved.user_id, key_row.project_id, ip_hash,
+      ).catch(() => false)
+      if (__other_ip) {
+        return v9.v9_user_kick('hwid_mismatch', opts, ip_hash,
+          'This key is already in use on another device. Wait for the other session to end, or enable HWID cloned key sharing in your project settings.',
+          { key_id: key_row.id, script_uuid, reason: 'cloned_keys_off' })
+      }
+    }
+
+    // - instance_limit: max concurrent active sessions per (user, project). reject when the count   - \\
+    // - already meets the cap. Heartbeat must be on for the count to drain on disconnect, otherwise  - \\
+    // - sessions only expire via TTL.                                                                 - \\
+    if (__settings.instance_limit > 0) {
+      const __active_count = await sessions_dal.sessions_active_count_by_user_project(
+        resolved.user_id, key_row.project_id,
+      ).catch(() => 0)
+      if (__active_count >= __settings.instance_limit) {
+        return v9.v9_user_kick('key_invalid', opts, ip_hash,
+          `Instance limit reached (${__active_count} / ${__settings.instance_limit}). Close one of your other sessions and try again.`,
+          { key_id: key_row.id, script_uuid, reason: 'instance_limit', count: __active_count, limit: __settings.instance_limit })
+      }
+    }
+
+  }
+
+  // - create 30s pre-auth session + bind ip/hwid/executor on top-level columns (migration 034). - \\
+  // - the binding is enforced on every subsequent v9 heartbeat — leaked session_id is portable    - \\
+  // - to no other (ip, hwid) tuple.                                                                 - \\
+  const session_id = crypto.randomUUID()
+  const expires_at = Math.floor(Date.now() / 1000) + __auth_pre_session_ttl_s
+
+  await session_store.session_create({
+    session_id,
+    script_uuid,
+    key             : k,
+    hwid,
+    key_id          : null,
+    user_id         : resolved.user_id ?? null,
+    project_id      : key_row.project_id,
+    key_label       : key_row.label,
+    expires_at,
+    protocol_version: 'v9',
+  })
+
+  // - back LGS_TotalSessions macro. whitelist-branch only; FFA has no user_id to attribute to. - \\
+  // - fire-and-forget; counter drift on a failed write is acceptable.                           - \\
+  if (resolved.user_id) {
+    void users_dal.user_increment_total_sessions(resolved.user_id)
+  }
+
+  // - stash roblox username (data-only). same rationale as the FFA branch — server-detected tampers - \\
+  // - that fire later (envelope sig, binding mismatch, bsdata verifier) read this back and pass to    - \\
+  // - banned_hwid_add for admin visibility. job_id captured here flows into the whitelisted exec-log   - \\
+  // - webhook payload at /v9/start time.                                                                - \\
+  const __job_id_wl = typeof body.j === 'string' && body.j.length > 0 ? body.j : null
+  if (__roblox_uname || __job_id_wl) {
+    const __meta_patch: Record<string, unknown> = {}
+    if (__roblox_uname) __meta_patch.roblox_username = __roblox_uname
+    if (__job_id_wl)    __meta_patch.job_id          = __job_id_wl
+    await sessions_dal.session_set_metadata(session_id, key_row.project_id, __meta_patch).catch(() => {})
+  }
+
+  if (Math.random() < 0.02) session_store.purge_expired().catch(() => {})
+
+  audit.audit_log({
+    event    : 'auth.whitelist_init',
+    ip_hash,
+    key_id   : key_row.id,
+    hwid,
+    script_id: script_uuid,
+    metadata : { result: 'ok', protocol: 'v9', version: body.v, session_id, place_id },
+  })
+
+  // - resolve Discord identity (non-fatal). first-exec JIT: when discord_username is null in DB,  - \\
+  // - hit Discord once + write back so subsequent execs read from DB instantly. ~200-800ms latency - \\
+  // - added only on the very first exec per user — every retry / re-exec is zero Discord cost.      - \\
+  // - same fetch also feeds the LGS_Keynote macro (note) and LGS_TotalSessions counter — once we    - \\
+  // - already have the users row in hand, surface its admin-editable note + total_sessions counter   - \\
+  // - in the same shot instead of doing two round-trips.                                              - \\
+  let __discord_id       = ''
+  let __discord_username = 'Unknown'
+  let __user_note        = ''
+  let __total_sessions   = 0
+  if (resolved.user_id) {
+    try {
+      const __user_row = await users_dal.user_by_id(resolved.user_id)
+      if (__user_row) {
+        __discord_id     = __user_row.discord_id ?? ''
+        __user_note      = __user_row.note ?? ''
+        __total_sessions = (__user_row as { total_sessions?: number }).total_sessions ?? 0
+        const __profile  = await resolve_or_fetch_discord_profile(__user_row)
+        if (__profile?.username) __discord_username = __profile.username
+
+        // - deferred HWID-reset alert fire. when a previous reset stashed the cleared hash on the    - \\
+        // - user row, this is the rebind that completes the loop: fire the alert webhook with BOTH   - \\
+        // - hashes side-by-side, then wipe the flag so a flaky Discord edge doesn't re-fire on every  - \\
+        // - subsequent exec. all errors swallowed; auth must never block on a webhook.                  - \\
+        const __pending_old = __user_row.pending_reset_old_hwid ?? null
+        if (__pending_old && key_row.hwid === null) {
+          // - capture flag state first; clear BEFORE the await so a flaky webhook can't double-fire. - \\
+          void users_dal.user_clear_pending_reset_log(__user_row.id)
+          void (async () => {
+            try {
+              const __alert_url = await projects_dal.project_alert_logs_wh(key_row.project_id)
+              if (!__alert_url) return
+              await send_hwid_reset_alert_webhook(__alert_url, {
+                cleared_hwid       : __pending_old,
+                new_hwid           : hwid,
+                total_resets       : (__user_row as { total_resets?: number }).total_resets ?? 0,
+                discord_id         : __user_row.discord_id ?? null,
+                executor           : typeof body.d === 'string' ? body.d : null,
+                user_key           : __user_row.user_key,
+                script_name        : script_row?.name ?? script_uuid,
+                script_id          : script_uuid,
+                fingerprint_inputs : {
+                  country : __ip_country.toUpperCase(),
+                  executor: typeof body.d === 'string' ? body.d : '',
+                  ip      : ip_hash,
+                },
+              })
+            } catch (e) { console.log('[ - V9_INIT - ] hwid_reset alert fire failed:', (e as Error).message) }
+          })()
+        }
+      }
+    } catch { /* non-fatal */ }
+  }
+
+  const __session_env_key = derive_envelope_key(__bs_secret, session_id, 'session')
+
+  const payload: whitelist_init_response & { __envelope_key: string } = {
+    __status          : 'ok',
+    __session_token   : session_id,
+    __hwid            : hwid,
+    __key_label       : key_row.label,
+    __key_status      : key_row.status,
+    __key_expire      : key_row.key_expire,
+    __total_executions: key_row.total_exec,
+    __script_name     : key_row.script_name,
+    __script_version  : key_row.script_version,
+    __expires_at      : expires_at,
+    __server_time     : Math.floor(Date.now() / 1000),
+    __dev_consoles    : key_row.dev_consoles,
+    __fast_mode       : key_row.fast_mode,
+    __heartbeat       : key_row.heartbeat,
+    __region          : __ip_country.toUpperCase(),
+    __discord_id      : __discord_id,
+    __discord_username: __discord_username,
+    // - LGS_* macro feeds. is_whitelisted=true iff the key resolved from the users table (a real    - \\
+    // - whitelisted user, not an unused_keys row that auto-claims). script_executions / total_sessions - \\
+    // - read post-migration counters; `?? 0` keeps the controller safe pre-migration.                  - \\
+    __user_note        : __user_note,
+    __is_whitelisted   : resolved.source === 'users',
+    __total_sessions   : __total_sessions,
+    __script_executions: (script_row as { total_executions?: number } | null)?.total_executions ?? 0,
+    // - v9: per-session envelope key. loader uses this for /v9/start onwards. NEVER logged. - \\
+    __envelope_key    : __session_env_key,
+  }
+
+  return v9.seal_v9_response(payload, k, envelope_key, hdrs)
+
+}

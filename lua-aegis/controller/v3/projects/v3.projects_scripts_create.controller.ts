@@ -1,0 +1,272 @@
+import { NextRequest, NextResponse }      from 'next/server'
+import { createHash }                     from 'node:crypto'
+import * as jose                          from 'jose'
+import * as rate_limit                    from '@core/security/rateLimit'
+import * as middleware                    from '@core/security/requestGuard'
+import * as models                        from '@/models'
+import { __rl_api_public }               from '@/lib/constants'
+import * as env                           from '@/lib/env'
+import * as projects                      from '@core/database/dal/projects'
+import * as account_registry              from '@core/database/dal/account_registry'
+import { plan_allows_ffa }                from '@/lib/plan_limits'
+import { upload_script_file,
+         upload_wrapped_file,
+         delete_script_file }              from '@core/storage/r2'
+import { wrap_script_static }            from '@core/loader/wrap_script'
+import { validate_wrapped }              from '@core/loader/validate_wrapped'
+import { schedule_obfuscation_async }    from '@core/loader/luraph'
+import type { project_script_item }      from '@/models'
+
+// - max upload size: 5 MB - \\
+const __max_bytes = 5 * 1024 * 1024
+
+/**
+ * @description POST /api/v3/projects/:project_uuid/scripts
+ *   create a new script inside a project; optionally uploads a .lua file to R2
+ * @param {NextRequest} req    - multipart/form-data: name, ffa_mode, silent_mode, heartbeat, fast_mode, file?
+ * @param {{ project_uuid: string }} params
+ * @returns {NextResponse} 201 { script: project_script_item } | 400 | 401 | 403 | 404 | 429 | 500
+ */
+export async function handle_create_script(
+  req   : NextRequest,
+  params: { project_uuid: string },
+): Promise<NextResponse> {
+
+  const ip   = middleware.get_client_ip(req)
+  const rl   = rate_limit.check_rate_limit(`script_create:${ip}`, __rl_api_public.window_ms, __rl_api_public.max)
+  const hdrs = rate_limit.rate_limit_headers(__rl_api_public.max, rl.remaining, rl.reset_ms)
+
+  if (!rl.allowed) {
+    return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })
+  }
+
+  // - verify session - \\
+  const token = req.cookies.get('__atmc__sess__')?.value
+  if (!token) {
+    return NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
+  }
+
+  let owner_id: string
+  try {
+    const secret      = new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
+    const { payload } = await jose.jwtVerify(token, secret, { algorithms: ['HS256'] })
+    owner_id          = payload.sub as string
+  } catch {
+    return NextResponse.json(models.err_response('Invalid session', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
+  }
+
+  const { project_uuid } = params
+
+  // - verify project ownership - \\
+  let project: Awaited<ReturnType<typeof projects.project_by_id>>
+  try {
+    project = await projects.project_by_id(project_uuid, owner_id)
+  } catch {
+    return NextResponse.json(models.err_response('Internal server error', 'INTERNAL'), { status: 500, headers: hdrs })
+  }
+
+  if (!project) {
+    return NextResponse.json(models.err_response('Project not found', 'NOT_FOUND'), { status: 404, headers: hdrs })
+  }
+
+  // - parse multipart form - \\
+  let form: FormData
+  try {
+    form = await req.formData()
+  } catch {
+    return NextResponse.json(models.err_response('Invalid form data', 'BAD_REQUEST'), { status: 400, headers: hdrs })
+  }
+
+  const name        = (form.get('name') as string | null)?.trim() ?? ''
+  const ffa_mode    = form.get('ffa_mode')    === 'true'
+  const silent_mode = form.get('silent_mode') === 'true'
+  const heartbeat   = form.get('heartbeat')   !== 'false'
+  const fast_mode   = form.get('fast_mode')   === 'true'
+  const file_entry  = form.get('file') as File | null
+
+  // - FFA mode is gated by plan (Pro and above). reject true-writes for ineligible plans; let       - \\
+  // - false-writes through on any plan so downgraded users can still clear the flag.                  - \\
+  if (ffa_mode) {
+    const acct = await account_registry.registry_by_uuid(owner_id)
+    if (!plan_allows_ffa(acct?.plan ?? 'free')) {
+      return NextResponse.json(
+        models.err_response('FFA mode requires a Pro plan or higher', 'UPGRADE_REQUIRED'),
+        { status: 402, headers: hdrs },
+      )
+    }
+  }
+
+  if (!name) {
+    return NextResponse.json(models.err_response('Script name is required', 'BAD_REQUEST'), { status: 400, headers: hdrs })
+  }
+
+  if (name.length > 64) {
+    return NextResponse.json(models.err_response('Script name too long (max 64 chars)', 'BAD_REQUEST'), { status: 400, headers: hdrs })
+  }
+
+  // - validate file if provided - \\
+  if (file_entry && file_entry.size > __max_bytes) {
+    return NextResponse.json(models.err_response('File too large (max 5 MB)', 'BAD_REQUEST'), { status: 400, headers: hdrs })
+  }
+
+  // - PRE-WRAP: if a file is present, wrap + validate FIRST before touching DB / R2. all owner-     - \\
+  // - facing errors (syntax error, bytecode, empty) are caught here so we never leave an orphan row  - \\
+  // - or orphan blob in R2 when validation fails.                                                     - \\
+  let __wrap_artifacts: {
+    raw_buffer    : Buffer
+    raw_size      : number
+    raw_checksum  : string
+    wrapped_text  : string
+    wrapped_buffer: Buffer
+    wrapped_size  : number
+    wrapped_sha   : string
+    injection_id  : string
+  } | null = null
+
+  if (file_entry && file_entry.size > 0) {
+    let raw_buf = Buffer.from(await file_entry.arrayBuffer())
+
+    // - bytecode reject: lua bytecode files start with 0x1B. wrap_script_static appends text after - \\
+    // - the lua header, which is not compatible with a bytecode payload.                            - \\
+    if (raw_buf.length > 0 && raw_buf[0] === 0x1B) {
+      return NextResponse.json(
+        models.err_response('Lua bytecode is not supported. Upload plain-text .lua source.', 'BAD_REQUEST'),
+        { status: 400, headers: hdrs },
+      )
+    }
+
+    let raw_text = raw_buf.toString('utf-8')
+
+    // - strip UTF-8 BOM if present — luaparse 5.1 rejects BOM as an unexpected symbol - \\
+    if (raw_text.charCodeAt(0) === 0xFEFF) {
+      raw_text = raw_text.slice(1)
+      raw_buf  = Buffer.from(raw_text, 'utf-8')
+    }
+
+    if (raw_text.trim().length === 0) {
+      return NextResponse.json(models.err_response('Empty script cannot be uploaded.', 'BAD_REQUEST'), { status: 400, headers: hdrs })
+    }
+
+    let wrapped_text: string
+    let injection_id: string
+    try {
+      ({ wrapped: wrapped_text, injection_id } = wrap_script_static(raw_text))
+    } catch (e) {
+      console.log('[ - CREATE SCRIPT - ] wrap_script_static threw:', (e as Error).message)
+      return NextResponse.json(models.err_response('Failed to wrap script', 'INTERNAL'), { status: 500, headers: hdrs })
+    }
+
+    const validation = validate_wrapped(wrapped_text, raw_text)
+    if (!validation.ok) {
+      return NextResponse.json(
+        {
+          ok      : false,
+          error   : 'script_syntax_error',
+          message : validation.message,
+          source_line: validation.user_source_line,
+          column  : validation.column,
+          context : validation.context,
+        },
+        { status: 422, headers: hdrs },
+      )
+    }
+
+    const wrapped_buf = Buffer.from(wrapped_text, 'utf-8')
+    __wrap_artifacts = {
+      raw_buffer    : raw_buf,
+      raw_size      : raw_buf.length,
+      raw_checksum  : createHash('sha256').update(raw_buf)    .digest('hex'),
+      wrapped_text  ,
+      wrapped_buffer: wrapped_buf,
+      wrapped_size  : wrapped_buf.length,
+      wrapped_sha   : createHash('sha256').update(wrapped_buf).digest('hex'),
+      injection_id  ,
+    }
+  }
+
+  // - insert script row (file_path null until upload succeeds) - \\
+  let row: Awaited<ReturnType<typeof projects.script_create>>
+  try {
+    row = await projects.script_create({
+      project_id     : project.id,
+      name,
+      version        : '0000',
+      status         : 'active',
+      ffa_mode,
+      dev_consoles   : silent_mode,
+      heartbeat,
+      fast_mode,
+      auto_sec_update      : true,
+      file_path            : null,
+      file_size_bytes      : null,
+      checksum             : null,
+      wrapped_file_path    : null,
+      wrapped_file_size    : null,
+      wrapped_checksum     : null,
+      obfuscated_file_path : null,
+      obfuscated_file_size : null,
+      injection_id         : null,
+      scheduled_restart_at : null,
+      scheduled_restart_key: null,
+    })
+  } catch {
+    return NextResponse.json(models.err_response('Failed to create script', 'INTERNAL'), { status: 500, headers: hdrs })
+  }
+
+  // - upload raw + wrapped to R2, then persist artifacts to DB. order: raw → wrapped → DB update.   - \\
+  // - if any step fails, roll back what was already uploaded so we never leak orphan blobs.          - \\
+  if (__wrap_artifacts) {
+    let raw_key    : string | null = null
+    let wrapped_key: string | null = null
+
+    try {
+      raw_key     = await upload_script_file (project.id, row.id, __wrap_artifacts.raw_buffer    , 'text/plain')
+      wrapped_key = await upload_wrapped_file(project.id, row.id, __wrap_artifacts.wrapped_buffer)
+
+      row = await projects.script_set_wrap_artifacts(row.id, project.id, {
+        file_path        : raw_key,
+        file_size_bytes  : __wrap_artifacts.raw_size,
+        checksum         : __wrap_artifacts.raw_checksum,
+        wrapped_file_path: wrapped_key,
+        wrapped_file_size: __wrap_artifacts.wrapped_size,
+        wrapped_checksum : __wrap_artifacts.wrapped_sha,
+        injection_id     : __wrap_artifacts.injection_id,
+      })
+    } catch (e) {
+      console.log('[ - CREATE SCRIPT - ] wrap-artifact persist failed:', (e as Error).message)
+      // - rollback R2: wrapped FIRST then raw, so a re-upload from the owner cannot collide - \\
+      if (wrapped_key) await delete_script_file(wrapped_key).catch(() => {})
+      if (raw_key)     await delete_script_file(raw_key)    .catch(() => {})
+      return NextResponse.json(models.err_response('Failed to store script artifacts', 'INTERNAL'), { status: 500, headers: hdrs })
+    }
+
+    // - OPTIONAL: luraph obfuscation. fire-and-forget — does NOT block the upload response.        - \\
+    // - delivery falls back to wrapped_file_path until the background job populates                - \\
+    // - obfuscated_file_path. owner sees instant 201 from upload; obfuscation completes ~30-60s     - \\
+    // - later (logged via [ - LURAPH BG - ]).                                                        - \\
+    schedule_obfuscation_async(project.id, row.id, __wrap_artifacts.wrapped_text)
+  }
+
+  const script: project_script_item = {
+    id             : row.id,
+    project_id     : row.project_id,
+    name           : row.name,
+    status         : row.status as project_script_item['status'],
+    version        : row.version,
+    uuid           : row.id,
+    updated_at     : new Date(row.updated_at).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
+    created_at     : new Date(row.created_at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
+    ffa_mode       : row.ffa_mode,
+    dev_consoles   : row.dev_consoles,
+    heartbeat      : row.heartbeat,
+    fast_mode      : row.fast_mode,
+    auto_sec_update: row.auto_sec_update,
+    project_uuid_raw: row.project_id,
+  }
+
+  return NextResponse.json(
+    models.ok_response({ script }),
+    { status: 201, headers: hdrs },
+  )
+
+}

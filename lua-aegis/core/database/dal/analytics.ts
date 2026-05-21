@@ -1,0 +1,380 @@
+import { get_supabase }                 from '@core/database/supabase'
+import type { exec_chart_point,
+              script_chart_point,
+              exec_daily_point,
+              top_game_entry,
+              reward_pie_stat,
+              reward_region_stat }      from '@/models/idx/analytics.models'
+import { resolve_place_names }          from '@core/database/dal/roblox_places'
+
+// - analytics DAL — reads from pre-aggregated analytics rollup table - \\
+// - activity table is append-only raw log; only scanned for 24h hourly chart - \\
+// - rollup rows: one per (project_id, day); bounded growth = projects × retained_days - \\
+
+// - result shape kept identical to old DAL so callers don't change - \\
+export interface analytics_overview_result {
+  total_exec         : number
+  active_today       : number
+  exec_chart         : exec_chart_point[]
+  script_chart       : script_chart_point[]
+  daily_chart        : exec_daily_point[]
+  top_games          : top_game_entry[]
+  platform_pie       : reward_pie_stat[]
+  executor_pie       : reward_pie_stat[]
+  top_region         : reward_region_stat[]
+  hourly_exec_chart  : exec_chart_point[]
+  hourly_script_chart: script_chart_point[]
+  hourly_daily_chart : exec_daily_point[]
+}
+
+// - analytics row shape returned from supabase - \\
+interface __analytics_row {
+  project_id : string
+  day        : string
+  exec_count : number
+  ffa_count  : number
+  by_script  : Record<string, number>
+  by_place   : Record<string, number>
+  by_region  : Record<string, number>
+  by_device  : Record<string, number>
+  by_executor: Record<string, number>
+}
+
+// - activity row shape for 24h hourly query - \\
+interface __activity_hour_row {
+  created_at: string
+  script_id : string | null
+  device    : string | null
+  metadata  : Record<string, unknown> | null
+}
+
+// - classify a device string as mobile or desktop - \\
+function __is_mobile_device(device: string | null): boolean {
+  if (!device) return false
+  const d = device.toLowerCase()
+  return d.includes('android') || d.includes('ios') || d.includes('iphone')
+      || d.includes('ipad')    || d.includes('mobile')
+}
+
+/**
+ * @description aggregate analytics for every project owned by an account.
+ *   total_exec is all-time; daily charts are zero-filled to 30 days.
+ *   hourly charts cover the last 24 rolling hours from activity table.
+ * @param {string} owner_id
+ * @returns {Promise<analytics_overview_result>}
+ */
+export async function analytics_for_owner(
+
+  owner_id: string,
+
+): Promise<analytics_overview_result> {
+
+  const __empty: analytics_overview_result = {
+    total_exec         : 0,
+    active_today       : 0,
+    exec_chart         : [],
+    script_chart       : [],
+    daily_chart        : [],
+    top_games          : [],
+    platform_pie       : [],
+    executor_pie       : [],
+    top_region         : [],
+    hourly_exec_chart  : __build_empty_hourly_exec(),
+    hourly_script_chart: __build_empty_hourly_script(),
+    hourly_daily_chart : __build_empty_hourly_daily(),
+  }
+
+  // - step 1: projects + scripts for this account in one joined query - \\
+  // - script_id is always set on exec rows; project_id can be null on older rows - \\
+  const { data: project_rows } = await get_supabase()
+    .from('projects')
+    .select('id, scripts(id)')
+    .eq('owner_id', owner_id)
+
+  const project_ids: string[] = (project_rows ?? []).map((r: { id: string }) => r.id)
+  if (project_ids.length === 0) return __empty
+
+  const script_ids: string[] = (project_rows ?? []).flatMap(
+    (r: { scripts?: { id: string }[] }) => (r.scripts ?? []).map(s => s.id)
+  )
+
+  const __thirty_days_ago = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
+    .toISOString().slice(0, 10)
+  const __today    = new Date().toISOString().slice(0, 10)
+  const __from_24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+
+  // - step 2: parallel queries - \\
+  // - daily totals (last 30 days) + monthly archive totals (>30 days, post-migration 030) + 24h activity - \\
+  const [
+    { data: recent_totals },
+    { data: archive_totals },
+    { data: chart_rows },
+    { data: hour_rows, error: hour_error },
+  ] = await Promise.all([
+
+    // - last 30 days totals from daily analytics - \\
+    get_supabase()
+      .from('analytics')
+      .select('exec_count, ffa_count, day')
+      .in('project_id', project_ids),
+
+    // - older than 30 days: monthly archive (compacted; no jsonb breakdowns, just totals) - \\
+    get_supabase()
+      .from('analytics_monthly')
+      .select('exec_count')
+      .in('project_id', project_ids),
+
+    // - last 30 days: full row for chart + dimension breakdown - \\
+    get_supabase()
+      .from('analytics')
+      .select('project_id, day, exec_count, ffa_count, by_script, by_place, by_region, by_device, by_executor')
+      .in('project_id', project_ids)
+      .gte('day', __thirty_days_ago)
+      .order('day', { ascending: true }),
+
+    // - last 24h hourly chart from hot activity tier - \\
+    script_ids.length
+      ? get_supabase()
+          .from('activity')
+          .select('created_at, script_id, device, metadata')
+          .in('script_id', script_ids)
+          .eq('kind', 'exec')
+          .gte('created_at', __from_24h)
+      : Promise.resolve({ data: [], error: null }),
+
+  ])
+
+  // - all-time total = recent (last 30d) + archived (monthly rollup) - \\
+  const total_rows = [
+    ...((recent_totals  ?? []) as { exec_count: number; day?: string }[]),
+    ...((archive_totals ?? []) as { exec_count: number }[]),
+  ]
+
+  if (hour_error) console.log('[ - ANALYTICS - ] hourly query error:', hour_error.message)
+  else            console.log('[ - ANALYTICS - ] hourly rows found:', (hour_rows ?? []).length, '| scripts:', script_ids.length)
+
+  // - all-time total_exec (recent + archived) and active_today (today's daily row) - \\
+  let total_exec   = 0
+  let active_today = 0
+  for (const r of total_rows) {
+    total_exec += r.exec_count ?? 0
+    if ((r as { day?: string }).day === __today) active_today += r.exec_count ?? 0
+  }
+
+  // - build day_map from 30-day chart rows - \\
+  const day_map = new Map<string, {
+    total    : number
+    ffa      : number
+    dk       : number
+    mbl      : number
+    by_script: Map<string, number>
+  }>()
+
+  const place_map    = new Map<string, number>()
+  const region_map   = new Map<string, number>()
+  const device_map   = new Map<string, number>()
+  const executor_map = new Map<string, number>()
+
+  for (const row of (chart_rows ?? []) as __analytics_row[]) {
+
+    if (!day_map.has(row.day)) {
+      day_map.set(row.day, { total: 0, ffa: 0, dk: 0, mbl: 0, by_script: new Map() })
+    }
+    const bucket = day_map.get(row.day)!
+    bucket.total += row.exec_count
+    bucket.ffa   += row.ffa_count
+
+    // - split desktop vs mobile from by_device; fall back to exec_count as desktop if no device data - \\
+    let row_dk = 0, row_mbl = 0
+    for (const [dev, cnt] of Object.entries(row.by_device ?? {})) {
+      if (__is_mobile_device(dev)) row_mbl += cnt
+      else                         row_dk  += cnt
+    }
+    if (row_dk + row_mbl === 0 && row.exec_count > 0) row_dk = row.exec_count
+    bucket.dk  += row_dk
+    bucket.mbl += row_mbl
+
+    for (const [k, v] of Object.entries(row.by_script   ?? {})) bucket.by_script.set(k, (bucket.by_script.get(k) ?? 0) + v)
+    for (const [k, v] of Object.entries(row.by_place    ?? {})) place_map.set(k,    (place_map.get(k)    ?? 0) + v)
+    for (const [k, v] of Object.entries(row.by_region   ?? {})) region_map.set(k,   (region_map.get(k)   ?? 0) + v)
+    for (const [k, v] of Object.entries(row.by_device   ?? {})) device_map.set(k,   (device_map.get(k)   ?? 0) + v)
+    for (const [k, v] of Object.entries(row.by_executor ?? {})) executor_map.set(k, (executor_map.get(k) ?? 0) + v)
+
+  }
+
+  // - zero-fill 30 days so frontend slices always produce a full range - \\
+  const filled_days: [string, { total: number; ffa: number; dk: number; mbl: number; by_script: Map<string, number> }][] = []
+  for (let i = 29; i >= 0; i--) {
+    const day = new Date(Date.now() - i * 86400 * 1000).toISOString().slice(0, 10)
+    filled_days.push([day, day_map.get(day) ?? { total: 0, ffa: 0, dk: 0, mbl: 0, by_script: new Map() }])
+  }
+
+  // - exec_chart: desktop vs mobile per day from by_device rollup (30 zero-filled points) - \\
+  const exec_chart: exec_chart_point[] = filled_days.map(([day, bucket]) => ({
+    t_unix : Math.floor(new Date(day + 'T00:00:00Z').getTime() / 1000),
+    desktop: bucket.dk,
+    mobile : bucket.mbl,
+  }))
+
+  // - script_chart: per-script counts keyed by sc_<uuid_no_dashes> per day - \\
+  const script_chart: script_chart_point[] = filled_days.map(([day, bucket]) => {
+    const point: Record<string, number> = {
+      t_unix: Math.floor(new Date(day + 'T00:00:00Z').getTime() / 1000),
+    }
+    for (const [script_id, count] of bucket.by_script) {
+      point[`sc_${script_id.replace(/-/g, '')}`] = count
+    }
+    return point as script_chart_point
+  })
+
+  // - daily_chart: total vs ffa per day (30 zero-filled points) - \\
+  const daily_chart: exec_daily_point[] = filled_days.map(([day, bucket]) => ({
+    date  : new Date(day + 'T00:00:00Z')
+              .toLocaleDateString('en-GB', { day: '2-digit', month: 'short', timeZone: 'UTC' }),
+    total : bucket.total,
+    unique: bucket.ffa,
+  }))
+
+  // - build 24-hourly charts from raw activity rows - \\
+  const { hourly_exec_chart, hourly_script_chart, hourly_daily_chart } =
+    __build_hourly_charts((hour_rows ?? []) as __activity_hour_row[])
+
+  // - top_games: top 10 place_ids with real roblox names - \\
+  const __top_place_entries = Array.from(place_map.entries())
+    .sort(([, a], [, b]) => b - a)
+    .slice(0, 10)
+
+  const __place_name_map = await resolve_place_names(__top_place_entries.map(([id]) => id))
+
+  const top_games: top_game_entry[] = __top_place_entries.map(([place_id, count]) => ({
+    name : __place_name_map.get(place_id) ?? `Place #${place_id}`,
+    count: count,
+    pid  : Number(place_id),
+  }))
+
+  // - platform_pie: device distribution - \\
+  const platform_pie: reward_pie_stat[] = Array.from(device_map.entries())
+    .sort(([, a], [, b]) => b - a)
+    .map(([name, value]) => ({ name, value }))
+
+  // - executor_pie: top 5 executors - \\
+  const executor_pie: reward_pie_stat[] = Array.from(executor_map.entries())
+    .sort(([, a], [, b]) => b - a)
+    .slice(0, 5)
+    .map(([name, value]) => ({ name, value }))
+
+  // - top_region: top 10 regions - \\
+  const top_region: reward_region_stat[] = Array.from(region_map.entries())
+    .sort(([, a], [, b]) => b - a)
+    .slice(0, 10)
+    .map(([region, count]) => ({ region, count }))
+
+  return {
+    total_exec,
+    active_today,
+    exec_chart,
+    script_chart,
+    daily_chart,
+    top_games,
+    platform_pie,
+    executor_pie,
+    top_region,
+    hourly_exec_chart,
+    hourly_script_chart,
+    hourly_daily_chart,
+  }
+
+}
+
+// !!! hourly chart builders !!! \\
+
+/**
+ * @description build 24-point hourly charts from raw activity rows (last 24h).
+ *   zero-fills hours with no executions so the x-axis is always a full 24-slot range.
+ * @param {__activity_hour_row[]} rows
+ * @returns {{ hourly_exec_chart, hourly_script_chart, hourly_daily_chart }}
+ */
+function __build_hourly_charts(rows: __activity_hour_row[]): {
+  hourly_exec_chart  : exec_chart_point[]
+  hourly_script_chart: script_chart_point[]
+  hourly_daily_chart : exec_daily_point[]
+} {
+
+  // - floor to current hour boundary (seconds) - \\
+  const now_hour_ts = Math.floor(Date.now() / 3_600_000) * 3600
+
+  const exec_bucket   = new Map<number, { dk: number; mbl: number; total: number; ffa: number }>()
+  const script_bucket = new Map<number, Map<string, number>>()
+
+  for (const row of rows) {
+    const ts        = Math.floor(new Date(row.created_at).getTime() / 3_600_000) * 3600
+    const is_ffa    = (row.metadata as Record<string, unknown> | null)?.ffa === true
+    const is_mobile = __is_mobile_device(row.device)
+
+    const eb = exec_bucket.get(ts) ?? { dk: 0, mbl: 0, total: 0, ffa: 0 }
+    eb.total++
+    if (is_ffa)    eb.ffa++
+    if (is_mobile) eb.mbl++
+    else           eb.dk++
+    exec_bucket.set(ts, eb)
+
+    if (row.script_id) {
+      const sm = script_bucket.get(ts) ?? new Map<string, number>()
+      sm.set(row.script_id, (sm.get(row.script_id) ?? 0) + 1)
+      script_bucket.set(ts, sm)
+    }
+  }
+
+  const hourly_exec_chart  : exec_chart_point[]   = []
+  const hourly_script_chart: script_chart_point[] = []
+  const hourly_daily_chart : exec_daily_point[]   = []
+
+  for (let i = 23; i >= 0; i--) {
+    const ts  = now_hour_ts - i * 3600
+    const eb  = exec_bucket.get(ts) ?? { dk: 0, mbl: 0, total: 0, ffa: 0 }
+    const sm  = script_bucket.get(ts) ?? new Map<string, number>()
+    const lbl = new Date(ts * 1000).toLocaleTimeString('en-GB', {
+      hour: '2-digit', minute: '2-digit', timeZone: 'UTC',
+    })
+
+    hourly_exec_chart.push({ t_unix: ts, desktop: eb.dk, mobile: eb.mbl })
+
+    const sp: Record<string, number> = { t_unix: ts }
+    for (const [script_id, count] of sm) {
+      sp[`sc_${script_id.replace(/-/g, '')}`] = count
+    }
+    hourly_script_chart.push(sp as script_chart_point)
+
+    hourly_daily_chart.push({ date: lbl, ts, total: eb.total, unique: eb.ffa })
+  }
+
+  return { hourly_exec_chart, hourly_script_chart, hourly_daily_chart }
+
+}
+
+function __build_empty_hourly_exec(): exec_chart_point[] {
+  const now_hour_ts = Math.floor(Date.now() / 3_600_000) * 3600
+  return Array.from({ length: 24 }, (_, i) => ({
+    t_unix : now_hour_ts - (23 - i) * 3600,
+    desktop: 0,
+    mobile : 0,
+  }))
+}
+
+function __build_empty_hourly_script(): script_chart_point[] {
+  const now_hour_ts = Math.floor(Date.now() / 3_600_000) * 3600
+  return Array.from({ length: 24 }, (_, i) => ({ t_unix: now_hour_ts - (23 - i) * 3600 }))
+}
+
+function __build_empty_hourly_daily(): exec_daily_point[] {
+  const now_hour_ts = Math.floor(Date.now() / 3_600_000) * 3600
+  return Array.from({ length: 24 }, (_, i) => {
+    const ts = now_hour_ts - (23 - i) * 3600
+    return {
+      date  : new Date(ts * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' }),
+      ts,
+      total : 0,
+      unique: 0,
+    }
+  })
+}

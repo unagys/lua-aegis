@@ -1,0 +1,1091 @@
+import { get_supabase }                              from '@core/database/supabase'
+import type { user_row, user_status, unused_key_row } from '@/models/db'
+import {
+  users_active_cache_get,
+  users_active_cache_seed,
+  users_active_cache_invalidate,
+} from '@core/cache/reward_cache'
+
+// - users DAL — durable claimed-key registry (one row per project_id + user_key) - \\
+// - lifecycle: row enters here via user_claim_key when a key is first executed - \\
+// -                                                                                              - \\
+// - Round 8 (item 3): `users_active_for_reward` is Redis-cached (60s TTL) per (reward_id,        - \\
+// - identity). hot path at /api/v3/r/<slug>/start — previously hit PG twice per visitor (extend  - \\
+// - resolve + cap check), now single PG read cached for 60s. invalidate at /finish whenever a    - \\
+// - row is inserted or extended via user_create_from_reward / user_renew_for_reward /             - \\
+// - user_extend_expire. ~18 GB/month egress saving at 100K visitors/day.                          - \\
+
+export type { user_row, user_status, unused_key_row }
+
+// !!! READS !!! \\
+
+/**
+ * @description fetch a single user by id
+ * @param {string} id
+ * @returns {Promise<user_row | null>}
+ */
+export async function user_by_id(id: string): Promise<user_row | null> {
+
+  const { data, error } = await get_supabase()
+    .from('users')
+    .select('*')
+    .eq('id', id)
+    .maybeSingle()
+
+  if (error) throw error
+  return (data as user_row | null) ?? null
+
+}
+
+/**
+ * @description look up a user by (project_id, user_key) — primary lookup for the auth flow
+ * @param {string} project_id
+ * @param {string} user_key
+ * @returns {Promise<user_row | null>}
+ */
+export async function user_by_key(
+
+  project_id: string,
+  user_key  : string,
+
+): Promise<user_row | null> {
+
+  const { data, error } = await get_supabase()
+    .from('users')
+    .select('*')
+    .eq('project_id', project_id)
+    .eq('user_key',   user_key)
+    .maybeSingle()
+
+  if (error) throw error
+  return (data as user_row | null) ?? null
+
+}
+
+/**
+ * @description global user_key lookup (across all projects). returns the first match.
+ *   used by bot integrations that revoke by key without knowing the project.
+ *   key collisions across projects are astronomically unlikely with 32-char random keys.
+ * @param {string} user_key
+ * @returns {Promise<user_row | null>}
+ */
+export async function user_by_key_global(user_key: string): Promise<user_row | null> {
+
+  const { data, error } = await get_supabase()
+    .from('users')
+    .select('*')
+    .eq('user_key', user_key)
+    .limit(1)
+    .maybeSingle()
+
+  if (error) throw error
+  return (data as user_row | null) ?? null
+
+}
+
+/**
+ * @description look up a user by (project_id, fingerprint)
+ * @param {string} project_id
+ * @param {string} fingerprint - HWID hash
+ * @returns {Promise<user_row | null>}
+ */
+export async function user_by_fingerprint(
+
+  project_id : string,
+  fingerprint: string,
+
+): Promise<user_row | null> {
+
+  const { data, error } = await get_supabase()
+    .from('users')
+    .select('*')
+    .eq('project_id',  project_id)
+    .eq('fingerprint', fingerprint)
+    .maybeSingle()
+
+  if (error) throw error
+  return (data as user_row | null) ?? null
+
+}
+
+/**
+ * @description look up a user by (project_id, discord_id). prefers the LEGACY row (reward_id IS
+ *   NULL, i.e. bot-issued / /redeem key) so existing callers (resolve_user_identifier, bot users
+ *   controller) keep finding the canonical bot user. only falls back to reward-issued rows when
+ *   the legacy row doesn't exist — and even then returns the most recent one.
+ *
+ *   reward-issued rows are no longer unique per (project, discord, reward) since migration 056,
+ *   so multiple may exist. callers that need a specific reward row should use users_active_for_
+ *   reward instead.
+ * @param {string} project_id
+ * @param {string} discord_id - discord snowflake
+ * @returns {Promise<user_row | null>}
+ */
+export async function user_by_discord(
+
+  project_id: string,
+  discord_id: string,
+
+): Promise<user_row | null> {
+
+  const sb = get_supabase()
+
+  // - try legacy first (bot / redeem rows): reward_id IS NULL. - \\
+  const { data: legacy, error: legacy_err } = await sb
+    .from('users')
+    .select('*')
+    .eq('project_id', project_id)
+    .eq('discord_id', discord_id)
+    .is('reward_id',  null)
+    .limit(1)
+    .maybeSingle()
+  if (legacy_err) throw legacy_err
+  if (legacy) return legacy as user_row
+
+  // - fallback: most recent reward-issued row. - \\
+  const { data, error } = await sb
+    .from('users')
+    .select('*')
+    .eq('project_id', project_id)
+    .eq('discord_id', discord_id)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+
+  if (error) throw error
+  return (data as user_row | null) ?? null
+
+}
+
+/**
+ * @description list users for a project (paginated, ordered by recency)
+ * @param {string} project_id
+ * @param {number} limit
+ * @param {number} offset
+ * @returns {Promise<user_row[]>}
+ */
+export async function users_by_project(
+
+  project_id: string,
+  limit     : number = 100,
+  offset    : number = 0,
+
+): Promise<user_row[]> {
+
+  const { data, error } = await get_supabase()
+    .from('users')
+    .select('*')
+    .eq('project_id', project_id)
+    .order('last_seen_at', { ascending: false, nullsFirst: false })
+    .range(offset, offset + limit - 1)
+
+  if (error) throw error
+  return (data as user_row[]) ?? []
+
+}
+
+/**
+ * @description count of users for a project (for dashboard headers)
+ * @param {string} project_id
+ * @returns {Promise<number>}
+ */
+export async function users_count_for_project(project_id: string): Promise<number> {
+
+  const { count, error } = await get_supabase()
+    .from('users')
+    .select('id', { count: 'exact', head: true })
+    .eq('project_id', project_id)
+
+  if (error) throw error
+  return count ?? 0
+
+}
+
+/**
+ * @description aggregate user counts across multiple projects, split by ban status,
+ *   plus a "yesterday" snapshot (count of rows created before today's local midnight)
+ *   so the dashboard can show day-over-day deltas without keeping daily snapshots.
+ * @param {string[]} project_ids
+ * @returns {Promise<{ active: number; banned: number; active_yesterday: number; banned_yesterday: number }>}
+ */
+export async function users_count_by_status_in_projects(
+  project_ids: string[],
+): Promise<{ active: number; banned: number; active_yesterday: number; banned_yesterday: number }> {
+
+  if (project_ids.length === 0) {
+    return { active: 0, banned: 0, active_yesterday: 0, banned_yesterday: 0 }
+  }
+
+  const sb = get_supabase()
+
+  // - today's local midnight in ISO; rows with created_at < this existed "yesterday" - \\
+  const __midnight    = new Date()
+  __midnight.setHours(0, 0, 0, 0)
+  const __midnight_iso = __midnight.toISOString()
+
+  const [
+    { count: __banned,           error: __err_b  },
+    { count: __active,           error: __err_a  },
+    { count: __banned_yesterday, error: __err_by },
+    { count: __active_yesterday, error: __err_ay },
+  ] = await Promise.all([
+    sb.from('users').select('id', { count: 'exact', head: true }).in('project_id', project_ids).eq ('status', 'banned'),
+    sb.from('users').select('id', { count: 'exact', head: true }).in('project_id', project_ids).neq('status', 'banned'),
+    sb.from('users').select('id', { count: 'exact', head: true }).in('project_id', project_ids).eq ('status', 'banned').lt('created_at', __midnight_iso),
+    sb.from('users').select('id', { count: 'exact', head: true }).in('project_id', project_ids).neq('status', 'banned').lt('created_at', __midnight_iso),
+  ])
+
+  if (__err_a)  throw __err_a
+  if (__err_b)  throw __err_b
+  if (__err_ay) throw __err_ay
+  if (__err_by) throw __err_by
+
+  return {
+    active          : __active           ?? 0,
+    banned          : __banned           ?? 0,
+    active_yesterday: __active_yesterday ?? 0,
+    banned_yesterday: __banned_yesterday ?? 0,
+  }
+
+}
+
+// !!! WRITES !!! \\
+
+/**
+ * @description redeem — create a users row immediately when a Discord user redeems a key.
+ *   status is 'no_hwid'; fingerprint is null. HWID is bound on the user's first script execution.
+ *   caller is responsible for deleting the unused_keys row after this returns.
+ * @param {object} input
+ * @returns {Promise<user_row>}
+ */
+export async function user_redeem_key(input: {
+
+  project_id      : string
+  script_id       : string
+  user_key        : string
+  discord_id      : string
+  discord_username?: string | null
+  discord_avatar  ?: string | null
+  key_note        ?: string | null
+  key_expire      ?: number | null
+
+}): Promise<user_row> {
+
+  const { data, error } = await get_supabase()
+    .from('users')
+    .insert({
+      project_id      : input.project_id,
+      script_id       : input.script_id,
+      user_key        : input.user_key,
+      fingerprint     : null,
+      discord_id      : input.discord_id,
+      discord_username: input.discord_username  ?? null,
+      discord_avatar  : input.discord_avatar    ?? null,
+      status          : 'no_hwid' satisfies user_status,
+      total_executions: 0,
+      total_resets    : 0,
+      key_note        : input.key_note          ?? null,
+      key_expire      : input.key_expire        ?? null,
+    })
+    .select()
+    .single()
+
+  if (error) throw error
+  return data as user_row
+
+}
+
+/**
+ * @description redeem in bulk — pre-whitelist many (user_key, discord_id) pairs in a single insert.
+ *   used by the project Import tab when an uploaded JSON contains entries with a `discord_id`.
+ *   every row lands as `status='no_hwid'` with a null fingerprint; HWID binds on first execution
+ *   exactly like the single-redeem path. caller is responsible for skipping rows that would
+ *   collide with existing users keys.
+ * @param {object[]} inputs
+ * @returns {Promise<user_row[]>}
+ */
+export async function users_redeem_batch(inputs: {
+
+  project_id      : string
+  script_id       : string
+  user_key        : string
+  discord_id      : string
+  discord_username?: string | null
+  discord_avatar  ?: string | null
+  key_note        ?: string | null
+  key_expire      ?: number | null
+
+}[]): Promise<user_row[]> {
+
+  if (inputs.length === 0) return []
+
+  const __rows = inputs.map(i => ({
+    project_id      : i.project_id,
+    script_id       : i.script_id,
+    user_key        : i.user_key,
+    fingerprint     : null,
+    discord_id      : i.discord_id,
+    discord_username: i.discord_username ?? null,
+    discord_avatar  : i.discord_avatar   ?? null,
+    status          : 'no_hwid' satisfies user_status,
+    total_executions: 0,
+    total_resets    : 0,
+    key_note        : i.key_note   ?? null,
+    key_expire      : i.key_expire ?? null,
+  }))
+
+  const { data, error } = await get_supabase()
+    .from('users')
+    .insert(__rows)
+    .select()
+
+  if (error) throw error
+  return (data as user_row[] | null) ?? []
+
+}
+
+/**
+ * @description SLIM mint a fresh user row from a completed /r/<slug> rewards flow. status
+ *   starts as 'no_hwid' so the loader binds the device on first execution — same lifecycle
+ *   as a redeem-issued key. discord_id is optional (only populated when the reward gates
+ *   with require_dc_oauth2). reward_id + reward_click_id link the row back to the issuing
+ *   flow.
+ *
+ *   SLIM SEMANTICS (round 5): this DAL intentionally does NOT populate the wider whitelist
+ *   columns (`fingerprint`, `hwid`, `roblox_uids`, `last_executor`, `last_place_id`,
+ *   `last_login_ip_hash`, `ban_*`). reward-issued rows live in the same `users` table as
+ *   whitelist keys, but are short-lived (purged 7 days post key_expire via reward-users-
+ *   purge pg_cron, migration 064). bytes-per-row stays ~300 B vs ~1.27 KB for full
+ *   whitelist rows.
+ *
+ *   Pairs with reward-users-purge cron — bounded growth even at scale (100K visitors/day
+ *   keeps ~640K reward rows steady-state ≈ 190 MB).
+ * @param {object} input
+ * @returns {Promise<user_row>}
+ */
+export async function user_create_from_reward(input: {
+
+  project_id     : string
+  script_id      : string
+  user_key       : string
+  reward_id      : string
+  reward_click_id : string
+  key_expire    ?: number | null
+  key_note      ?: string | null
+  discord_id    ?: string | null
+  discord_username?: string | null
+  discord_avatar  ?: string | null
+  // - optional · pass the click's visitor_id so the visitor-keyed users_active cache can be    - \\
+  // - invalidated alongside the discord-keyed one. without this, anon (require_dc_oauth2=false)  - \\
+  // - flows would see stale empty arrays on /my-keys for up to 60s after issuance.                - \\
+  visitor_id     ?: string | null
+
+}): Promise<user_row> {
+
+  const { data, error } = await get_supabase()
+    .from('users')
+    .insert({
+      project_id      : input.project_id,
+      script_id       : input.script_id,
+      user_key        : input.user_key,
+      fingerprint     : null,
+      discord_id      : input.discord_id       ?? null,
+      discord_username: input.discord_username ?? null,
+      discord_avatar  : input.discord_avatar   ?? null,
+      status          : 'no_hwid' satisfies user_status,
+      total_executions: 0,
+      total_resets    : 0,
+      key_expire      : input.key_expire ?? null,
+      key_note        : input.key_note   ?? null,
+      reward_id       : input.reward_id,
+      reward_click_id : input.reward_click_id,
+    })
+    .select()
+    .single()
+
+  if (error) throw error
+  // - new key issued = active set changed; invalidate so next /start cap check + /my-keys read    - \\
+  // - sees fresh count. caller passes both identities when available — invalidate clears BOTH the - \\
+  // - discord-keyed AND visitor-keyed cache views (each represents a stale snapshot of "is this    - \\
+  // - identity already in the active set?").                                                       - \\
+  await users_active_cache_invalidate(input.reward_id, {
+    discord_id: input.discord_id ?? null,
+    visitor_id: input.visitor_id ?? null,
+  })
+  return data as user_row
+
+}
+
+/**
+ * @description list active users rows for a reward, scoped to a single identity (Discord ID OR
+ *   reward_click.visitor_id). returns rows whose key_expire is still in the future. used by
+ *   /api/v3/r/<slug>/my-keys to show the visitor their key history, and by handle_finish's
+ *   stacking lookup to find an existing key to extend.
+ * @param {object} input
+ * @param {string} input.reward_id
+ * @param {string} [input.discord_id]      - lookup by users.discord_id (Discord-gated rewards)
+ * @param {string} [input.visitor_id]      - lookup by reward_clicks.visitor_id (anonymous flow)
+ * @returns {Promise<user_row[]>}
+ */
+export async function users_active_for_reward(input: {
+
+  reward_id  : string
+  discord_id?: string | null
+  visitor_id?: string | null
+
+}): Promise<user_row[]> {
+
+  const ident = { discord_id: input.discord_id, visitor_id: input.visitor_id }
+
+  // - Redis cache first: cached array still respects key_expire at read time (filtered below).   - \\
+  // - 60s TTL means a row that naturally expires mid-window may still appear "active" briefly —  - \\
+  // - we re-filter against key_expire at READ time to handle that gracefully.                     - \\
+  const cached = await users_active_cache_get(input.reward_id, ident)
+  if (cached) {
+    const __now_s = Math.floor(Date.now() / 1000)
+    return (cached as user_row[]).filter(r => r.key_expire == null || r.key_expire > __now_s)
+  }
+
+  const sb     = get_supabase()
+  const now_s  = Math.floor(Date.now() / 1000)
+
+  // - Discord-gated path: simple WHERE on users.discord_id + reward_id. - \\
+  if (input.discord_id) {
+    const { data, error } = await sb
+      .from('users')
+      .select('*')
+      .eq('reward_id',  input.reward_id)
+      .eq('discord_id', input.discord_id)
+      .or(`key_expire.is.null,key_expire.gt.${now_s}`)
+      .order('created_at', { ascending: false })
+    if (error) throw error
+    const rows = (data as user_row[]) ?? []
+    await users_active_cache_seed(input.reward_id, ident, rows)
+    return rows
+  }
+
+  // - Anonymous path: visitor_id lives on reward_clicks, not users. join via reward_click_id.   - \\
+  // - supabase-js can't express this cleanly; do a two-step lookup.                              - \\
+  if (input.visitor_id) {
+    const { data: click_ids, error: c_err } = await sb
+      .from('reward_clicks')
+      .select('id')
+      .eq('reward_id',  input.reward_id)
+      .eq('visitor_id', input.visitor_id)
+    if (c_err) throw c_err
+    const ids = (click_ids ?? []).map(r => (r as { id: string }).id)
+    if (ids.length === 0) {
+      await users_active_cache_seed(input.reward_id, ident, [])
+      return []
+    }
+
+    const { data, error } = await sb
+      .from('users')
+      .select('*')
+      .eq('reward_id', input.reward_id)
+      .in('reward_click_id', ids)
+      .or(`key_expire.is.null,key_expire.gt.${now_s}`)
+      .order('created_at', { ascending: false })
+    if (error) throw error
+    const rows = (data as user_row[]) ?? []
+    await users_active_cache_seed(input.reward_id, ident, rows)
+    return rows
+  }
+
+  return []
+
+}
+
+/**
+ * @description rotate an existing user's key — replace user_key + reset key_expire to a fresh
+ *   `duration_seconds` from now. used by the reward "Get New Key" path when allow_extend would
+ *   otherwise stack: the visitor wants a brand-new key value, not more time on the old one. the
+ *   row's id / fingerprint / total_executions stay (preserves history); only the credential and
+ *   expiry rotate.
+ * @param {string} user_id
+ * @param {string} new_user_key       fresh key value to write
+ * @param {number} duration_seconds   key lifetime from now (seconds)
+ * @param {string} reward_click_id    the click that triggered this renewal
+ * @returns {Promise<user_row | null>}
+ */
+export async function user_renew_for_reward(
+  user_id        : string,
+  new_user_key   : string,
+  duration_seconds: number,
+  reward_click_id: string,
+): Promise<user_row | null> {
+
+  const now_s      = Math.floor(Date.now() / 1000)
+  const new_expire = now_s + Math.max(0, duration_seconds)
+
+  const { data, error } = await get_supabase()
+    .from('users')
+    .update({
+      user_key       : new_user_key,
+      key_expire     : new_expire,
+      reward_click_id,
+      // - clear HWID bind on rotation: new key = new HWID handshake. status flips back to 'no_hwid'. - \\
+      fingerprint    : null,
+      status         : 'no_hwid' satisfies user_status,
+    })
+    .eq('id', user_id)
+    .select()
+    .maybeSingle()
+  if (error) throw error
+  const row = (data as user_row | null) ?? null
+  // - key_expire bumped + key rotated = active set changed. invalidate by discord_id (visitor_id - \\
+  // - keyed cache expires at 60s TTL naturally).                                                   - \\
+  if (row?.reward_id) {
+    await users_active_cache_invalidate(row.reward_id, { discord_id: row.discord_id ?? null })
+  }
+  return row
+
+}
+
+/**
+ * @description extend an existing user's key_expire by `add_seconds`, clamped so the resulting
+ *   remaining lifetime never exceeds `max_total_seconds` (when provided). matches the reward
+ *   stacking semantics: `r.reward_duration_s` is the per-claim increment, `r.max_hours_ceiling`
+ *   is the lifetime cap. example — max=12h, current remaining=11h, add=5h → final=12h (only 1h
+ *   actually added, not 5h).
+ * @param {string} user_id
+ * @param {number} add_seconds        seconds to add on top of current key_expire (or now if expired)
+ * @param {number} [max_total_seconds] optional lifetime cap measured from now; 0 / undefined = no cap
+ * @returns {Promise<user_row | null>}
+ */
+export async function user_extend_expire(
+  user_id          : string,
+  add_seconds      : number,
+  max_total_seconds?: number,
+  // - optional · same rationale as user_create_from_reward's visitor_id: lets the caller pass the - \\
+  // - originating reward_clicks.visitor_id so the visitor-keyed cache view is invalidated too.     - \\
+  visitor_id      ?: string | null,
+): Promise<user_row | null> {
+
+  const now_s = Math.floor(Date.now() / 1000)
+  const row   = await user_by_id(user_id)
+  if (!row) return null
+
+  // - if already expired, restart from now; if still valid, stack on top. - \\
+  const base         = row.key_expire && row.key_expire > now_s ? row.key_expire : now_s
+  let   new_expire   = base + add_seconds
+
+  // - clamp to max lifetime when configured (>0). max_total_seconds is measured from NOW —     - \\
+  // - "max 12h remaining at any moment", not "max 12h total over the key's lifetime".          - \\
+  if (max_total_seconds && max_total_seconds > 0) {
+    const ceiling_expire = now_s + max_total_seconds
+    if (new_expire > ceiling_expire) new_expire = ceiling_expire
+  }
+
+  // - guard against accidental shrinkage: never let the new expire be SHORTER than the current. - \\
+  // - happens if base > ceiling already (e.g. cap was lowered after a long extend).              - \\
+  if (row.key_expire && new_expire < row.key_expire) new_expire = row.key_expire
+
+  const { data, error } = await get_supabase()
+    .from('users')
+    .update({ key_expire: new_expire })
+    .eq('id', user_id)
+    .select()
+    .maybeSingle()
+  if (error) throw error
+  const updated = (data as user_row | null) ?? null
+  // - extending key_expire doesn't add a row, but a cached array might list this user with the    - \\
+  // - OLD expire — next cap check could misjudge. invalidate to force a fresh read. clears BOTH    - \\
+  // - the discord-keyed AND visitor-keyed cache views when both identities are known.               - \\
+  if (updated?.reward_id) {
+    await users_active_cache_invalidate(updated.reward_id, {
+      discord_id: updated.discord_id ?? null,
+      visitor_id: visitor_id        ?? null,
+    })
+  }
+  return updated
+
+}
+
+/**
+ * @description first claim — promote an unclaimed key into the users table.
+ *   inserts a new users row with the bound HWID and key meta from the unused_keys row.
+ *   caller is responsible for deleting the unused_keys row after this returns.
+ * @param {object} input
+ * @returns {Promise<user_row>}
+ */
+export async function user_claim_key(input: {
+
+  project_id      : string
+  script_id       : string
+  user_key        : string
+  fingerprint     : string                // - HWID hash, non-null for active claim - \\
+  discord_id     ?: string | null
+  discord_username?: string | null
+  discord_avatar  ?: string | null
+  key_note        ?: string | null
+  key_expire      ?: number | null
+  last_executor   ?: string | null
+  last_place_id   ?: string | null
+  last_login_ip   ?: string | null         // - already hashed by caller - \\
+
+}): Promise<user_row> {
+
+  const __now_s = Math.floor(Date.now() / 1000)
+
+  const { data, error } = await get_supabase()
+    .from('users')
+    .insert({
+      project_id        : input.project_id,
+      script_id         : input.script_id,
+      user_key          : input.user_key,
+      fingerprint       : input.fingerprint,
+      discord_id        : input.discord_id        ?? null,
+      discord_username  : input.discord_username  ?? null,
+      discord_avatar    : input.discord_avatar    ?? null,
+      status            : 'active' satisfies user_status,
+      total_executions  : 1,
+      total_resets      : 0,
+      key_note          : input.key_note          ?? null,
+      key_expire        : input.key_expire        ?? null,
+      last_seen_at      : __now_s,
+      last_executor     : input.last_executor     ?? null,
+      last_place_id     : input.last_place_id     ?? null,
+      last_login_ip_hash: input.last_login_ip     ?? null,
+    })
+    .select()
+    .single()
+
+  if (error) throw error
+  return data as user_row
+
+}
+
+/**
+ * @description atomic increment of total_executions; updates last_seen_at + updated_at via RPC.
+ *   non-fatal: swallows errors so logging never blocks auth.
+ * @param {string} user_id
+ * @returns {Promise<void>}
+ */
+export async function user_increment_exec(user_id: string): Promise<void> {
+
+  const { error } = await get_supabase().rpc('user_increment_total_executions', { p_user_id: user_id })
+  if (error) console.log('[ - USERS DAL - ] user_increment_exec failed:', error.message, '| uid:', user_id)
+
+}
+
+/**
+ * @description atomic +1 on users.total_sessions. backs the LGS_TotalSessions loader macro.
+ *   non-fatal: swallows errors so a counter write never blocks auth_init.
+ * @param {string} user_id
+ * @returns {Promise<void>}
+ */
+export async function user_increment_total_sessions(user_id: string): Promise<void> {
+
+  const { error } = await get_supabase().rpc('user_increment_total_sessions', { p_user_id: user_id })
+  if (error) console.log('[ - USERS DAL - ] user_increment_total_sessions failed:', error.message, '| uid:', user_id)
+
+}
+
+/**
+ * @description stash the just-cleared HWID hash on the user row so /v9/init can fire the
+ *   deferred HWID-reset alert webhook at the next rebind. pass null to clear (post-fire). non-fatal:
+ *   swallows errors so a stash failure never blocks the reset endpoint's response.
+ * @param {string} user_id
+ * @param {string | null} old_hwid - cleared fingerprint hash, or null to wipe the pending flag
+ * @returns {Promise<void>}
+ */
+export async function user_set_pending_reset_log(user_id: string, old_hwid: string | null): Promise<void> {
+
+  const { error } = await get_supabase()
+    .from('users')
+    .update({ pending_reset_old_hwid: old_hwid })
+    .eq('id', user_id)
+  if (error) console.log('[ - USERS DAL - ] user_set_pending_reset_log failed:', error.message, '| uid:', user_id)
+
+}
+
+/**
+ * @description shorthand for user_set_pending_reset_log(uid, null). called by /v9/init after the
+ *   deferred alert fires, so a flaky Discord edge doesn't cause re-fires on every subsequent exec.
+ * @param {string} user_id
+ * @returns {Promise<void>}
+ */
+export async function user_clear_pending_reset_log(user_id: string): Promise<void> {
+
+  return user_set_pending_reset_log(user_id, null)
+
+}
+
+/**
+ * @description stamp last_executor + last_place_id on the users row (and last_seen_at as a tagalong
+ *   in case user_increment_exec is skipped). nulls in `patch` are ignored — we only ever set, never
+ *   wipe a previously-known value.
+ * @param {string} user_id
+ * @param {{ executor?: string | null, place_id?: string | null }} patch
+ * @returns {Promise<void>}
+ */
+export async function user_set_last_exec(
+
+  user_id: string,
+  patch  : { executor?: string | null; place_id?: string | null },
+
+): Promise<void> {
+
+  const __update: Record<string, unknown> = {
+    last_seen_at: Math.floor(Date.now() / 1000),
+  }
+  if (typeof patch.executor === 'string' && patch.executor.length > 0) __update.last_executor = patch.executor
+  if (typeof patch.place_id === 'string' && patch.place_id.length > 0) __update.last_place_id = patch.place_id
+
+  // - if we have nothing but last_seen_at, the increment_exec RPC already covers it - \\
+  if (Object.keys(__update).length === 1) return
+
+  const { error } = await get_supabase()
+    .from('users')
+    .update(__update)
+    .eq('id', user_id)
+
+  if (error) console.log('[ - USERS DAL - ] user_set_last_exec failed:', error.message, '| uid:', user_id)
+
+}
+
+/**
+ * @description append a Roblox UserId to the user's lifetime roblox_uids registry if not already
+ *   present. survives sessions / activity retention so total_roblox_accounts stays correct after
+ *   purges. uses an RPC (user_track_roblox_uid) for atomic NOT-EXISTS-then-append semantics —
+ *   doing it client-side as read-then-write would race when two /start calls land concurrently.
+ *   non-fatal: swallows errors so it can never block auth.
+ * @param {string} user_id
+ * @param {string} uid - roblox player UserId as a string
+ * @returns {Promise<void>}
+ */
+export async function user_track_roblox_uid(user_id: string, uid: string): Promise<void> {
+
+  if (!uid) return
+
+  const { error } = await get_supabase().rpc('user_track_roblox_uid', {
+    p_user_id: user_id,
+    p_uid    : uid,
+  })
+  if (error) console.log('[ - USERS DAL - ] user_track_roblox_uid failed:', error.message, '| uid:', user_id)
+
+}
+
+/**
+ * @description bind / refresh HWID. when fingerprint=null → status='reset' + last_reset stamped.
+ * @param {string} user_id
+ * @param {string | null} fingerprint
+ * @returns {Promise<void>}
+ */
+export async function user_set_fingerprint(
+
+  user_id    : string,
+  fingerprint: string | null,
+
+): Promise<void> {
+
+  const __now_s = Math.floor(Date.now() / 1000)
+  const __status: user_status = fingerprint ? 'active' : 'reset'
+
+  const { error } = await get_supabase()
+    .from('users')
+    .update({
+      fingerprint,
+      status     : __status,
+      last_reset : fingerprint ? null : __now_s,
+    })
+    .eq('id', user_id)
+
+  if (error) throw error
+
+  // - bump total_resets on the reset path. atomic RPC so two concurrent resets can't race the     - \\
+  // - counter (read-modify-write would). non-fatal: if the increment fails, the reset itself is    - \\
+  // - still applied above — only the displayed count would lag.                                      - \\
+  if (!fingerprint) {
+    const { error: __inc_err } = await get_supabase().rpc('user_increment_total_resets', { p_user_id: user_id })
+    if (__inc_err) console.log('[ - USERS DAL - ] user_increment_total_resets failed:', __inc_err.message, '| uid:', user_id)
+  }
+
+}
+
+/**
+ * @description set status (no_hwid | active | reset | banned)
+ * @param {string} user_id
+ * @param {user_status} status
+ * @returns {Promise<void>}
+ */
+export async function user_set_status(
+
+  user_id: string,
+  status : user_status,
+
+): Promise<void> {
+
+  const { error } = await get_supabase()
+    .from('users')
+    .update({ status })
+    .eq('id', user_id)
+
+  if (error) throw error
+
+}
+
+/**
+ * @description ban a user with reason + optional unban_token + IP hash.
+ * @param {object} input
+ * @returns {Promise<void>}
+ */
+export async function user_ban(input: {
+
+  user_id        : string
+  ban_reason    ?: string | null
+  ban_until     ?: number | null         // - unix seconds; null = permanent - \\
+  unban_token   ?: string | null
+  banned_ip_hash?: string | null
+
+}): Promise<void> {
+
+  const { error } = await get_supabase()
+    .from('users')
+    .update({
+      status        : 'banned' satisfies user_status,
+      ban_reason    : input.ban_reason     ?? null,
+      ban_until     : input.ban_until      ?? null,
+      unban_token   : input.unban_token    ?? null,
+      banned_ip_hash: input.banned_ip_hash ?? null,
+    })
+    .eq('id', input.user_id)
+
+  if (error) throw error
+
+}
+
+/**
+ * @description clear ban — restores user to 'active' (or 'no_hwid' if fingerprint null)
+ * @param {string} user_id
+ * @returns {Promise<void>}
+ */
+export async function user_unban(user_id: string): Promise<void> {
+
+  const { data: row } = await get_supabase()
+    .from('users')
+    .select('fingerprint')
+    .eq('id', user_id)
+    .maybeSingle()
+
+  const __status: user_status = (row?.fingerprint as string | null) ? 'active' : 'no_hwid'
+
+  const { error } = await get_supabase()
+    .from('users')
+    .update({
+      status        : __status,
+      ban_reason    : null,
+      ban_until     : null,
+      unban_token   : null,
+      banned_ip_hash: null,
+    })
+    .eq('id', user_id)
+
+  if (error) throw error
+
+}
+
+/**
+ * @description hard delete a users row by id. used by dashboard "Delete user" action.
+ *   ban_until / status='banned' is the soft-delete equivalent — this physically removes the row.
+ * @param {string} user_id
+ * @returns {Promise<void>}
+ */
+export async function user_delete(user_id: string): Promise<void> {
+
+  const { error } = await get_supabase()
+    .from('users')
+    .delete()
+    .eq('id', user_id)
+
+  if (error) throw error
+
+}
+
+/**
+ * @description read the cached Discord profile (username + avatar URL) for a discord_id, looking
+ *   across every project. returns the first row found — we only need it to compare against the live
+ *   Discord API response so the v3 detail modal can decide whether the DB cache is stale.
+ * @param {string} discord_id
+ * @returns {Promise<{ discord_username: string | null; discord_avatar: string | null } | null>}
+ *   null when no users row references this discord_id anywhere.
+ */
+export async function user_discord_cache_by_id(
+
+  discord_id: string,
+
+): Promise<{ discord_username: string | null; discord_avatar: string | null } | null> {
+
+  const { data, error } = await get_supabase()
+    .from('users')
+    .select('discord_username, discord_avatar')
+    .eq('discord_id', discord_id)
+    .limit(1)
+    .maybeSingle()
+
+  if (error) throw error
+  if (!data)  return null
+  return {
+    discord_username: (data as { discord_username?: string | null }).discord_username ?? null,
+    discord_avatar  : (data as { discord_avatar?:   string | null }).discord_avatar   ?? null,
+  }
+
+}
+
+/**
+ * @description batch variant of user_discord_cache_by_id — read cached Discord profile (username +
+ *   avatar URL) for many discord_ids in one round-trip. used by the v3 Discord batch proxy as a
+ *   secondary cache layer below the in-memory LRU: after server restart the LRU is empty, so this
+ *   pulls from the DB instead of re-hitting Discord for every snowflake. cross-project; a discord_id
+ *   may exist in multiple users rows (one per project) — first non-null pair wins.
+ * @param {string[]} discord_ids
+ * @returns {Promise<Map<string, { discord_username: string | null; discord_avatar: string | null }>>}
+ *   only includes ids that have a row; absence from the map means "not in DB".
+ */
+export async function users_discord_profiles_by_ids(
+
+  discord_ids: string[],
+
+): Promise<Map<string, { discord_username: string | null; discord_avatar: string | null }>> {
+
+  if (discord_ids.length === 0) return new Map()
+
+  const { data, error } = await get_supabase()
+    .from('users')
+    .select('discord_id, discord_username, discord_avatar')
+    .in('discord_id', discord_ids)
+
+  if (error) throw error
+  if (!data)  return new Map()
+
+  const __map = new Map<string, { discord_username: string | null; discord_avatar: string | null }>()
+  for (const row of data as { discord_id: string | null; discord_username: string | null; discord_avatar: string | null }[]) {
+    if (!row.discord_id) continue
+    // - dedupe across projects: keep the first row that has BOTH columns populated, since a partial - \\
+    // - cached entry (e.g. username set but avatar null) is less useful for the proxy response.    - \\
+    const __existing = __map.get(row.discord_id)
+    if (__existing && __existing.discord_username && __existing.discord_avatar) continue
+    __map.set(row.discord_id, {
+      discord_username: row.discord_username,
+      discord_avatar  : row.discord_avatar,
+    })
+  }
+  return __map
+
+}
+
+/**
+ * @description refresh the cached Discord profile on every users row matching this discord_id.
+ *   called by the v3 Discord proxy after a live API response shows the cached username/avatar drifted.
+ *   intentionally NOT project-scoped — a Discord user's profile is the same everywhere, so all rows
+ *   referencing them should reconcile in one shot.
+ * @param {string} discord_id
+ * @param {{ discord_username: string | null; discord_avatar: string | null }} patch
+ * @returns {Promise<number>} rows touched (0 when no users reference this discord_id yet)
+ */
+export async function users_update_discord_profile(
+
+  discord_id: string,
+  patch     : { discord_username: string | null; discord_avatar: string | null },
+
+): Promise<number> {
+
+  const { data, error } = await get_supabase()
+    .from('users')
+    .update({
+      discord_username: patch.discord_username,
+      discord_avatar  : patch.discord_avatar,
+    })
+    .eq('discord_id', discord_id)
+    .select('id')
+
+  if (error) throw error
+  return (data as { id: string }[] | null)?.length ?? 0
+
+}
+
+/**
+ * @description update the admin-editable note field on a users row.
+ * @param {string} user_id
+ * @param {string | null} note
+ * @returns {Promise<void>}
+ */
+export async function user_update_note(
+
+  user_id: string,
+  note   : string | null,
+
+): Promise<void> {
+
+  const { error } = await get_supabase()
+    .from('users')
+    .update({ note })
+    .eq('id', user_id)
+
+  if (error) throw error
+
+}
+
+/**
+ * @description set the absolute key_expire (unix seconds) on a single users row. pass null to make the
+ *   key permanent. used by the dashboard's per-user "Change Expire Time" control.
+ * @param {string} user_id
+ * @param {number | null} key_expire - unix seconds, or null for permanent
+ * @returns {Promise<void>}
+ */
+export async function user_update_expire(
+
+  user_id   : string,
+  key_expire: number | null,
+
+): Promise<void> {
+
+  const { error } = await get_supabase()
+    .from('users')
+    .update({ key_expire })
+    .eq('id', user_id)
+
+  if (error) throw error
+
+}
+
+/**
+ * @description bulk extend key_expire by N days on every claimed user with a non-permanent expiry in a project.
+ *   if key was already expired, anchors extension to NOW so users get a fresh window.
+ * @param {string} project_id
+ * @param {number} days
+ * @returns {Promise<number>} rows updated
+ */
+export async function users_extend_expiry_by_project(
+
+  project_id: string,
+  days      : number,
+
+): Promise<number> {
+
+  const __now_s = Math.floor(Date.now() / 1000)
+  const __delta = days * 86400
+
+  const { data: rows, error: fetch_err } = await get_supabase()
+    .from('users')
+    .select('id, key_expire')
+    .eq('project_id', project_id)
+    .not('key_expire', 'is', null)
+
+  if (fetch_err) throw fetch_err
+  if (!rows?.length) return 0
+
+  let __ok = 0
+  for (const r of rows as { id: string; key_expire: number }[]) {
+    const __base = r.key_expire < __now_s ? __now_s : r.key_expire
+    const { error } = await get_supabase()
+      .from('users')
+      .update({ key_expire: __base + __delta })
+      .eq('id', r.id)
+    if (!error) __ok++
+  }
+
+  return __ok
+
+}

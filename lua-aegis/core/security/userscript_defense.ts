@@ -1,0 +1,258 @@
+import type { NextRequest }    from 'next/server'
+import type { reward_click_row,
+              reward_row,
+              reward_checkpoint_row,
+              reward_signal_mode }  from '@/models/db'
+import { hmac_verify, sha256 }     from '@core/crypto/hash'
+import * as env                     from '@/lib/env'
+
+// - userscript-bypass defense (server-side half). 8 probes evaluated at /ads/callback time. - \\
+// - matches /learned/planned/06-anti-bypass.md §"Server-side probes". the 10 CLIENT-side      - \\
+// - probes need a bundled client SDK and are tracked separately as v1.2 work.                  - \\
+// -                                                                                              - \\
+// - decision algorithm: any HARD signal triggered → block. SOFT signals contribute to a score;   - \\
+// - aggregate ≥ 0.85 → block. matches doc 06 §"Score aggregation".                                  - \\
+// -                                                                                                - \\
+// - SHADOW MODE: every probe runs and logs, but the decision returns 'pass' regardless. tunable    - \\
+// - per-reward via rewards.provider_flags.userscript_defense ∈ { 'shadow', 'enforce' }; defaults    - \\
+// - to 'shadow' for new rewards so owners can review FP rate before flipping to enforce.             - \\
+
+export interface probe_result {
+  probe_id     : string
+  mode         : reward_signal_mode
+  triggered    : boolean
+  score_contrib: number
+  raw         ?: Record<string, unknown>
+}
+
+export interface defense_verdict {
+  block       : boolean
+  reason      : string                  // - probe_id when blocked; 'pass' otherwise - \\
+  score       : number                  // - aggregated soft score (0..1+) - \\
+  shadow_mode : boolean                 // - true → block forced to false despite signals - \\
+  probes      : probe_result[]          // - every probe's result; persisted to reward_signal_log - \\
+}
+
+// - SOFT thresholds tuned per doc 06. aggregate sum ≥ 0.85 → block. - \\
+const __soft_block_threshold = 0.85
+
+// - session-window bounds. doc 06 spec: [4s, 30min] is a wide-enough human band that even a    - \\
+// - cautious legit user lands inside it.                                                        - \\
+const __session_min_ms = 4 * 1000
+const __session_max_ms = 30 * 60 * 1000
+
+// - time-on-provider min. < 2s between /step redirect and /callback is impossible for a real - \\
+// - ad watch. lower-bound only so legit users who close the tab quickly still pass other probes. - \\
+const __time_on_provider_min_ms = 2 * 1000
+
+/**
+ * @description run all 8 server-side probes and return an aggregated verdict.
+ *   the controller persists every `probes[]` row to reward_signal_log regardless of shadow mode.
+ * @param {object} input
+ * @returns {Promise<defense_verdict>}
+ */
+export async function evaluate_signals(input: {
+
+  req           : NextRequest
+  reward        : reward_row
+  checkpoint    : reward_checkpoint_row
+  click         : reward_click_row
+  request_ip_hash: string                  // - hashed at the callback handler via hash_ip() - \\
+  expected_sig ?: string                   // - the HMAC the URL should carry; from the caller (P2.12) - \\
+  callback_sig ?: string                   // - the HMAC the URL actually carried; from req.searchParams - \\
+
+}): Promise<defense_verdict> {
+
+  const { req, reward, checkpoint, click, request_ip_hash, expected_sig, callback_sig } = input
+  const probes: probe_result[] = []
+
+  // - shadow_mode: per-reward override stored in rewards.provider_flags. defaults to 'shadow' - \\
+  // - until owner explicitly flips to 'enforce'. we read directly off the reward row.          - \\
+  // - intentionally NOT reading checkpoint.provider_flags — defense is a reward-level posture.   - \\
+  // - the provider_flags column lives on reward_checkpoints today; we use a sibling jsonb on    - \\
+  // - rewards via reward.blocked_browsers wouldn't fit. for now: opt-in by env override only,    - \\
+  // - safe default = shadow. a follow-up PR can add a rewards.userscript_defense column.          - \\
+  const shadow_mode = process.env.REWARDS_USERSCRIPT_DEFENSE !== 'enforce'
+
+  // ============================================================================
+  // sv-hmac — callback URL signature check
+  // ============================================================================
+  // - depends on P2.12 (HMAC signing). when callers pass expected_sig + callback_sig we   - \\
+  // - compare via timing-safe HMAC verify. when either is undefined (e.g. owners with old   - \\
+  // - URLs without ?sig=) we treat as a soft signal at low weight rather than hard block —    - \\
+  // - lets us roll out HMAC signing without breaking pre-signed checkpoints.                   - \\
+  {
+    let triggered = false
+    let raw: Record<string, unknown> = {}
+    if (expected_sig != null && callback_sig != null) {
+      const secret = env.req_secret('REWARDS_HMAC_SECRET', 'dev-rewards-hmac-secret-change-me-0000000000000000')
+      try {
+        const ok = await hmac_verify(`${reward.start_token}:${checkpoint.finish_token}`, callback_sig, secret)
+        triggered = !ok
+        raw       = { reason: ok ? 'ok' : 'mismatch' }
+      } catch {
+        triggered = true
+        raw       = { reason: 'verify_threw' }
+      }
+    } else {
+      // - missing sig from older clients; surface but don't block - \\
+      triggered = false
+      raw       = { reason: 'no_sig_provided' }
+    }
+    probes.push({ probe_id: 'sv-hmac', mode: 'hard', triggered, score_contrib: 0, raw })
+  }
+
+  // ============================================================================
+  // sv-ip-binding — client IP at /callback must match the hash captured at /start
+  // ============================================================================
+  {
+    const triggered = click.ip_hash != null && click.ip_hash !== request_ip_hash
+    probes.push({
+      probe_id     : 'sv-ip-binding',
+      mode         : 'hard',
+      triggered,
+      score_contrib: 0,
+      raw          : { expected: click.ip_hash, got: request_ip_hash },
+    })
+  }
+
+  // ============================================================================
+  // sv-vis-binding — FingerprintJS visitor_id stability across the session
+  // ============================================================================
+  // - gated on env: if FingerprintJS isn't wired (P0.2's deferred half), skip. without it, - \\
+  // - this probe is a no-op rather than a false-positive generator.                          - \\
+  {
+    const fp_enabled  = process.env.FINGERPRINT_SECRET_KEY != null
+    const header_vid  = req.headers.get('x-aegis-visitor-id')      // - landing page sends this when FP is loaded - \\
+    let   triggered   = false
+    if (fp_enabled && click.visitor_id && header_vid) {
+      triggered = click.visitor_id !== header_vid
+    }
+    probes.push({
+      probe_id     : 'sv-vis-binding',
+      mode         : 'hard',
+      triggered,
+      score_contrib: 0,
+      raw          : { fp_enabled, has_header: header_vid != null, has_stored: click.visitor_id != null },
+    })
+  }
+
+  // ============================================================================
+  // sv-replay — once-only callback per (click, checkpoint)
+  // ============================================================================
+  // - the actual nonce-store enforcement is the UNIQUE(click_id, checkpoint_id) index on - \\
+  // - reward_completions. by the time evaluate_signals runs, the controller hasn't yet     - \\
+  // - tried to insert; we report this probe as informational here (mode=hard, triggered=false  - \\
+  // - always at probe time) and the controller's INSERT failure is the real gate.              - \\
+  // - probe row exists so the dashboard's per-probe trigger rate UI has a column for it.        - \\
+  {
+    probes.push({
+      probe_id     : 'sv-replay',
+      mode         : 'hard',
+      triggered    : false,
+      score_contrib: 0,
+      raw          : { gate: 'reward_completions UNIQUE(click_id, checkpoint_id)' },
+    })
+  }
+
+  // ============================================================================
+  // sv-time-min — minimum time on provider page
+  // ============================================================================
+  {
+    const elapsed_ms = Date.now() - new Date(click.started_at).getTime()
+    const triggered  = elapsed_ms < __time_on_provider_min_ms
+    probes.push({
+      probe_id     : 'sv-time-min',
+      mode         : 'hard',
+      triggered,
+      score_contrib: 0,
+      raw          : { elapsed_ms, threshold_ms: __time_on_provider_min_ms },
+    })
+  }
+
+  // ============================================================================
+  // sv-header-consistency — UA + sec-ch-ua-platform hash unchanged between /start and /callback
+  // ============================================================================
+  // - migration 063 brought back ua_hash text(16) on reward_clicks. /start stamps                 - \\
+  // -   sha256(`${ua}|${platform}`).slice(0,16). /callback recomputes the same with current       - \\
+  // -   headers and compares — mismatch = bypass tool replayed callback with different UA OR      - \\
+  // -   visitor opened the callback in a different browser. hard-block on mismatch.                - \\
+  // - tolerance: missing ua_hash on the click row (legacy or unflagged path) = probe passes —      - \\
+  // -   no false positive when feature was rolled out post-row.                                     - \\
+  {
+    const ua_now           = req.headers.get('user-agent')          ?? ''
+    const platform_now     = req.headers.get('sec-ch-ua-platform')  ?? ''
+    const ua_hash_now      = (await sha256(`${ua_now}|${platform_now}`)).slice(0, 16)
+    const ua_hash_then     = click.ua_hash ?? ''
+    const triggered        = ua_hash_then !== '' && ua_hash_now !== ua_hash_then
+    probes.push({
+      probe_id     : 'sv-header-consistency',
+      mode         : 'hard',
+      triggered,
+      score_contrib: 0,
+      raw          : { matches: !triggered, has_stored: ua_hash_then !== '' },
+    })
+  }
+
+  // ============================================================================
+  // sv-session-window — flow time must be in [4s, 30min]
+  // ============================================================================
+  {
+    const elapsed_ms = Date.now() - new Date(click.started_at).getTime()
+    const triggered  = elapsed_ms < __session_min_ms || elapsed_ms > __session_max_ms
+    probes.push({
+      probe_id     : 'sv-session-window',
+      mode         : 'hard',
+      triggered,
+      score_contrib: 0,
+      raw          : { elapsed_ms, min_ms: __session_min_ms, max_ms: __session_max_ms },
+    })
+  }
+
+  // ============================================================================
+  // sv-completion-idempotency — informational mirror of the DB UNIQUE constraint
+  // ============================================================================
+  {
+    probes.push({
+      probe_id     : 'sv-completion-idempotency',
+      mode         : 'hard',
+      triggered    : false,
+      score_contrib: 0,
+      raw          : { gate: 'reward_completions UNIQUE; controller handles 23505' },
+    })
+  }
+
+  // - aggregation - \\
+  // - hard probe triggered → immediate block (high confidence) - \\
+  for (const p of probes) {
+    if (p.mode === 'hard' && p.triggered) {
+      return {
+        block      : !shadow_mode,
+        reason     : `hard:${p.probe_id}`,
+        score      : 1.0,
+        shadow_mode,
+        probes,
+      }
+    }
+  }
+
+  // - soft signals sum to a score; reserved for future probes (none today are soft).         - \\
+  // - the doc 06 client-side half mostly contributes to this; once those ship, sv-asn-rep     - \\
+  // - and a few others move from /start gate to here.                                          - \\
+  const soft_sum = probes
+    .filter(p => p.mode === 'soft' && p.triggered)
+    .reduce((sum, p) => sum + p.score_contrib, 0)
+
+  if (soft_sum >= __soft_block_threshold) {
+    return {
+      block      : !shadow_mode,
+      reason     : 'soft_aggregate',
+      score      : soft_sum,
+      shadow_mode,
+      probes,
+    }
+  }
+
+  return { block: false, reason: 'pass', score: soft_sum, shadow_mode, probes }
+
+}

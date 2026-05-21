@@ -1,0 +1,308 @@
+// - custom Next.js server: hosts both the App Router HTTP routes AND a WebSocket server on the   - \\
+// - same port. all non-`/ws/*` requests are passed straight to Next.js — every existing route    - \\
+// - keeps working unchanged. WebSocket upgrade is gated by a per-session token issued at /start  - \\
+// - and stashed on session.metadata.ws_token; the token never leaves the encrypted /start payload. - \\
+//
+// - run with `npm run dev:ws` (dev) or `npm run start:ws` (production). standard `next dev`/      - \\
+// - `next start` still work — they just won't accept WebSocket upgrades.                          - \\
+
+import { createServer }              from 'node:http'
+import { parse }                     from 'node:url'
+import { timingSafeEqual }           from 'node:crypto'
+import { WebSocketServer }           from 'ws'
+import next                          from 'next'
+import * as sessions_dal             from '@core/database/dal/sessions'
+import * as outbound                 from '@core/database/dal/outbound_messages'
+import {
+  register_socket,
+  unregister_socket,
+  pump_session,
+  notify_shutdown,
+  notify_ping,
+  update_last_pong,
+}                                    from '@core/realtime/ws_registry'
+import { ak1_decrypt }               from '@core/crypto/ak1'
+import { get_redis }                 from '@core/cache/redis'
+import * as rate_limit                from '@core/security/rateLimit'
+
+const __dev      = process.env.NODE_ENV !== 'production'
+const __port     = Number(process.env.PORT ?? 3000)
+const __hostname = process.env.HOSTNAME ?? '0.0.0.0'
+
+// - ws path: /ws/session/<session_uuid>?token=<ws_token> - \\
+const __ws_path_re = /^\/ws\/session\/([0-9a-fA-F-]{36})\/?$/
+
+async function __boot() {
+
+  const __next_app = next({ dev: __dev, hostname: __hostname, port: __port })
+  const __handle   = __next_app.getRequestHandler()
+
+  await __next_app.prepare()
+
+  // - Next.js owns its own upgrade endpoints (HMR `_next/webpack-hmr`, on-demand entries, etc).      - \\
+  // - Forwarding non-/ws/* upgrades to this handler keeps Fast Refresh + dev runtime alive — without - \\
+  // - it the dev client never hydrates and every interactive element on the page becomes inert.      - \\
+  // - MUST be obtained after prepare() — getUpgradeHandler asserts the server has been initialised. - \\
+  const __next_upgrade = __next_app.getUpgradeHandler()
+
+  // - parse(req.url, true) is required so Next.js sees query params + dynamic segments. - \\
+  // - without it API routes mounted under /api/* may 404 in dev mode.                    - \\
+  const __http = createServer((req, res) => {
+    const __parsed_url = parse(req.url ?? '/', true)
+    void __handle(req, res, __parsed_url)
+  })
+
+  const __wss = new WebSocketServer({ noServer: true, perMessageDeflate: false })
+
+  __http.on('upgrade', (req, socket, head) => {
+
+    const __url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`)
+
+    // - only our routes match `/ws/session/<uuid>`; every other upgrade (HMR, on-demand entries, - \\
+    // - turbopack, etc) MUST be forwarded to Next.js's own handler or the dev runtime breaks.    - \\
+    const __m = __ws_path_re.exec(__url.pathname)
+    if (!__m) {
+      void __next_upgrade(req, socket, head)
+      return
+    }
+
+    // - SECURITY: rate-limit WS upgrade attempts per-IP. without this, an attacker who learned a  - \\
+    // - session_id could brute-force the ws_token at line-rate. 30 attempts/min/IP keeps legit    - \\
+    // - reconnect bursts (network blip / dev hot-reload) comfortable while killing scripted brute  - \\
+    // - force. in-memory bucket — same limitation as the rest of rateLimit.ts, moves to Redis      - \\
+    // - alongside that migration.                                                                   - \\
+    const __xff = req.headers['x-forwarded-for']
+    const __ip  = typeof __xff === 'string' && __xff.length > 0
+                    ? (__xff.split(',')[0]?.trim() ?? req.socket.remoteAddress ?? 'unknown')
+                    : (req.socket.remoteAddress ?? 'unknown')
+    const __rl  = rate_limit.check_rate_limit(`ws_upgrade:${__ip}`, 60_000, 30)
+    if (!__rl.allowed) {
+      console.log(`[ - SERVER - ] WS upgrade rate-limited ip=${__ip}`)
+      socket.destroy()
+      return
+    }
+
+    const __session_id = __m[1]
+    const __token      = __url.searchParams.get('token') ?? ''
+
+    console.log(`[ - SERVER - ] WS upgrade attempt session=${__session_id} token_prefix=${__token.slice(0, 6)}…`)
+
+    if (__token.length === 0 || __token.length > 256) {
+      console.log(`[ - SERVER - ] WS upgrade rejected: bad token length=${__token.length}`)
+      socket.destroy()
+      return
+    }
+
+    // - token validation runs against the same sessions row that the loader auth flow created. - \\
+    // - we accept the upgrade only after the token matches metadata.ws_token.                  - \\
+    void (async () => {
+      try {
+
+        const __row = await sessions_dal.session_get(__session_id)
+        if (!__row) {
+          console.log(`[ - SERVER - ] WS upgrade rejected: session ${__session_id} not found / expired`)
+          socket.destroy(); return
+        }
+        if (!__row.started) {
+          console.log(`[ - SERVER - ] WS upgrade rejected: session ${__session_id} exists but not started`)
+          socket.destroy(); return
+        }
+
+        const __meta     = (__row.metadata ?? {}) as Record<string, unknown>
+        const __expected = typeof __meta.ws_token === 'string' ? __meta.ws_token : null
+        const __key      = typeof __meta.key      === 'string' ? __meta.key      : null
+        if (!__expected) {
+          console.log(`[ - SERVER - ] WS upgrade rejected: session ${__session_id} has no ws_token in metadata (re-execute the loader to issue one)`)
+          socket.destroy(); return
+        }
+        // - SECURITY: timingSafeEqual avoids byte-by-byte early-exit timing leaks that `!==` has  - \\
+        // - on string compare. length mismatch is OK to short-circuit — ws_token is fixed-format   - \\
+        // - (24 raw bytes → 32 base64url chars), so length leakage is irrelevant.                   - \\
+        const __exp_buf = Buffer.from(__expected, 'utf8')
+        const __tok_buf = Buffer.from(__token,    'utf8')
+        if (__exp_buf.length !== __tok_buf.length || !timingSafeEqual(__exp_buf, __tok_buf)) {
+          console.log(`[ - SERVER - ] WS upgrade rejected: token mismatch for session ${__session_id} (expected_prefix=${__expected.slice(0,6)}… got_prefix=${__token.slice(0,6)}…)`)
+          socket.destroy(); return
+        }
+        if (!__key) {
+          console.log(`[ - SERVER - ] WS upgrade rejected: session ${__session_id} missing metadata.key (cannot encrypt outgoing frames)`)
+          socket.destroy(); return
+        }
+
+        console.log(`[ - SERVER - ] WS upgrade accepted session=${__session_id}`)
+
+        // - captured at accept time — available in the 25s tick if the session is force-expired - \\
+        const __connect_project_id = __row.project_id ?? null
+        const __connect_user_id    = __row.user_id    ?? null
+
+        __wss.handleUpgrade(req, socket, head, (ws) => {
+
+          register_socket(__session_id, ws, __key)
+
+          ws.on('close', () => unregister_socket(__session_id))
+          ws.on('error', () => unregister_socket(__session_id))
+
+          // - inbound WS frames from the loader. expected types:                                  - \\
+          // -   `pong`        → reply to the 25s server ping; reset liveness clock.                - \\
+          // -   `sessionkill` → LocalPlayer was removed from the Roblox game (PlayerRemoving /      - \\
+          // -                   AncestryChanged) so the loader will never recover this session.     - \\
+          // -                   delete the row immediately and notify any remaining listeners.       - \\
+          // - all frames are AK1-encrypted with the same per-session key the loader used to encrypt; - \\
+          // - silently drop anything that fails to decrypt or doesn't match the schema.              - \\
+          ws.on('message', (data) => {
+            try {
+              const __raw = typeof data === 'string' ? data : data.toString()
+              if (!__raw || __raw.length === 0) return
+              const __plain = ak1_decrypt(__raw, __key)
+              if (!__plain) return
+              const __env = JSON.parse(__plain) as { type?: unknown }
+              if (!__env || typeof __env.type !== 'string') return
+
+              if (__env.type === 'pong') {
+                update_last_pong(__session_id)
+                return
+              }
+
+              if (__env.type === 'sessionkill') {
+                // - fire-and-forget: delete the row + flush registry. socket close runs in `on('close')`. - \\
+                void (async () => {
+                  try {
+                    await sessions_dal.session_delete_by_id(__session_id)
+                  } catch (e) {
+                    console.log(`[ - SERVER - ] sessionkill: delete failed for ${__session_id}:`, (e as Error).message)
+                  }
+                  try { await notify_shutdown(__session_id, '') } catch { /* registry may already be empty */ }
+                  try { ws.close() } catch { /* best-effort */ }
+                })()
+                console.log(`[ - SERVER - ] sessionkill received → row deleted session=${__session_id}`)
+                return
+              }
+            } catch { /* drop malformed frames */ }
+          })
+
+          // - drain anything queued before the loader connected (race between /start and ws connect) - \\
+          void pump_session(__session_id)
+
+          // - WS liveness == session liveness. extend TTL on connect + periodically below so the - \\
+          // - loader can suppress its own HTTP heartbeat POST while the socket is alive.        - \\
+          void sessions_dal.session_refresh(__session_id, 60).catch(() => {})
+
+          // - 25s tick: WS ping + TTL extension + scheduled-shutdown check (kick_at on metadata). - \\
+          // - moves the kick_at check off the heartbeat HTTP path so scheduled shutdowns still    - \\
+          // - fire when the loader has suppressed HTTP polling in favour of WebSocket.            - \\
+          const __ping_iv = setInterval(() => {
+
+            if (ws.readyState !== ws.OPEN) { clearInterval(__ping_iv); return }
+
+            // - WS-level ping (auto-handled by node-ws + auto-pong by client) PLUS an encrypted - \\
+            // - application-level ping envelope. the loader's watchdog resets a 60s timer on any  - \\
+            // - frame received — sending one envelope per 25s keeps the watchdog quiet.            - \\
+            try { ws.ping() } catch { clearInterval(__ping_iv); return }
+            notify_ping(__session_id)
+
+            void (async () => {
+
+              try {
+
+                // - extend TTL first so concurrent fallback paths (any stray heartbeat) don't 401 - \\
+                await sessions_dal.session_refresh(__session_id, 60)
+
+                // - re-read session for fresh metadata (kick_at can be set by /actions at any time) - \\
+                const __row      = await sessions_dal.session_get(__session_id)
+                const __meta     = (__row?.metadata ?? null) as Record<string, unknown> | null
+                const __kick_at  = typeof __meta?.kick_at === 'number' ? __meta.kick_at : null
+                const __now_s    = Math.floor(Date.now() / 1000)
+
+                // - session no longer in DB: force-expired by dashboard or TTL elapsed.             - \\
+                // - the route handler's ws_registry.notify_shutdown may have missed (empty registry - \\
+                // - due to module isolation). kick here as the authoritative fallback.              - \\
+                if (!__row) {
+                  const __payload = JSON.stringify({ t: 'Session Expired', d: 'Your session has been terminated' })
+                  try {
+                    await outbound.outbound_enqueue({
+                      session_id: __session_id,
+                      project_id: __connect_project_id,
+                      user_id   : __connect_user_id,
+                      payload   : __payload,
+                    })
+                  } catch { /* non-fatal */ }
+                  await notify_shutdown(__session_id, __payload)
+                  clearInterval(__ping_iv)
+                  return
+                }
+
+                // - pump any pending outbound messages the route handler couldn't deliver via WS - \\
+                // - (pump_session in the actions controller misses when the registry is empty).    - \\
+                void pump_session(__session_id).catch(() => {})
+
+                if (__kick_at != null && __kick_at <= __now_s) {
+
+                  const __title   = typeof __meta?.kick_title === 'string' ? __meta.kick_title : 'Session Expired'
+                  const __desc    = typeof __meta?.kick_desc  === 'string' ? __meta.kick_desc  : 'You have been shutdowned by the owner -- as a request'
+                  const __payload = JSON.stringify({ t: __title, d: __desc })
+
+                  // - enqueue final toast (drain inside notify_shutdown delivers it via WS) - \\
+                  try {
+                    await outbound.outbound_enqueue({
+                      session_id: __session_id,
+                      project_id: __row.project_id ?? null,
+                      user_id   : __row.user_id    ?? null,
+                      payload   : __payload,
+                    })
+                  } catch { /* non-fatal */ }
+
+                  await notify_shutdown(__session_id, __payload)
+
+                  if (__row.project_id) {
+                    await sessions_dal.session_force_expire(__session_id, __row.project_id).catch(() => false)
+                  }
+
+                  clearInterval(__ping_iv)
+
+                }
+
+              } catch { /* best-effort */ }
+
+            })()
+
+          }, 25_000)
+          ws.on('close', () => clearInterval(__ping_iv))
+
+        })
+
+      } catch (e) {
+        console.log(`[ - SERVER - ] WS upgrade threw for session=${__session_id}:`, (e as Error).message)
+        try { socket.destroy() } catch { /* drop */ }
+      }
+    })()
+
+  })
+
+  __http.listen(__port, () => {
+    console.log(`[ - SERVER - ] next + ws ready on http://${__hostname}:${__port} (dev=${__dev})`)
+    // - eager-init Redis at boot so we log connect status (or REDIS_URL-not-set) immediately.       - \\
+    // - return value intentionally unused — lazy callers still pick up the same singleton later.     - \\
+    // - safe to call: get_redis() never throws; null = degrade to PG fallback per nonce_store.       - \\
+    get_redis()
+  })
+
+  // - script_outbound_messages cleanup: the table has no pg_cron job and the DAL purge helper was - \\
+  // - previously never invoked. one timer per server process is enough (custom server is a single  - \\
+  // - long-running node instance); the 15-min cadence is fast enough that expired/delivered rows    - \\
+  // - never accumulate past a few thousand on a busy project, but slow enough to be cheap.           - \\
+  // - the DAL handles its own errors and the index on expires_at makes the delete near-instant.      - \\
+  const __OUTBOUND_PURGE_INTERVAL_MS = 15 * 60 * 1000
+  setInterval(() => {
+    void outbound.outbound_purge_old()
+      .then(() => { /* silent on success — log only when something happens */ })
+      .catch(err => console.log('[ - SERVER - ] outbound_purge_old failed:', (err as Error).message))
+  }, __OUTBOUND_PURGE_INTERVAL_MS)
+  // - first sweep on boot so a long-stopped server doesn't wait 15 min before reclaiming old rows. - \\
+  void outbound.outbound_purge_old().catch(err => console.log('[ - SERVER - ] outbound_purge_old (boot) failed:', (err as Error).message))
+
+}
+
+__boot().catch((err) => {
+  console.error('[ - SERVER - ] boot failed:', err)
+  process.exit(1)
+})

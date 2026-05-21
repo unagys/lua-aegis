@@ -1,0 +1,212 @@
+// - in-process WebSocket registry — one socket per session_id, shared between server.ts (which   - \\
+// - upgrades incoming WS connections) and the API routes (which call notify after enqueueing). - \\
+// - both run in the SAME Node process via the custom server.ts bootstrap, but Next.js bundles - \\
+// - route.ts handlers separately so a plain `const __sockets = new Map(...)` would give the    - \\
+// - server and the routes DIFFERENT map instances. stash it on globalThis to share it for real - \\
+// - (also survives Next.js dev hot-reloads of this module).                                     - \\
+// - nothing here is durable: messages still hit script_outbound_messages so heartbeat HTTP      - \\
+// - fallback delivers them on executors that lack WebSocket support.                            - \\
+
+import type { WebSocket }      from 'ws'
+import * as outbound           from '@core/database/dal/outbound_messages'
+import { ak1_encrypt }         from '@core/crypto/ak1'
+
+// - per-session WS plus the ak1 user_key so outgoing frames can be encrypted on the same wire - \\
+// - cipher the loader uses for /init and /start payloads. last_pong_at tracks the most recent  - \\
+// - app-level pong from the loader (server pings every 25s, loader replies immediately with    - \\
+// - an encrypted pong); used by is_app_alive to distinguish TCP-open from handler-healthy.      - \\
+interface __live_socket {
+  ws           : WebSocket
+  key          : string
+  last_pong_at : number
+}
+
+// - app-level liveness threshold. server pings every 25s and a healthy loader pongs back in     - \\
+// - <100ms; a 60s window allows for one full ping cycle to be missed before treating the         - \\
+// - session as application-stale. matches the loader's __ws_silence_threshold so both sides agree. - \\
+const __APP_ALIVE_THRESHOLD_MS = 60_000
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __aegis_ws_sockets: Map<string, __live_socket> | undefined
+}
+
+// - per-module-instance fingerprint. when register_socket and pump_session log DIFFERENT ids, - \\
+// - it proves two distinct module instances are running and globalThis sharing is the only fix. - \\
+// - when they log the SAME id, the bug is elsewhere (timing race, wrong session_id, etc).        - \\
+const __module_id = Math.random().toString(36).slice(2, 10)
+console.log(`[ - WS_REGISTRY - ] module loaded id=${__module_id} globalThis_has_registry=${!!globalThis.__aegis_ws_sockets}`)
+
+function __sockets(): Map<string, __live_socket> {
+  if (!globalThis.__aegis_ws_sockets) {
+    globalThis.__aegis_ws_sockets = new Map<string, __live_socket>()
+    console.log(`[ - WS_REGISTRY - ] created globalThis registry from module id=${__module_id}`)
+  }
+  return globalThis.__aegis_ws_sockets
+}
+
+/**
+ * @description build the on-wire envelope: `{type,payload}` JSON → ak1-encrypted with the session's
+ *   user_key. matches the loader's decrypt path.
+ * @param {string} key
+ * @param {'message' | 'kick'} type
+ * @param {string} inner_payload
+ * @returns {string}
+ */
+function __seal(key: string, type: 'message' | 'kick' | 'ping', inner_payload: string): string {
+  return ak1_encrypt(JSON.stringify({ type, payload: inner_payload }), key)
+}
+
+/**
+ * @description register a WebSocket as the live channel for this session_id.
+ *   any prior socket for the same id is closed first (only one connection per session).
+ * @param {string} session_id
+ * @param {WebSocket} ws
+ * @param {string} key - session user_key used to ak1-encrypt outgoing frames
+ */
+export function register_socket(session_id: string, ws: WebSocket, key: string): void {
+
+  const __map   = __sockets()
+  const __prior = __map.get(session_id)
+  if (__prior && __prior.ws !== ws) {
+    try { __prior.ws.close(4000, 'replaced_by_new_connection') } catch { /* drop */ }
+  }
+  // - last_pong_at seeded with now: a freshly-connected session is considered alive immediately - \\
+  // - so the first /actions call after upgrade doesn't have to wait for the first ping cycle.    - \\
+  __map.set(session_id, { ws, key, last_pong_at: Date.now() })
+  console.log(`[ - WS_REGISTRY - ] register session=${session_id} (total live=${__map.size}) module=${__module_id}`)
+
+}
+
+/**
+ * @description remove a session from the registry. called on socket close.
+ * @param {string} session_id
+ */
+export function unregister_socket(session_id: string): void {
+
+  const __map = __sockets()
+  if (__map.delete(session_id)) {
+    console.log(`[ - WS_REGISTRY - ] unregister session=${session_id} (total live=${__map.size})`)
+  }
+
+}
+
+/**
+ * @description has a live socket for this session? checks TCP-level openness only — for a stricter
+ *   check that also verifies the loader's app-level handler is responding to pings, use is_app_alive.
+ * @param {string} session_id
+ * @returns {boolean}
+ */
+export function has_socket(session_id: string): boolean {
+
+  const __live = __sockets().get(session_id)
+  return !!__live && __live.ws.readyState === __live.ws.OPEN
+
+}
+
+/**
+ * @description record an application-level pong from the loader. called by server.ts inside the
+ *   per-socket message handler whenever a decrypted envelope of `type:'pong'` arrives.
+ * @param {string} session_id
+ */
+export function update_last_pong(session_id: string): void {
+
+  const __live = __sockets().get(session_id)
+  if (!__live) return
+  __live.last_pong_at = Date.now()
+
+}
+
+/**
+ * @description is the loader's application-layer handler responsive? returns true only when both
+ *   the TCP socket is open AND a pong was received within __APP_ALIVE_THRESHOLD_MS. callers like
+ *   /api/v3/.../actions use this to decide whether the WS path is reliable enough to attempt
+ *   instant delivery, or whether to expect HTTP heartbeat fallback to deliver the message.
+ * @param {string} session_id
+ * @returns {boolean}
+ */
+export function is_app_alive(session_id: string): boolean {
+
+  const __live = __sockets().get(session_id)
+  if (!__live || __live.ws.readyState !== __live.ws.OPEN) return false
+  return Date.now() - __live.last_pong_at <= __APP_ALIVE_THRESHOLD_MS
+
+}
+
+/**
+ * @description drain any pending outbound messages for this session and push them via the live
+ *   WebSocket if one exists. called by /api/v3/.../actions immediately after enqueue so connected
+ *   sessions see the message in <50ms instead of waiting for the next heartbeat tick.
+ *   atomic drain prevents the heartbeat from also delivering the same message.
+ * @param {string} session_id
+ * @returns {Promise<boolean>} true when delivered via WS, false when no live connection
+ */
+export async function pump_session(session_id: string): Promise<boolean> {
+
+  const __map  = __sockets()
+  const __live = __map.get(session_id)
+  if (!__live || __live.ws.readyState !== __live.ws.OPEN) {
+    console.log(`[ - WS_REGISTRY - ] pump miss session=${session_id} (live=${__map.size}, ws_state=${__live?.ws.readyState ?? 'absent'}) module=${__module_id}`)
+    return false
+  }
+
+  const __msgs = await outbound.outbound_drain_for_session(session_id).catch(() => [] as string[])
+  console.log(`[ - WS_REGISTRY - ] pump session=${session_id} drained=${__msgs.length} module=${__module_id}`)
+  for (const __payload of __msgs) {
+    try { __live.ws.send(__seal(__live.key, 'message', __payload)) } catch { /* drop */ }
+  }
+  return true
+
+}
+
+/**
+ * @description send an encrypted application-level ping. the loader's watchdog uses ANY incoming
+ *   frame to reset its 60s liveness timer — sending one envelope every 25s keeps the loader from
+ *   self-kicking on dev pauses or transient network silence. the loader treats `type:'ping'` as
+ *   a no-op envelope (no toast, no kick) — only the OnMessage timestamp matters.
+ * @param {string} session_id
+ * @returns {boolean} true when sent on a live socket
+ */
+export function notify_ping(session_id: string): boolean {
+
+  const __live = __sockets().get(session_id)
+  if (!__live || __live.ws.readyState !== __live.ws.OPEN) return false
+  try { __live.ws.send(__seal(__live.key, 'ping', '')) } catch { return false }
+  return true
+
+}
+
+/**
+ * @description push final shutdown notification + close the socket with a "kick" code.
+ *   the loader's OnClose handler treats code 4001 as "shutdown by owner" and calls security.kick
+ *   immediately — no need to wait for the next heartbeat 401.
+ * @param {string} session_id
+ * @param {string} fallback_payload - JSON string sent if no message was queued
+ * @returns {Promise<boolean>} true when a live socket existed and was closed
+ */
+export async function notify_shutdown(
+
+  session_id      : string,
+  fallback_payload: string,
+
+): Promise<boolean> {
+
+  const __map  = __sockets()
+  const __live = __map.get(session_id)
+  if (!__live || __live.ws.readyState !== __live.ws.OPEN) {
+    console.log(`[ - WS_REGISTRY - ] kick miss session=${session_id} (live=${__map.size})`)
+    return false
+  }
+
+  // - drain whatever the dashboard just enqueued; falls back to a default kick payload - \\
+  const __msgs   = await outbound.outbound_drain_for_session(session_id).catch(() => [] as string[])
+  const __chosen = __msgs[0] ?? fallback_payload
+
+  console.log(`[ - WS_REGISTRY - ] kick session=${session_id} drained=${__msgs.length}`)
+  try { __live.ws.send(__seal(__live.key, 'kick', __chosen)) } catch { /* drop */ }
+  try { __live.ws.close(4001, 'session_terminated') }         catch { /* drop */ }
+
+  __map.delete(session_id)
+  return true
+
+}

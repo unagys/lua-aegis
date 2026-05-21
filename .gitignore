@@ -1,0 +1,19 @@
+# - deps / build output - \\
+node_modules
+.next
+dist
+out
+build
+*.tsbuildinfo
+
+# - env / secrets — NEVER commit. keep only .example files - \\
+.env
+.env.*
+!.env.example
+
+# - misc - \\
+.DS_Store
+*.log
+npm-debug.log*
+.vercel
+coverage
