@@ -10,7 +10,7 @@ import * as session_store            from '@core/security/session_store'
 import * as sessions_dal             from '@core/database/dal/sessions'
 import * as hash                     from '@core/crypto/hash'
 import * as projects_dal             from '@core/database/dal/projects'
-import { get_script_file }           from '@core/storage/r2'
+import { get_script_file_cached }    from '@core/storage/r2'
 import { derive_envelope_key }       from '@core/crypto/envelope'
 import * as v9                       from './_v9_envelope'
 import { __auth_uuid_re,
@@ -107,7 +107,7 @@ export async function handle_v9_script_serve(
   // - are never uploaded. serve the obfuscated blob; an authenticated attacker hitting this endpoint - \\
   // - directly gets the same obfuscated payload as /api/v9/pl, nothing readable.                      - \\
   let script_source: string
-  try   { script_source = await get_script_file(script_row.obfuscated_file_path) }
+  try   { script_source = await get_script_file_cached(script_row.obfuscated_file_path) }
   catch { return v9.v9_unauthorized('unknown', opts, ip_hash, { session_id, stage: 'r2_error' }) }
 
   return v9.seal_v9_response({ src: script_source }, session.key, envelope_key, hdrs)

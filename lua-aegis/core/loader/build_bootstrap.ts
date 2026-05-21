@@ -317,16 +317,17 @@ export function build_bootstrap(params: {
   const luaegisinit_url = app_url + '/scripts/v4/req/luaegisinit.luau'
 
   // - assemble final bootstrap lines - \\
-  // - cache layout: lgch77___/<cache_version>/lgcache<template_hash>.lua - \\
-  // - cache_version = manual bump knob; template_hash = sha1 of current template (auto) - \\
-  // - filename embeds the hash → updated template = different filename = automatic refetch - \\
-  // - bumped to v4 to invalidate stale cached loaders that contained the unpatched               - \\
-  // - `__AEGIS_BASE_URL__` placeholder. cache filename = "lgcache<template_hash>.lua" but        - \\
-  // - template_hash is computed from the on-disk template (unsubstituted) — so two different     - \\
-  // - served loaders (placeholder vs patched) collide on the same cache key. bumping the version - \\
-  // - changes the parent directory, forcing a clean re-fetch on every executor.                   - \\
+  // - cache layout: FLAT single file in the executor workspace root → "lgch77____<ver>_<hash>.lua" - \\
+  // - NO subfolders: makefolder/isfolder support varies across executors, and writefile into a      - \\
+  // - missing subfolder fails silently → cache never persists → loader re-fetched every run. a flat - \\
+  // - root-level file only needs readfile + writefile, which virtually every UNC executor exposes.   - \\
+  // - cache_version = manual bump knob (bump to bust every client cache, e.g. after a secret rotate  - \\
+  // - that didn't change the template). template_hash = sha1(template + app_url) → template change   - \\
+  // - auto-invalidates. both are baked into the filename so a changed loader = different file.        - \\
   const __cache_version = 'v4'
   const __cache_root    = 'lgch77___'
+  // - filename prefix: "lgch77___" + "_" + "v4" + "_"  →  flat, workspace-root - \\
+  const __cache_file_prefix = __cache_root + '_' + __cache_version + '_'
 
   // - sha1 of current template + app_url — cache key reflects what the served loader actually   - \\
   // - looks like, not just the raw on-disk template. without app_url in the hash, two different  - \\
@@ -338,8 +339,8 @@ export function build_bootstrap(params: {
 
   // - per-build random variable names - \\
   const _vsc = _rv(), _vbx = _rv(), _vty = _rv(), _vpc = _rv(), _vls = _rv()
-  const _vrf = _rv(), _vwf = _rv(), _vmf = _rv(), _vif = _rv()
-  const _vcr = _rv(), _vcd = _rv(), _vcf = _rv()
+  const _vrf = _rv(), _vwf = _rv()
+  const _vcf = _rv()
   const _vlgs = _rv(), _vfn = _rv(), _vfn2 = _rv(), _vr = _rv(), _vgm = _rv(), _vhg = _rv()
   const _vfnt = _rv(), _vstt = _rv()
   const _vmk = _rv(), _veu = _rv(), _vdu = _rv(), _vi = _rv()
@@ -370,28 +371,23 @@ export function build_bootstrap(params: {
     // executor globals via rawget
     `local ${_vrf}=rawget(_G,${_vsc}(${_cc('readfile')}))`,
     `local ${_vwf}=rawget(_G,${_vsc}(${_cc('writefile')}))`,
-    `local ${_vmf}=rawget(_G,${_vsc}(${_cc('makefolder')}))`,
-    `local ${_vif}=rawget(_G,${_vsc}(${_cc('isfolder')}))`,
     // XOR-decode URL at runtime
     `local ${_vmk}={${_url_mask.join(',')}}`,
     `local ${_veu}={${_url_enc.join(',')}}`,
     `local ${_vdu}={}`,
     `for ${_vi}=1,#${_veu} do ${_vdu}[${_vi}]=${_vbx}(${_veu}[${_vi}],${_vmk}[((${_vi}-1)%#${_vmk})+1]) end`,
     // cache path from char codes
-    `local ${_vcr}=${_vsc}(${_cc(__cache_root)})`,
-    `local ${_vcd}=${_vcr}.."/"..(${_vsc}(${_cc(__cache_version)}))`,
-    `local ${_vcf}=${_vcd}.."/"..(${_vsc}(${_cc('lgcache')})).."${__template_hash}"..(${_vsc}(${_cc('.lua')}))`,
+    `local ${_vcf}=(${_vsc}(${_cc(__cache_file_prefix)})).."${__template_hash}"..(${_vsc}(${_cc('.lua')}))`,
     // more junk
-    `local ${_jv[4]}=${_vty}(${_vcr})`,
+    `local ${_jv[4]}=${_vty}(${_vcf})`,
     `local ${_jv[5]}=math.floor(0x0)`,
     // cache hit
     `local ${_vlgs}`,
     `if ${_vty}(${_vrf})==${_vfnt} then ${_vpc}(function()${_vlgs}=${_vrf}(${_vcf})end) end`,
     `if ${_vlgs} and #${_vlgs}>0x7D0 then local ${_vfn};${_vpc}(function()${_vfn}=${_vls}(${_vlgs})end);if ${_vty}(${_vfn})==${_vfnt} then return ${_vfn}() end end`,
-    // folder creation
+    // junk
     `local ${_jv[6]}=${_vty}(nil)`,
-    `if ${_vty}(${_vmf})==${_vfnt} and ${_vty}(${_vif})==${_vfnt} then if not ${_vif}(${_vcr}) then ${_vpc}(${_vmf},${_vcr}) end;if not ${_vif}(${_vcd}) then ${_vpc}(${_vmf},${_vcd}) end end`,
-    // fetch + run
+    // fetch + run (flat cache: writefile to workspace root, no folder needed)
     `local ${_jv[7]}=math.floor(0x0)`,
     `local ${_vgm}=game`,
     `local ${_vhg}=${_vgm}.HttpGet`,

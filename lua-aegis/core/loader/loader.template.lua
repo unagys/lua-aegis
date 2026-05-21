@@ -2967,7 +2967,6 @@ lua_aegis.bootstrapper.steps = {
         -- - HWID-only blacklist (server resolves no user). dev_mode still short-circuits to ok=true.    - \
         local anti_tamper_ok, anti_tamper_reason = __sealed_gated_anti_tamper()
         if not anti_tamper_ok then
-            warn('[aegis] anti-tamper: ' .. stdlib.tostring(anti_tamper_reason))
             lua_aegis.dev.log('security', 'FATAL: anti_tamper failed reason=' .. stdlib.tostring(anti_tamper_reason))
             -- - pass ctx.user_key so server's resolve_key sees the real user → user_ban applied to     - \
             -- - the whitelisted account too (not just HWID). without it the report falls through to a   - \
@@ -3075,7 +3074,6 @@ lua_aegis.bootstrapper.steps = {
         if not init_response then
             local __error_message = stdlib.tostring(init_error or '')
             lua_aegis.dev.log('init', 'FATAL: ' .. __error_message)
-            warn('[aegis] init: ' .. __error_message)
             -- - server sent a user-readable '! reason' message, show it directly - \\
             if __error_message:sub(1, 2) == '! ' then
                 __sealed_kick_by_key('access_denied', __error_message:sub(3))
@@ -3247,7 +3245,6 @@ lua_aegis.bootstrapper.steps = {
         else
             local __at_ok, __at_reason = __sealed_gated_anti_tamper()
             if not __at_ok then
-                warn('[aegis] anti-tamper (pre-start): ' .. stdlib.tostring(__at_reason))
                 lua_aegis.dev.log('security', 'FATAL pre-start: ' .. stdlib.tostring(__at_reason))
                 lua_aegis.bootstrapper.__send_tamper_report(5, user_key)
                 lua_aegis.security.crash_after(1.5)
@@ -3267,7 +3264,6 @@ lua_aegis.bootstrapper.steps = {
         if not start_response then
             local __start_err = stdlib.tostring(start_error or '')
             lua_aegis.dev.log('start', 'FATAL: ' .. __start_err)
-            warn('[aegis] start: ' .. __start_err)
             -- - server sent a user-readable '! reason' message (rate limit, etc.) — surface its body  - \\
             -- - directly so the user sees something actionable instead of generic "auth start failed". - \\
             if __start_err:sub(1, 2) == '! ' then
@@ -3280,7 +3276,6 @@ lua_aegis.bootstrapper.steps = {
 
         if stdlib.type(start_response.k) ~= 'string' or #start_response.k ~= 32 then
             lua_aegis.dev.log('start', 'FATAL: invalid cdn_key shape')
-            warn('[aegis] start_resp: invalid cdn_key')
             __sealed_kick_by_key('auth_start_failed')
             return false
         end
@@ -3320,7 +3315,6 @@ lua_aegis.bootstrapper.steps = {
         do
             local __pre_exec_ok, __pre_exec_reason = __sealed_gated_anti_tamper()
             if not __pre_exec_ok then
-                warn('[aegis] anti-tamper: ' .. stdlib.tostring(__pre_exec_reason))
                 lua_aegis.dev.log('security', 'FATAL pre-exec: ' .. stdlib.tostring(__pre_exec_reason))
                 lua_aegis.bootstrapper.__send_tamper_report(5, ctx.user_key)
                 lua_aegis.security.crash_after(1.5)
@@ -3343,7 +3337,6 @@ lua_aegis.bootstrapper.steps = {
         local __script_source = lua_aegis.ak1.decrypt_b64(ctx.cdn_blob, ctx.cdn_key)
         if not __script_source then
             lua_aegis.dev.log('cdn', 'FATAL: cdn decrypt failed')
-            warn('[aegis] cdn_decrypt: failed')
             __sealed_kick_by_key('script_load_failed')
             return false
         end
@@ -3376,7 +3369,6 @@ lua_aegis.bootstrapper.steps = {
             local __frame_gap  = __frame_t1 - __frame_t0
             if __frame_gap > 2 then
                 lua_aegis.dev.log('security', 'FATAL frame_gap=' .. stdlib.tostring(__frame_gap) .. ' (>2 frames — suspect yield-based dump)')
-                warn('[aegis] anti-tamper: frame_gap=' .. stdlib.tostring(__frame_gap))
                 lua_aegis.bootstrapper.__send_tamper_report(5, ctx.user_key)
                 lua_aegis.security.crash_after(1.5)
                 __sealed_kick_by_key('anti_tamper')
@@ -3386,7 +3378,6 @@ lua_aegis.bootstrapper.steps = {
 
         if stdlib.type(__script_function) ~= 'function' then
             lua_aegis.dev.log('exec', 'FATAL loadstring: ' .. stdlib.tostring(__script_function_error))
-            warn('[aegis] loadstring: ' .. stdlib.tostring(__script_function_error))
             __sealed_kick_by_key('script_exec_failed')
             return false
         end
@@ -3417,7 +3408,6 @@ lua_aegis.bootstrapper.steps = {
         local __script_ok, __script_error = stdlib.pcall(__script_function, ctx.cdn_key)
         if not __script_ok then
             lua_aegis.dev.log('exec', 'FATAL pcall: ' .. stdlib.tostring(__script_error))
-            warn('[aegis] exec: ' .. stdlib.tostring(__script_error))
             __sealed_kick_by_key('script_exec_failed')
             return false
         end
@@ -3677,7 +3667,6 @@ lua_aegis.bootstrapper.steps = {
                         -- - chance to take over. now we just clear __ws_active and let the HTTP heartbeat - \
                         -- - loop sustain the session — server-side session_force_expire still 401s us.    - \
                         lua_aegis.dev.log('ws', 'closed unexpectedly — falling back to HTTP heartbeat')
-                        warn('[aegis] ws: connection lost, switching to HTTP heartbeat')
                     end))
                 end
 
@@ -3693,7 +3682,6 @@ lua_aegis.bootstrapper.steps = {
                         if __silence > __ws_silence_threshold then
                             __ws_active = false
                             lua_aegis.dev.log('ws', string.format('silent for %.1fs (>%ds threshold) — falling back to HTTP heartbeat', __silence, __ws_silence_threshold))
-                            warn('[aegis] ws: ping timeout, switching to HTTP heartbeat')
                             return
                         end
                     end
@@ -3705,7 +3693,6 @@ lua_aegis.bootstrapper.steps = {
                 -- - initial connect failed (server unreachable / handshake refused) — graceful fallback - \
                 -- - to HTTP heartbeat. mid-session disconnect (after a successful connect) STILL kicks.  - \
                 lua_aegis.dev.log('ws', 'initial connect failed — falling back to HTTP GET heartbeat')
-                warn('[aegis] ws: initial connect failed, using HTTP fallback')
             end
 
         else

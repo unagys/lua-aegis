@@ -151,3 +151,55 @@ export async function get_script_file(key: string): Promise<string> {
   return Buffer.concat(chunks).toString('utf-8')
 
 }
+
+// - in-memory obfuscated-blob cache. the /pl preload + script_serve hot path fetched the SAME       - \\
+// - per-script obfuscated blob from R2 on EVERY execute; that R2 round-trip dominated load latency.  - \\
+// - the blob is identical across all users (per-session AK1 is applied AFTER fetch), so a            - \\
+// - process-wide cache is safe. bounded LRU + TTL; explicitly busted on re-obfuscation              - \\
+// - (obfuscate_and_store calls invalidate_script_file). lives in the long-running pm2 process.        - \\
+const __blob_cache                          = new Map<string, { content: string; expires: number }>()
+const __blob_cache_max                      = 64                 // - cap entries; Luraph blobs are large - \\
+const __blob_cache_ttl_ms                   = 5 * 60 * 1000      // - 5 min safety net beyond explicit invalidation - \\
+
+/**
+ * @description drop a cached blob so the next read re-fetches from R2. call after re-uploading the
+ *   object at `key` (deterministic obfuscated key → same path, new content).
+ * @param {string} key - the R2 object key
+ * @returns {void}
+ */
+export function invalidate_script_file(key: string): void {
+
+  __blob_cache.delete(key)
+
+}
+
+/**
+ * @description like get_script_file but served from a bounded in-memory LRU+TTL cache. used by the
+ *   delivery hot path (/pl, script_serve) so repeated executes don't pay an R2 round-trip each time.
+ * @param {string} key - the R2 object key
+ * @returns {Promise<string>} raw file content as UTF-8 string
+ */
+export async function get_script_file_cached(key: string): Promise<string> {
+
+  const now = Date.now()
+  const hit = __blob_cache.get(key)
+  if (hit && hit.expires > now) {
+    // - LRU touch: re-insert so this key becomes most-recently-used - \\
+    __blob_cache.delete(key)
+    __blob_cache.set(key, hit)
+    return hit.content
+  }
+
+  const content = await get_script_file(key)
+  __blob_cache.set(key, { content, expires: now + __blob_cache_ttl_ms })
+
+  // - evict oldest entries while over the cap (Map preserves insertion order) - \\
+  while (__blob_cache.size > __blob_cache_max) {
+    const oldest = __blob_cache.keys().next().value
+    if (oldest === undefined) break
+    __blob_cache.delete(oldest)
+  }
+
+  return content
+
+}

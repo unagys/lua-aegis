@@ -8,7 +8,7 @@ import * as rate_limit               from '@core/security/rateLimit'
 import * as middleware               from '@core/security/requestGuard'
 import * as ak1                      from '@core/crypto/ak1'
 import * as projects_dal             from '@core/database/dal/projects'
-import { get_script_file }           from '@core/storage/r2'
+import { get_script_file_cached }    from '@core/storage/r2'
 import { derive_cdn_key,
          derive_ffa_cdn_key }        from '@core/crypto/derive_key'
 import { __rl_preload,
@@ -185,7 +185,7 @@ export async function handle_preload(req: NextRequest): Promise<NextResponse> {
   // - implicit via AK1 — wrong key produces a garbage blob.                                           - \\
   let wrapped: string
   try {
-    wrapped = await get_script_file(script_row.obfuscated_file_path)
+    wrapped = await get_script_file_cached(script_row.obfuscated_file_path)
   } catch {
     return new NextResponse('r2_error', { status: 500, headers: hdrs })
   }

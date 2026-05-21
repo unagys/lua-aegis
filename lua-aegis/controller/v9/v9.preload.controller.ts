@@ -12,7 +12,7 @@ import * as hash                     from '@core/crypto/hash'
 import * as audit                    from '@core/logger/audit'
 import * as projects_dal             from '@core/database/dal/projects'
 import { consume_nonce }             from '@core/security/nonce_store'
-import { get_script_file }           from '@core/storage/r2'
+import { get_script_file_cached }    from '@core/storage/r2'
 import { derive_cdn_key,
          derive_ffa_cdn_key }        from '@core/crypto/derive_key'
 import { __rl_preload,
@@ -159,7 +159,7 @@ export async function handle_v9_preload(req: NextRequest): Promise<NextResponse>
   // - directly; cdn_key authentication is implicit via AK1 (wrong key → garbage blob).               - \\
   let wrapped: string
   try {
-    wrapped = await get_script_file(script_row.obfuscated_file_path)
+    wrapped = await get_script_file_cached(script_row.obfuscated_file_path)
   } catch {
     return __unauth('unknown', { stage: 'r2_error' })
   }

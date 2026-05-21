@@ -7,7 +7,7 @@ import * as middleware               from '@core/security/requestGuard'
 import * as session_store            from '@core/security/session_store'
 import * as ak1                      from '@core/crypto/ak1'
 import * as projects_dal             from '@core/database/dal/projects'
-import { get_script_file }           from '@core/storage/r2'
+import { get_script_file_cached }    from '@core/storage/r2'
 import { __rl_execute }              from '@/lib/constants'
 
 /**
@@ -80,7 +80,7 @@ export async function handle_script_serve(
   // - the same obfuscated payload as /api/v8/preload, nothing readable.                               - \\
   let script_source: string
   try {
-    script_source = await get_script_file(script_row.obfuscated_file_path)
+    script_source = await get_script_file_cached(script_row.obfuscated_file_path)
   } catch {
     return new NextResponse('r2_error', { status: 500, headers: hdrs })
   }

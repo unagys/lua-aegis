@@ -280,6 +280,9 @@ export async function obfuscate_and_store(
     const __r2    = await __get_r2_mod()
     const __dal   = await __get_dal_mod()
     const obf_key = await __r2.upload_obfuscated_file(project_id, script_id, obf_buf)
+    // - bust the delivery hot-path cache: the obfuscated key is deterministic, so a re-save overwrites - \\
+    // - the same R2 object with new content. without this, /pl would serve the stale cached blob.       - \\
+    __r2.invalidate_script_file(obf_key)
     await __dal.script_set_obfuscated_artifacts(script_id, project_id, {
       obfuscated_file_path: obf_key,
       obfuscated_file_size: obf_buf.length,
