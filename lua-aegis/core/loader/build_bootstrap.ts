@@ -317,17 +317,15 @@ export function build_bootstrap(params: {
   const luaegisinit_url = app_url + '/scripts/v4/req/luaegisinit.luau'
 
   // - assemble final bootstrap lines - \\
-  // - cache layout: FLAT single file in the executor workspace root → "lgch77____<ver>_<hash>.lua" - \\
-  // - NO subfolders: makefolder/isfolder support varies across executors, and writefile into a      - \\
-  // - missing subfolder fails silently → cache never persists → loader re-fetched every run. a flat - \\
-  // - root-level file only needs readfile + writefile, which virtually every UNC executor exposes.   - \\
-  // - cache_version = manual bump knob (bump to bust every client cache, e.g. after a secret rotate  - \\
-  // - that didn't change the template). template_hash = sha1(template + app_url) → template change   - \\
-  // - auto-invalidates. both are baked into the filename so a changed loader = different file.        - \\
-  const __cache_version = 'v4'
-  const __cache_root    = 'lgch77___'
-  // - filename prefix: "lgch77___" + "_" + "v4" + "_"  →  flat, workspace-root - \\
-  const __cache_file_prefix = __cache_root + '_' + __cache_version + '_'
+  // - cache layout: __lgcache7/bsloader/<template_hash>.lua  (folder, in executor workspace).         - \\
+  // - file API (readfile/writefile/makefolder/isfolder) is resolved robustly: rawget(_G) first, then  - \\
+  // - fall back to the script env via getfenv — so executors that inject these through __index        - \\
+  // - (MacSploit etc.) still resolve them instead of silently no-op'ing the cache.                     - \\
+  // - cache busting: bump the trailing number on __cache_root (__lgcache7 → __lgcache8) to invalidate  - \\
+  // - every client cache (e.g. after a BOOTSTRAP_SECRET rotate that didn't change the template).        - \\
+  // - template_hash = sha1(template + app_url) is the filename → template change auto-invalidates.       - \\
+  const __cache_root = '__lgcache7'
+  const __cache_sub  = 'bsloader'
 
   // - sha1 of current template + app_url — cache key reflects what the served loader actually   - \\
   // - looks like, not just the raw on-disk template. without app_url in the hash, two different  - \\
@@ -339,9 +337,9 @@ export function build_bootstrap(params: {
 
   // - per-build random variable names - \\
   const _vsc = _rv(), _vbx = _rv(), _vty = _rv(), _vpc = _rv(), _vls = _rv()
-  const _vrf = _rv(), _vwf = _rv()
-  const _vcf = _rv()
-  const _venv = _rv()
+  const _vrf = _rv(), _vwf = _rv(), _vmf = _rv(), _vif = _rv()
+  const _vcr = _rv(), _vcd = _rv(), _vcf = _rv()
+  const _venv = _rv(), _vR = _rv(), _vn = _rv(), _vv = _rv()
   const _vlgs = _rv(), _vfn = _rv(), _vfn2 = _rv(), _vr = _rv(), _vgm = _rv(), _vhg = _rv()
   const _vfnt = _rv(), _vstt = _rv()
   const _vmk = _rv(), _veu = _rv(), _vdu = _rv(), _vi = _rv()
@@ -372,15 +370,20 @@ export function build_bootstrap(params: {
     // executor file API — rawget(_G) first (fast, hook-resistant); fall back to the script env via
     // getfenv so executors that inject these through __index (MacSploit, etc.) still resolve them.
     `local ${_venv}=(${_vty}(getfenv)==${_vfnt} and getfenv(1)) or _G`,
-    `local ${_vrf}=rawget(_G,${_vsc}(${_cc('readfile')}));if ${_vty}(${_vrf})~=${_vfnt} then ${_vpc}(function() ${_vrf}=${_venv}[${_vsc}(${_cc('readfile')})] end) end`,
-    `local ${_vwf}=rawget(_G,${_vsc}(${_cc('writefile')}));if ${_vty}(${_vwf})~=${_vfnt} then ${_vpc}(function() ${_vwf}=${_venv}[${_vsc}(${_cc('writefile')})] end) end`,
+    `local ${_vR}=function(${_vn}) local ${_vv}=rawget(_G,${_vn});if ${_vty}(${_vv})~=${_vfnt} then ${_vpc}(function() ${_vv}=${_venv}[${_vn}] end) end;return ${_vv} end`,
+    `local ${_vrf}=${_vR}(${_vsc}(${_cc('readfile')}))`,
+    `local ${_vwf}=${_vR}(${_vsc}(${_cc('writefile')}))`,
+    `local ${_vmf}=${_vR}(${_vsc}(${_cc('makefolder')}))`,
+    `local ${_vif}=${_vR}(${_vsc}(${_cc('isfolder')}))`,
     // XOR-decode URL at runtime
     `local ${_vmk}={${_url_mask.join(',')}}`,
     `local ${_veu}={${_url_enc.join(',')}}`,
     `local ${_vdu}={}`,
     `for ${_vi}=1,#${_veu} do ${_vdu}[${_vi}]=${_vbx}(${_veu}[${_vi}],${_vmk}[((${_vi}-1)%#${_vmk})+1]) end`,
-    // cache path from char codes
-    `local ${_vcf}=(${_vsc}(${_cc(__cache_file_prefix)})).."${__template_hash}"..(${_vsc}(${_cc('.lua')}))`,
+    // cache path: __lgcache7/bsloader/<hash>.lua  (folder layout, char-encoded)
+    `local ${_vcr}=${_vsc}(${_cc(__cache_root)})`,
+    `local ${_vcd}=${_vcr}.."/"..${_vsc}(${_cc(__cache_sub)})`,
+    `local ${_vcf}=${_vcd}.."/".."${__template_hash}"..${_vsc}(${_cc('.lua')})`,
     // more junk
     `local ${_jv[4]}=${_vty}(${_vcf})`,
     `local ${_jv[5]}=math.floor(0x0)`,
@@ -388,9 +391,10 @@ export function build_bootstrap(params: {
     `local ${_vlgs}`,
     `if ${_vty}(${_vrf})==${_vfnt} then ${_vpc}(function()${_vlgs}=${_vrf}(${_vcf})end) end`,
     `if ${_vlgs} and #${_vlgs}>0x7D0 then local ${_vfn};${_vpc}(function()${_vfn}=${_vls}(${_vlgs})end);if ${_vty}(${_vfn})==${_vfnt} then return ${_vfn}() end end`,
-    // junk
-    `local ${_jv[6]}=${_vty}(nil)`,
-    // fetch + run (flat cache: writefile to workspace root, no folder needed)
+    // folder creation: make __lgcache7 then __lgcache7/bsloader (parent first). if isfolder is absent
+    // just makefolder unconditionally — pcall swallows "already exists".
+    `if ${_vty}(${_vmf})==${_vfnt} then if ${_vty}(${_vif})==${_vfnt} then if not ${_vif}(${_vcr}) then ${_vpc}(${_vmf},${_vcr}) end;if not ${_vif}(${_vcd}) then ${_vpc}(${_vmf},${_vcd}) end else ${_vpc}(${_vmf},${_vcr});${_vpc}(${_vmf},${_vcd}) end end`,
+    // fetch + run (writefile into __lgcache7/bsloader/)
     `local ${_jv[7]}=math.floor(0x0)`,
     `local ${_vgm}=game`,
     `local ${_vhg}=${_vgm}.HttpGet`,
