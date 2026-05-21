@@ -10,7 +10,7 @@ import { SmoothScrollProvider }     from '@/components/marketing/smooth_scroll_p
 
 export const metadata: Metadata = {
   title      : 'Lua Aegis — Anti-leak script delivery for Roblox',
-  description: 'Wrap, sign, and serve your Roblox Lua with HWID-bound keys, real-time analytics, and Discord-grade audit logs.',
+  description: "Wrap your Roblox Lua and serve it with keys locked to a device. See who's running what live, and keep audit logs you can actually read.",
 }
 
 // - load a single font file (Unica77LLWeb-Regular.woff) and bind it to every weight class so any   - \\
