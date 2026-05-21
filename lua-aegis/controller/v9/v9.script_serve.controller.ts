@@ -99,25 +99,15 @@ export async function handle_v9_script_serve(
   }
 
   const script_row = await projects_dal.script_by_id(session.script_uuid).catch(() => null)
-  if (!script_row || script_row.status !== 'active' || !script_row.file_path) {
+  if (!script_row || script_row.status !== 'active' || !script_row.obfuscated_file_path) {
     return v9.v9_unauthorized('unknown', opts, ip_hash, { session_id, stage: 'script_state' })
   }
 
-  // - SECURE: serve the wrapper-protected blob, NOT the raw source. an authenticated attacker who   - \\
-  // - hits this endpoint directly (loader doesn't call /v9/script on the v9 path — see comments at  - \\
-  // - loader.template.lua:1022, 2985) only gets the wrapped and (when available) luraph-obfuscated    - \\
-  // - payload — same as /api/v9/pl. raw file_path is retained as the AEGIS_DEV_NOWRAP debug hatch.    - \\
-  const __dev_nowrap = process.env.AEGIS_DEV_NOWRAP === '1'
-  const __blob_path  = __dev_nowrap
-    ? script_row.file_path
-    : (script_row.obfuscated_file_path ?? script_row.wrapped_file_path)
-
-  if (!__blob_path) {
-    return v9.v9_unauthorized('unknown', opts, ip_hash, { session_id, stage: 'script_not_wrapped' })
-  }
-
+  // - OBFUSCATED-ONLY: scripts live in R2 as luraph-obfuscated blobs only — raw + wrapped plaintext  - \\
+  // - are never uploaded. serve the obfuscated blob; an authenticated attacker hitting this endpoint - \\
+  // - directly gets the same obfuscated payload as /api/v9/pl, nothing readable.                      - \\
   let script_source: string
-  try   { script_source = await get_script_file(__blob_path) }
+  try   { script_source = await get_script_file(script_row.obfuscated_file_path) }
   catch { return v9.v9_unauthorized('unknown', opts, ip_hash, { session_id, stage: 'r2_error' }) }
 
   return v9.seal_v9_response({ src: script_source }, session.key, envelope_key, hdrs)

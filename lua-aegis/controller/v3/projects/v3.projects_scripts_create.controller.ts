@@ -9,12 +9,9 @@ import * as env                           from '@/lib/env'
 import * as projects                      from '@core/database/dal/projects'
 import * as account_registry              from '@core/database/dal/account_registry'
 import { plan_allows_ffa }                from '@/lib/plan_limits'
-import { upload_script_file,
-         upload_wrapped_file,
-         delete_script_file }              from '@core/storage/r2'
 import { wrap_script_static }            from '@core/loader/wrap_script'
 import { validate_wrapped }              from '@core/loader/validate_wrapped'
-import { schedule_obfuscation_async }    from '@core/loader/luraph'
+import { obfuscate_and_store }           from '@core/loader/luraph'
 import type { project_script_item }      from '@/models'
 
 // - max upload size: 5 MB - \\
@@ -213,38 +210,20 @@ export async function handle_create_script(
     return NextResponse.json(models.err_response('Failed to create script', 'INTERNAL'), { status: 500, headers: hdrs })
   }
 
-  // - upload raw + wrapped to R2, then persist artifacts to DB. order: raw → wrapped → DB update.   - \\
-  // - if any step fails, roll back what was already uploaded so we never leak orphan blobs.          - \\
+  // - OBFUSCATED-ONLY DELIVERY: feed the wrapped text straight to luraph and store ONLY the          - \\
+  // - obfuscated blob in R2. raw + wrapped plaintext are NEVER uploaded — the bucket holds nothing    - \\
+  // - readable. this is synchronous + fail-closed: if luraph is down/fails we delete the freshly-     - \\
+  // - created row and return an error, so a script that can't be obfuscated is never persisted.       - \\
   if (__wrap_artifacts) {
-    let raw_key    : string | null = null
-    let wrapped_key: string | null = null
-
-    try {
-      raw_key     = await upload_script_file (project.id, row.id, __wrap_artifacts.raw_buffer    , 'text/plain')
-      wrapped_key = await upload_wrapped_file(project.id, row.id, __wrap_artifacts.wrapped_buffer)
-
-      row = await projects.script_set_wrap_artifacts(row.id, project.id, {
-        file_path        : raw_key,
-        file_size_bytes  : __wrap_artifacts.raw_size,
-        checksum         : __wrap_artifacts.raw_checksum,
-        wrapped_file_path: wrapped_key,
-        wrapped_file_size: __wrap_artifacts.wrapped_size,
-        wrapped_checksum : __wrap_artifacts.wrapped_sha,
-        injection_id     : __wrap_artifacts.injection_id,
-      })
-    } catch (e) {
-      console.log('[ - CREATE SCRIPT - ] wrap-artifact persist failed:', (e as Error).message)
-      // - rollback R2: wrapped FIRST then raw, so a re-upload from the owner cannot collide - \\
-      if (wrapped_key) await delete_script_file(wrapped_key).catch(() => {})
-      if (raw_key)     await delete_script_file(raw_key)    .catch(() => {})
-      return NextResponse.json(models.err_response('Failed to store script artifacts', 'INTERNAL'), { status: 500, headers: hdrs })
+    const __obf = await obfuscate_and_store(project.id, row.id, __wrap_artifacts.wrapped_text)
+    if (!__obf.ok) {
+      await projects.script_delete(row.id, project.id).catch(() => {})
+      console.log(`[ - CREATE SCRIPT - ] obfuscation failed, row rolled back: ${__obf.error}`)
+      return NextResponse.json(
+        models.err_response('Script obfuscation is temporarily unavailable — script was not saved. Please try again in a moment.', 'OBFUSCATION_UNAVAILABLE'),
+        { status: 503, headers: hdrs },
+      )
     }
-
-    // - OPTIONAL: luraph obfuscation. fire-and-forget — does NOT block the upload response.        - \\
-    // - delivery falls back to wrapped_file_path until the background job populates                - \\
-    // - obfuscated_file_path. owner sees instant 201 from upload; obfuscation completes ~30-60s     - \\
-    // - later (logged via [ - LURAPH BG - ]).                                                        - \\
-    schedule_obfuscation_async(project.id, row.id, __wrap_artifacts.wrapped_text)
   }
 
   const script: project_script_item = {

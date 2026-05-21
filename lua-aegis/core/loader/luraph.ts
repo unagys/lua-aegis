@@ -240,57 +240,55 @@ export async function obfuscate_lua(source: string, file_name: string): Promise<
 
 }
 
+export type obfuscate_store_result =
+  | { ok: true ; key: string; size: number }
+  | { ok: false; error: string }
+
 /**
- * @description fire-and-forget background obfuscation. returns immediately. obfuscate_lua + R2
- *   upload + DB update all run inside the background promise. delivery falls back to
- *   wrapped_file_path until obfuscated_file_path is populated, so this never blocks the user-facing
- *   upload latency. errors are logged only — caller cannot await or recover.
+ * @description SYNCHRONOUS obfuscate-and-store. wraps obfuscate_lua + branding + R2 upload + DB
+ *   update into one awaited call so the caller blocks until the obfuscated artifact exists. this is
+ *   the fail-closed delivery guarantee: the un-obfuscated wrapped blob is NEVER uploaded to R2 — if
+ *   luraph fails, this returns { ok: false } and the caller refuses to persist any deliverable, so
+ *   the bucket only ever holds obfuscated code. on success only `obfuscated_file_path` is set; the
+ *   raw + wrapped columns stay null (we don't store plaintext).
  *
- *   IMPORTANT: in serverless / edge runtimes, the host may kill the function before this promise
- *   completes if the response has already returned. for self-hosted Next.js (long-lived process),
- *   the promise runs to completion. if running on Vercel/edge, prefer a real job queue.
- *
- * @param {string} project_id    - script's owning project, used for the R2 key
+ * @param {string} project_id    - script's owning project, used for the R2 key + tenant filter
  * @param {string} script_id     - DB id of the script row to update
  * @param {string} wrapped_text  - wrap_script_static output to feed into luraph
+ * @returns {Promise<obfuscate_store_result>} the obfuscated R2 key + size, or an error string
  */
-export function schedule_obfuscation_async(
+export async function obfuscate_and_store(
   project_id  : string,
   script_id   : string,
   wrapped_text: string,
-): void {
+): Promise<obfuscate_store_result> {
 
-  if (!is_luraph_enabled()) return
+  const __started = Date.now()
 
-  ;(async () => {
+  const obf = await obfuscate_lua(wrapped_text, `${script_id}.lua`)
+  if (!obf.ok) {
+    console.log(`[ - LURAPH SYNC - ] ${script_id} obfuscation failed (${Date.now() - __started}ms): ${obf.error}`)
+    return { ok: false, error: obf.error }
+  }
 
-    const __started = Date.now()
-    const obf       = await obfuscate_lua(wrapped_text, `${script_id}.lua`)
-    if (!obf.ok) {
-      console.log(`[ - LURAPH BG - ] ${script_id} skipped (${Date.now() - __started}ms): ${obf.error}`)
-      return
-    }
-
-    try {
-      // - prepend branding to the obfuscated output. luraph strips Lua comments during AST parsing,    - \\
-      // - so any branding inside the input wrapped blob does NOT survive obfuscation; we re-prepend    - \\
-      // - here so the served obfuscated blob carries the credit / copyright header.                    - \\
-      const branded = __branding + obf.data
-      const obf_buf = Buffer.from(branded, 'utf-8')
-      const __r2  = await __get_r2_mod()
-      const __dal = await __get_dal_mod()
-      const obf_key = await __r2.upload_obfuscated_file(project_id, script_id, obf_buf)
-      await __dal.script_set_obfuscated_artifacts(script_id, project_id, {
-        obfuscated_file_path: obf_key,
-        obfuscated_file_size: obf_buf.length,
-      })
-      console.log(`[ - LURAPH BG - ] ${script_id} done (${Date.now() - __started}ms) → ${obf_key}`)
-    } catch (e) {
-      console.log(`[ - LURAPH BG - ] ${script_id} persist failed (${Date.now() - __started}ms): ${(e as Error).message}`)
-    }
-
-  })().catch((e) => {
-    console.log(`[ - LURAPH BG - ] ${script_id} fatal: ${(e as Error).message}`)
-  })
+  try {
+    // - prepend branding to the obfuscated output. luraph strips Lua comments during AST parsing,    - \\
+    // - so any branding inside the input wrapped blob does NOT survive obfuscation; we re-prepend    - \\
+    // - here so the served obfuscated blob carries the credit / copyright header.                    - \\
+    const branded = __branding + obf.data
+    const obf_buf = Buffer.from(branded, 'utf-8')
+    const __r2    = await __get_r2_mod()
+    const __dal   = await __get_dal_mod()
+    const obf_key = await __r2.upload_obfuscated_file(project_id, script_id, obf_buf)
+    await __dal.script_set_obfuscated_artifacts(script_id, project_id, {
+      obfuscated_file_path: obf_key,
+      obfuscated_file_size: obf_buf.length,
+    })
+    console.log(`[ - LURAPH SYNC - ] ${script_id} done (${Date.now() - __started}ms) → ${obf_key}`)
+    return { ok: true, key: obf_key, size: obf_buf.length }
+  } catch (e) {
+    console.log(`[ - LURAPH SYNC - ] ${script_id} persist failed (${Date.now() - __started}ms): ${(e as Error).message}`)
+    return { ok: false, error: (e as Error).message || 'persist_failed' }
+  }
 
 }

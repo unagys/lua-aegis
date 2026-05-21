@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse }  from 'next/server'
-import { createHash }                 from 'node:crypto'
 import * as jose                      from 'jose'
 import * as rate_limit                from '@core/security/rateLimit'
 import * as middleware                from '@core/security/requestGuard'
@@ -18,7 +17,7 @@ import { script_cache_invalidate }    from '@core/cache/script_cache'
 import { account_details_cache_invalidate } from '@core/cache/account_details_cache'
 import { wrap_script_static }        from '@core/loader/wrap_script'
 import { validate_wrapped }          from '@core/loader/validate_wrapped'
-import { schedule_obfuscation_async } from '@core/loader/luraph'
+import { obfuscate_and_store }        from '@core/loader/luraph'
 import type { project_script_item }  from '@/models'
 
 // - shared session verify helper - \\
@@ -283,9 +282,8 @@ export async function handle_patch_script(
       }
 
       let wrapped_text: string
-      let injection_id: string
       try {
-        ({ wrapped: wrapped_text, injection_id } = wrap_script_static(raw_text))
+        ({ wrapped: wrapped_text } = wrap_script_static(raw_text))
       } catch (e) {
         console.log('[ - PATCH SCRIPT - ] wrap_script_static threw:', (e as Error).message)
         return NextResponse.json(models.err_response('Failed to wrap script', 'INTERNAL'), { status: 500, headers: hdrs })
@@ -306,32 +304,18 @@ export async function handle_patch_script(
         )
       }
 
-      const wrapped_buf  = Buffer.from(wrapped_text, 'utf-8')
-      const raw_checksum = createHash('sha256').update(raw_buf)    .digest('hex')
-      const wrapped_sha  = createHash('sha256').update(wrapped_buf).digest('hex')
-
-      try {
-        const raw_key     = await r2.upload_script_file (project.id, script_uuid, raw_buf,     'text/plain')
-        const wrapped_key = await r2.upload_wrapped_file(project.id, script_uuid, wrapped_buf)
-
-        await projects.script_set_wrap_artifacts(script_uuid, project.id, {
-          file_path        : raw_key,
-          file_size_bytes  : raw_buf.length,
-          checksum         : raw_checksum,
-          wrapped_file_path: wrapped_key,
-          wrapped_file_size: wrapped_buf.length,
-          wrapped_checksum : wrapped_sha,
-          injection_id     ,
-        })
-      } catch {
-        return NextResponse.json(models.err_response('Failed to upload script file', 'INTERNAL'), { status: 500, headers: hdrs })
+      // - OBFUSCATED-ONLY: re-wrap → re-obfuscate synchronously and overwrite the obfuscated blob     - \\
+      // - (deterministic R2 key, so success atomically replaces the prior version). raw + wrapped are - \\
+      // - never uploaded. fail-closed: if luraph fails we keep the EXISTING obfuscated artifact (the   - \\
+      // - script keeps running its previous version) and return an error — never store plaintext.      - \\
+      const __obf = await obfuscate_and_store(project.id, script_uuid, wrapped_text)
+      if (!__obf.ok) {
+        console.log(`[ - PATCH SCRIPT - ] obfuscation failed, update not applied: ${__obf.error}`)
+        return NextResponse.json(
+          models.err_response('Script obfuscation is temporarily unavailable — your changes were not saved. Please try again in a moment.', 'OBFUSCATION_UNAVAILABLE'),
+          { status: 503, headers: hdrs },
+        )
       }
-
-      // - re-run luraph in background. existing obfuscated_file_path may still point to stale code  - \\
-      // - briefly until the new obfuscation completes (~30-60s). delivery prefers obfuscated, so     - \\
-      // - users may serve old obfuscated code during the transition window. if you need atomicity,    - \\
-      // - null obfuscated_file_path here first so delivery falls back to wrapped immediately.          - \\
-      schedule_obfuscation_async(project.id, script_uuid, wrapped_text)
     }
   }
 

@@ -142,7 +142,7 @@ export async function handle_v9_preload(req: NextRequest): Promise<NextResponse>
       headers: { ...hdrs, 'Content-Type': 'text/plain; charset=utf-8' },
     })
   }
-  if (!script_row.file_path)          return __unauth('unknown', { stage: 'script_no_file',   script_uuid })
+  if (!script_row.obfuscated_file_path) return __unauth('unknown', { stage: 'script_no_obfuscated', script_uuid })
 
   let cdn_key: string
   if (script_row.ffa_mode) {
@@ -154,41 +154,14 @@ export async function handle_v9_preload(req: NextRequest): Promise<NextResponse>
     cdn_key = derive_cdn_key(seed, va, vb, __secret)
   }
 
-  // - WRAP-ONCE DELIVERY: the blob was wrapped at upload time. prefer obfuscated (luraph, future)  - \\
-  // - and fall back to wrapped. raw file_path is only used by the debug escape hatch. cdn_key       - \\
-  // - authentication is implicit via AK1.                                                            - \\
-  const __dev_nowrap = process.env.AEGIS_DEV_NOWRAP === '1'
-
+  // - OBFUSCATED-ONLY DELIVERY: scripts are stored in R2 as luraph-obfuscated blobs only — raw +    - \\
+  // - wrapped plaintext are never uploaded (see obfuscate_and_store). serve the obfuscated blob      - \\
+  // - directly; cdn_key authentication is implicit via AK1 (wrong key → garbage blob).               - \\
   let wrapped: string
-  if (__dev_nowrap) {
-
-    try {
-      const raw_source = await get_script_file(script_row.file_path)
-      wrapped          = `local _ = ...\n${raw_source}`
-    } catch {
-      return __unauth('unknown', { stage: 'r2_error' })
-    }
-
-  } else {
-
-    const blob_path = script_row.obfuscated_file_path ?? script_row.wrapped_file_path
-    if (!blob_path) {
-      return __unauth('unknown', { stage: 'script_not_wrapped', script_uuid })
-    }
-
-    // - fail-closed when LURAPH_REQUIRED=1 and the obfuscated artifact is missing: refuse to ship - \\
-    // - the unobfuscated wrapped fallback. opt-in so dev/staging without luraph access still work. - \\
-    const __luraph_required = env.env.luraph_required
-    if (__luraph_required && !script_row.obfuscated_file_path) {
-      return __unauth('unknown', { stage: 'luraph_required_but_missing', script_uuid })
-    }
-
-    try {
-      wrapped = await get_script_file(blob_path)
-    } catch {
-      return __unauth('unknown', { stage: 'r2_error' })
-    }
-
+  try {
+    wrapped = await get_script_file(script_row.obfuscated_file_path)
+  } catch {
+    return __unauth('unknown', { stage: 'r2_error' })
   }
 
   const blob = ak1.ak1_encrypt_b64(wrapped, cdn_key)

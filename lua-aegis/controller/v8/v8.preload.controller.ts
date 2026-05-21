@@ -160,7 +160,7 @@ export async function handle_preload(req: NextRequest): Promise<NextResponse> {
 
   if (!script_row)                    return new NextResponse('not_found',      { status: 404, headers: hdrs })
   if (script_row.status !== 'active') return new NextResponse('script_inactive',{ status: 403, headers: hdrs })
-  if (!script_row.file_path)          return new NextResponse('no_file',        { status: 404, headers: hdrs })
+  if (!script_row.obfuscated_file_path) return new NextResponse('no_file',      { status: 404, headers: hdrs })
 
   let cdn_key: string
 
@@ -180,37 +180,14 @@ export async function handle_preload(req: NextRequest): Promise<NextResponse> {
 
   }
 
-  // - WRAP-ONCE DELIVERY: the blob was wrapped at upload time (wrap_script_static). prefer        - \\
-  // - obfuscated (luraph, future) and fall back to wrapped. raw file_path is only used by the      - \\
-  // - AEGIS_DEV_NOWRAP escape hatch for debug. cdn_key authentication is implicit via AK1 — wrong   - \\
-  // - key produces a garbage blob.                                                                   - \\
-  const __dev_nowrap = process.env.AEGIS_DEV_NOWRAP === '1'
-
+  // - OBFUSCATED-ONLY DELIVERY: scripts are stored in R2 as luraph-obfuscated blobs only — raw +    - \\
+  // - wrapped plaintext are never uploaded. serve the obfuscated blob directly. cdn_key auth is      - \\
+  // - implicit via AK1 — wrong key produces a garbage blob.                                           - \\
   let wrapped: string
-  if (__dev_nowrap) {
-
-    try {
-      const raw_source = await get_script_file(script_row.file_path)
-      wrapped          = `local _ = ...\n${raw_source}`
-    } catch {
-      return new NextResponse('r2_error', { status: 500, headers: hdrs })
-    }
-
-  } else {
-
-    const blob_path = script_row.obfuscated_file_path ?? script_row.wrapped_file_path
-    if (!blob_path) {
-      // - script has not been backfilled yet (legacy row without wrapped_file_path). return 404 so   - \\
-      // - the owner knows to re-upload (or ops can run backfill_wrap_scripts.ts).                     - \\
-      return new NextResponse('script_not_wrapped', { status: 404, headers: hdrs })
-    }
-
-    try {
-      wrapped = await get_script_file(blob_path)
-    } catch {
-      return new NextResponse('r2_error', { status: 500, headers: hdrs })
-    }
-
+  try {
+    wrapped = await get_script_file(script_row.obfuscated_file_path)
+  } catch {
+    return new NextResponse('r2_error', { status: 500, headers: hdrs })
   }
 
   const blob = ak1.ak1_encrypt_b64(wrapped, cdn_key)

@@ -2962,15 +2962,9 @@ lua_aegis.bootstrapper.steps = {
 
         local stdlib = ctx.stdlib
 
-        -- - FFA scripts are public: anyone can run them, so dump-protection is moot AND legitimate - \
-        -- - users often pair them with loggers / unrelated executor hooks. enforce anti-tamper ONLY - \
-        -- - on whitelist scripts where leak prevention actually matters to the script owner.         - \
-        if ctx.is_ffa_mode then
-            lua_aegis.dev.log('security', 'anti_tamper bypassed (FFA mode — whitelist-only enforcement)')
-            return true
-        end
-
-        -- - dev_mode: gated_anti_tamper short-circuits to ok=true (DEV ONLY) - \
+        -- - anti-tamper runs for BOTH whitelist AND FFA. on detection the tamper report carries        - \
+        -- - ctx.user_key: whitelist → user_ban + HWID blacklist; FFA (random/derived key) →            - \
+        -- - HWID-only blacklist (server resolves no user). dev_mode still short-circuits to ok=true.    - \
         local anti_tamper_ok, anti_tamper_reason = __sealed_gated_anti_tamper()
         if not anti_tamper_ok then
             warn('[aegis] anti-tamper: ' .. stdlib.tostring(anti_tamper_reason))
@@ -3244,13 +3238,11 @@ lua_aegis.bootstrapper.steps = {
 
         -- - anti-tamper between /init response and /start request: closes the window where an    - \\
         -- - attacker could hook ak1.decrypt during /init to also capture /start's response          - \\
-        -- - (which contains cdn_key — the key needed to decrypt the script blob). FFA mode skips    - \\
-        -- - same as the other anti-tamper sites. fast_mode also skips: the gate sweep in step 3      - \\
-        -- - already ran, this re-check is defense-in-depth that the owner has chosen to drop.         - \\
+        -- - (which contains cdn_key — the key needed to decrypt the script blob). runs for FFA too  - \\
+        -- - now (HWID-blacklist on detect). fast_mode still skips: the gate sweep in step 3 already  - \\
+        -- - ran, this re-check is defense-in-depth that the owner has chosen to drop.                 - \\
         -- - dev_mode bypassed via gated_anti_tamper.                                                   - \\
-        if ctx.is_ffa_mode then
-            lua_aegis.dev.log('security', 'pre-start anti_tamper bypassed (FFA mode)')
-        elseif ctx.is_fast_mode then
+        if ctx.is_fast_mode then
             lua_aegis.dev.log('security', 'pre-start anti_tamper bypassed (fast mode)')
         else
             local __at_ok, __at_reason = __sealed_gated_anti_tamper()
@@ -3321,12 +3313,11 @@ lua_aegis.bootstrapper.steps = {
         local stdlib = ctx.stdlib
 
         -- - second anti-tamper pass — catches hooks installed during the network round-trips. - \
-        -- - skipped for FFA: public scripts don't need dump-protection and shouldn't break       - \
-        -- - legitimate executor hooks that paying users would never see. fast_mode does NOT skip  - \
-        -- - this sweep: the window between cdn_blob decrypt and loadstring is where the plaintext - \
-        -- - script source briefly exists in memory, so an attacker hook landing here is the most   - \
-        -- - dangerous one to miss. only the pre-/start sweep is dropped in fast mode.               - \
-        if not ctx.is_ffa_mode then
+        -- - runs for FFA too now (HWID-blacklist on detect). the window between cdn_blob decrypt   - \
+        -- - and loadstring is where the plaintext script source briefly exists in memory, so an     - \
+        -- - attacker hook landing here is the most dangerous one to miss. fast_mode does NOT skip   - \
+        -- - this sweep — only the pre-/start sweep is dropped in fast mode.                          - \
+        do
             local __pre_exec_ok, __pre_exec_reason = __sealed_gated_anti_tamper()
             if not __pre_exec_ok then
                 warn('[aegis] anti-tamper: ' .. stdlib.tostring(__pre_exec_reason))
@@ -3337,8 +3328,6 @@ lua_aegis.bootstrapper.steps = {
                 return false
             end
             lua_aegis.dev.log('security', 'pre-exec anti_tamper PASSED (or bypassed in dev_mode)')
-        else
-            lua_aegis.dev.log('security', 'pre-exec anti_tamper bypassed (FFA mode)')
         end
 
         -- - step 3.5: decrypt cdn blob with cdn_key from /start (base64url output from server). the - \\
@@ -3347,8 +3336,8 @@ lua_aegis.bootstrapper.steps = {
         -- - anomaly: if attacker yielded our thread (debug hook, scheduler manipulation, deliberate    - \\
         -- - cross-coroutine pause) to enumerate gc during this window, more Heartbeat frames would     - \\
         -- - elapse than the work itself takes (decrypt + loadstring ≪ 1 frame on a 60fps Heartbeat).   - \\
-        -- - whitelist-only: FFA scripts skip the check (public scripts don't need dump-protection).    - \\
-        local __frame_t0 = (not ctx.is_ffa_mode and stdlib.type(__sealed_frame_snapshot) == 'function')
+        -- - runs for FFA too now (yield-based dump protection applies to public scripts as well).      - \\
+        local __frame_t0 = (stdlib.type(__sealed_frame_snapshot) == 'function')
             and __sealed_frame_snapshot() or nil
         lua_aegis.dev.section('STEP 3.5 — decrypt cdn blob')
         local __script_source = lua_aegis.ak1.decrypt_b64(ctx.cdn_blob, ctx.cdn_key)
@@ -3361,12 +3350,9 @@ lua_aegis.bootstrapper.steps = {
 
         -- - destructive defense: kill any loadstring hook before script source touches it - \
         -- - last line of defense: even if every detection layer missed, the dumper is now broken - \
-        -- - skipped for FFA (same rationale as anti-tamper) and dev_mode (executor hooks needed).  - \
-        if not ctx.is_ffa_mode then
-            __sealed_gated_unhook_loaders()
-        else
-            lua_aegis.dev.log('security', 'unhook_loaders bypassed (FFA mode)')
-        end
+        -- - runs for FFA too now; dev_mode still bypasses via gated_unhook_loaders (executor hooks    - \
+        -- - needed for local debugging).                                                               - \
+        __sealed_gated_unhook_loaders()
 
         -- - execute decrypted script — pass cdn_key as proof token, 7-layer wrapper validates it - \
         lua_aegis.dev.section('STEP 4 — loadstring + execute')
@@ -3456,7 +3442,6 @@ lua_aegis.bootstrapper.steps = {
         local __ws_token              = ctx.ws_token
         local __heartbeat_enabled     = ctx.heartbeat_enabled
         local __hwid_string           = ctx.hwid_string
-        local __is_ffa_mode           = ctx.is_ffa_mode
 
         lua_aegis.dev.section('STEP 4.5 — heartbeat channel (ws + http fallback)')
 
@@ -3758,9 +3743,9 @@ lua_aegis.bootstrapper.steps = {
 
         -- - dedicated anti-tamper task — runs at config.anti_tamper_interval_s (default 5s) - \
         -- - independent of the heartbeat loop so tamper detection happens FAST regardless of    - \
-        -- - heartbeat cadence (which is 20s by default + skipped while WS is alive). FFA mode    - \
-        -- - skips this task entirely (whitelist-only enforcement).                                - \
-        if not __is_ffa_mode then task.spawn(__ncl_wrap(function()
+        -- - heartbeat cadence (which is 20s by default + skipped while WS is alive). runs for FFA - \
+        -- - too now — on detect the report uses user_key (FFA → HWID-only blacklist).             - \
+        task.spawn(__ncl_wrap(function()
             while task.wait(config.anti_tamper_interval_s) do
                 if __session_terminated then return end
                 local __live_ok, __live_reason = __sealed_gated_anti_tamper()
@@ -3772,7 +3757,7 @@ lua_aegis.bootstrapper.steps = {
                     __sealed_kick_by_key('anti_tamper') ; return
                 end
             end
-        end)) end
+        end))
 
         -- - step 5: heartbeat — only used as the fallback transport when WS lib is absent. uses GET   - \
         -- - (idempotent, query-string payload) so every active session results in one cheap request   - \

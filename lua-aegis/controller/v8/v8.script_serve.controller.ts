@@ -71,26 +71,16 @@ export async function handle_script_serve(
     return new NextResponse('script_inactive', { status: 403, headers: hdrs })
   }
 
-  if (!script_row.file_path) {
+  if (!script_row.obfuscated_file_path) {
     return new NextResponse('script_no_file', { status: 404, headers: hdrs })
   }
 
-  // - SECURE: serve the wrapper-protected blob, NOT the raw source. attacker who passes auth and    - \\
-  // - hits this endpoint directly (loader doesn't call it on the v9 path) only gets the wrapped     - \\
-  // - and (when available) luraph-obfuscated payload — same as /api/v8/preload. raw file_path is    - \\
-  // - retained as the AEGIS_DEV_NOWRAP escape hatch for debugging.                                   - \\
-  const __dev_nowrap = process.env.AEGIS_DEV_NOWRAP === '1'
-  const __blob_path  = __dev_nowrap
-    ? script_row.file_path
-    : (script_row.obfuscated_file_path ?? script_row.wrapped_file_path)
-
-  if (!__blob_path) {
-    return new NextResponse('script_not_wrapped', { status: 404, headers: hdrs })
-  }
-
+  // - OBFUSCATED-ONLY: scripts live in R2 as luraph-obfuscated blobs only — raw + wrapped plaintext  - \\
+  // - are never uploaded. serve the obfuscated blob; an attacker hitting this endpoint directly gets - \\
+  // - the same obfuscated payload as /api/v8/preload, nothing readable.                               - \\
   let script_source: string
   try {
-    script_source = await get_script_file(__blob_path)
+    script_source = await get_script_file(script_row.obfuscated_file_path)
   } catch {
     return new NextResponse('r2_error', { status: 500, headers: hdrs })
   }
