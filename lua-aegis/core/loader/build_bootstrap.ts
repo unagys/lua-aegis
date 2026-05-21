@@ -341,6 +341,7 @@ export function build_bootstrap(params: {
   const _vsc = _rv(), _vbx = _rv(), _vty = _rv(), _vpc = _rv(), _vls = _rv()
   const _vrf = _rv(), _vwf = _rv()
   const _vcf = _rv()
+  const _venv = _rv()
   const _vlgs = _rv(), _vfn = _rv(), _vfn2 = _rv(), _vr = _rv(), _vgm = _rv(), _vhg = _rv()
   const _vfnt = _rv(), _vstt = _rv()
   const _vmk = _rv(), _veu = _rv(), _vdu = _rv(), _vi = _rv()
@@ -368,9 +369,11 @@ export function build_bootstrap(params: {
     `local ${_jv[1]}=math.abs(0x0)`,
     `local ${_jv[2]}=select("#",...)`,
     `local ${_jv[3]}=(function()local x=0x0;x=x+0x1;return x-0x1 end)()`,
-    // executor globals via rawget
-    `local ${_vrf}=rawget(_G,${_vsc}(${_cc('readfile')}))`,
-    `local ${_vwf}=rawget(_G,${_vsc}(${_cc('writefile')}))`,
+    // executor file API — rawget(_G) first (fast, hook-resistant); fall back to the script env via
+    // getfenv so executors that inject these through __index (MacSploit, etc.) still resolve them.
+    `local ${_venv}=(${_vty}(getfenv)==${_vfnt} and getfenv(1)) or _G`,
+    `local ${_vrf}=rawget(_G,${_vsc}(${_cc('readfile')}));if ${_vty}(${_vrf})~=${_vfnt} then ${_vpc}(function() ${_vrf}=${_venv}[${_vsc}(${_cc('readfile')})] end) end`,
+    `local ${_vwf}=rawget(_G,${_vsc}(${_cc('writefile')}));if ${_vty}(${_vwf})~=${_vfnt} then ${_vpc}(function() ${_vwf}=${_venv}[${_vsc}(${_cc('writefile')})] end) end`,
     // XOR-decode URL at runtime
     `local ${_vmk}={${_url_mask.join(',')}}`,
     `local ${_veu}={${_url_enc.join(',')}}`,
