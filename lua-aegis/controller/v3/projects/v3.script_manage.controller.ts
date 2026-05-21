@@ -9,6 +9,7 @@ import * as env                       from '@/lib/env'
 import * as projects                  from '@core/database/dal/projects'
 import * as account_registry          from '@core/database/dal/account_registry'
 import { plan_allows_ffa }            from '@/lib/plan_limits'
+import * as plan_enforcement          from '@core/security/plan_enforcement'
 import * as sessions_dal              from '@core/database/dal/sessions'
 import * as outbound                  from '@core/database/dal/outbound_messages'
 import * as r2                        from '@core/storage/r2'
@@ -308,8 +309,14 @@ export async function handle_patch_script(
       // - (deterministic R2 key, so success atomically replaces the prior version). raw + wrapped are - \\
       // - never uploaded. fail-closed: if luraph fails we keep the EXISTING obfuscated artifact (the   - \\
       // - script keeps running its previous version) and return an error — never store plaintext.      - \\
+      // - per-plan monthly obfuscation cap. consume a slot before re-obfuscating; nothing is persisted - \\
+      // - yet (the DB update happens below), so a rejection just returns without rollback.              - \\
+      if (!await plan_enforcement.try_consume_obfuscation(owner_id)) {
+        return plan_enforcement.plan_limit_response('Monthly obfuscation limit reached for your plan. Upgrade or wait for the reset.', hdrs)
+      }
       const __obf = await obfuscate_and_store(project.id, script_uuid, wrapped_text)
       if (!__obf.ok) {
+        await plan_enforcement.refund_obfuscation(owner_id)
         console.log(`[ - PATCH SCRIPT - ] obfuscation failed, update not applied: ${__obf.error}`)
         return NextResponse.json(
           models.err_response('Script obfuscation is temporarily unavailable — your changes were not saved. Please try again in a moment.', 'OBFUSCATION_UNAVAILABLE'),

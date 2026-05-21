@@ -9,6 +9,7 @@ import * as env                           from '@/lib/env'
 import * as projects                      from '@core/database/dal/projects'
 import * as account_registry              from '@core/database/dal/account_registry'
 import { plan_allows_ffa }                from '@/lib/plan_limits'
+import * as plan_enforcement              from '@core/security/plan_enforcement'
 import { wrap_script_static }            from '@core/loader/wrap_script'
 import { validate_wrapped }              from '@core/loader/validate_wrapped'
 import { obfuscate_and_store }           from '@core/loader/luraph'
@@ -215,8 +216,15 @@ export async function handle_create_script(
   // - readable. this is synchronous + fail-closed: if luraph is down/fails we delete the freshly-     - \\
   // - created row and return an error, so a script that can't be obfuscated is never persisted.       - \\
   if (__wrap_artifacts) {
+    // - per-plan monthly obfuscation cap. consume a slot before obfuscating; roll the freshly-created - \\
+    // - row back on rejection (mirrors the obfuscation-failure rollback below).                        - \\
+    if (!await plan_enforcement.try_consume_obfuscation(owner_id)) {
+      await projects.script_delete(row.id, project.id).catch(() => {})
+      return plan_enforcement.plan_limit_response('Monthly obfuscation limit reached for your plan. Upgrade or wait for the reset.', hdrs)
+    }
     const __obf = await obfuscate_and_store(project.id, row.id, __wrap_artifacts.wrapped_text)
     if (!__obf.ok) {
+      await plan_enforcement.refund_obfuscation(owner_id)
       await projects.script_delete(row.id, project.id).catch(() => {})
       console.log(`[ - CREATE SCRIPT - ] obfuscation failed, row rolled back: ${__obf.error}`)
       return NextResponse.json(

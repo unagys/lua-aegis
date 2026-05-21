@@ -115,6 +115,28 @@ export function plan_registered_visitors_cap(plan: account_plan): number {
 }
 
 /**
+ * @description active-keys cap (claimed users + unclaimed keys) for the given plan. Infinity for max.
+ * @param {account_plan} plan
+ * @returns {number}
+ */
+export function plan_active_keys_cap(plan: account_plan): number {
+
+  return PLAN_LIMITS[plan].active_keys
+
+}
+
+/**
+ * @description monthly obfuscation cap for the given plan. 0 for free, Infinity for max.
+ * @param {account_plan} plan
+ * @returns {number}
+ */
+export function plan_obfuscations_cap(plan: account_plan): number {
+
+  return PLAN_LIMITS[plan].obfuscations_mo
+
+}
+
+/**
  * @description display label for the plan ('Starter' / 'Pro' / 'Pro+' / 'Max' / 'Free')
  * @param {account_plan} plan
  * @returns {string}

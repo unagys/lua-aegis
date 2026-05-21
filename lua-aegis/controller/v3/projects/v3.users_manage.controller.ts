@@ -8,6 +8,7 @@ import * as audit                       from '@core/logger/audit'
 import * as projects                    from '@core/database/dal/projects'
 import * as unused_keys                 from '@core/database/dal/unused_keys'
 import * as users_dal                   from '@core/database/dal/users'
+import * as plan_enforcement            from '@core/security/plan_enforcement'
 import type { user_row,
               unused_key_row }          from '@/models/db'
 import { __rl_api_public,
@@ -164,6 +165,17 @@ export async function handle_mass_generate(
   } catch (e) {
     console.log('[ - MASS_GEN - ] count_by_owner failed:', (e as Error).message)
     return NextResponse.json(models.err_response('Failed to validate key cap', 'INTERNAL'), { status: 500, headers: hdrs })
+  }
+
+  // - per-plan active-keys cap (claimed users + unclaimed keys across the account). - \\
+  try {
+    const __cap = await plan_enforcement.keys_capacity(owner_id, amount)
+    if (!__cap.allowed) {
+      return plan_enforcement.plan_limit_response(`Reached your plan's ${__cap.cap} active-key limit (currently ${__cap.current}). Upgrade or remove keys before generating ${amount} more.`, hdrs)
+    }
+  } catch (e) {
+    console.log('[ - MASS_GEN - ] keys_capacity failed:', (e as Error).message)
+    return NextResponse.json(models.err_response('Failed to validate plan limit', 'INTERNAL'), { status: 500, headers: hdrs })
   }
 
   const key_expire: number | null = days
@@ -344,7 +356,7 @@ export async function handle_users_import(
 
   const gate = await __gate(req, params.project_uuid, 'users_import')
   if (!gate.ok) return gate.response
-  const { project, hdrs } = gate
+  const { owner_id, project, hdrs } = gate
 
   const script_id = project.scripts?.[0]?.id
   if (!script_id) {
@@ -368,6 +380,17 @@ export async function handle_users_import(
     return NextResponse.json(models.err_response(__msg, 'VALIDATION'), { status: 422, headers: hdrs })
   }
   const entries = __parsed.data.entries
+
+  // - per-plan active-keys cap (claimed users + unclaimed keys across the account). - \\
+  try {
+    const __cap = await plan_enforcement.keys_capacity(owner_id, entries.length)
+    if (!__cap.allowed) {
+      return plan_enforcement.plan_limit_response(`Reached your plan's ${__cap.cap} active-key limit (currently ${__cap.current}). Upgrade or remove keys before importing ${entries.length} more.`, hdrs)
+    }
+  } catch (e) {
+    console.log('[ - USERS_IMPORT - ] keys_capacity failed:', (e as Error).message)
+    return NextResponse.json(models.err_response('Failed to validate plan limit', 'INTERNAL'), { status: 500, headers: hdrs })
+  }
 
   // - generate a unique key for every entry. server-side only — clients can't supply keys. - \\
   const __seen = new Set<string>()

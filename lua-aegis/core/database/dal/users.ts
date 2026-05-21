@@ -202,6 +202,35 @@ export async function users_count_for_project(project_id: string): Promise<numbe
 }
 
 /**
+ * @description count claimed users across every project owned by an account. used to gate the
+ *   per-plan active-keys cap. `users` is project-scoped, so we resolve the account's project ids
+ *   first, then count. returns 0 when the account owns no projects.
+ * @param {string} owner_id
+ * @returns {Promise<number>}
+ */
+export async function users_count_by_owner(owner_id: string): Promise<number> {
+
+  const { data: projects, error: proj_err } = await get_supabase()
+    .from('projects')
+    .select('id')
+    .eq('owner_id', owner_id)
+
+  if (proj_err) throw proj_err
+
+  const project_ids = (projects ?? []).map((p) => p.id as string)
+  if (project_ids.length === 0) return 0
+
+  const { count, error } = await get_supabase()
+    .from('users')
+    .select('id', { count: 'exact', head: true })
+    .in('project_id', project_ids)
+
+  if (error) throw error
+  return count ?? 0
+
+}
+
+/**
  * @description aggregate user counts across multiple projects, split by ban status,
  *   plus a "yesterday" snapshot (count of rows created before today's local midnight)
  *   so the dashboard can show day-over-day deltas without keeping daily snapshots.

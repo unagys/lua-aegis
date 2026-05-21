@@ -12,6 +12,7 @@ import { __rl_key_generate,
 import * as jose                     from 'jose'
 import * as projects_dal             from '@core/database/dal/projects'
 import * as unused_keys              from '@core/database/dal/unused_keys'
+import * as plan_enforcement         from '@core/security/plan_enforcement'
 import * as env                      from '@/lib/env'
 
 const __schema = z.object({
@@ -112,6 +113,17 @@ export async function handle_keys_generate(req: NextRequest): Promise<NextRespon
   } catch (e) {
     console.log('[ - KEY_GENERATE - ] count_by_owner failed:', (e as Error).message)
     return NextResponse.json(models.err_response('Failed to validate key cap', 'INTERNAL'), { status: 500, headers: hdrs })
+  }
+
+  // - per-plan active-keys cap (claimed users + unclaimed keys across the account). - \\
+  try {
+    const __cap = await plan_enforcement.keys_capacity(owner_id, 1)
+    if (!__cap.allowed) {
+      return plan_enforcement.plan_limit_response(`Reached your plan's ${__cap.cap} active-key limit (currently ${__cap.current}). Upgrade or remove keys.`, hdrs)
+    }
+  } catch (e) {
+    console.log('[ - KEY_GENERATE - ] keys_capacity failed:', (e as Error).message)
+    return NextResponse.json(models.err_response('Failed to validate plan limit', 'INTERNAL'), { status: 500, headers: hdrs })
   }
 
   const key        = gen_key()

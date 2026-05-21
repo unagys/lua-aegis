@@ -6,6 +6,7 @@ import { discord_user_lookup }             from '@/controller/v3/discord/v3.disc
 import * as projects                       from '@core/database/dal/projects'
 import * as users_dal                      from '@core/database/dal/users'
 import * as unused_keys                    from '@core/database/dal/unused_keys'
+import * as plan_enforcement               from '@core/security/plan_enforcement'
 import * as audit                          from '@core/logger/audit'
 import * as models                         from '@/models'
 import type { project_with_scripts }       from '@core/database/dal/projects'
@@ -174,6 +175,14 @@ export async function handle_users_post(
       return NextResponse.json(models.err_response(__exp.message, 'VALIDATION'), { status: 422, headers: hdrs })
     }
 
+    // - per-plan active-keys cap. dedupe the batch (the loop skips already-whitelisted + repeat ids), - \\
+    // - then conservatively gate on the unique count so we never exceed the cap.                       - \\
+    const __unique_count = new Set(parsed.data.discord_ids).size
+    const __cap = await plan_enforcement.keys_capacity(account_id, __unique_count)
+    if (!__cap.allowed) {
+      return plan_enforcement.plan_limit_response(`Reached your plan's ${__cap.cap} active-key limit (currently ${__cap.current}). Upgrade or remove keys before whitelisting more.`, hdrs)
+    }
+
     const __generated: Array<{ discord_id: string; generated_key: string; key_expire: number | null }> = []
     const __skipped  : Array<{ discord_id: string; reason: string }> = []
 
@@ -221,6 +230,12 @@ export async function handle_users_post(
       models.err_response('User is already whitelisted on this project', 'ALREADY_HAS_KEY'),
       { status: 409, headers: hdrs },
     )
+  }
+
+  // - per-plan active-keys cap. - \\
+  const __cap = await plan_enforcement.keys_capacity(account_id, 1)
+  if (!__cap.allowed) {
+    return plan_enforcement.plan_limit_response(`Reached your plan's ${__cap.cap} active-key limit (currently ${__cap.current}). Upgrade or remove keys.`, hdrs)
   }
 
   const __r = await __issue_key_for_discord(project, parsed.data.discord_id, parsed.data.note ?? null, __exp.expire)

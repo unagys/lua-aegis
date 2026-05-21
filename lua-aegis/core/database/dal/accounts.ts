@@ -157,3 +157,31 @@ export async function accounts_list(
   return { rows: has_more ? all.slice(0, filter.limit) : all, has_more }
 
 }
+
+/**
+ * @description atomically consume one monthly obfuscation slot for an account (migration 078 RPC).
+ *   resets the counter on a new UTC month, then returns false if the cap is reached, true otherwise.
+ * @param {string} account_id
+ * @param {number} cap - integer monthly cap for the account's plan
+ * @returns {Promise<boolean>} true when a slot was consumed
+ */
+export async function account_try_consume_obfuscation(account_id: string, cap: number): Promise<boolean> {
+
+  const { data, error } = await get_supabase().rpc('account_try_consume_obfuscation', { p_account_id: account_id, p_cap: cap })
+  if (error) throw error
+  return data === true
+
+}
+
+/**
+ * @description refund one obfuscation slot (floored at 0) — used when an obfuscation fails after the
+ *   slot was consumed (migration 078 RPC).
+ * @param {string} account_id
+ * @returns {Promise<void>}
+ */
+export async function account_refund_obfuscation(account_id: string): Promise<void> {
+
+  const { error } = await get_supabase().rpc('account_refund_obfuscation', { p_account_id: account_id })
+  if (error) throw error
+
+}
