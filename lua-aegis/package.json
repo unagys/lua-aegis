@@ -68,12 +68,5 @@
     "tailwindcss": "^4.2.4",
     "tsx": "^4.21.0",
     "typescript": "^5.4.0"
-  },
-  "_moduleAliases": {
-    "@components": "app/components",
-    "@hui-components": "app/components/heroui",
-    "@lib": "app/lib",
-    "@styles": "app/styles",
-    "@utils": "app/utils"
   }
 }

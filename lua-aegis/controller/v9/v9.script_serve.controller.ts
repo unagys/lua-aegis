@@ -46,7 +46,7 @@ export async function handle_v9_script_serve(
   const { session_id } = params
   const t              = req.nextUrl.searchParams.get('t')
 
-  const __sec     = env.req_secret('SESSION_SECRET', 'dev-secret-change-me')
+  const __sec     = env.session_secret()
   const __ip_hash = await hash.hash_ip(ip, __sec)
 
   const __opts_pre: v9.v9_parse_opts = { endpoint: 'v9.script_serve', scope: 'heartbeat', envelope_key: '', nonce_ttl_s: 0, rate_hdrs: hdrs, extra: { session_id } }

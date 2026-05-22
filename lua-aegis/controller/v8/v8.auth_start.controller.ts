@@ -147,7 +147,7 @@ export async function handle_auth_start(req: NextRequest, params: { session: str
   if (session.key_label === 'ffa') {
 
     const __bootstrap_secret = env.req_secret('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
-    const __secret_session   = env.req_secret('SESSION_SECRET', 'dev-secret-change-me')
+    const __secret_session   = env.session_secret()
     const ip_hash_ffa        = await hash.hash_ip(ip, __secret_session)
 
     const updated_ffa = await session_store.session_start(session_id, __auth_active_session_ttl_s)
@@ -264,7 +264,7 @@ export async function handle_auth_start(req: NextRequest, params: { session: str
   const __sig_b      = Buffer.from(expected_sig, 'utf8')
   const __sig_ok     = __sig_a.length === __sig_b.length && timingSafeEqual(__sig_a, __sig_b)
   if (!__sig_ok) {
-    const __secret = env.req_secret('SESSION_SECRET', 'dev-secret-change-me')
+    const __secret = env.session_secret()
     const ip_hash  = await hash.hash_ip(ip, __secret)
     audit.audit_log({
       event   : 'auth.whitelist_start',
@@ -281,7 +281,7 @@ export async function handle_auth_start(req: NextRequest, params: { session: str
   // - already proved at /init. NEVER relax this in production — it would let any client claim any HWID. - \\
   const fp           = middleware.get_executor_fingerprint(req)
   const __dev_mode   = process.env.NODE_ENV !== 'production'
-  const __secret     = env.req_secret('SESSION_SECRET', 'dev-secret-change-me')
+  const __secret     = env.session_secret()
   const ip_hash      = await hash.hash_ip(ip, __secret)
 
   if (!fp) {

@@ -10,7 +10,7 @@ export async function GET(): Promise<NextResponse> {
 
   return NextResponse.json({
     apiversion: 'v3',
-    isdown    : false, // - always return true to trigger maintenance mode in frontend; actual message can specify reason - \\
+    isdown    : is_down,
     message   : is_down ? 'API is under maintenance.' : 'API is up.',
   })
 

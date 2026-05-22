@@ -65,7 +65,7 @@ async function __handle(
   if (__raw_session && __raw_session.protocol_version === 'v9') {
     audit.audit_log({
       event   : 'auth.whitelist_init',
-      ip_hash : await hash.hash_ip(ip, env.req_secret('SESSION_SECRET', 'dev-secret-change-me')),
+      ip_hash : await hash.hash_ip(ip, env.session_secret()),
       metadata: { result: 'cross_protocol_heartbeat_refused', session_id, protocol: 'v9' },
     })
     return NextResponse.json(models.err_response('Session expired', 'SESSION_EXPIRED'), { status: 401, headers: hdrs })
@@ -123,7 +123,7 @@ async function __handle(
   // - refresh session TTL — session_refresh already checks started=true + TTL - \\
   const refreshed = await session_store.session_refresh(session_id, __hb_extend_s)
 
-  const ip_hash = await hash.hash_ip(ip, env.req_secret('SESSION_SECRET', 'dev-secret-change-me'))
+  const ip_hash = await hash.hash_ip(ip, env.session_secret())
 
   if (!refreshed) {
     audit.audit_log({

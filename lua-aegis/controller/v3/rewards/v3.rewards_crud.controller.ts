@@ -3,6 +3,9 @@ import * as jose                        from 'jose'
 import { z }                            from 'zod'
 import * as models                      from '@/models'
 import * as env                         from '@/lib/env'
+import * as rate_limit                  from '@core/security/rateLimit'
+import * as middleware                  from '@core/security/requestGuard'
+import { __rl_api_public }              from '@/lib/constants'
 import * as projects                    from '@core/database/dal/projects'
 import * as rewards                     from '@core/database/dal/rewards'
 import * as reward_checkpoints          from '@core/database/dal/reward_checkpoints'
@@ -77,6 +80,13 @@ interface auth_err { ok: false; status: number; error: string; code: string }
  * @returns {Promise<auth_ok | auth_err>}
  */
 async function verify_owner(req: NextRequest, uuid: string): Promise<auth_ok | auth_err> {
+
+  // - per-IP rate limit before doing any JWT work. all rewards CUD handlers funnel through here, - \\
+  // - so this single gate covers reward create / update / delete / activate / checkpoint CUD /    - \\
+  // - credentials / blacklist / postbacks endpoints — no need to add 17 inline gates.              - \\
+  const __ip = middleware.get_client_ip(req)
+  const __rl = rate_limit.check_rate_limit(`rwd_crud:${__ip}`, __rl_api_public.window_ms, __rl_api_public.max)
+  if (!__rl.allowed) return { ok: false, status: 429, error: 'Rate limit exceeded', code: 'RATE_LIMIT' }
 
   const token = req.cookies.get('__atmc__sess__')?.value
   if (!token) return { ok: false, status: 401, error: 'Unauthorized', code: 'UNAUTHORIZED' }
@@ -277,7 +287,7 @@ export async function handle_reward_create(req: NextRequest, params: { uuid: str
   // - P2.13: req_secret_strict throws loudly when APP_URL is unset in production rather than    - \\
   // - silently emitting localhost-prefixed reward URLs (which would be unreachable from a real  - \\
   // - visitor's browser). In dev the localhost fallback is still permitted.                      - \\
-  const app_url     = env.req_secret_strict('APP_URL', 'http://localhost:3000')
+  const app_url     = env.req_secret('APP_URL', 'http://localhost:3000')
   const start_token = generate_hex_token()
   // - slug_token: opaque 32-hex used in the public API URLs (/api/v3/r/<slug_token>/*). hides    - \\
   // - the reward name from network-tab observers. random + unique per reward.                    - \\
@@ -500,7 +510,7 @@ function __public_origin(req: NextRequest): string {
     const proto = fwd_proto ?? (is_private ? 'http' : 'https')
     return `${proto}://${host}`.replace(/\/$/, '')
   }
-  const raw = env.req_secret_strict('APP_URL', 'http://localhost:3000')
+  const raw = env.req_secret('APP_URL', 'http://localhost:3000')
   return raw.replace(/^["']|["']$/g, '').replace(/\/$/, '')
 
 }

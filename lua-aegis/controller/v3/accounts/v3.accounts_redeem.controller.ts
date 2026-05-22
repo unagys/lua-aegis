@@ -88,7 +88,7 @@ export async function handle_accounts_redeem(req: NextRequest, params: { account
   }).catch(() => {})
 
   const res = NextResponse.json(
-    { success: true, plan: result.plan, invited_by: result.created_by },
+    models.ok_response({ plan: result.plan, invited_by: result.created_by }),
     { headers: hdrs },
   )
 

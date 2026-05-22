@@ -54,7 +54,7 @@ export async function handle_accounts_invite_history(req: NextRequest, params: {
   const __cached = await __invite_history_cache.get(account_uuid)
   if (__cached !== null) {
     return NextResponse.json(
-      { success: true, history: __cached as unknown[] },
+      models.ok_response({ history: __cached as unknown[] }),
       { headers: hdrs },
     )
   }
@@ -68,7 +68,7 @@ export async function handle_accounts_invite_history(req: NextRequest, params: {
   await __invite_history_cache.seed(account_uuid, __history)
 
   return NextResponse.json(
-    { success: true, history: __history },
+    models.ok_response({ history: __history }),
     { headers: hdrs },
   )
 

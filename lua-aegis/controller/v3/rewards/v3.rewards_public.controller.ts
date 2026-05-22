@@ -53,7 +53,7 @@ import * as wire                              from '@core/integrations/rewards/w
 
 // !!! HELPERS !!! \\
 
-const __SESSION_SECRET = () => env.req_secret('SESSION_SECRET', 'dev-session-secret-change-me-0000')
+const __SESSION_SECRET = () => env.session_secret()
 const __APP_URL        = () => env.req_secret('APP_URL', 'http://localhost:3000')
 
 // - cookie that carries the click_token across the provider redirect. Linkvertise (and most  - \\

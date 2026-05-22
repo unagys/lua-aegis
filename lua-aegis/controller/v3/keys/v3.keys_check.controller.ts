@@ -123,7 +123,7 @@ async function resolve_status(req: NextRequest): Promise<check_status> {
   // - skip the HWID-lock check — this is a UX pre-flight, the loader is the real gate.              - \\
   const __exec_fp = middleware.get_executor_fingerprint(req)
   const __hwid    = __exec_fp
-    ? await hash.hash_hwid(__exec_fp.fingerprint, env.req_secret('SESSION_SECRET', 'dev-lua-aegis-session-secret-change-in-production-0000000000000000000000')).catch(() => null)
+    ? await hash.hash_hwid(__exec_fp.fingerprint, env.session_secret()).catch(() => null)
     : null
 
   // - 1. claimed key (users table). check ban → expiry → HWID lock. - \\

@@ -426,7 +426,9 @@ export default function DashboardPage() {
     const pids = top_games.map(g => String(g.pid)).join(',')
     fetch(`/api/v3/roblox/thumbnails?pids=${pids}`)
       .then(r => r.json())
-      .then((m: Record<string, string>) => set_game_icons(m))
+      .then((env: { success: boolean; data?: { thumbnails?: Record<string, string> } }) => {
+        if (env.success && env.data?.thumbnails) set_game_icons(env.data.thumbnails)
+      })
       .catch(() => {})
   }, [top_games.length])
 

@@ -328,7 +328,7 @@ export async function parse_v9_request<T = unknown>(
 ): Promise<v9_parse_result<T>> {
 
   const ip      = middleware.get_client_ip(req)
-  const __sec   = env.req_secret('SESSION_SECRET', 'dev-secret-change-me')
+  const __sec   = env.session_secret()
   const ip_hash = await hash.hash_ip(ip, __sec)
 
   // - 1. AK1 decrypt — keeps the existing wire-cipher layer; envelope sits inside.                - \\

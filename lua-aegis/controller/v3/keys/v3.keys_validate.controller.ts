@@ -75,7 +75,7 @@ export async function handle_keys_validate(req: NextRequest): Promise<NextRespon
     return NextResponse.json(models.err_response('Nonce already used or invalid', 'REPLAY'), { status: 409, headers: hdrs })
   }
 
-  const __session_secret = env.req_secret('SESSION_SECRET', 'dev-lua-aegis-session-secret-change-in-production-0000000000000000000000')
+  const __session_secret = env.session_secret()
   const __hmac_secret    = env.req_secret('SCRIPT_HMAC_SECRET', 'dev-hmac-secret')
   const ip_hash          = await hash.hash_ip(ip, __hmac_secret)
   const hwid_hash        = await hash.hash_hwid(hwid, __session_secret)

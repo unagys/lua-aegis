@@ -427,31 +427,7 @@ export interface heartbeat_response {
   __expires_at: number   // - updated TTL after refresh - \\
 }
 
-// !!! API RESPONSE !!! \\
-
-export interface api_response<T = unknown> {
-  success             : boolean
-  data               ?: T
-  __error            ?: string
-  ______code         ?: string
-  _________requestid__: string
-}
-
-/**
- * @description build a successful API response with an auto-generated request ID
- * @param {T} data
- * @returns {api_response<T>}
- */
-export function ok_response<T>(data: T): api_response<T> {
-  return { success: true, data, _________requestid__: crypto.randomUUID() }
-}
-
-/**
- * @description build an error API response with an auto-generated request ID
- * @param {string} error
- * @param {string} [code] - HTTP status code or symbolic code string
- * @returns {api_response<never>}
- */
-export function err_response(error: string, code?: string): api_response<never> {
-  return { success: false, __error: error, ______code: code, _________requestid__: crypto.randomUUID() }
-}
+// - the canonical api_response shape + builders live at @/models (models/idx/response.models.ts). - \\
+// - this file previously duplicated them with mangled field names (__error / ______code /          - \\
+// - _________requestid__) which were a footgun — autocomplete here pulled the wrong shape and       - \\
+// - shipped broken JSON to clients. removed; use `import * as models from '@/models'` instead.       - \\

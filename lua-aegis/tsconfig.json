@@ -26,14 +26,8 @@
       "@/*": [
         "./*"
       ],
-      "@features/*": [
-        "./features/*"
-      ],
       "@core/*": [
         "./core/*"
-      ],
-      "@services/*": [
-        "./services/*"
       ],
       "@hui-component/*": [
         "./components/ui/hero-ui/*"
