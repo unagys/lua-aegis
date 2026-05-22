@@ -8,6 +8,7 @@
 export function AegisLogo({ className }: { className?: string }) {
   return (
     <svg
+      aria-hidden="true"
       viewBox="0 0 86 101"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
