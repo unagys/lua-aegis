@@ -26,7 +26,7 @@ import { AltArrowDown,
          LinkRound,
          PenNewSquare,
          ShieldCheck }                    from '@solar-icons/react'
-import { csrf_fetch }                     from '@/lib/utils'
+import { csrf_fetch, ads_url }            from '@/lib/utils'
 import type { reward_provider }           from '@/models'
 
 // !!! TYPES !!! \\
@@ -267,11 +267,18 @@ function CheckpointModal({
   // - opaque callback URL: /ads/callback/<reward.start_token>/<checkpoint.finish_token>.  - \\
   // - both segments are 32-hex generated at insert time (~128 bits entropy each). create   - \\
   // - has no finish_token yet, so this is empty there (we show a note instead).            - \\
+  // - PR-2: /ads/* now lives on ads.luaegis.net. ads_url() prepends NEXT_PUBLIC_ADS_URL    - \\
+  // - in prod (returns relative path in dev/single-host) so the owner copies a URL the      - \\
+  // - reward provider can actually reach.                                                    - \\
   const callback_url = useMemo(() => {
 
     if (!reward_start_token || !checkpoint?.finish_token) return ''
     if (typeof window === 'undefined')                    return ''
-    return `${window.location.origin}/ads/callback/${reward_start_token}/${checkpoint.finish_token}`
+    const __path = `/ads/callback/${reward_start_token}/${checkpoint.finish_token}`
+    const __abs  = ads_url(__path)
+    // - if ads_url returned a relative path (dev / unset env), prepend window.location.origin so - \\
+    // - the owner still gets an absolute URL to paste — the provider needs absolute.              - \\
+    return __abs.startsWith('http') ? __abs : `${window.location.origin}${__abs}`
 
   }, [reward_start_token, checkpoint?.finish_token])
 
@@ -280,17 +287,21 @@ function CheckpointModal({
   // - firing time. without these macros the postback arrives with no payload and verify_via_     - \\
   // - postback can't match the click row.                                                         - \\
   // -                                                                                              - \\
-  // - origin priority: NEXT_PUBLIC_PUBLIC_URL (Cloudflare Tunnel / prod domain) → fall back to     - \\
-  // - window.location.origin. Lootlabs fires postback from public internet, so a LAN IP here       - \\
-  // - silently fails — owner copies the URL but Lootlabs can never reach it.                       - \\
+  // - origin priority: NEXT_PUBLIC_PUBLIC_URL (Cloudflare Tunnel override) → NEXT_PUBLIC_ADS_URL   - \\
+  // - via ads_url() → window.location.origin. Lootlabs fires postback from public internet, so a   - \\
+  // - LAN IP here silently fails — owner copies the URL but Lootlabs can never reach it.            - \\
   const postback_url = useMemo(() => {
 
     if (!postback_token)                  return ''
     if (typeof window === 'undefined')    return ''
     const public_url = (process.env.NEXT_PUBLIC_PUBLIC_URL ?? '').replace(/\/$/, '')
-    const origin     = public_url || window.location.origin
-    return `${origin}/ads/postback/${postback_token}`
-         + `?click_id={CLICK_ID}&ip={IP}&unique_id={UNIQUE_ID}`
+    const __ads_abs  = ads_url(`/ads/postback/${postback_token}`)
+    // - public_url override wins (legacy Cloudflare Tunnel setup). otherwise prefer ads_url's      - \\
+    // - absolute form; fall back to window.location.origin only when ads env is also unset.         - \\
+    const url = public_url
+      ? `${public_url}/ads/postback/${postback_token}`
+      : (__ads_abs.startsWith('http') ? __ads_abs : `${window.location.origin}${__ads_abs}`)
+    return `${url}?click_id={CLICK_ID}&ip={IP}&unique_id={UNIQUE_ID}`
 
   }, [postback_token])
 

@@ -45,6 +45,44 @@ function __rewrite_api_url(input: RequestInfo | URL): RequestInfo | URL {
 
 }
 
+// - same shape as __API_BASE but for the ads subdomain. used by owner-facing callback / postback URL - \\
+// - builders that need an absolute URL pasted into 3rd-party reward provider configs.                 - \\
+const __ADS_BASE = ((): string => {
+  if (typeof process === 'undefined') return ''
+  const __raw = (process.env.NEXT_PUBLIC_ADS_URL ?? '').trim()
+  if (!__raw) return ''
+  if (typeof window !== 'undefined') {
+    try {
+      const __ads_origin = new URL(__raw).origin
+      if (__ads_origin === window.location.origin) return ''
+    } catch { /* malformed — fall through */ }
+  }
+  return __raw.replace(/\/+$/, '')
+})()
+
+/**
+ * @description prepend NEXT_PUBLIC_API_URL to a relative API path for top-level navigation
+ *   (window.location.href, <a href>, <form action>). these bypass the global fetch interceptor
+ *   that handles XHR rewrites, so they need an absolute URL up-front. dev/single-host: returns
+ *   the path unchanged.
+ * @param {string} path - must start with '/' (relative path)
+ * @returns {string}
+ */
+export function api_url(path: string): string {
+  return __API_BASE ? `${__API_BASE}${path}` : path
+}
+
+/**
+ * @description prepend NEXT_PUBLIC_ADS_URL to a relative ads-subdomain path. used for dashboard-
+ *   rendered callback / postback URLs owners paste into Lootlabs / Linkvertise. dev/single-host:
+ *   returns the path unchanged.
+ * @param {string} path - must start with '/' (relative path)
+ * @returns {string}
+ */
+export function ads_url(path: string): string {
+  return __ADS_BASE ? `${__ADS_BASE}${path}` : path
+}
+
 // !!! PR-2: CSRF token via header (memory-stored, NOT cookie) !!! \\
 // - server returns X-CSRF-Token on sign-in / refresh / /auth/me. we capture it from response       - \\
 // - headers and stash in this module-scoped variable. mutating requests echo it via x-csrf-token    - \\

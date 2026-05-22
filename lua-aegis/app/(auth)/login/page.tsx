@@ -11,6 +11,7 @@ import { Input, TextField }         from '@hui-component/input'
 import { Separator }                from '@hui-component/separator'
 import { Tabs }                     from '@hui-component/tabs'
 import { useSession }               from '@/components/layout/topbar'
+import { api_url }                   from '@/lib/utils'
 import { Label, FieldError,
          Description }              from '@heroui/react'
 
@@ -46,7 +47,7 @@ function LoginPageInner() {
     : null
   )
 
-  const handle_discord = () => { window.location.href = '/api/v3/auth/by-discord' }
+  const handle_discord = () => { window.location.href = api_url('/api/v3/auth/by-discord') }
 
   // - if already authenticated, skip login and go straight to dashboard - \\
   // - reads session from TopbarProvider context — no extra /auth/me roundtrip - \\
@@ -127,7 +128,7 @@ function LoginPageInner() {
   }
 
   const handle_discord_connect = () => {
-    window.location.href = '/api/v3/auth/by-discord?mode=link&return=/login?tab=signup'
+    window.location.href = api_url('/api/v3/auth/by-discord?mode=link&return=/login?tab=signup')
   }
 
   return (

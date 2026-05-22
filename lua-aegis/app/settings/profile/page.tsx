@@ -2,7 +2,7 @@
 
 // - profile settings tab — discord account info + api key - \\
 import { useState, useEffect }       from 'react'
-import { cn, csrf_fetch }            from '@/lib/utils'
+import { cn, csrf_fetch, api_url }   from '@/lib/utils'
 import { useSettingsContext }         from '../_context'
 import { fmt_date, get_plan_chip_color } from '../_shared'
 
@@ -196,7 +196,7 @@ export default function ProfilePage() {
               <span className="text-[13px] text-foreground/30 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
                 Not loaded —{' '}
                 <a
-                  href="/api/v3/auth/discord?return_to=/settings/profile"
+                  href={api_url('/api/v3/auth/discord?return_to=/settings/profile')}
                   className="text-foreground/50 underline underline-offset-2 hover:text-foreground/80 transition-colors whitespace-nowrap"
                 >
                   sign in again
