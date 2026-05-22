@@ -32,6 +32,11 @@ function optional_env(key: string, fallback: string): string {
 function require_url_in_prod(name: string, dev_fallback: string): string {
   const val = process.env[name]
   if (val) return val
+  // - Next.js 16 page-data-collection workers spawn without inheriting .env vars, so a hard throw at - \\
+  // - module load fails the entire build even when the var IS set for runtime. accept the fallback   - \\
+  // - during build (NEXT_PHASE=phase-production-build); the same code re-evaluates at request time    - \\
+  // - in the running server where process.env IS populated, and throws there if genuinely missing.    - \\
+  if (process.env.NEXT_PHASE === 'phase-production-build') return dev_fallback
   if (process.env.NODE_ENV === 'production') {
     throw new Error(`[ - ENV - ] missing required url: ${name} — set the public https origin in production`)
   }

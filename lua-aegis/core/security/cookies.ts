@@ -180,16 +180,29 @@ export function set_session_cookies(res: NextResponse, access_token: string, ref
 }
 
 /**
- * @description clear all auth cookies on sign-out. legacy __csrf_token__ cookie still cleared so
- *   browsers carrying it from pre-PR-2 sessions don't keep stale CSRF state forever.
+ * @description clear all session-related cookies on sign-out. emits TWO Set-Cookie headers per
+ *   name so the browser drops every variant the server might have minted:
+ *     1) Domain=.luaegis.net  — current PR-2 cookies (set by set_auth_cookies / set_session_cookies)
+ *     2) no Domain attribute  — host-only cookies. covers (a) pre-PR-2 sessions still in browsers
+ *        and (b) the cookies the middleware's silent-refresh path used to emit (no Domain) before
+ *        the bug was fixed — those linger on api.luaegis.net until manually cleared.
+ *   __device_id__ and __flags__ are now cleared too — they're not auth credentials but they leak
+ *   identity / state across sign-out otherwise. legacy __csrf_token__ kept in the list for the
+ *   same reason as before (pre-PR-2 carryover).
  * @param {NextResponse} res
  * @returns {void}
  */
 export function clear_auth_cookies(res: NextResponse): void {
   const __domain = __cookie_domain()
-  for (const name of ['__atmc__sess__', '__atmc__ref__', '__csrf_token__']) {
-    // - Next.js cookies.delete() doesn't accept a domain option directly; setting empty value + - \\
-    // - maxAge:0 with the same Domain attribute does the equivalent clearing for the parent host. - \\
+  const __names = ['__atmc__sess__', '__atmc__ref__', '__device_id__', '__flags__', '__csrf_token__']
+  for (const name of __names) {
+    // - 1) clear the Domain=.luaegis.net variant (current cookies). - \\
     res.cookies.set(name, '', { path: '/', maxAge: 0, domain: __domain })
+    // - 2) clear the host-only variant. browser treats (name, no-Domain) as distinct from           - \\
+    // -    (name, Domain=.luaegis.net), so a single Set-Cookie can't reach both. always emit the    - \\
+    // -    no-Domain clear in prod, since browsers in the wild may carry either or both.            - \\
+    if (__domain) {
+      res.cookies.set(name, '', { path: '/', maxAge: 0 })
+    }
   }
 }
