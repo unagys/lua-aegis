@@ -958,7 +958,11 @@ export async function handle_callback_opaque(
     // - so it can flash "Checkpoint N completed!" before auto-advancing to the next step. the    - \\
     // - landing page rebuilds the next-step URL (/p/[idx]) from slug_token + position; the        - \\
     // - click_token still rides the httpOnly __aegis_rwd_ct_<slug> cookie the step handler reads. - \\
-    return redirect(req, `/ad-reward/${r.slug}?cp=${cp.position}&total=${total}`)
+    // - also include the next checkpoint's provider name so the completion panel can show the     - \\
+    // - "Redirecting to next checkpoint ( <provider> )" line without an extra round-trip.          - \\
+    const __next_cp     = await reward_checkpoints.checkpoint_at_position(r.id, cp.position + 1).catch(() => null)
+    const __next_qs     = __next_cp?.provider ? `&np=${encodeURIComponent(__next_cp.provider)}` : ''
+    return redirect(req, `/ad-reward/${r.slug}?cp=${cp.position}&total=${total}${__next_qs}`)
   }
 
   // - chain complete: send the visitor back to /r/<slug>?ct=<click_token>. the landing page    - \\

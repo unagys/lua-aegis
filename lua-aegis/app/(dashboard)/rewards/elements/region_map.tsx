@@ -185,6 +185,18 @@ export function RegionMap({ data }: region_map_props) {
   const [hovered, set_hovered] = useState<__hover_state | null>(null)
   const drawer_state           = useOverlayState()
 
+  // - responsive drawer placement: desktop slides in from the right (side-sheet), mobile slides up - \\
+  // - from the bottom (bottom-sheet). matchMedia keeps it cheap — listener fires only on breakpoint - \\
+  // - crossings, not on every render. defaults to 'right' so SSR + first paint match desktop layout.  - \\
+  const [drawer_placement, set_drawer_placement] = useState<'right' | 'bottom'>('right')
+  useEffect(() => {
+    const __mq     = window.matchMedia('(max-width: 640px)')
+    const __update = () => set_drawer_placement(__mq.matches ? 'bottom' : 'right')
+    __update()
+    __mq.addEventListener('change', __update)
+    return () => __mq.removeEventListener('change', __update)
+  }, [])
+
   // - flag list fetched from GET /api/init_/country on mount. seeds from the module-level cache  - \\
   // - first so a second mount on the same page is instant. covers all ~245 ISO 3166-1 alpha-2    - \\
   // - codes via regional-indicator code points server-side — no client-side flag table needed.   - \\
@@ -369,59 +381,85 @@ export function RegionMap({ data }: region_map_props) {
 
       </Card.Content>
 
-      {/* - drawer · opens on Views. side-sheet on the right, sorted-desc country list.   - */}
+      {/* - drawer · opens on Views. floating panel on the right, sorted-desc country list.        - */}
+      {/* - detached from all four edges via my-4 mr-4 + explicit height (so the bottom margin     - */}
+      {/* - actually pushes — Dialog stretches to h-full otherwise). dropped the heavy backdrop      - */}
+      {/* - blur (2xl on panel + sm on backdrop) that was causing FPS drop on open; the dashboard   - */}
+      {/* - is dark enough that opaque-ish fill reads the same without the GPU cost.                  - */}
       <Drawer state={drawer_state}>
         <Drawer.Backdrop>
-          <Drawer.Content placement="right">
-            <Drawer.Dialog className="sm:!max-w-[420px] flex flex-col">
+          <Drawer.Content placement={drawer_placement}>
+            <Drawer.Dialog
+              className={cn(
+                'flex flex-col',
+                // - placement-specific floating + sizing. desktop = side-sheet detached on top/right/   - \\
+                // - bottom; mobile = bottom-sheet detached on left/right/bottom with capped height so   - \\
+                // - the map underneath is still partially visible.                                       - \\
+                drawer_placement === 'right'
+                  ? 'sm:!max-w-[640px] !my-4 !mr-4 !h-[calc(100dvh-2rem)]'    // - wider so HeroUI Table's default chrome fits with breathing room - \\
+                  : '!mx-4 !mb-4 !max-h-[85dvh]',
+                '!rounded-3xl !overflow-hidden',                          // - all-corner radius                  - \\
+                '!border !border-white/[0.08]',                           // - hairline edge for depth            - \\
+                '!bg-neutral-950/95',                                     // - near-opaque fill, no backdrop blur - \\
+                '!shadow-[0_25px_60px_-15px_rgba(0,0,0,0.7)]',            // - soft drop shadow                   - \\
+              )}
+            >
+              {drawer_placement === 'bottom' && <Drawer.Handle />}
               <Drawer.CloseTrigger />
               <Drawer.Header>
                 <Drawer.Heading>
                   <div className="flex items-center gap-2">
                     <Earth size={15} color="currentColor" weight="Bold" className="text-foreground/55" />
-                    <span>All Regions</span>
+                    <span>All region</span>
                   </div>
                 </Drawer.Heading>
                 <p className="mt-1 text-[12px] text-foreground/40">
-                  {sorted_data.length} {sorted_data.length === 1 ? 'country' : 'countries'} · {region_total.toLocaleString()} total visitors
+                  {sorted_data.length} {sorted_data.length === 1 ? 'country' : 'countries'} on the map, {region_total.toLocaleString()} {region_total === 1 ? 'visitor' : 'visitors'} so far
                 </p>
               </Drawer.Header>
-              <Drawer.Body className="px-5">
-                {sorted_data.length === 0 ? (
-                  <div className="flex items-center justify-center py-16 text-[12px] text-foreground/35">
-                    No visitor data yet
+              <Drawer.Body className="!px-5">
+                {/* - layout per the v2 reference: a rounded grey "section bar" carries the column         - */}
+                {/* - labels, data rows below sit on the same 3-column grid template so values stack       - */}
+                {/* - directly under their labels. `grid-cols-3` gives three equal fractions for the         - */}
+                {/* - evenly-spaced look. bar renders even when the list is empty — keeps the surface       - */}
+                {/* - readable as a table at rest.                                                            - */}
+                {/* - bar + rows get `-mx-3` so their outer-left lands on the same x as the header title +   - */}
+                {/* - subtitle (which sit at Drawer.Header's default padding, slightly less than Body's). the - */}
+                {/* - bar effectively extends leftward to "align with the desc" per the design ask.            - */}
+                <div className="flex flex-col gap-1 -mx-3">
+                  <div className="grid grid-cols-3 gap-3 items-center rounded-xl bg-white/[0.04] px-4 py-2.5 mb-2 text-[13px] text-foreground/80">
+                    <div className="truncate">Country</div>
+                    <div>Total Visitor</div>
+                    <div>Percentage</div>
                   </div>
-                ) : (
-                  <>
-                    <div className="flex items-center gap-2 pb-2 mb-2 border-b border-separator text-[10.5px] uppercase tracking-wide text-foreground/35">
-                      <span className="w-5" />
-                      <span className="flex-1">Country</span>
-                      <span className="w-16 text-right">Total</span>
-                      <span className="w-14 text-right">Percent</span>
+                  {sorted_data.length === 0 ? (
+                    <div className="flex items-center justify-center py-16 text-[12px] text-foreground/35">
+                      No visitor data yet
                     </div>
-                    <div className="flex flex-col gap-1">
-                      {sorted_data.map(row => {
-                        const opt = find_opt(row.region)
-                        const pct = region_total > 0 ? (row.count / region_total) * 100 : 0
-                        return (
-                          <div
-                            key      ={row.region}
-                            className="flex items-center gap-2 py-1.5 px-2 -mx-2 rounded-lg hover:bg-white/[0.03] text-[13px]"
-                          >
-                            <span className="w-5 text-base leading-none">{opt?.flag ?? ''}</span>
-                            <span className="text-foreground/85 flex-1 truncate">{opt?.name ?? row.region}</span>
-                            <span className="text-foreground font-medium tabular-nums w-16 text-right">
-                              {row.count.toLocaleString()}
-                            </span>
-                            <span className="text-foreground/40 tabular-nums w-14 text-right">
-                              {pct.toFixed(1)}%
-                            </span>
+                  ) : (
+                    sorted_data.map(row => {
+                      const opt = find_opt(row.region)
+                      const pct = region_total > 0 ? (row.count / region_total) * 100 : 0
+                      return (
+                        <div
+                          key      ={row.region}
+                          className="grid grid-cols-3 gap-3 items-center px-4 py-2 rounded-lg hover:bg-white/[0.03] text-[13px] transition-colors duration-150"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="text-base leading-none shrink-0 w-5">{opt?.flag ?? ''}</span>
+                            <span className="text-foreground/85 truncate">{opt?.name ?? row.region}</span>
                           </div>
-                        )
-                      })}
-                    </div>
-                  </>
-                )}
+                          <div className="text-foreground font-medium">
+                            {row.count.toLocaleString()}
+                          </div>
+                          <div className="text-foreground/40">
+                            {pct.toFixed(1)}%
+                          </div>
+                        </div>
+                      )
+                    })
+                  )}
+                </div>
               </Drawer.Body>
               <Drawer.Footer>
                 <Button slot="close" variant="secondary">Close</Button>
