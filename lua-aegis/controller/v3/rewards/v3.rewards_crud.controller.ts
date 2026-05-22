@@ -284,10 +284,11 @@ export async function handle_reward_create(req: NextRequest, params: { uuid: str
   if (!proj) return NextResponse.json(models.err_response('Project not found', 'NOT_FOUND'), { status: 404 })
 
   const slug        = build_slug(body.name)
-  // - P2.13: req_secret_strict throws loudly when APP_URL is unset in production rather than    - \\
-  // - silently emitting localhost-prefixed reward URLs (which would be unreachable from a real  - \\
-  // - visitor's browser). In dev the localhost fallback is still permitted.                      - \\
-  const app_url     = env.req_secret('APP_URL', 'http://localhost:3000')
+  // - PR-2 4-subdomain split: reward landing pages live on ads.luaegis.net, not the main app host. - \\
+  // - middleware on luaegis.net rejects /ad-reward/* with a 404 (and a backward-compat 301 to       - \\
+  // - ads.* for older stored rows). new rows must point at ads_url so the dashboard's displayed     - \\
+  // - link matches the host the page actually serves on. ads_url is prod-required in lib/env.ts.    - \\
+  const ads_url     = env.env.ads_url.replace(/\/+$/, '')
   const start_token = generate_hex_token()
   // - slug_token: opaque 32-hex used in the public API URLs (/api/v3/r/<slug_token>/*). hides    - \\
   // - the reward name from network-tab observers. random + unique per reward.                    - \\
@@ -300,7 +301,7 @@ export async function handle_reward_create(req: NextRequest, params: { uuid: str
     name       : body.name,
     slug,
     slug_token,
-    link       : `${app_url}/ad-reward/${slug}`,
+    link       : `${ads_url}/ad-reward/${slug}`,
     start_token,
     // - settings defaults are populated by the SQL DEFAULT clauses; we still need to     - \\
     // - declare them on the typed insert so the Omit<> shape is satisfied.                 - \\
@@ -480,38 +481,17 @@ export async function handle_reward_activate(
 // !!! CHECKPOINTS !!! \\
 
 /**
- * @description derive the public origin (scheme://host[:port]) the owner is currently on, in
- *   priority order:
- *     1. X-Forwarded-Host / X-Forwarded-Proto (behind reverse proxy)
- *     2. Host header (Next.js dev / direct deployment)
- *     3. APP_URL env  (fallback for cron-like callers that have no request)
- *   this avoids a whole class of "env says localhost but visitor is on 192.168.1.5" bugs — we
- *   just trust the request, since the owner is authenticated and edits from the actual public
- *   domain they want their visitors to land on.
- * @param {NextRequest} req
+ * @description origin used to build /ads/callback/<...> URLs handed to ad providers (Lootlabs
+ *   Anti-Bypass). PR-2 4-subdomain split: /ads/* lives on ads.luaegis.net, NOT the dashboard host.
+ *   pre-split this read the request's own Host so a Lootlabs destination built on luaegis.net came
+ *   out as luaegis.net/ads/callback/... — middleware rejects that with a 404. always returning
+ *   env.env.ads_url keeps the callback URL on the right subdomain regardless of which host the
+ *   owner was on when they saved the checkpoint. ads_url is prod-required in lib/env.ts.
  * @returns {string} origin with NO trailing slash
  */
-function __public_origin(req: NextRequest): string {
+function __public_origin(): string {
 
-  const fwd_host  = req.headers.get('x-forwarded-host')
-  const fwd_proto = req.headers.get('x-forwarded-proto')
-  const host      = fwd_host ?? req.headers.get('host')
-  if (host) {
-    // - protocol detection. trust x-forwarded-proto first (set by any sane reverse proxy).      - \\
-    // - otherwise default to http for ANY private-network host (localhost / 127.x / 10.x /      - \\
-    // - 172.16-31.x / 192.168.x — RFC 1918 + loopback). public hostnames default to https.      - \\
-    const host_only  = host.split(':')[0]
-    const is_private =
-      host_only === 'localhost' ||
-      host_only.startsWith('127.') ||
-      host_only.startsWith('10.') ||
-      host_only.startsWith('192.168.') ||
-      /^172\.(1[6-9]|2[0-9]|3[01])\./.test(host_only)
-    const proto = fwd_proto ?? (is_private ? 'http' : 'https')
-    return `${proto}://${host}`.replace(/\/$/, '')
-  }
-  const raw = env.req_secret('APP_URL', 'http://localhost:3000')
-  return raw.replace(/^["']|["']$/g, '').replace(/\/$/, '')
+  return env.env.ads_url.replace(/\/+$/, '')
 
 }
 
@@ -532,7 +512,6 @@ function __public_origin(req: NextRequest): string {
  * @returns {Promise<Record<string, unknown>>}
  */
 async function __maybe_encrypt_lootlabs_destination(
-  req                   : NextRequest,
   provider              : string,
   anti_bypass            : boolean,
   token                 : string | null | undefined,
@@ -549,7 +528,7 @@ async function __maybe_encrypt_lootlabs_destination(
   }
   if (!token || token.trim().length === 0) return flags
 
-  const origin = __public_origin(req)
+  const origin = __public_origin()
   try {
     new URL(origin)
   } catch {
@@ -611,7 +590,6 @@ export async function handle_checkpoint_create(
 
   const finish_token = generate_hex_token()
   const flags        = await __maybe_encrypt_lootlabs_destination(
-    req,
     body.provider,
     body.anti_bypass,
     body.provider_token,
@@ -686,7 +664,6 @@ export async function handle_checkpoint_update(
     )
   ) {
     patch.provider_flags = await __maybe_encrypt_lootlabs_destination(
-      req,
       next_provider,
       next_anti_bypass,
       next_token,
