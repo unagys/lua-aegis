@@ -286,3 +286,9 @@ Other niche skills — use when the task fits: `claude-api` (Anthropic SDK), `xl
 ## Planning Mode
 
 When in planning mode, write the plan document (the planning `.md`) in **Indonesian (bahasa)** — not English. The plan is communication to the user; only product-facing copy stays English (see "User-facing copy is English-only").
+
+---
+
+## Memory
+
+**Always save to memory.** Persist decisions, preferences, conventions, and project facts to memory proactively — without being asked — so they carry across sessions. When in doubt, save it. Don't duplicate what's already in this CLAUDE.md.

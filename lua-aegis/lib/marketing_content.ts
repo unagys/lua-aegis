@@ -253,8 +253,8 @@ export const MARKETING_CTA_FINAL = {
 // - link routing notes:                                                                                  - \\
 // -   - #pricing / #faq are anchors and require id="pricing" / id="faq" on those section components.    - \\
 // -   - /api, /about, /discord, /contact are confirmed routes in app/.                                    - \\
-// -   - /privacy, /terms, /cookies are stub pages still TBD — kept here because every production         - \\
-// -     marketing site is expected to have them; build the stubs before launch.                           - \\
+// -   - /privacy-policy, /terms, /cookies are the marketing legal pages (app/(marketing)/*), rendered    - \\
+// -     by MarketingLegalShell from data in lib/legal_content.ts.                                          - \\
 
 export interface MarketingFooterLink {
   label: string
@@ -312,8 +312,8 @@ export const MARKETING_FOOTER = {
   ] satisfies MarketingFooterColumn[],
 
   legal_links: [
-    { label: 'Privacy Policy',   href: '/privacy' },
-    { label: 'Terms of Service', href: '/terms'   },
-    { label: 'Cookies Settings', href: '/cookies' },
+    { label: 'Privacy Policy',   href: '/privacy-policy' },
+    { label: 'Terms of Service', href: '/terms'          },
+    { label: 'Cookies Settings', href: '/cookies'        },
   ] satisfies MarketingFooterLink[],
 }
