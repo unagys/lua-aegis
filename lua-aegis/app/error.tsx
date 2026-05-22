@@ -14,8 +14,6 @@ export default function Error({ error, reset }: { error: Error & { digest?: stri
   return (
     <ErrorScreen
       code ="500"
-      label="Something Broke"
-      tone ="danger"
       lines={[
         'An unexpected error occurred while loading this page.',
         'You can try again, or head back home.',

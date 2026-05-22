@@ -12,8 +12,6 @@ export default function ForbiddenPage() {
   return (
     <ErrorScreen
       code ="403"
-      label="Forbidden"
-      tone ="warning"
       lines={[
         'You are not allowed to view this page, or your client is not recognized.',
         'Are you sure you are in the right place?',

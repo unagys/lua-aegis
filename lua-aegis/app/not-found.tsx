@@ -11,7 +11,6 @@ export default function NotFound() {
   return (
     <ErrorScreen
       code ="404"
-      label="Not Found"
       lines={[
         'The page you are looking for does not exist or has been moved.',
         'Check the address, or head back to where you started.',

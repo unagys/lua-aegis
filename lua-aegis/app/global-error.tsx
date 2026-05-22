@@ -15,15 +15,13 @@ const __font = localFont({
   display : 'swap',
 })
 
-export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+export default function GlobalError({ reset }: { error: Error & { digest?: string }; reset: () => void }) {
 
   return (
     <html lang="en" className={`dark ${__font.variable}`} suppressHydrationWarning>
       <body className="font-sans antialiased">
         <ErrorScreen
           code ="500"
-          label="Application Error"
-          tone ="danger"
           lines={[
             'The application failed to load correctly.',
             'Please try again in a moment.',

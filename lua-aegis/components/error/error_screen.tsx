@@ -4,32 +4,21 @@ import Link            from 'next/link'
 import { ArrowRight }   from '@solar-icons/react'
 import type { ReactNode } from 'react'
 
-type error_tone = 'neutral' | 'danger' | 'warning'
-
-// - status-dot accent per tone. copy stays muted; only the dot carries color. - \\
-const __dot_color: Record<error_tone, string> = {
-  neutral: 'bg-white/40',
-  danger : 'bg-red-400',
-  warning: 'bg-amber-400',
-}
-
 interface error_screen_props {
   code      : string
-  label     : string
   lines     : string[]
-  tone     ?: error_tone
   home_href ?: string
   children ?: ReactNode   // - extra action(s), e.g. a retry button on error boundaries - \\
 }
 
 /**
  * @description Full-screen minimalist error surface (404 / 403 / 500 / etc). Stark black overlay
- *   with an eyebrow tag, a large gradient numeral, muted copy, and a magnetic "go back home" link.
+ *   with a large gradient numeral, muted copy, and a magnetic "go back home" link.
  *   No hooks → server-compatible, so it renders in not-found.tsx and inside client error boundaries.
- * @param {error_screen_props} props - status code, eyebrow label, copy lines, tone, optional actions
+ * @param {error_screen_props} props - status code, copy lines, optional home href + extra actions
  * @returns {JSX.Element} the rendered error screen
  */
-export function ErrorScreen({ code, label, lines, tone = 'neutral', home_href = '/', children }: error_screen_props) {
+export function ErrorScreen({ code, lines, home_href = '/', children }: error_screen_props) {
 
   return (
     <div className="fixed inset-0 z-[9999] overflow-hidden bg-black text-white">
@@ -43,16 +32,10 @@ export function ErrorScreen({ code, label, lines, tone = 'neutral', home_href = 
       <div className="relative flex min-h-[100dvh] w-full items-center px-6">
         <div className="ml-[8%] max-w-xl sm:ml-[18%]">
 
-          {/* - eyebrow - \\ */}
-          <div className="err-rise mb-7 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1" style={{ animationDelay: '0ms' }}>
-            <span className={`h-1.5 w-1.5 rounded-full ${__dot_color[tone]}`} />
-            <span className="text-[10px] font-medium uppercase tracking-[0.2em] text-white/50">{label}</span>
-          </div>
-
           {/* - code - \\ */}
           <p
             className="err-rise mb-6 bg-gradient-to-b from-white to-white/40 bg-clip-text font-semibold leading-none tracking-tight text-transparent"
-            style    ={{ fontSize: 'clamp(64px, 12vw, 112px)', animationDelay: '60ms' }}
+            style    ={{ fontSize: 'clamp(64px, 12vw, 112px)', animationDelay: '0ms' }}
           >
             {code}
           </p>
