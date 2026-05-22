@@ -11,6 +11,20 @@ import { req_secret,
 // - use Secure flag in production only - \\
 const __is_prod = process.env.NODE_ENV === 'production'
 
+// - cross-subdomain cookie domain. set to .luaegis.net in prod so api.luaegis.net responses can - \\
+// - read session cookies that were minted at luaegis.net (dashboard JS makes cross-origin calls). - \\
+// - dev: undefined → no Domain attribute → cookies scoped per-origin (localhost is single-host so - \\
+// - that's fine).                                                                                  - \\
+// - override via NEXT_PUBLIC_COOKIE_DOMAIN if you self-host on a different parent domain.            - \\
+function __cookie_domain(): string | undefined {
+
+  if (!__is_prod) return undefined
+  const __override = (process.env.NEXT_PUBLIC_COOKIE_DOMAIN ?? '').trim()
+  if (__override) return __override
+  return '.luaegis.net'
+
+}
+
 /**
  * @description generate a cryptographically random hex string
  * @param {number} bytes - number of random bytes (default 32)
@@ -68,66 +82,72 @@ export function resolve_device_id(req: NextRequest): string {
 export interface auth_cookie_opts {
   access_token : string
   refresh_token: string
-  csrf_token   : string
   device_id    : string
   flags       ?: string
 }
 
 /**
- * @description set all five auth cookies on a NextResponse
+ * @description set all auth cookies on a NextResponse.
+ *   PR-2 changes:
+ *   - SameSite=Lax (was Strict) so cookies traverse cross-subdomain navigation (login redirect,
+ *     OAuth callback). Strict would drop the cookie on first cross-origin hop.
+ *   - Domain=.luaegis.net in prod so api.luaegis.net + ads.luaegis.net + loader.luaegis.net all
+ *     receive the session cookies. Required for the dashboard-on-luaegis-net + JSON-API-on-api-
+ *     luaegis-net split.
+ *   - The legacy `__csrf_token__` cookie is GONE — CSRF is now per-response X-CSRF-Token header
+ *     (see core/security/csrf_token.ts). Setting a JS-readable cookie with Domain=.luaegis.net
+ *     would leak the token to ads/loader subdomains, defeating the purpose.
  * @param {NextResponse} res
  * @param {auth_cookie_opts} opts
  * @returns {void}
  */
 export function set_auth_cookies(res: NextResponse, opts: auth_cookie_opts): void {
-  const { access_token, refresh_token, csrf_token, device_id, flags } = opts
+  const { access_token, refresh_token, device_id, flags } = opts
+  const __domain = __cookie_domain()
 
-  // - access token: 15-min, httpOnly, Strict - \\
+  // - access token: 15-min, httpOnly, Lax + Domain=.luaegis.net - \\
   res.cookies.set('__atmc__sess__', access_token, {
     httpOnly: true,
     secure  : __is_prod,
-    sameSite: 'strict',
+    sameSite: 'lax',
     path    : '/',
+    domain  : __domain,
     maxAge  : __session_ttl_s,
   })
 
-  // - refresh token: 30-day, httpOnly, Strict - \\
+  // - refresh token: 30-day, httpOnly, Lax + Domain=.luaegis.net - \\
   res.cookies.set('__atmc__ref__', refresh_token, {
     httpOnly: true,
     secure  : __is_prod,
-    sameSite: 'strict',
+    sameSite: 'lax',
     path    : '/',
+    domain  : __domain,
     maxAge  : __refresh_ttl_s,
   })
 
-  // - csrf: non-httpOnly (double-submit pattern), Strict, session-only - \\
-  res.cookies.set('__csrf_token__', csrf_token, {
-    httpOnly: false,
-    secure  : __is_prod,
-    sameSite: 'strict',
-    path    : '/',
-  })
-
-  // - device fingerprint: 1-year, httpOnly, Lax - \\
+  // - device fingerprint: 1-year, httpOnly, Lax + Domain=.luaegis.net - \\
   res.cookies.set('__device_id__', device_id, {
     httpOnly: true,
     secure  : __is_prod,
     sameSite: 'lax',
     path    : '/',
+    domain  : __domain,
     maxAge  : __device_id_ttl_s,
   })
 
   // - feature flags: non-httpOnly (JS-readable), Lax, session-only - \\
+  // - flags are non-secret; Domain=.luaegis.net is fine since other subdomains can also read it. - \\
   res.cookies.set('__flags__', flags ?? 'beta_ui:true,dark_mode:true', {
     httpOnly: false,
     secure  : __is_prod,
     sameSite: 'lax',
     path    : '/',
+    domain  : __domain,
   })
 }
 
 /**
- * @description re-issue ONLY the access + refresh session tokens (leaving csrf/device/flags as-is).
+ * @description re-issue ONLY the access + refresh session tokens (leaving device/flags as-is).
  *   used when re-minting a session in place — e.g. after a plan renewal, so the JWT's exp_unix claim
  *   reflects the new expiry and the read-only gate lifts without a re-login.
  * @param {NextResponse} res
@@ -137,31 +157,39 @@ export function set_auth_cookies(res: NextResponse, opts: auth_cookie_opts): voi
  */
 export function set_session_cookies(res: NextResponse, access_token: string, refresh_token: string): void {
 
+  const __domain = __cookie_domain()
+
   res.cookies.set('__atmc__sess__', access_token, {
     httpOnly: true,
     secure  : __is_prod,
-    sameSite: 'strict',
+    sameSite: 'lax',
     path    : '/',
+    domain  : __domain,
     maxAge  : __session_ttl_s,
   })
 
   res.cookies.set('__atmc__ref__', refresh_token, {
     httpOnly: true,
     secure  : __is_prod,
-    sameSite: 'strict',
+    sameSite: 'lax',
     path    : '/',
+    domain  : __domain,
     maxAge  : __refresh_ttl_s,
   })
 
 }
 
 /**
- * @description clear all auth cookies on sign-out (also clears legacy cookie name)
+ * @description clear all auth cookies on sign-out. legacy __csrf_token__ cookie still cleared so
+ *   browsers carrying it from pre-PR-2 sessions don't keep stale CSRF state forever.
  * @param {NextResponse} res
  * @returns {void}
  */
 export function clear_auth_cookies(res: NextResponse): void {
+  const __domain = __cookie_domain()
   for (const name of ['__atmc__sess__', '__atmc__ref__', '__csrf_token__']) {
-    res.cookies.delete(name)
+    // - Next.js cookies.delete() doesn't accept a domain option directly; setting empty value + - \\
+    // - maxAge:0 with the same Domain attribute does the equivalent clearing for the parent host. - \\
+    res.cookies.set(name, '', { path: '/', maxAge: 0, domain: __domain })
   }
 }

@@ -110,7 +110,10 @@ export async function handle_loader_serve(
     bootstrap_src = build_bootstrap({
       script_uuid       : script_row.id,
       project_id        : script_row.project_id,
-      app_url           : env.app_url,
+      // - PR-2: bootstrap uses loader_url (loader.luaegis.net in prod) for /scripts/v4/req/* fetches - \\
+      // - + all /api/v9/* calls. legacy deployed loaders hitting luaegis.net/scripts/v4/* get 301'd  - \\
+      // - to loader.* by middleware; new bootstraps point there directly.                            - \\
+      app_url           : env.loader_url,
       version           : script_row.version,
       heartbeat_interval: script_row.heartbeat ? 20 : 0,
       script_name       : script_row.name,

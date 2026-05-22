@@ -4,6 +4,7 @@ import { z }                                from 'zod'
 import * as rate_limit                      from '@core/security/rateLimit'
 import * as middleware                      from '@core/security/requestGuard'
 import * as cookies                         from '@core/security/cookies'
+import * as csrf_token_mint                 from '@core/security/csrf_token'
 import * as models                          from '@/models'
 import * as account_registry               from '@core/database/dal/account_registry'
 import { invite_code_claim_atomic,
@@ -189,7 +190,7 @@ export async function handle_auth_sign_up(req: NextRequest): Promise<NextRespons
     cookies.mint_refresh_token({ ...jwt_payload, token_type: 'refresh' }),
   ])
 
-  const csrf_token = cookies.gen_token()
+  // - csrf token now header-based (mint after response is built; see end of handler). - \\
   const device_id  = cookies.resolve_device_id(req)
 
   const res = NextResponse.json(
@@ -204,7 +205,9 @@ export async function handle_auth_sign_up(req: NextRequest): Promise<NextRespons
     { status: 201, headers: hdrs },
   )
 
-  cookies.set_auth_cookies(res, { access_token, refresh_token, csrf_token, device_id })
+  cookies.set_auth_cookies(res, { access_token, refresh_token, device_id })
+  // - csrf token via response header (memory-stored on client, sent back via x-csrf-token req header). - \\
+  res.headers.set('X-CSRF-Token', await csrf_token_mint.mint_csrf(record.uuid))
   // - api key cookies — frontend reads these directly, no GET roundtrip needed - \\
   set_api_key_cookies(res, api_key_record)
   // - clear signup context cookie after successful registration - \\

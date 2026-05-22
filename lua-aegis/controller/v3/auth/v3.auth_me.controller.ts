@@ -5,6 +5,7 @@ import * as rate_limit                from '@core/security/rateLimit'
 import * as middleware                from '@core/security/requestGuard'
 import * as account_registry          from '@core/database/dal/account_registry'
 import * as cookies                   from '@core/security/cookies'
+import * as csrf_token_mint           from '@core/security/csrf_token'
 import * as env                       from '@/lib/env'
 import { __rl_api_public }            from '@/lib/constants'
 
@@ -60,6 +61,9 @@ export async function handle_auth_me(req: NextRequest): Promise<NextResponse> {
       models.ok_response(with_details ? { ...base, account: account ?? null } : base),
       { headers: hdrs },
     )
+    // - rotate CSRF token on every /auth/me. dashboard JS polls this on mount + focus + interval, so - \\
+    // - a compromised token expires fast (15min TTL) and the client always has a fresh one in memory.  - \\
+    res.headers.set('X-CSRF-Token', await csrf_token_mint.mint_csrf(base.sub))
 
     // - self-heal the session cookie when the JWT drifted from the DB (plan/expiry). re-minting here - \\
     // - means the middleware read-only gate (which reads exp_unix from the JWT) enforces correctly   - \\

@@ -163,6 +163,23 @@ function parse_nodes(key: string, fallback: string): string[] {
   return [fallback]
 }
 
+/**
+ * @description parse a comma-separated list of origin URLs from env. used for CORS_ALLOWED_ORIGINS
+ *   on the api subdomain (multiple frontends can be allowlisted). returns [fallback] when unset.
+ * @param {string} key - env var name
+ * @param {string} fallback - single origin to use when env is unset/invalid
+ * @returns {string[]}
+ */
+function parse_origins(key: string, fallback: string): string[] {
+  const raw = (process.env[key] ?? '').trim()
+  if (!raw) return [fallback]
+  const __origins = raw
+    .split(',')
+    .map(s => s.trim())
+    .filter(s => /^https?:\/\/[^\s]+$/.test(s))
+  return __origins.length > 0 ? __origins : [fallback]
+}
+
 // !!! SESSION_SECRET CANONICAL FALLBACK !!! \\
 // - one dev fallback for SESSION_SECRET across the whole codebase. previously 3 different fallback - \\
 // - strings were hardcoded across 13 files — in dev with no SESSION_SECRET set, HWID + IP hashes    - \\
@@ -219,9 +236,20 @@ export const env = {
   rate_limit_window_ms  : parseInt(optional_env('RATE_LIMIT_WINDOW_MS',   '60000'), 10),
   rate_limit_max        : parseInt(optional_env('RATE_LIMIT_MAX_REQUESTS', '60'),   10),
 
-  // - app — prod-required so we never advertise a private/LAN origin to clients or the loader - \\
-  app_url          : require_url_in_prod('NEXT_PUBLIC_APP_URL', 'http://192.168.1.5:3000'),
-  loader_base_url  : require_url_in_prod('LOADER_BASE_URL',     'http://192.168.1.5:3000'),
+  // - app + subdomain URLs (prod = different hosts, dev = all collapse to localhost) — prod-required - \\
+  // - so we never advertise a private/LAN origin to clients or the loader.                            - \\
+  // -   app_url    — dashboard + marketing (luaegis.net)                                                - \\
+  // -   api_url    — JSON API only (api.luaegis.net), dashboard JS calls this cross-origin             - \\
+  // -   ads_url    — reward landing + reward public API (ads.luaegis.net)                              - \\
+  // -   loader_url — loader-script delivery + loader-internal APIs (loader.luaegis.net). new bootstraps - \\
+  // -                use this directly; legacy clients hitting luaegis.net/scripts/v4/* get 301'd here.  - \\
+  app_url          : require_url_in_prod('NEXT_PUBLIC_APP_URL',    'http://192.168.1.5:3000'),
+  api_url          : require_url_in_prod('NEXT_PUBLIC_API_URL',    'http://192.168.1.5:3000'),
+  ads_url          : require_url_in_prod('NEXT_PUBLIC_ADS_URL',    'http://192.168.1.5:3000'),
+  loader_url       : require_url_in_prod('NEXT_PUBLIC_LOADER_URL', 'http://192.168.1.5:3000'),
+  // - CORS allowlist for api subdomain. comma-separated origins (e.g. https://luaegis.net,https://www.luaegis.net). - \\
+  // - falls back to [app_url] when unset.                                                                  - \\
+  cors_allowed_origins: parse_origins('CORS_ALLOWED_ORIGINS', require_url_in_prod('NEXT_PUBLIC_APP_URL', 'http://192.168.1.5:3000')),
   // - regional auth nodes the /sync endpoint advertises (SDK random-picks one). default = [app_url]. - \\
   auth_nodes       : parse_nodes('AUTH_NODES', require_url_in_prod('NEXT_PUBLIC_APP_URL', 'http://192.168.1.5:3000')),
   is_production    : process.env.NODE_ENV === 'production',
