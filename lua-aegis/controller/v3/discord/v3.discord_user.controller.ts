@@ -234,10 +234,56 @@ const __RETRY_AFTER_CAP_MS = 3_000
 // - cloudflare ban shield. per Discord docs: 10,000 invalid responses (401/403/429) per 10 minutes - \\
 // - = automatic Cloudflare IP ban. we track 429s in a rolling 10-min window and refuse new outbound - \\
 // - calls when we cross __CF_BAN_THRESHOLD, opening a forced cooldown until the count decays.        - \\
-// - chosen at 5,000 (half the documented limit) so brief overshoots don't tip us over.               - \\
+// - M-1 fix: threshold lowered 5000→2000 so we cut off well before CF's hard ceiling instead of      - \\
+// - "half" — multi-account abuse pattern (3 attackers each pushing 1.6k 429s) used to slip through.   - \\
 const __CF_BAN_WINDOW_MS  = 10 * 60 * 1000
-const __CF_BAN_THRESHOLD  = 5_000
+const __CF_BAN_THRESHOLD  = 2_000
 const __429_timestamps: number[] = []
+
+// !!! M-1 fix: per-account miss-strike tracking with exponential-backoff lock !!! \\
+// - if a caller blows the per-account batch miss limit __MISS_STRIKE_THRESHOLD times inside the      - \\
+// - rolling __MISS_STRIKE_WINDOW_MS, lock them out for __MISS_STRIKE_LOCK_MS. legitimate dashboard    - \\
+// - browsing stays well under 300 misses/5min (LRU + DB cache absorb everything), so a caller that    - \\
+// - keeps tripping the limit is almost certainly trying to dump Discord profiles for harvesting.      - \\
+const __MISS_STRIKE_WINDOW_MS = 30 * 60 * 1000           // - 30 min - \\
+const __MISS_STRIKE_LOCK_MS   = 30 * 60 * 1000           // - 30 min lockout - \\
+const __MISS_STRIKE_THRESHOLD = 3                        // - 3 strikes inside window = locked - \\
+const __MISS_STRIKE_CAP       = 5_000                    // - hard cap on map size to bound memory - \\
+const __miss_strikes          = new Map<string, { strikes: number[]; locked_until: number }>()
+
+function __miss_strike_evict_if_full(): void {
+
+  if (__miss_strikes.size < __MISS_STRIKE_CAP) return
+  const __oldest = __miss_strikes.keys().next().value
+  if (__oldest) __miss_strikes.delete(__oldest)
+
+}
+
+function __miss_strike_record(account_id: string): { locked_until: number } {
+
+  const __now    = Date.now()
+  const __cutoff = __now - __MISS_STRIKE_WINDOW_MS
+  __miss_strike_evict_if_full()
+  const __entry  = __miss_strikes.get(account_id) ?? { strikes: [], locked_until: 0 }
+  __entry.strikes = __entry.strikes.filter(t => t > __cutoff)
+  __entry.strikes.push(__now)
+  if (__entry.strikes.length >= __MISS_STRIKE_THRESHOLD) {
+    __entry.locked_until = __now + __MISS_STRIKE_LOCK_MS
+    __entry.strikes      = []
+  }
+  __miss_strikes.set(account_id, __entry)
+  return { locked_until: __entry.locked_until }
+
+}
+
+function __miss_strike_check_lock(account_id: string): number {
+
+  const __entry = __miss_strikes.get(account_id)
+  if (!__entry) return 0
+  if (__entry.locked_until > Date.now()) return __entry.locked_until
+  return 0
+
+}
 
 /**
  * @description record a 429 in the rolling window + prune stale entries. returns the live count.
@@ -579,6 +625,17 @@ export async function handle_discord_user(
     return NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
   }
 
+  // - M-1 fix: shared lockout with the batch endpoint. attacker can't split between single + batch  - \\
+  // - to evade — both contribute strikes and both observe the lock.                                 - \\
+  const __locked_until_single = __miss_strike_check_lock(__caller_id)
+  if (__locked_until_single > 0) {
+    audit.audit_log({
+      event   : 'auth.failure',
+      metadata: { reason: 'discord_proxy_single_locked', caller_id: __caller_id, locked_until: __locked_until_single },
+    })
+    return NextResponse.json(models.err_response('Too many lookups — try again later', 'RATE_LIMIT'), { status: 429, headers: hdrs })
+  }
+
   // - per-account bucket: 60 lookups / 5 min per dashboard caller. resolves dozens of users on a   - \\
   // - typical project page; abuses (dumping every Discord user) get throttled fast.                 - \\
   const __per_acct_rl = rate_limit.check_rate_limit(
@@ -587,9 +644,10 @@ export async function handle_discord_user(
     60,
   )
   if (!__per_acct_rl.allowed) {
+    const __strike_single = __miss_strike_record(__caller_id)
     audit.audit_log({
       event   : 'auth.failure',
-      metadata: { reason: 'discord_proxy_per_account_rate_limit', caller_id: __caller_id, discord_id: params.discord_id },
+      metadata: { reason: 'discord_proxy_per_account_rate_limit', caller_id: __caller_id, discord_id: params.discord_id, locked_until: __strike_single.locked_until },
     })
     return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })
   }
@@ -767,15 +825,29 @@ export async function handle_discord_users_batch(req: NextRequest): Promise<Resp
     }
   }
 
-  // - per-account rate-limit: charge ONLY for Discord misses. cache-hit-only batches cost ~0. - \\
+  // - M-1 fix: pre-check lockout before paying any Discord cost. lockout fires when caller hit the    - \\
+  // - per-account miss limit 3× inside the rolling strike window (see __miss_strike_* helpers).      - \\
+  const __locked_until = __miss_strike_check_lock(__caller_id)
+  if (__locked_until > 0) {
+    audit.audit_log({
+      event   : 'auth.failure',
+      metadata: { reason: 'discord_proxy_batch_locked', caller_id: __caller_id, locked_until: __locked_until },
+    })
+    return NextResponse.json(models.err_response('Too many lookups — try again later', 'RATE_LIMIT'), { status: 429, headers: hdrs })
+  }
+
+  // - per-account rate-limit: charge ONLY for Discord misses. cache-hit-only batches cost ~0.        - \\
+  // - M-1 fix: tightened 1500→300 per 5min. legitimate dashboard browsing rarely sees >50 misses per - \\
+  // - 5min thanks to LRU+DB cache; anything beyond that is dumping pattern.                            - \\
   if (__discord_misses.length > 0) {
     const __per_acct_rl = rate_limit.check_rate_limit(
       rate_limit.rl_key_credential('discord_users_batch', __caller_id),
       5 * 60 * 1000,
-      1500,
+      300,
       __discord_misses.length,
     )
     if (!__per_acct_rl.allowed) {
+      const __strike = __miss_strike_record(__caller_id)
       audit.audit_log({
         event   : 'auth.failure',
         metadata: {
@@ -785,6 +857,7 @@ export async function handle_discord_users_batch(req: NextRequest): Promise<Resp
           db_hits        : __db_hits,
           lru_hits       : __ids.length - __misses_after_lru.length,
           neg_skipped    : __neg_skipped,
+          locked_until   : __strike.locked_until,
         },
       })
       return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })

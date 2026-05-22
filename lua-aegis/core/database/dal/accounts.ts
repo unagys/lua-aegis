@@ -185,3 +185,43 @@ export async function account_refund_obfuscation(account_id: string): Promise<vo
   if (error) throw error
 
 }
+
+/**
+ * @description atomically reserve N active-key slots for an account (migration 080 RPC). holds a
+ *   SELECT ... FOR UPDATE lock on the accounts row so concurrent callers for the same account
+ *   serialize and can't collectively exceed the cap. returns true when reservation succeeded,
+ *   false when the cap would be exceeded. caller must release on insert failure via
+ *   account_release_keys.
+ * @param {string} account_id
+ * @param {number} count - how many key slots to reserve
+ * @param {number} cap   - per-plan active-keys cap (integer)
+ * @returns {Promise<boolean>} true when the slots were consumed
+ */
+export async function account_try_consume_keys(account_id: string, count: number, cap: number): Promise<boolean> {
+
+  const { data, error } = await get_supabase().rpc('account_try_consume_keys', {
+    p_account_id: account_id,
+    p_count     : count,
+    p_cap       : cap,
+  })
+  if (error) throw error
+  return data === true
+
+}
+
+/**
+ * @description release N active-key slots (floored at 0) — used when an insert fails after consume
+ *   succeeded, OR when keys are deleted so the counter eventually re-syncs (migration 080 RPC).
+ * @param {string} account_id
+ * @param {number} count - how many slots to release
+ * @returns {Promise<void>}
+ */
+export async function account_release_keys(account_id: string, count: number): Promise<void> {
+
+  const { error } = await get_supabase().rpc('account_release_keys', {
+    p_account_id: account_id,
+    p_count     : count,
+  })
+  if (error) throw error
+
+}

@@ -233,6 +233,51 @@ export async function click_update(
 }
 
 /**
+ * @description atomically transition reward_clicks.status from 'in_progress' to 'processing'.
+ *   used by /finish to guard the critical section against concurrent double-claim. PostgREST
+ *   compiles `.eq('id', x).eq('status', 'in_progress')` into a single UPDATE WHERE ... that
+ *   Postgres evaluates after taking the row lock, so two concurrent calls with the same
+ *   click_token serialize and only the first sees `status='in_progress'`. returns true when
+ *   this caller won the CAS.
+ * @param {string} id
+ * @returns {Promise<boolean>}
+ */
+export async function click_cas_to_processing(id: string): Promise<boolean> {
+
+  const { data, error } = await get_supabase()
+    .from('reward_clicks')
+    .update({ status: 'processing' })
+    .eq('id',     id)
+    .eq('status', 'in_progress')
+    .select('id')
+    .maybeSingle()
+
+  if (error) throw error
+  return data !== null
+
+}
+
+/**
+ * @description rollback reward_clicks.status from 'processing' back to 'in_progress'. used by
+ *   /finish when a post-CAS validity check rejects (checkpoints incomplete, no script available)
+ *   or the insert/extend fails — lets the visitor retry. the rollback is gated on status='processing'
+ *   so it never overwrites a terminal 'completed' / 'blocked' / 'abandoned' transition.
+ * @param {string} id
+ * @returns {Promise<void>}
+ */
+export async function click_rollback_processing(id: string): Promise<void> {
+
+  const { error } = await get_supabase()
+    .from('reward_clicks')
+    .update({ status: 'in_progress' })
+    .eq('id',     id)
+    .eq('status', 'processing')
+
+  if (error) throw error
+
+}
+
+/**
  * @description purge finished reward_clicks rows older than `days_to_keep`. status filter keeps
  *   any `in_progress` row alive regardless of age — the janitor (click_mark_abandoned_stale)
  *   flips stuck ones to `abandoned` first, then this cron sweeps them on the next pass. 30-day
@@ -267,7 +312,7 @@ export async function click_status_counts(
 ): Promise<Record<reward_click_status, number>> {
 
   const empty: Record<reward_click_status, number> = {
-    in_progress: 0, completed: 0, abandoned: 0, blocked: 0,
+    in_progress: 0, processing: 0, completed: 0, abandoned: 0, blocked: 0,
   }
   if (!reward_ids.length) return empty
 

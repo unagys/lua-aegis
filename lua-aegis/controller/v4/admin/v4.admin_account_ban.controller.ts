@@ -3,6 +3,7 @@ import { z }                         from 'zod'
 import * as middleware               from '@core/security/requestGuard'
 import * as models                   from '@/models'
 import * as accounts                 from '@core/database/dal/accounts'
+import { invalidate_ban_cache }      from '@core/security/ban_cache'
 import { admin_gate, __discord_id_re } from './_admin_auth'
 
 const __schema = z.object({
@@ -54,6 +55,10 @@ export async function handle_admin_account_ban(req: NextRequest, params: { disco
       banned_at : Math.floor(Date.now() / 1000),
       ban_reason: reason,
     })
+
+    // - drop the cached ban status so the next dashboard/Bearer request sees the ban immediately - \\
+    // - instead of waiting up to 60s for the cache TTL to expire.                                  - \\
+    await invalidate_ban_cache(account.id)
 
     return NextResponse.json(models.ok_response({
       discord_id: account.discord_id,

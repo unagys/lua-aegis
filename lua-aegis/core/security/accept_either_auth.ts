@@ -5,6 +5,8 @@ import * as rate_limit                      from '@core/security/rateLimit'
 import * as middleware                      from '@core/security/requestGuard'
 import * as models                          from '@/models'
 import { __rl_api_public }                  from '@/lib/constants'
+import { account_banned_response }          from '@core/security/account_access'
+import { is_account_banned_cached }         from '@core/security/ban_cache'
 
 // - dual-auth resolver. accepts EITHER `Authorization: Bearer <api_key>` (bot/external) OR the      - \\
 // -  dashboard's session cookie `__atmc__sess__` (logged-in browser). returns a unified shape so     - \\
@@ -79,6 +81,14 @@ export async function accept_either_auth(
         { status: 401, headers: __hdrs },
       ),
     }
+  }
+
+  // - ban gate parity with api_key_gate. cookie auth was previously a JWT-only check that never  - \\
+  // - re-validated accounts.status, so a banned account kept full dashboard access for the full   - \\
+  // - refresh TTL. cached via Redis 60s; invalidated by admin (un)ban so the new status applies     - \\
+  // - within seconds.                                                                                - \\
+  if (await is_account_banned_cached(__sub)) {
+    return { ok: false, response: account_banned_response(__hdrs) }
   }
 
   return { ok: true, account_id: __sub, hdrs: __hdrs, via: 'cookie' }

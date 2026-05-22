@@ -2,22 +2,42 @@ import axios from 'axios'
 
 // - error message extraction — pulls human-readable text out of axios / generic Error / unknown. - \\
 
+// - L-8 fix: whitelist of dashboard error codes → user-facing copy. anything not in this map gets a - \\
+// - generic "Internal error" + the requestid (if surfaced) so support can trace it. previously the   - \\
+// - raw `data.error` string was echoed straight to Discord chat — any future internal detail (DB     - \\
+// - error mentioning a column name, stack-trace fragment, etc.) would leak directly to the user.     - \\
+const __KNOWN_CODE_COPY: Record<string, string> = {
+  UNAUTHORIZED       : 'You\'re not authorized for that action.',
+  FORBIDDEN          : 'You don\'t have permission to do that.',
+  NOT_FOUND          : 'We couldn\'t find that — double-check the link or key.',
+  VALIDATION         : 'That doesn\'t look right — please check your input and try again.',
+  RATE_LIMIT         : 'Too many requests — please wait a moment and try again.',
+  PLAN_LIMIT         : 'This action is blocked by your current plan limit.',
+  PLAN_EXPIRED       : 'Your plan has expired — renew to continue.',
+  ALREADY_HAS_KEY    : 'You already have a key for this script.',
+  NO_SCRIPTS         : 'No scripts are configured for this server yet.',
+  INVALID_STATE      : 'This action isn\'t available right now.',
+  TOO_MANY_LOOKUPS   : 'Too many lookups — please try again later.',
+}
+
 /**
  * @description normalize any thrown value into a short user-facing string.
- *   axios errors → server response error/message, otherwise Error.message, otherwise stringified.
+ *   axios errors → known-code copy from the whitelist, falling back to a generic message + the
+ *   server-supplied requestid (when present) for support traceability. raw response bodies are
+ *   NEVER echoed to the user — only known codes get specific copy.
  * @param {unknown} err
  * @returns {string}
  */
 export function extract_err_msg(err: unknown): string {
 
   if (axios.isAxiosError(err)) {
-    const __status = err.response?.status
-    const __body   = err.response?.data as { error?: string; message?: string; code?: string } | undefined
-    const __msg    = __body?.error ?? __body?.message
-    if (__msg)    return __status ? `[${__status}] ${__msg}` : __msg
-    if (__status) return `HTTP ${__status}`
-    if (err.code) return `network error: ${err.code}`
-    return err.message
+    const __body      = err.response?.data as { code?: string; requestid?: string } | undefined
+    const __code      = typeof __body?.code      === 'string' ? __body.code      : null
+    const __requestid = typeof __body?.requestid === 'string' ? __body.requestid : null
+    if (__code && __KNOWN_CODE_COPY[__code]) return __KNOWN_CODE_COPY[__code]
+    return __requestid
+      ? `Internal error (request id: ${__requestid})`
+      : 'Internal error — please try again or contact support.'
   }
 
   if (err instanceof Error) return err.message

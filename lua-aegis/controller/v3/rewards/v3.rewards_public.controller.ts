@@ -1084,144 +1084,179 @@ export async function handle_finish(req: NextRequest, params: { slug: string }):
     return enc(models.err_response('Session is not active', 'INVALID_STATE'), { status: 409 })
   }
 
-  const total = await reward_checkpoints.checkpoint_count(r.id)
-  const done  = await reward_completions.completion_count_by_click(click.id)
-  if (done < total) {
-    return enc(models.err_response('Checkpoints incomplete', 'INVALID_STATE'), { status: 409 })
+  // - CAS guard: atomically flip status in_progress → processing. only the winning concurrent     - \\
+  // - /finish call proceeds past here. losers either redirect to respond_with_existing (if the    - \\
+  // - winner has already completed) or get INVALID_STATE so the client can retry shortly.         - \\
+  // - closes H-2 double-claim race (migration 056 dropped the per-reward UNIQUE index, so without  - \\
+  // - this guard two concurrent /finish calls would each insert a users row → 2 keys / 1 ad chain). - \\
+  // - merge note: full body of /finish (checkpoint count, velocity floor + blacklist_upsert from    - \\
+  // - main, script_id pick, extend vs new) runs INSIDE the try {} block below; the CAS retry only   - \\
+  // - has to handle the lose path here.                                                              - \\
+  const __won = await reward_clicks.click_cas_to_processing(click.id).catch(() => false)
+  if (!__won) {
+    const __re = await reward_clicks.click_by_token(body.click_token).catch(() => null)
+    if (__re?.status === 'completed') {
+      return await respond_with_existing(__re, session_key)
+    }
+    return enc(models.err_response('Session is being processed, retry shortly', 'INVALID_STATE'), { status: 409 })
   }
 
-  // - VELOCITY FLOOR: even when the provider has no anti-bypass, a bypasser can capture all the     - \\
-  // - (start_token, finish_token) pairs from one legit run and then fire /ads/callback for each on  - \\
-  // - subsequent runs without ever visiting the provider. they DID hit /s (so click_token is real)   - \\
-  // - but the elapsed time between /s and /f reveals it — a human can't watch 3 ads in 2 seconds.    - \\
-  // - the floor is N seconds per checkpoint. tune via env REWARDS_MIN_SECONDS_PER_CHECKPOINT.        - \\
-  const __min_per_cp_s = Math.max(0, parseInt(process.env.REWARDS_MIN_SECONDS_PER_CHECKPOINT ?? '5', 10) || 5)
-  const __elapsed_s    = Math.floor((Date.now() - new Date(click.started_at).getTime()) / 1000)
-  const __min_total_s  = total * __min_per_cp_s
-  if (__elapsed_s < __min_total_s) {
-    await reward_clicks.click_update(click.id, { status: 'blocked', abandoned_at: new Date().toISOString() })
-    // - velocity fail = TEMPORARY blacklist only, never a total/permanent ban. duration + reason   - \\
-    // - come from core/blacklist/_ad_blacklist.json. scope follows the reward's identity model:      - \\
-    // - discord-gated reward → ban the discord id; anonymous reward → ban ip + visitor fingerprint.  - \\
-    // - the /start gate already checks all three kinds and auto-releases at expires_at. best-effort: - \\
-    // - a duplicate (unique reward_id,kind,value) or transient error must not turn the 403 into 500. - \\
-    const __rule       = blacklist_config.ad_velocity_rule()
-    const __expires_at = new Date(Date.now() + __rule.seconds * 1000).toISOString()
-    const __bl_targets : { kind: reward_blacklist_kind; value: string }[] = []
-    if (r.require_dc_oauth2 && click.discord_user_id) {
-      __bl_targets.push({ kind: 'discord', value: click.discord_user_id })
+  // - any non-terminal return path inside this try block triggers the rollback in `finally`,    - \\
+  // - so subsequent visitor retries find status='in_progress' again. terminal paths              - \\
+  // - ('completed' / 'blocked') flip __need_rollback to false before returning so the rollback    - \\
+  // - becomes a no-op (rollback is also status-gated to 'processing' → 'in_progress' so it can't  - \\
+  // - clobber 'blocked' / 'completed' either way — belt and suspenders).                           - \\
+  let __need_rollback = true
+  try {
+
+    const total = await reward_checkpoints.checkpoint_count(r.id)
+    const done  = await reward_completions.completion_count_by_click(click.id)
+    if (done < total) {
+      return enc(models.err_response('Checkpoints incomplete', 'INVALID_STATE'), { status: 409 })
+    }
+
+    // - VELOCITY FLOOR: even when the provider has no anti-bypass, a bypasser can capture all the     - \\
+    // - (start_token, finish_token) pairs from one legit run and then fire /ads/callback for each on  - \\
+    // - subsequent runs without ever visiting the provider. they DID hit /s (so click_token is real)   - \\
+    // - but the elapsed time between /s and /f reveals it — a human can't watch 3 ads in 2 seconds.    - \\
+    // - the floor is N seconds per checkpoint. tune via env REWARDS_MIN_SECONDS_PER_CHECKPOINT.        - \\
+    const __min_per_cp_s = Math.max(0, parseInt(process.env.REWARDS_MIN_SECONDS_PER_CHECKPOINT ?? '5', 10) || 5)
+    const __elapsed_s    = Math.floor((Date.now() - new Date(click.started_at).getTime()) / 1000)
+    const __min_total_s  = total * __min_per_cp_s
+    if (__elapsed_s < __min_total_s) {
+      await reward_clicks.click_update(click.id, { status: 'blocked', abandoned_at: new Date().toISOString() })
+      // - velocity fail = TEMPORARY blacklist only, never a total/permanent ban. duration + reason   - \\
+      // - come from core/blacklist/_ad_blacklist.json. scope follows the reward's identity model:      - \\
+      // - discord-gated reward → ban the discord id; anonymous reward → ban ip + visitor fingerprint.  - \\
+      // - the /start gate already checks all three kinds and auto-releases at expires_at. best-effort: - \\
+      // - a duplicate (unique reward_id,kind,value) or transient error must not turn the 403 into 500. - \\
+      const __rule       = blacklist_config.ad_velocity_rule()
+      const __expires_at = new Date(Date.now() + __rule.seconds * 1000).toISOString()
+      const __bl_targets : { kind: reward_blacklist_kind; value: string }[] = []
+      if (r.require_dc_oauth2 && click.discord_user_id) {
+        __bl_targets.push({ kind: 'discord', value: click.discord_user_id })
+      } else {
+        const __ip_hash = await hash_ip(middleware.get_client_ip(req), __SESSION_SECRET()).catch(() => null)
+        if (__ip_hash)        __bl_targets.push({ kind: 'ip',      value: __ip_hash })
+        if (click.visitor_id) __bl_targets.push({ kind: 'visitor', value: click.visitor_id })
+      }
+      await Promise.all(__bl_targets.map(t =>
+        reward_blacklist.blacklist_upsert({
+          reward_id : r.id,
+          kind      : t.kind,
+          value     : t.value,
+          reason    : __rule.reason,
+          expires_at: __expires_at,
+        }).catch(() => {})
+      ))
+      __need_rollback = false
+      return enc(models.err_response('Completed too quickly', 'VELOCITY_FAIL'), { status: 403 })
+    }
+
+    // - pick script_id: reward.script_id wins; otherwise project's first script - \\
+    let script_id = r.script_id ?? null
+    if (!script_id) {
+      const proj = await projects.project_by_id(r.project_id, r.owner_id).catch(() => null)
+      script_id  = proj?.scripts?.[0]?.id ?? null
+    }
+    if (!script_id) {
+      return enc(models.err_response('No script available to issue key for', 'NO_SCRIPT'), { status: 409 })
+    }
+
+    // - clamp duration by max_hours_ceiling - \\
+    const max_s        = r.max_hours_ceiling > 0 ? r.max_hours_ceiling * 3600 : Infinity
+    const duration_s   = Math.min(r.reward_duration_s, max_s)
+    const expires_at_s = Math.floor(Date.now() / 1000) + duration_s
+
+    // - read intent cookie stamped at /start: 'extend' (top up existing key) or 'new' (insert a  - \\
+    // - fresh key row). default 'new' if unset (older sessions / direct API hits).                 - \\
+    const intent_cookie = req.cookies.get(`__aegis_rwd_intent_${params.slug}`)?.value
+    const intent        = intent_cookie === 'extend' ? 'extend' : 'new'
+
+    // - lookup existing rows. with the per-reward unique index dropped (migration 056), multiple  - \\
+    // - active rows can exist for the same (reward, identity). 'extend' picks the most recent      - \\
+    // - row to top up; 'new' always inserts.                                                        - \\
+    let script_key  : string
+    let final_expire: number
+
+    const existing = (await users.users_active_for_reward({
+      reward_id : r.id,
+      discord_id: click.discord_user_id ?? null,
+      visitor_id: click.visitor_id      ?? null,
+    }).catch(() => []))[0]
+
+    if (existing && intent === 'extend' && r.allow_extend) {
+      // - stack: bump key_expire by duration_s, clamped to max_hours_ceiling. preserves user_key, - \\
+      // - HWID bind, execution counters. example: max=12h, remaining=11h, add=5h → final=12h.      - \\
+      const max_total_s = r.max_hours_ceiling > 0 ? r.max_hours_ceiling * 3600 : 0
+      const extended    = await users.user_extend_expire(existing.id, duration_s, max_total_s, click.visitor_id ?? null)
+      if (!extended) {
+        return enc(models.err_response('Extend failed', 'INTERNAL'), { status: 500 })
+      }
+      script_key   = extended.user_key
+      final_expire = extended.key_expire ?? expires_at_s
+      // - the issuing owner is the reward owner. busts the owner's dashboard caches so the renewed - \\
+      // - expiry shows up immediately in /api/v3/projects/users + /api/v3/accounts/<id>/details +   - \\
+      // - /api/v3/rewards/<id> (reward analytics show today's completions).                          - \\
+      await Promise.all([
+        proj_users_cache_invalidate(r.owner_id),
+        account_details_cache_invalidate(r.owner_id),
+        rewards_overview_cache_invalidate(r.owner_id),
+      ])
     } else {
-      const __ip_hash = await hash_ip(middleware.get_client_ip(req), __SESSION_SECRET()).catch(() => null)
-      if (__ip_hash)        __bl_targets.push({ kind: 'ip',      value: __ip_hash })
-      if (click.visitor_id) __bl_targets.push({ kind: 'visitor', value: click.visitor_id })
+      // - first-time issue: mint a fresh row. status='no_hwid' so the v9 loader binds on first exec. - \\
+      // - P2.14: pull the visitor's Discord profile from the OAuth cookie so the issued users row    - \\
+      // - lands with username + avatar prefilled. avoids an extra Discord API roundtrip — the values   - \\
+      // - are already inside the verified JWT we minted at /oauth/discord/callback.                     - \\
+      const dc_profile = click.discord_user_id
+        ? await read_visitor_discord(req).catch(() => null)
+        : null
+      script_key   = generate_script_key()
+      final_expire = expires_at_s
+      await users.user_create_from_reward({
+        project_id     : r.project_id,
+        script_id,
+        user_key        : script_key,
+        reward_id       : r.id,
+        reward_click_id : click.id,
+        key_expire      : expires_at_s,
+        // - source tag visible in the admin users view + bot redeem flow. literal string —      - \\
+        // - reward identification is functional via the reward_id FK column above; key_note is   - \\
+        // - purely cosmetic for the dashboard "where did this key come from?" affordance.         - \\
+        key_note        : 'Ad Reward',
+        discord_id      : click.discord_user_id ?? null,
+        discord_username: dc_profile?.username ?? null,
+        discord_avatar  : dc_profile?.avatar   ?? null,
+        // - pass visitor_id so the visitor-keyed users_active cache is invalidated alongside the  - \\
+        // - discord-keyed one. fixes /my-keys returning stale `[]` for up to 60s after issuance    - \\
+        // - on require_dc_oauth2=false flows.                                                       - \\
+        visitor_id      : click.visitor_id ?? null,
+      })
+      // - new whitelist row → owner's dashboard caches (users list, account details, rewards    - \\
+      // - overview) all become stale. fan-out invalidation matches the user_extend_expire path.   - \\
+      await Promise.all([
+        proj_users_cache_invalidate(r.owner_id),
+        account_details_cache_invalidate(r.owner_id),
+        rewards_overview_cache_invalidate(r.owner_id),
+      ])
     }
-    await Promise.all(__bl_targets.map(t =>
-      reward_blacklist.blacklist_upsert({
-        reward_id : r.id,
-        kind      : t.kind,
-        value     : t.value,
-        reason    : __rule.reason,
-        expires_at: __expires_at,
-      }).catch(() => {})
-    ))
-    return enc(models.err_response('Completed too quickly', 'VELOCITY_FAIL'), { status: 403 })
-  }
 
-  // - pick script_id: reward.script_id wins; otherwise project's first script - \\
-  let script_id = r.script_id ?? null
-  if (!script_id) {
-    const proj = await projects.project_by_id(r.project_id, r.owner_id).catch(() => null)
-    script_id  = proj?.scripts?.[0]?.id ?? null
-  }
-  if (!script_id) {
-    return enc(models.err_response('No script available to issue key for', 'NO_SCRIPT'), { status: 409 })
-  }
-
-  // - clamp duration by max_hours_ceiling - \\
-  const max_s        = r.max_hours_ceiling > 0 ? r.max_hours_ceiling * 3600 : Infinity
-  const duration_s   = Math.min(r.reward_duration_s, max_s)
-  const expires_at_s = Math.floor(Date.now() / 1000) + duration_s
-
-  // - read intent cookie stamped at /start: 'extend' (top up existing key) or 'new' (insert a  - \\
-  // - fresh key row). default 'new' if unset (older sessions / direct API hits).                 - \\
-  const intent_cookie = req.cookies.get(`__aegis_rwd_intent_${params.slug}`)?.value
-  const intent        = intent_cookie === 'extend' ? 'extend' : 'new'
-
-  // - lookup existing rows. with the per-reward unique index dropped (migration 056), multiple  - \\
-  // - active rows can exist for the same (reward, identity). 'extend' picks the most recent      - \\
-  // - row to top up; 'new' always inserts.                                                        - \\
-  let script_key  : string
-  let final_expire: number
-
-  const existing = (await users.users_active_for_reward({
-    reward_id : r.id,
-    discord_id: click.discord_user_id ?? null,
-    visitor_id: click.visitor_id      ?? null,
-  }).catch(() => []))[0]
-
-  if (existing && intent === 'extend' && r.allow_extend) {
-    // - stack: bump key_expire by duration_s, clamped to max_hours_ceiling. preserves user_key, - \\
-    // - HWID bind, execution counters. example: max=12h, remaining=11h, add=5h → final=12h.      - \\
-    const max_total_s = r.max_hours_ceiling > 0 ? r.max_hours_ceiling * 3600 : 0
-    const extended    = await users.user_extend_expire(existing.id, duration_s, max_total_s, click.visitor_id ?? null)
-    if (!extended) {
-      return enc(models.err_response('Extend failed', 'INTERNAL'), { status: 500 })
-    }
-    script_key   = extended.user_key
-    final_expire = extended.key_expire ?? expires_at_s
-    // - the issuing owner is the reward owner. busts the owner's dashboard caches so the renewed - \\
-    // - expiry shows up immediately in /api/v3/projects/users + /api/v3/accounts/<id>/details +   - \\
-    // - /api/v3/rewards/<id> (reward analytics show today's completions).                          - \\
-    await Promise.all([
-      proj_users_cache_invalidate(r.owner_id),
-      account_details_cache_invalidate(r.owner_id),
-      rewards_overview_cache_invalidate(r.owner_id),
-    ])
-  } else {
-    // - first-time issue: mint a fresh row. status='no_hwid' so the v9 loader binds on first exec. - \\
-    // - P2.14: pull the visitor's Discord profile from the OAuth cookie so the issued users row    - \\
-    // - lands with username + avatar prefilled. avoids an extra Discord API roundtrip — the values   - \\
-    // - are already inside the verified JWT we minted at /oauth/discord/callback.                     - \\
-    const dc_profile = click.discord_user_id
-      ? await read_visitor_discord(req).catch(() => null)
-      : null
-    script_key   = generate_script_key()
-    final_expire = expires_at_s
-    await users.user_create_from_reward({
-      project_id     : r.project_id,
-      script_id,
-      user_key        : script_key,
-      reward_id       : r.id,
-      reward_click_id : click.id,
-      key_expire      : expires_at_s,
-      // - source tag visible in the admin users view + bot redeem flow. literal string —      - \\
-      // - reward identification is functional via the reward_id FK column above; key_note is   - \\
-      // - purely cosmetic for the dashboard "where did this key come from?" affordance.         - \\
-      key_note        : 'Ad Reward',
-      discord_id      : click.discord_user_id ?? null,
-      discord_username: dc_profile?.username ?? null,
-      discord_avatar  : dc_profile?.avatar   ?? null,
-      // - pass visitor_id so the visitor-keyed users_active cache is invalidated alongside the  - \\
-      // - discord-keyed one. fixes /my-keys returning stale `[]` for up to 60s after issuance    - \\
-      // - on require_dc_oauth2=false flows.                                                       - \\
-      visitor_id      : click.visitor_id ?? null,
+    await reward_clicks.click_update(click.id, {
+      status     : 'completed',
+      finished_at: new Date().toISOString(),
     })
-    // - new whitelist row → owner's dashboard caches (users list, account details, rewards    - \\
-    // - overview) all become stale. fan-out invalidation matches the user_extend_expire path.   - \\
-    await Promise.all([
-      proj_users_cache_invalidate(r.owner_id),
-      account_details_cache_invalidate(r.owner_id),
-      rewards_overview_cache_invalidate(r.owner_id),
-    ])
+    __need_rollback = false
+
+    const resp: reward_finish_response = { script_key, expires_at: final_expire }
+    return enc(models.ok_response(resp))
+
+  } finally {
+
+    if (__need_rollback) {
+      await reward_clicks.click_rollback_processing(click.id).catch(() => {})
+    }
+
   }
-
-  await reward_clicks.click_update(click.id, {
-    status     : 'completed',
-    finished_at: new Date().toISOString(),
-  })
-
-  const resp: reward_finish_response = { script_key, expires_at: final_expire }
-  return enc(models.ok_response(resp))
 
 }
 

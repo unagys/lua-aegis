@@ -32,6 +32,44 @@ const __hostname = process.env.HOSTNAME ?? '0.0.0.0'
 // - ws path: /ws/session/<session_uuid>?token=<ws_token> - \\
 const __ws_path_re = /^\/ws\/session\/([0-9a-fA-F-]{36})\/?$/
 
+// !!! M-8 fix: per-session brute-force counter !!! \\
+// - per-IP rate limit alone leaks: attacker rotating IPs (cheap on residential botnets) can grind the - \\
+// - 32-base64url-char ws_token. tracking failed attempts per session_id closes that gap — after        - \\
+// - __WS_FAIL_THRESHOLD bad token validations, the session is force-expired (token can't be made valid - \\
+// - again without a fresh /v9/start). memory bounded by __WS_FAIL_CAP via FIFO eviction.                 - \\
+const __WS_FAIL_WINDOW_MS = 5 * 60_000
+const __WS_FAIL_THRESHOLD = 10
+const __WS_FAIL_CAP       = 10_000
+const __ws_session_fails  = new Map<string, { count: number; reset_at: number }>()
+
+function __ws_fail_evict_if_full(): void {
+
+  if (__ws_session_fails.size < __WS_FAIL_CAP) return
+  const __oldest = __ws_session_fails.keys().next().value
+  if (__oldest) __ws_session_fails.delete(__oldest)
+
+}
+
+function __ws_record_fail(session_id: string): number {
+
+  const __now = Date.now()
+  __ws_fail_evict_if_full()
+  const __cur = __ws_session_fails.get(session_id)
+  if (!__cur || __cur.reset_at < __now) {
+    __ws_session_fails.set(session_id, { count: 1, reset_at: __now + __WS_FAIL_WINDOW_MS })
+    return 1
+  }
+  __cur.count++
+  return __cur.count
+
+}
+
+function __ws_clear_fails(session_id: string): void {
+
+  __ws_session_fails.delete(session_id)
+
+}
+
 async function __boot() {
 
   const __next_app = next({ dev: __dev, hostname: __hostname, port: __port })
@@ -67,15 +105,15 @@ async function __boot() {
     }
 
     // - SECURITY: rate-limit WS upgrade attempts per-IP. without this, an attacker who learned a  - \\
-    // - session_id could brute-force the ws_token at line-rate. 30 attempts/min/IP keeps legit    - \\
-    // - reconnect bursts (network blip / dev hot-reload) comfortable while killing scripted brute  - \\
-    // - force. in-memory bucket — same limitation as the rest of rateLimit.ts, moves to Redis      - \\
-    // - alongside that migration.                                                                   - \\
+    // - session_id could brute-force the ws_token at line-rate. M-8 fix: 30→5 attempts/min/IP    - \\
+    // - because legit reconnects burst maybe 2-3× on hot-reload — 5 leaves headroom while cutting  - \\
+    // - the brute-force ceiling by 6×. in-memory bucket — same limitation as the rest of           - \\
+    // - rateLimit.ts, moves to Redis alongside that migration.                                      - \\
     const __xff = req.headers['x-forwarded-for']
     const __ip  = typeof __xff === 'string' && __xff.length > 0
                     ? (__xff.split(',')[0]?.trim() ?? req.socket.remoteAddress ?? 'unknown')
                     : (req.socket.remoteAddress ?? 'unknown')
-    const __rl  = rate_limit.check_rate_limit(`ws_upgrade:${__ip}`, 60_000, 30)
+    const __rl  = rate_limit.check_rate_limit(`ws_upgrade:${__ip}`, 60_000, 5)
     if (!__rl.allowed) {
       console.log(`[ - SERVER - ] WS upgrade rate-limited ip=${__ip}`)
       socket.destroy()
@@ -84,6 +122,25 @@ async function __boot() {
 
     const __session_id = __m[1]
     const __token      = __url.searchParams.get('token') ?? ''
+
+    // - M-8 fix: per-session brute-force gate. if this session has already burned more than the      - \\
+    // - threshold of failed token validations, refuse to even look at the new token + force-expire    - \\
+    // - the session row so a subsequent /v9/start is needed to issue a fresh ws_token.                 - \\
+    const __existing_fail = __ws_session_fails.get(__session_id)
+    if (__existing_fail && __existing_fail.count >= __WS_FAIL_THRESHOLD && __existing_fail.reset_at > Date.now()) {
+      console.log(`[ - SERVER - ] WS upgrade rejected: session ${__session_id} burned brute-force budget (${__existing_fail.count} fails)`)
+      // - fire-and-forget force-expire so a leaked session_id is unusable until the loader re-auths. - \\
+      void (async () => {
+        try {
+          const __row_for_kill = await sessions_dal.session_get(__session_id)
+          if (__row_for_kill?.project_id) {
+            await sessions_dal.session_force_expire(__session_id, __row_for_kill.project_id).catch(() => false)
+          }
+        } catch { /* best-effort */ }
+      })()
+      socket.destroy()
+      return
+    }
 
     console.log(`[ - SERVER - ] WS upgrade attempt session=${__session_id} token_prefix=${__token.slice(0, 6)}…`)
 
@@ -121,9 +178,13 @@ async function __boot() {
         const __exp_buf = Buffer.from(__expected, 'utf8')
         const __tok_buf = Buffer.from(__token,    'utf8')
         if (__exp_buf.length !== __tok_buf.length || !timingSafeEqual(__exp_buf, __tok_buf)) {
-          console.log(`[ - SERVER - ] WS upgrade rejected: token mismatch for session ${__session_id} (expected_prefix=${__expected.slice(0,6)}… got_prefix=${__token.slice(0,6)}…)`)
+          const __fails = __ws_record_fail(__session_id)
+          console.log(`[ - SERVER - ] WS upgrade rejected: token mismatch for session ${__session_id} (expected_prefix=${__expected.slice(0,6)}… got_prefix=${__token.slice(0,6)}…) fails=${__fails}`)
           socket.destroy(); return
         }
+        // - successful token validation: clear the failure counter so a legit reconnect doesn't  - \\
+        // - inherit the leftover fail tally from earlier mistypes / dev iterations.               - \\
+        __ws_clear_fails(__session_id)
         if (!__key) {
           console.log(`[ - SERVER - ] WS upgrade rejected: session ${__session_id} missing metadata.key (cannot encrypt outgoing frames)`)
           socket.destroy(); return

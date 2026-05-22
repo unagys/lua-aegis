@@ -158,7 +158,10 @@ export async function get_script_file(key: string): Promise<string> {
 // - process-wide cache is safe. bounded LRU + TTL; explicitly busted on re-obfuscation              - \\
 // - (obfuscate_and_store calls invalidate_script_file). lives in the long-running pm2 process.        - \\
 const __blob_cache                          = new Map<string, { content: string; expires: number }>()
-const __blob_cache_max                      = 64                 // - cap entries; Luraph blobs are large - \\
+// - cap entries; 512 covers operators with many active scripts so cache thrashing doesn't force a   - \\
+// - constant R2 round-trip storm (closes H-5). Luraph blobs are large-ish so each entry costs some  - \\
+// - memory, but 512 × ~50KB worst-case ≈ 25MB heap is acceptable for the hit-rate win.               - \\
+const __blob_cache_max                      = 512
 const __blob_cache_ttl_ms                   = 5 * 60 * 1000      // - 5 min safety net beyond explicit invalidation - \\
 
 /**

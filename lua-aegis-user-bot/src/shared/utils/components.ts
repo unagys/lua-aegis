@@ -87,9 +87,10 @@ export interface container_component {
 }
 
 export interface message_payload {
-  flags     ?: number
-  content   ?: string
-  components: (container_component | text_component)[]
+  flags          ?: number
+  content        ?: string
+  components      : (container_component | text_component)[]
+  allowed_mentions?: { parse?: ('users' | 'roles' | 'everyone')[]; users?: string[]; roles?: string[] }
 }
 
 // !!! BUTTONS !!! \\
@@ -255,17 +256,22 @@ export function container(options: {
 /**
  * @description final message payload — auto-sets flags=32768 (Component V2 marker).
  *   spread `...build_message({...})` into interaction.reply / editReply.
+ *   L-7 fix: default allowed_mentions to `{ parse: [] }` so an owner-controlled string like a
+ *   panel title containing "@everyone" can no longer ping the channel. callers that genuinely need
+ *   to mention users/roles (mass whitelist DMs etc) override allowed_mentions explicitly.
  * @param {object} options
  * @returns {message_payload}
  */
 export function build_message(options: {
-  components: (container_component | text_component)[]
-  content  ?: string
+  components       : (container_component | text_component)[]
+  content        ?: string
+  allowed_mentions?: { parse?: ('users' | 'roles' | 'everyone')[]; users?: string[]; roles?: string[] }
 }): message_payload {
   return {
-    flags     : 32768,
-    content   : options.content,
-    components: options.components,
+    flags           : 32768,
+    content         : options.content,
+    components      : options.components,
+    allowed_mentions: options.allowed_mentions ?? { parse: [] },
   }
 }
 

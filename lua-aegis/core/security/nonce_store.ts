@@ -20,6 +20,36 @@ import { get_redis }    from '@core/cache/redis'
 
 export type nonce_scope = 'init' | 'start' | 'heartbeat' | 'preload'
 
+// !!! M-3 fix: in-process bounded-set safety net !!! \\
+// - first-pass replay catch BEFORE Redis/PG. if Redis is down AND the cron sweep stalls, the PG     - \\
+// - table can otherwise grow ~2.5k rows/min unbounded. an in-proc Set bounded to __MEM_NONCE_CAP    - \\
+// - entries (FIFO eviction) catches the recent-replay window (>90% of replay attempts) without      - \\
+// - any external dependency. when Redis returns, in-proc + Redis are belt-and-suspenders. when      - \\
+// - Redis is dead, in-proc is the only thing keeping the PG path from drowning.                      - \\
+const __MEM_NONCE_CAP   = 10_000
+const __mem_nonce_set   = new Set<string>()                  // - insertion-ordered, iteration FIFO - \\
+
+function __mem_nonce_evict_if_full(): void {
+
+  if (__mem_nonce_set.size < __MEM_NONCE_CAP) return
+  const __oldest = __mem_nonce_set.values().next().value
+  if (__oldest) __mem_nonce_set.delete(__oldest)
+
+}
+
+function __mem_nonce_has(scope: nonce_scope, nonce: string): boolean {
+
+  return __mem_nonce_set.has(`${scope}:${nonce}`)
+
+}
+
+function __mem_nonce_add(scope: nonce_scope, nonce: string): void {
+
+  __mem_nonce_evict_if_full()
+  __mem_nonce_set.add(`${scope}:${nonce}`)
+
+}
+
 // !!! API !!! \\
 
 /**
@@ -42,12 +72,17 @@ export async function consume_nonce(
   if (typeof nonce !== 'string' || nonce.length < 16 || nonce.length > 128) return false
   if (ttl_s <= 0 || ttl_s > 24 * 60 * 60)                                   return false
 
+  // - M-3 fix: in-proc first-pass replay catch. if Redis+cron both fail, this still bounds the     - \\
+  // - PG write rate (replays of the most-recent 10k nonces never even reach the network).           - \\
+  if (__mem_nonce_has(scope, nonce)) return false
+
   const redis = get_redis()
   if (redis) {
     try {
       // - SETNX EX = atomic SET-if-not-exists with TTL. returns 'OK' on first set, null on miss. - \\
       // - keyspace: nonce:<scope>:<value>. scoping prevents cross-endpoint replay.                - \\
       const result = await redis.set(`nonce:${scope}:${nonce}`, '1', 'EX', ttl_s, 'NX')
+      if (result === 'OK') __mem_nonce_add(scope, nonce)
       return result === 'OK'
     } catch (e) {
       // - Redis transient failure → fall through to PG path. keeps request alive when Redis dies. - \\
@@ -55,7 +90,9 @@ export async function consume_nonce(
     }
   }
 
-  return consume_nonce_db(nonce, scope, ttl_s)
+  const __pg_ok = await consume_nonce_db(nonce, scope, ttl_s)
+  if (__pg_ok) __mem_nonce_add(scope, nonce)
+  return __pg_ok
 
 }
 

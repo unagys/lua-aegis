@@ -3,6 +3,13 @@
 
 const __windows = new Map<string, { count: number; reset_at: number }>()
 
+// - hard cap on the bucket map to prevent slow OOM from rotating-IP botnets. without this, every - \\
+// - unique `endpoint:ip` from a botnet creates a permanent entry (replaced on expiry but never    - \\
+// - removed when the same source never comes back). 1M unique sources × ~200 bytes/entry ≈ 200MB   - \\
+// - heap, slow OOM in days/weeks. JS Map iteration is insertion order, so the first key is the     - \\
+// - oldest — when adding a NEW entry would push past the cap, evict the oldest first.               - \\
+const __RATE_LIMIT_CAP = 100_000
+
 /**
  * @description check if a key has exceeded the rate limit. supports variable cost so a single
  *   request can charge more than one unit against the bucket — useful when a "request" actually
@@ -26,6 +33,11 @@ export function check_rate_limit(
   const __c   = Math.max(0, Math.floor(cost))
 
   if (!entry || now > entry.reset_at) {
+    // - only enforce cap when creating a NEW entry; updating an existing key doesn't grow the Map. - \\
+    if (!entry && __windows.size >= __RATE_LIMIT_CAP) {
+      const __oldest = __windows.keys().next().value
+      if (__oldest !== undefined) __windows.delete(__oldest)
+    }
     __windows.set(key, { count: __c, reset_at: now + window_ms })
     return { allowed: __c <= max, remaining: Math.max(0, max - __c), reset_ms: now + window_ms }
   }

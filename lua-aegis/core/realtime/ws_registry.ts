@@ -9,6 +9,7 @@
 
 import type { WebSocket }      from 'ws'
 import * as outbound           from '@core/database/dal/outbound_messages'
+import * as sessions_dal       from '@core/database/dal/sessions'
 import { ak1_encrypt }         from '@core/crypto/ak1'
 
 // - per-session WS plus the ak1 user_key so outgoing frames can be encrypted on the same wire - \\
@@ -193,6 +194,14 @@ export async function notify_shutdown(
 
   const __map  = __sockets()
   const __live = __map.get(session_id)
+
+  // - L-1 fix: revoke ws_token regardless of whether a live socket exists. previously a kick that  - \\
+  // - missed the live socket (registry cleared / multi-process) left metadata.ws_token intact —    - \\
+  // - meaning a leaked token could reconnect after the kick. fire this BEFORE any early return so   - \\
+  // - every notify_shutdown invocation revokes the token. errors swallowed: never let the cleanup   - \\
+  // - block the actual kick.                                                                         - \\
+  void sessions_dal.session_clear_ws_token(session_id).catch(() => {})
+
   if (!__live || __live.ws.readyState !== __live.ws.OPEN) {
     console.log(`[ - WS_REGISTRY - ] kick miss session=${session_id} (live=${__map.size})`)
     return false

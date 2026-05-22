@@ -4,8 +4,16 @@
 // -   send_tamper_alert_webhook      → fired inside v9_tamper_kick for all five tamper types       - \\
 // - both share the same SSRF guard + 5s timeout + manual-redirect defenses as the exec webhook.    - \\
 
-import { fingerprint_row }       from './_fingerprint_emoji'
-import { is_valid_discord_webhook } from './discord_exec_webhook'
+import * as rate_limit              from '@core/security/rateLimit'
+import { fingerprint_row }          from './_fingerprint_emoji'
+import { is_valid_discord_webhook,
+         __wh_bucket_key }          from './discord_exec_webhook'
+
+// - M-2 fix: per-webhook outbound rate limit. alert webhooks have a separate bucket from exec        - \\
+// - webhooks so a spammed exec log doesn't shadow a real tamper alert. cap 60/min — alerts fire on   - \\
+// - rare events (hwid reset, tamper detection); 60/min is way above the legitimate ceiling.            - \\
+const __WH_ALERT_MAX     = 60
+const __WH_ALERT_WINDOW  = 60_000
 
 // - shared helper: append ?with_components=true to a webhook URL (component v2 requires it) - \\
 function __with_components(url: string): string {
@@ -46,6 +54,11 @@ export async function send_hwid_reset_alert_webhook(
 ): Promise<void> {
 
   if (!is_valid_discord_webhook(url)) return
+
+  // - M-2 fix: per-webhook outbound rate limit (silent drop on overflow). - \\
+  if (!rate_limit.check_rate_limit(`wh:alert:${__wh_bucket_key(url)}`, __WH_ALERT_WINDOW, __WH_ALERT_MAX).allowed) {
+    return
+  }
 
   const __executor = data.executor ?? 'Unknown'
   const __discord  = data.discord_id ? `<@${data.discord_id}>` : 'Not linked'
@@ -139,6 +152,11 @@ export async function send_tamper_alert_webhook(
 ): Promise<void> {
 
   if (!is_valid_discord_webhook(url)) return
+
+  // - M-2 fix: per-webhook outbound rate limit (silent drop on overflow). - \\
+  if (!rate_limit.check_rate_limit(`wh:alert:${__wh_bucket_key(url)}`, __WH_ALERT_WINDOW, __WH_ALERT_MAX).allowed) {
+    return
+  }
 
   const __duration_label = data.ban_duration_s === null
     ? 'Permanent'

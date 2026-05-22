@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import * as models                   from '@/models'
 import * as accounts                 from '@core/database/dal/accounts'
+import { invalidate_ban_cache }      from '@core/security/ban_cache'
 import { admin_gate, __discord_id_re } from './_admin_auth'
 
 /**
@@ -27,6 +28,9 @@ export async function handle_admin_account_unban(req: NextRequest, params: { dis
     }
 
     await accounts.account_update(account.id, { status: 'active', banned_at: null, ban_reason: null })
+
+    // - drop the cached ban status so the next request reflects the unban without waiting on TTL. - \\
+    await invalidate_ban_cache(account.id)
 
     return NextResponse.json(models.ok_response({
       discord_id: account.discord_id,

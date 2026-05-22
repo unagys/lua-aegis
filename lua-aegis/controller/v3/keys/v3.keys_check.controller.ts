@@ -8,6 +8,8 @@ import * as unused_keys              from '@core/database/dal/unused_keys'
 import * as projects                 from '@core/database/dal/projects'
 import { sdk_verify }                from '@core/security/sdk_hash'
 import { __rl_execute,
+         __rl_execute_script,
+         __rl_execute_key,
          __key_pattern }             from '@/lib/constants'
 import * as env                      from '@/lib/env'
 
@@ -45,11 +47,31 @@ const __min_latency_ms = 30
 export async function handle_keys_check(req: NextRequest): Promise<NextResponse> {
 
   const ip   = middleware.get_client_ip(req)
-  const rl   = rate_limit.check_rate_limit(`key_check:${ip}`, __rl_execute.window_ms, __rl_execute.max)
+  const rl   = rate_limit.check_rate_limit(rate_limit.rl_key_ip('key_check', ip), __rl_execute.window_ms, __rl_execute.max)
   const hdrs = rate_limit.rate_limit_headers(__rl_execute.max, rl.remaining, rl.reset_ms)
 
   if (!rl.allowed) {
     return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })
+  }
+
+  // - secondary buckets gate enumeration / brute force that bypasses the per-IP bucket via rotating - \\
+  // - IPs. only bump when the input has the right shape — invalid-shape requests are KEY_INCORRECT   - \\
+  // - regardless and shouldn't count against a real script_id/key bucket.                             - \\
+  const __sp        = req.nextUrl.searchParams
+  const __script_id = (__sp.get('script_id') ?? '').trim()
+  const __key       = (__sp.get('key')       ?? '').trim()
+
+  if (/^[0-9a-f-]{36}$/i.test(__script_id)) {
+    const __scr_rl = rate_limit.check_rate_limit(rate_limit.rl_key_script('key_check', __script_id), __rl_execute_script.window_ms, __rl_execute_script.max)
+    if (!__scr_rl.allowed) {
+      return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })
+    }
+  }
+  if (__key_pattern.test(__key)) {
+    const __key_rl = rate_limit.check_rate_limit(rate_limit.rl_key_credential('key_check', __key), __rl_execute_key.window_ms, __rl_execute_key.max)
+    if (!__key_rl.allowed) {
+      return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })
+    }
   }
 
   const __floor   = new Promise<void>(r => setTimeout(r, __min_latency_ms))
