@@ -344,12 +344,18 @@ export async function clicks_in_window(
 
   if (!reward_ids.length) return []
   const cutoff_iso = new Date(Date.now() - days * 86400_000).toISOString()
+  // - explicit column list + LIMIT 50k. previous `select('*')` returned ~20 cols × all rows in    - \\
+  // - window — a popular reward (100k+ clicks/day) would burn ~250 MB egress per dashboard open    - \\
+  // - and risk Supabase connection-pool exhaustion. analytics consumer (v3.rewards.controller        - \\
+  // - chart_activity / top_region / tab_type / vpn_status / top_browser) only reads these cols.      - \\
+  // - rollup table reward_analytics_daily covers anything older / larger; live window stays bounded. - \\
   const { data, error } = await get_supabase()
     .from('reward_clicks')
-    .select('*')
+    .select('reward_id, status, country_code, browser, device_tab_type, vpn_flagged, started_at, finished_at')
     .in('reward_id', reward_ids)
     .gte('started_at', cutoff_iso)
     .order('started_at', { ascending: true })
+    .limit(50_000)
 
   if (error) throw error
   return (data as reward_click_row[]) ?? []

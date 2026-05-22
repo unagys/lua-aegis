@@ -32,11 +32,18 @@ const __hostname = process.env.HOSTNAME ?? '0.0.0.0'
 // - ws path: /ws/session/<session_uuid>?token=<ws_token> - \\
 const __ws_path_re = /^\/ws\/session\/([0-9a-fA-F-]{36})\/?$/
 
-// !!! M-8 fix: per-session brute-force counter !!! \\
+// !!! M-8 fix: per-session brute-force counter — keyed by (session_id, ip_prefix) for griefing-resistance !!! \\
 // - per-IP rate limit alone leaks: attacker rotating IPs (cheap on residential botnets) can grind the - \\
 // - 32-base64url-char ws_token. tracking failed attempts per session_id closes that gap — after        - \\
-// - __WS_FAIL_THRESHOLD bad token validations, the session is force-expired (token can't be made valid - \\
-// - again without a fresh /v9/start). memory bounded by __WS_FAIL_CAP via FIFO eviction.                 - \\
+// - __WS_FAIL_THRESHOLD bad token validations the session row is force-expired (token unusable until    - \\
+// - a fresh /v9/start). memory bounded by __WS_FAIL_CAP via FIFO eviction.                                - \\
+// -                                                                                                        - \\
+// - HIGH-2 fix: keying by session_id ALONE let any attacker who learns the session_id (visible in        - \\
+// - executor logs / Discord screenshots / public bug reports) burn the legitimate user's 10-fail budget   - \\
+// - from any IP, force-expiring their session = targeted DoS / griefing. now keyed by                     - \\
+// - `${session_id}:${ip_prefix}` so different sources don't share a bucket. legitimate executor + bad     - \\
+// - actor from different IPs each have their own counter; attacker can only force-expire by also          - \\
+// - burning their own bucket (which they can do, but only locks themselves out — never the victim).        - \\
 const __WS_FAIL_WINDOW_MS = 5 * 60_000
 const __WS_FAIL_THRESHOLD = 10
 const __WS_FAIL_CAP       = 10_000
@@ -50,13 +57,28 @@ function __ws_fail_evict_if_full(): void {
 
 }
 
-function __ws_record_fail(session_id: string): number {
+// - short prefix of the IP — cheap bucket separator. NOT a security primitive (no hash, no salt),  - \\
+// - just enough to put traffic from different sources into different fail buckets. v4 ipv6: prefix - \\
+// - already truncates an attacker's residential proxy rotation to ~/64 buckets which is fine; the   - \\
+// - point is "don't let one IP burn another IP's budget".                                           - \\
+function __ws_ip_bucket(ip: string): string {
+  // - IPv4: keep full address. ipv6: keep first 4 hex groups (/64) so the same ISP-prefix lands in - \\
+  // - the same bucket. unknown / parse-failure: use literal string (single bucket for the unknowns). - \\
+  if (ip.includes(':')) {
+    const __parts = ip.split(':').slice(0, 4)
+    return __parts.join(':')
+  }
+  return ip
+}
+
+function __ws_record_fail(session_id: string, ip: string): number {
 
   const __now = Date.now()
   __ws_fail_evict_if_full()
-  const __cur = __ws_session_fails.get(session_id)
+  const __key = `${session_id}:${__ws_ip_bucket(ip)}`
+  const __cur = __ws_session_fails.get(__key)
   if (!__cur || __cur.reset_at < __now) {
-    __ws_session_fails.set(session_id, { count: 1, reset_at: __now + __WS_FAIL_WINDOW_MS })
+    __ws_session_fails.set(__key, { count: 1, reset_at: __now + __WS_FAIL_WINDOW_MS })
     return 1
   }
   __cur.count++
@@ -64,9 +86,15 @@ function __ws_record_fail(session_id: string): number {
 
 }
 
-function __ws_clear_fails(session_id: string): void {
+function __ws_clear_fails(session_id: string, ip: string): void {
 
-  __ws_session_fails.delete(session_id)
+  __ws_session_fails.delete(`${session_id}:${__ws_ip_bucket(ip)}`)
+
+}
+
+function __ws_get_fails(session_id: string, ip: string): { count: number; reset_at: number } | undefined {
+
+  return __ws_session_fails.get(`${session_id}:${__ws_ip_bucket(ip)}`)
 
 }
 
@@ -123,10 +151,10 @@ async function __boot() {
     const __session_id = __m[1]
     const __token      = __url.searchParams.get('token') ?? ''
 
-    // - M-8 fix: per-session brute-force gate. if this session has already burned more than the      - \\
-    // - threshold of failed token validations, refuse to even look at the new token + force-expire    - \\
-    // - the session row so a subsequent /v9/start is needed to issue a fresh ws_token.                 - \\
-    const __existing_fail = __ws_session_fails.get(__session_id)
+    // - M-8 fix: per-session brute-force gate. if this (session_id, ip_bucket) has burned more than - \\
+    // - the threshold of failed validations, refuse + force-expire the session row. requires a fresh - \\
+    // - /v9/start for a new ws_token. keyed by (session, ip) per HIGH-2 fix — see __ws_record_fail.   - \\
+    const __existing_fail = __ws_get_fails(__session_id, __ip)
     if (__existing_fail && __existing_fail.count >= __WS_FAIL_THRESHOLD && __existing_fail.reset_at > Date.now()) {
       console.log(`[ - SERVER - ] WS upgrade rejected: session ${__session_id} burned brute-force budget (${__existing_fail.count} fails)`)
       // - fire-and-forget force-expire so a leaked session_id is unusable until the loader re-auths. - \\
@@ -178,13 +206,13 @@ async function __boot() {
         const __exp_buf = Buffer.from(__expected, 'utf8')
         const __tok_buf = Buffer.from(__token,    'utf8')
         if (__exp_buf.length !== __tok_buf.length || !timingSafeEqual(__exp_buf, __tok_buf)) {
-          const __fails = __ws_record_fail(__session_id)
+          const __fails = __ws_record_fail(__session_id, __ip)
           console.log(`[ - SERVER - ] WS upgrade rejected: token mismatch for session ${__session_id} (expected_prefix=${__expected.slice(0,6)}… got_prefix=${__token.slice(0,6)}…) fails=${__fails}`)
           socket.destroy(); return
         }
-        // - successful token validation: clear the failure counter so a legit reconnect doesn't  - \\
-        // - inherit the leftover fail tally from earlier mistypes / dev iterations.               - \\
-        __ws_clear_fails(__session_id)
+        // - successful token validation: clear the (session, ip) fail counter so a legit reconnect - \\
+        // - from this source doesn't inherit leftover fails. other IPs' buckets stay intact.        - \\
+        __ws_clear_fails(__session_id, __ip)
         if (!__key) {
           console.log(`[ - SERVER - ] WS upgrade rejected: session ${__session_id} missing metadata.key (cannot encrypt outgoing frames)`)
           socket.destroy(); return
