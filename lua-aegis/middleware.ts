@@ -396,6 +396,16 @@ export async function middleware(req: NextRequest) {
       return NextResponse.redirect(`${env.loader_url}${pathname}${req.nextUrl.search}`, 301)
     }
 
+    // - backward-compat: luaegis.net/ad-reward/<slug> → 301 to ads.luaegis.net.                  - \\
+    // - reward links stored in DB (rewards.link) before the CRUD fix below baked app_url, so old  - \\
+    // - rows still point at the main subdomain. follow the redirect once and the visitor lands on - \\
+    // - the right host. ONLY /ad-reward/* (browser-visible, GET-only). /api/v3/r/* and /ads/*      - \\
+    // - keep the 404 below because they're called by JS / third-party postbacks that often POST,    - \\
+    // - and 301 strips the body — silently breaking them is worse than a clear 404.                  - \\
+    if (__sub === 'main' && pathname.startsWith('/ad-reward/')) {
+      return NextResponse.redirect(`${env.ads_url}${pathname}${req.nextUrl.search}`, 301)
+    }
+
     // - host-path mismatch → 404. dev / unknown hosts pass through.                                 - \\
     if (__sub === 'api'    && !__is_api_path(pathname))    return new NextResponse('Not Found', { status: 404 })
     if (__sub === 'ads'    && !__is_ads_path(pathname))    return new NextResponse('Not Found', { status: 404 })
