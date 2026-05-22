@@ -21,15 +21,15 @@ import { __auth_key_len,
          __auth_pre_session_ttl_s,
          __rl_auth_init }             from '@/lib/constants'
 import * as env                       from '@/lib/env'
+import * as blacklist                 from '@core/blacklist/blacklist_config'
 
 // - v9 nonce TTLs. >= 5min so a captured envelope cannot be replayed during the timestamp tolerance - \\
 // - window even if the original request's session has long since expired.                            - \\
 const __nonce_ttl_init_s = 5 * 60
 
-// - loader-side tamper TTLs. type 4 (bsdata HMAC fail) is more bypass-prone (loader controls when - \\
-// - to report) so shorter ban; type 5 (anti-tamper hook detect) is harder to fake so longer ban.   - \\
-const __TAMPER_TTL_TYPE_4_S = 24 * 60 * 60        // - 24h - \\
-const __TAMPER_TTL_TYPE_5_S = 42 * 60 * 60        // - 42h - \\
+// - loader-side tamper ban lengths come from core/blacklist/_tamper_blacklist.json so ops can tune  - \\
+// - them without a code change. fallback to 24h if the config read returns null (config never sets   - \\
+// - 4/5 permanent — the loader can't be fully trusted on when to report).                            - \\
 
 // !!! v9 INIT BODY SHAPE !!! \\
 
@@ -59,6 +59,62 @@ function __safe_username(raw: unknown): string | null {
   if (__trimmed.length === 0 || __trimmed.length > 64) return null
   if (!/^[A-Za-z0-9_ .\-]+$/.test(__trimmed))           return null
   return __trimmed
+}
+
+/**
+ * @description /init forged-envelope escalation. a bad envelope HMAC can only come from an attacker
+ *   (the AK1 wire layer already decrypted, so the cipher was right but the inner signature was
+ *   forged). best-effort recover the script + hwid from the UNVERIFIED body and blacklist the hwid —
+ *   plus the key's user if it resolves to a whitelisted entry — for 1 day with reason "invalid
+ *   signature". falls back to a generic 401 when there's no project to scope the ban to.
+ * @param {NextRequest} req
+ * @param {string} k - user_key from the query string
+ * @param {v9_init_body} body - UNVERIFIED inner body; used only to derive script_uuid + hwid
+ * @param {v9.v9_parse_opts} opts
+ * @param {string} ip_hash
+ * @returns {Promise<NextResponse>}
+ */
+async function __kick_invalid_signature(
+
+  req     : NextRequest,
+  k       : string,
+  body    : v9_init_body,
+  opts    : v9.v9_parse_opts,
+  ip_hash : string,
+
+): Promise<NextResponse> {
+
+  // - need a script_uuid to scope the HWID ban to a project. unparseable → generic 401, no leak. - \\
+  const __p         = typeof body.p === 'string' ? body.p : ''
+  const __pipe_idx  = __p.indexOf('|')
+  const script_uuid = __pipe_idx === -1 ? __p : __p.slice(0, __pipe_idx)
+  if (!__auth_uuid_re.test(script_uuid)) return v9.v9_unauthorized('envelope_sig', opts, ip_hash)
+
+  // - hash the hwid the SAME way the normal path + ban gate do, so the ban matches on re-auth. - \\
+  const __sec      = env.req_secret('SESSION_SECRET', 'dev-secret-change-me')
+  const __raw_hwid = (typeof body.h === 'string' && /^[0-9a-v?]{1,32}$/.test(body.h)) ? body.h : '?'
+  const __exec_fp  = middleware.get_executor_fingerprint(req)
+  const hwid       = await hash.hash_hwid(__exec_fp?.fingerprint ?? __raw_hwid, __sec)
+
+  const script_row = await projects_dal.script_by_id(script_uuid).catch(() => null)
+  if (!script_row?.project_id) return v9.v9_unauthorized('envelope_sig', opts, ip_hash)
+
+  // - resolve key best-effort: whitelisted → user_ban + HWID ban; otherwise HWID-only. - \\
+  const __resolved = await resolve_key(k, script_uuid, hwid).catch(() => null)
+
+  return v9.v9_tamper_kick({
+    type_code      : 1,
+    opts,
+    ip_hash,
+    project_id     : script_row.project_id,
+    ban_duration_s : blacklist.invalid_signature_ban_seconds(),
+    user_id        : __resolved?.user_id ?? null,
+    hwid_hash      : hwid,
+    roblox_username: __safe_username(body.u),
+    reason_override: blacklist.invalid_signature_reason(),
+    meta           : { reported_via: 'init_sig', script_uuid, key_prefix: k.slice(0, 12) },
+  })
+
 }
 
 /**
@@ -119,9 +175,17 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
     extra       : { key_prefix: k.slice(0, 12) },
   }
 
-  // - parse + verify envelope, consume nonce. on any failure returns pre-built 401. - \\
+  // - parse + verify envelope, consume nonce. on any failure returns pre-built 401 — EXCEPT a forged - \\
+  // - envelope HMAC (envelope_sig): the AK1 layer decrypted fine, so only an attacker could produce  - \\
+  // - a wrong signature. blacklist the hwid (+ key's user if whitelisted) for 1 day instead of a     - \\
+  // - silent 401.                                                                                      - \\
   const parsed = await v9.parse_v9_request<v9_init_body>(req, k, t, opts)
-  if (!parsed.ok) return parsed.response
+  if (!parsed.ok) {
+    if (parsed.reason === 'envelope_sig' && parsed.unverified_body) {
+      return await __kick_invalid_signature(req, k, parsed.unverified_body as v9_init_body, opts, parsed.ip_hash)
+    }
+    return parsed.response
+  }
   const { body, ip_hash } = parsed
 
   // - body shape validation - \\
@@ -164,7 +228,7 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
   // - hidden inside normal /init traffic so an attacker can't drop tamper signals selectively.       - \\
   if (typeof body.tamper === 'number' && (body.tamper === 4 || body.tamper === 5)) {
     const __tamper_code = body.tamper as 4 | 5
-    const __ttl_s       = __tamper_code === 4 ? __TAMPER_TTL_TYPE_4_S : __TAMPER_TTL_TYPE_5_S
+    const __ttl_s       = blacklist.tamper_ban_seconds(__tamper_code) ?? 24 * 60 * 60
     // - resolve user (best-effort) so whitelisted execs get user_ban + HWID ban; FFA gets HWID only - \\
     const __resolved_for_ban = await resolve_key(k, script_uuid, hwid).catch(() => null)
     return v9.v9_tamper_kick({

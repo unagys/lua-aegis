@@ -1,0 +1,10 @@
+{
+  "types": {
+    "1": { "label": "envelope_forge",   "minutes": null, "reason": "Tampering detected — envelope forge" },
+    "2": { "label": "bootstrap_forge",  "minutes": null, "reason": "Tampering detected — bootstrap forge" },
+    "3": { "label": "session_probe",    "minutes": null, "reason": "Tampering detected — session probe" },
+    "4": { "label": "bsdata_hmac_fail", "minutes": 1440, "reason": "Tampering detected — bootstrap data integrity failed" },
+    "5": { "label": "anti_tamper",      "minutes": 1440, "reason": "Tampering detected — anti-tamper hook" }
+  },
+  "invalid_signature": { "minutes": 1440, "reason": "Invalid signature" }
+}

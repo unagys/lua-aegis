@@ -10,6 +10,7 @@ import * as users_dal              from '@core/database/dal/users'
 import { banned_hwid_add }         from '@core/database/dal/banned_hwids'
 import * as projects_dal           from '@core/database/dal/projects'
 import { send_tamper_alert_webhook } from '@core/webhooks/discord_alert_webhook'
+import * as blacklist             from '@core/blacklist/blacklist_config'
 import * as env                    from '@/lib/env'
 
 // - shared v9 request/response wrapping. each controller calls parse_v9_request to get a verified  - \\
@@ -36,6 +37,11 @@ export interface v9_parse_err {
   // - exposed so callers can escalate specific failure types into tamper bans (envelope_sig in     - \\
   // - particular indicates a forged HMAC — only an attacker would produce that).                    - \\
   reason  : audit.auth_failure_reason
+  // - ip_hash precomputed during parse; exposed so escalation paths reuse it instead of recomputing. - \\
+  ip_hash : string
+  // - on envelope_sig ONLY: AK1 decrypt succeeded so the inner body is recoverable. UNVERIFIED —     - \\
+  // - use only for best-effort blacklisting (hwid / script_uuid), NEVER for an auth decision.        - \\
+  unverified_body?: unknown
 }
 
 export type v9_parse_result<T> = v9_parse_ok<T> | v9_parse_err
@@ -170,7 +176,7 @@ const __TAMPER_LABELS: Record<tamper_type_code, string> = {
  *     - whitelisted (user_id present)  → user_ban (status=banned) + banned_hwid_add (project-scoped)
  *     - FFA          (user_id null)    → banned_hwid_add only (no users row to ban)
  *   ban_duration_s controls expiry: null = permanent (server-detected types 1/2/3 default), number
- *   = unix-seconds TTL (loader-detected types 4/5 — 24h / 42h respectively). DB writes are best-
+ *   = unix-seconds TTL (loader-detected types 4/5 — both 24h). DB writes are best-
  *   effort: a transient failure logs but never blocks the kick response.
  * @param {object} input
  * @returns {Promise<NextResponse>} 403 plain text "! Tampering detected! ( type N )"
@@ -185,19 +191,22 @@ export async function v9_tamper_kick(input: {
   user_id        ?: string | null             // - null/undefined = FFA path → HWID-only ban          - \\
   hwid_hash      ?: string | null             // - required for HWID ban; if null, only user_ban runs - \\
   roblox_username?: string | null             // - data-only label for admin visibility               - \\
+  reason_override?: string                    // - replaces the auto "Tampering detected (...)" reason - \\
   meta           ?: Record<string, unknown>
 
 }): Promise<NextResponse> {
 
-  const { type_code, opts, ip_hash, project_id, ban_duration_s, user_id, hwid_hash, roblox_username, meta } = input
+  const { type_code, opts, ip_hash, project_id, ban_duration_s, user_id, hwid_hash, roblox_username, reason_override, meta } = input
   const __label    = __TAMPER_LABELS[type_code] ?? 'unknown'
   const __duration = ban_duration_s === undefined ? null : ban_duration_s
   const __ban_until: number | null = __duration === null
     ? null
     : Math.floor(Date.now() / 1000) + __duration
-  const __ban_reason = __duration === null
+  // - reason precedence: explicit override → config reason (core/blacklist/_tamper_blacklist.json) → - \\
+  // - auto-generated fallback. lets ops retune ban reasons without a code change.                     - \\
+  const __ban_reason = reason_override ?? blacklist.tamper_reason(type_code) ?? (__duration === null
     ? `Tampering detected (type ${type_code} — ${__label})`
-    : `Tampering detected (type ${type_code} — ${__label}, ${Math.round(__duration / 3600)}h)`
+    : `Tampering detected (type ${type_code} — ${__label}, ${Math.round(__duration / 3600)}h)`)
 
   let __ban_user_ok = false
   let __ban_hwid_ok = false
@@ -325,7 +334,7 @@ export async function parse_v9_request<T = unknown>(
   // - 1. AK1 decrypt — keeps the existing wire-cipher layer; envelope sits inside.                - \\
   const __plain = ak1.ak1_decrypt(ak1_token, ak1_key)
   if (__plain === null) {
-    return { ok: false, reason: 'envelope_parse', response: v9_unauthorized('envelope_parse', opts, ip_hash, { stage: 'ak1' }) }
+    return { ok: false, reason: 'envelope_parse', ip_hash, response: v9_unauthorized('envelope_parse', opts, ip_hash, { stage: 'ak1' }) }
   }
 
   // - 2. envelope open — HMAC verify + ts freshness check (constant-time inside open_v9).         - \\
@@ -336,13 +345,19 @@ export async function parse_v9_request<T = unknown>(
       __opened.reason === 'stale'  ? 'envelope_stale'  :
       __opened.reason === 'future' ? 'envelope_future' :
                                      'envelope_parse'
-    return { ok: false, reason: __reason, response: v9_unauthorized(__reason, opts, ip_hash) }
+    // - forged HMAC: the AK1 plaintext is still a valid envelope, so recover the inner body for the - \\
+    // - caller to blacklist the offending hwid/key. best-effort; stays undefined if anything throws. - \\
+    let __unverified: unknown
+    if (__opened.reason === 'sig') {
+      try { __unverified = JSON.parse((JSON.parse(__plain) as { b: string }).b) } catch { /* leave undefined */ }
+    }
+    return { ok: false, reason: __reason, ip_hash, unverified_body: __unverified, response: v9_unauthorized(__reason, opts, ip_hash) }
   }
 
   // - 3. nonce consume — atomic check-and-set via Redis (SETNX EX) with PG fallback. replay = false. - \\
   const __consumed = await consume_nonce(__opened.n, opts.scope, opts.nonce_ttl_s)
   if (!__consumed) {
-    return { ok: false, reason: 'nonce_replay', response: v9_unauthorized('nonce_replay', opts, ip_hash, { nonce_prefix: __opened.n.slice(0, 8) }) }
+    return { ok: false, reason: 'nonce_replay', ip_hash, response: v9_unauthorized('nonce_replay', opts, ip_hash, { nonce_prefix: __opened.n.slice(0, 8) }) }
   }
 
   return { ok: true, body: __opened.body, ts: __opened.ts, nonce: __opened.n, ip, ip_hash }

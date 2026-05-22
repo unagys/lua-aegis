@@ -129,6 +129,31 @@ export async function blacklist_insert(
 }
 
 /**
+ * @description upsert a blacklist entry on (reward_id, kind, value). unlike blacklist_insert this
+ *   refreshes an existing row (e.g. extends expires_at on a repeat offender) instead of throwing on
+ *   the unique conflict. used by the ad-reward velocity gate where the same visitor can re-trip the
+ *   floor after a prior temporary ban has lapsed.
+ * @param {Omit<reward_blacklist_row, 'id' | 'created_at'>} row
+ * @returns {Promise<reward_blacklist_row>}
+ */
+export async function blacklist_upsert(
+  row: Omit<reward_blacklist_row, 'id' | 'created_at'>,
+): Promise<reward_blacklist_row> {
+
+  const { data, error } = await get_supabase()
+    .from('reward_blacklist')
+    .upsert(row, { onConflict: 'reward_id,kind,value' })
+    .select()
+    .single()
+
+  if (error) throw error
+  // - invalidate so next blacklist_check rebuilds the set with the refreshed entry. - \\
+  await blacklist_cache_invalidate(row.reward_id, row.kind)
+  return data as reward_blacklist_row
+
+}
+
+/**
  * @description remove a blacklist entry by id
  * @param {string} id
  * @returns {Promise<void>}
