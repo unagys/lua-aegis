@@ -289,6 +289,11 @@ function __apply_cors_headers(res: NextResponse, req: NextRequest, sub: 'api' | 
   if (!__origin || !env.cors_allowed_origins.includes(__origin)) return
   res.headers.set('Access-Control-Allow-Origin',      __origin)
   res.headers.set('Access-Control-Allow-Credentials', 'true')
+  // - expose X-CSRF-Token so dashboard JS at luaegis.net can read the rotated token from api.* responses. - \\
+  // - browsers hide ALL non-simple response headers cross-origin unless they appear in this list — without  - \\
+  // - it `__capture_csrf_from_response` reads null forever, the in-memory token stays empty, and every       - \\
+  // - mutating POST (e.g. /discord/user/details) hits middleware's CSRF gate and 403s.                       - \\
+  res.headers.set('Access-Control-Expose-Headers', 'X-CSRF-Token')
   // - Vary so caches don't serve a cached response with the wrong origin echoed back. - \\
   const __vary = res.headers.get('Vary')
   res.headers.set('Vary', __vary ? `${__vary}, Origin` : 'Origin')
@@ -410,6 +415,7 @@ export async function middleware(req: NextRequest) {
             'Access-Control-Allow-Credentials': 'true',
             'Access-Control-Allow-Methods'    : 'GET, POST, PATCH, DELETE, OPTIONS',
             'Access-Control-Allow-Headers'    : 'Content-Type, X-CSRF-Token, Authorization',
+            'Access-Control-Expose-Headers'   : 'X-CSRF-Token',
             'Access-Control-Max-Age'          : '86400',
             'Vary'                            : 'Origin',
           },
