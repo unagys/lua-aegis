@@ -4,6 +4,7 @@ import { req_secret,
          req_secret_strict }        from '@/lib/env'
 import { env }                      from '@/lib/env'
 import { verify_csrf }              from '@core/security/csrf_token'
+import { clear_auth_cookies }       from '@core/security/cookies'
 import { __session_ttl_s,
          __refresh_ttl_s,
          __loader_allowed_ua_patterns } from '@/lib/constants'
@@ -181,21 +182,34 @@ async function try_silent_refresh(refresh_token: string, res: NextResponse): Pro
       .setExpirationTime(`${__refresh_ttl_s}s`)
       .sign(refresh_secret)
 
-    // - attach new access token cookie - \\
+    // - attach refreshed cookies with the SAME attributes set_auth_cookies uses on sign-in:        - \\
+    // -   Domain=.luaegis.net (or NEXT_PUBLIC_COOKIE_DOMAIN override) in prod                       - \\
+    // -   SameSite=Lax (cross-subdomain navigation must carry the cookie)                           - \\
+    // - the previous inline set omitted Domain and used SameSite=Strict, which after a silent       - \\
+    // - refresh on api.luaegis.net created a host-only cookie on api.* in addition to the           - \\
+    // - Domain=.luaegis.net cookie. clear_auth_cookies (Domain-scoped only) couldn't reach the      - \\
+    // - host-only one, so sign-out left the session attached.                                        - \\
+    const __domain = (() => {
+      if (!__is_prod) return undefined
+      const __override = (process.env.NEXT_PUBLIC_COOKIE_DOMAIN ?? '').trim()
+      return __override || '.luaegis.net'
+    })()
+
     res.cookies.set('__atmc__sess__', new_access, {
       httpOnly: true,
       secure  : __is_prod,
-      sameSite: 'strict',
+      sameSite: 'lax',
       path    : '/',
+      domain  : __domain,
       maxAge  : __session_ttl_s,
     })
 
-    // - rotate refresh token - \\
     res.cookies.set('__atmc__ref__', new_refresh, {
       httpOnly: true,
       secure  : __is_prod,
-      sameSite: 'strict',
+      sameSite: 'lax',
       path    : '/',
+      domain  : __domain,
       maxAge  : __refresh_ttl_s,
     })
 
@@ -517,15 +531,19 @@ export async function middleware(req: NextRequest) {
       }
     }
 
-    // - no valid refresh token — full logout - \\
+    // - no valid refresh token — full logout. use the shared clearer so we drop BOTH the           - \\
+    // - Domain=.luaegis.net cookies and any lingering host-only variants (pre-PR-2 + buggy         - \\
+    // - silent-refresh deposits). cookies.delete() alone targeted only host-only and left the      - \\
+    // - domain-scoped ones, which kept users "logged in" after their session expired.              - \\
     if (pathname.startsWith('/api/')) {
-      return __finalize(NextResponse.json({ success: false, error: 'Unauthorized', code: '401', requestid: crypto.randomUUID() }, { status: 401 }))
+      const __res = NextResponse.json({ success: false, error: 'Unauthorized', code: '401', requestid: crypto.randomUUID() }, { status: 401 })
+      clear_auth_cookies(__res)
+      return __finalize(__res)
     }
     const url = req.nextUrl.clone()
     url.pathname = '/login'
     const res = NextResponse.redirect(url)
-    res.cookies.delete('__atmc__sess__')
-    res.cookies.delete('__atmc__ref__')
+    clear_auth_cookies(res)
     return __finalize(res)
   }
 }
