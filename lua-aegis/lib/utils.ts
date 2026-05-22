@@ -13,6 +13,38 @@ const __SESSION_LS_KEY = '__atmc__dc-user'
 // - prevents N concurrent revoke responses from each kicking off their own sign-out + redirect - \\
 let __csrf_revoke_in_flight = false
 
+// !!! PR-2: subdomain split — rewrite relative /api/v3/* paths to the api subdomain in prod !!! \\
+// - dashboard JS at luaegis.net calls fetch('/api/v3/foo') as a relative URL. with the host-filter   - \\
+// - in middleware that path 404s on luaegis.net (api lives at api.luaegis.net). rewriting in the     - \\
+// - global fetch interceptor saves us from updating every fetch callsite — call sites stay relative,  - \\
+// - the interceptor prepends NEXT_PUBLIC_API_URL when configured.                                      - \\
+// -                                                                                                     - \\
+// - NOT rewritten: /api/v3/r/* (reward public, served by ads.luaegis.net but called from same-origin   - \\
+// - on the reward landing page itself), absolute URLs, non-/api/v3 paths.                               - \\
+// - dev (NEXT_PUBLIC_API_URL unset OR equals window.location.origin): no-op, fetch sees the same path. - \\
+const __API_BASE = ((): string => {
+  if (typeof process === 'undefined') return ''
+  const __raw = (process.env.NEXT_PUBLIC_API_URL ?? '').trim()
+  if (!__raw) return ''
+  if (typeof window !== 'undefined') {
+    try {
+      const __api_origin = new URL(__raw).origin
+      if (__api_origin === window.location.origin) return ''
+    } catch { /* malformed — let the rewrite happen and fail visibly */ }
+  }
+  return __raw.replace(/\/+$/, '')                                  // - trim trailing slash - \\
+})()
+
+function __rewrite_api_url(input: RequestInfo | URL): RequestInfo | URL {
+
+  if (!__API_BASE)                  return input
+  if (typeof input !== 'string')    return input                    // - Request / URL objects pass through - \\
+  if (!input.startsWith('/api/v3/'))return input
+  if (input.startsWith('/api/v3/r/'))return input                   // - reward public flow lives on ads subdomain (same-origin on landing) - \\
+  return `${__API_BASE}${input}`
+
+}
+
 // !!! PR-2: CSRF token via header (memory-stored, NOT cookie) !!! \\
 // - server returns X-CSRF-Token on sign-in / refresh / /auth/me. we capture it from response       - \\
 // - headers and stash in this module-scoped variable. mutating requests echo it via x-csrf-token    - \\
@@ -101,7 +133,16 @@ if (typeof window !== 'undefined') {
   if (!__w.__csrf_fetch_patched__) {
     const __orig_fetch = window.fetch.bind(window)
     window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-      const res = await __orig_fetch(input, init)
+      // - rewrite /api/v3/* to api.luaegis.net when configured. happens BEFORE the actual fetch so      - \\
+      // - third-party code (axios, ofetch, etc.) that hits window.fetch with a relative path also gets   - \\
+      // - routed correctly without per-library config.                                                    - \\
+      const __resolved = __rewrite_api_url(input)
+      // - cross-origin needs credentials:'include' to send cookies. only flip when (a) we rewrote (b)  - \\
+      // - caller didn't already specify credentials. mirrors csrf_fetch default.                       - \\
+      const __init = (__resolved !== input && (!init || init.credentials === undefined))
+        ? { ...(init ?? {}), credentials: 'include' as RequestCredentials }
+        : init
+      const res = await __orig_fetch(__resolved, __init)
       __capture_csrf_from_response(res)
       await __maybe_handle_csrf_revoke(res)
       return res
