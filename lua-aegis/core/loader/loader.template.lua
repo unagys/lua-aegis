@@ -2825,9 +2825,8 @@ lua_aegis.bootstrapper.steps = {
         end
 
         -- - clock offset dari `st` (server unix time). - \\
-        if tonumber(data.st) then
-            __clock_offset = tonumber(data.st) - os.time()
-        end
+        local st = tonumber(data.st)
+        if st then __clock_offset = st - os.time() end
 
         -- - random-pick node; strip trailing slash; cuma terima yang berawalan http. - \\
         if stdlib.type(data.nodes) == 'table' and #data.nodes > 0 then
