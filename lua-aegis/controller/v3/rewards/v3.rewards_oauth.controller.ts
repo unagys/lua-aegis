@@ -49,11 +49,14 @@ export interface visitor_discord_identity {
 
 function get_base_url(): string {
 
-  // - config-pinned ONLY — never derived from the Host header. reading req.headers.get('host')     - \\
-  // - here would let an attacker poison the OAuth redirect_uri / the failure redirect (open         - \\
-  // - redirect). NEXT_PUBLIC_WEB_URL is the canonical public origin; app_url is prod-required in    - \\
-  // - lib/env.ts so neither silently falls back to a private origin in production.                   - \\
-  return (process.env.NEXT_PUBLIC_WEB_URL || env.env.app_url).replace(/\/+$/, '')
+  // - PR-2 4-subdomain split: reward visitor flow (landing + OAuth callback) lives at              - \\
+  // - ads.luaegis.net. pre-split this returned app_url, which was correct on a single host; after   - \\
+  // - the split, /api/v3/r/* is rejected by main's host filter (404), so the Discord redirect_uri   - \\
+  // - AND the post-OAuth success/failure redirect MUST resolve to ads_url. still config-pinned      - \\
+  // - (NOT req.headers.host) so an attacker can't poison the OAuth callback URL → open redirect.    - \\
+  // - ads_url is prod-required in lib/env.ts (require_url_in_prod), so dev keeps the LAN fallback   - \\
+  // - and prod throws loudly if NEXT_PUBLIC_ADS_URL is missing.                                      - \\
+  return env.env.ads_url.replace(/\/+$/, '')
 
 }
 
