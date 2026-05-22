@@ -11,6 +11,7 @@ import * as reward_credentials              from '@core/database/dal/reward_prov
 import * as reward_clicks                   from '@core/database/dal/reward_clicks'
 import * as reward_completions              from '@core/database/dal/reward_completions'
 import * as reward_blacklist                from '@core/database/dal/reward_blacklist'
+import * as blacklist_config                from '@core/blacklist/blacklist_config'
 import * as reward_postbacks                from '@core/database/dal/reward_postbacks'
 import * as reward_signal_log                from '@core/database/dal/reward_signal_log'
 import { read_visitor_discord }              from '@/controller/v3/rewards/v3.rewards_oauth.controller'
@@ -32,7 +33,8 @@ import { generate_hex_token,
 import { normalize_browser,
          detect_device_type }               from '@core/integrations/rewards/ua_detect'
 import type { reward_row,
-              reward_click_row }            from '@/models/db'
+              reward_click_row,
+              reward_blacklist_kind }       from '@/models/db'
 import type { reward_bootstrap_secret,
               reward_start_response,
               reward_finish_response,
@@ -1087,6 +1089,9 @@ export async function handle_finish(req: NextRequest, params: { slug: string }):
   // - winner has already completed) or get INVALID_STATE so the client can retry shortly.         - \\
   // - closes H-2 double-claim race (migration 056 dropped the per-reward UNIQUE index, so without  - \\
   // - this guard two concurrent /finish calls would each insert a users row → 2 keys / 1 ad chain). - \\
+  // - merge note: full body of /finish (checkpoint count, velocity floor + blacklist_upsert from    - \\
+  // - main, script_id pick, extend vs new) runs INSIDE the try {} block below; the CAS retry only   - \\
+  // - has to handle the lose path here.                                                              - \\
   const __won = await reward_clicks.click_cas_to_processing(click.id).catch(() => false)
   if (!__won) {
     const __re = await reward_clicks.click_by_token(body.click_token).catch(() => null)
@@ -1120,6 +1125,30 @@ export async function handle_finish(req: NextRequest, params: { slug: string }):
     const __min_total_s  = total * __min_per_cp_s
     if (__elapsed_s < __min_total_s) {
       await reward_clicks.click_update(click.id, { status: 'blocked', abandoned_at: new Date().toISOString() })
+      // - velocity fail = TEMPORARY blacklist only, never a total/permanent ban. duration + reason   - \\
+      // - come from core/blacklist/_ad_blacklist.json. scope follows the reward's identity model:      - \\
+      // - discord-gated reward → ban the discord id; anonymous reward → ban ip + visitor fingerprint.  - \\
+      // - the /start gate already checks all three kinds and auto-releases at expires_at. best-effort: - \\
+      // - a duplicate (unique reward_id,kind,value) or transient error must not turn the 403 into 500. - \\
+      const __rule       = blacklist_config.ad_velocity_rule()
+      const __expires_at = new Date(Date.now() + __rule.seconds * 1000).toISOString()
+      const __bl_targets : { kind: reward_blacklist_kind; value: string }[] = []
+      if (r.require_dc_oauth2 && click.discord_user_id) {
+        __bl_targets.push({ kind: 'discord', value: click.discord_user_id })
+      } else {
+        const __ip_hash = await hash_ip(middleware.get_client_ip(req), __SESSION_SECRET()).catch(() => null)
+        if (__ip_hash)        __bl_targets.push({ kind: 'ip',      value: __ip_hash })
+        if (click.visitor_id) __bl_targets.push({ kind: 'visitor', value: click.visitor_id })
+      }
+      await Promise.all(__bl_targets.map(t =>
+        reward_blacklist.blacklist_upsert({
+          reward_id : r.id,
+          kind      : t.kind,
+          value     : t.value,
+          reason    : __rule.reason,
+          expires_at: __expires_at,
+        }).catch(() => {})
+      ))
       __need_rollback = false
       return enc(models.err_response('Completed too quickly', 'VELOCITY_FAIL'), { status: 403 })
     }

@@ -1,0 +1,6 @@
+{
+  "velocity_fail": {
+    "minutes": 1,
+    "reason":  "Completed too quickly"
+  }
+}
