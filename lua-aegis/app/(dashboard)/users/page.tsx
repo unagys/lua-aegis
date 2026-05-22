@@ -19,6 +19,7 @@ import { UserRounded,
 import { cn,
          csrf_fetch }           from '@/lib/utils'
 import { normalise_discord_avatar } from '@/lib/discord_avatar'
+import { request_discord_avatar_refresh } from '@/components/discord_avatar'
 
 import { AppModal,
          useOverlayState }       from '@hui-component/modal'
@@ -212,17 +213,13 @@ function UserAvatar({ display_name, avatar, pending, discord_id }: {
 
   const __on_avatar_error = async () => {
 
-    // - one retry per mount. without the guard a stale `current_url` could ping-pong if Discord    - \\
-    // - also returns a 404 on /users/<id> (rare but possible).                                      - \\
+    // - one retry per mount. delegates to the shared queue (components/discord_avatar.tsx) which     - \\
+    // - coalesces concurrent 404s on the page into ONE batched POST so the 50-row /users page can't - \\
+    // - fan out 50 sequential single-endpoint calls against the tighter 60/5min single budget.        - \\
     if (refresh_tried || !discord_id) return
     set_refresh_tried(true)
-    try {
-      const __res = await csrf_fetch(`/api/v3/discord/user/${discord_id}?force_refresh=true`)
-      if (!__res.ok) return
-      const __env = await __res.json() as { success: boolean; data?: { user?: { avatar_url?: string } } }
-      const __fresh = __env.success && __env.data?.user?.avatar_url ? __env.data.user.avatar_url : null
-      if (__fresh && __fresh !== current_url) set_current_url(__fresh)
-    } catch { /* swallow — skeleton stays */ }
+    const __fresh = await request_discord_avatar_refresh(discord_id)
+    if (__fresh && __fresh !== current_url) set_current_url(__fresh)
 
   }
 

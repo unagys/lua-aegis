@@ -712,6 +712,11 @@ export async function handle_discord_user(
  * @description POST /api/v3/discord/user/details — bulk Discord profile resolver, NDJSON-streamed.
  *
  *   request body: { ids: string[] } (max 500).
+ *   query: ?force_refresh=true skips every cache layer (LRU / DB / neg) and forces a fresh
+ *     Discord fetch for every id. used by the client-side avatar 404 recovery path. per-account
+ *     miss budget + lockout + CF-ban shield still apply so a runaway client can't dump Discord
+ *     into oblivion; the per-account 300/5min budget caps a force_refresh batch at ~300 ids
+ *     before the caller starts taking miss-strikes.
  *   response: chunked `application/x-ndjson`. each line is one JSON object:
  *     { id: string, user: profile }   — resolved (LRU / DB / synthetic / fresh Discord)
  *     { id: string, error: string  }  — fetch failed (429/network/etc) so the client can retry later
@@ -779,56 +784,72 @@ export async function handle_discord_users_batch(req: NextRequest): Promise<Resp
     return NextResponse.json(models.err_response('Too many ids — cap is 500 per request', 'VALIDATION'), { status: 422, headers: hdrs })
   }
 
+  // - force_refresh=true: skip every cache layer for ALL ids in this request. used by the client-  - \\
+  // - side avatar 404 recovery path (components/discord_avatar.tsx coalesces individual onError    - \\
+  // - fires into one batched call here). per-account miss budget + miss-strike lockout + CF-ban     - \\
+  // - shield still apply downstream so a runaway force_refresh caller can't dump the Discord cache. - \\
+  const __force_refresh = req.nextUrl.searchParams.get('force_refresh') === 'true'
+
   // - phase 1 (synchronous, can short-circuit with 4xx): cache lookup + DB lookup + neg-cache. - \\
   // - phase 2 (streamed): rate-limit charge + Discord fetch with per-id emit.                  - \\
   const __now = Date.now()
   const __ready : Array<{ id: string; body: Record<string, unknown> }> = []   // - LRU/DB/neg hits, emit first - \\
-  const __misses_after_lru: string[] = []
-
-  for (const id of __ids) {
-    const __c = __cache.get(id)
-    if (__c && __c.expires > __now) __ready.push({ id, body: __c.body })
-    else                            __misses_after_lru.push(id)
-  }
-
-  // - DB-cache layer (between LRU and Discord). single SQL round-trip for the LRU misses.       - \\
-  let __db_hits = 0
-  const __post_db_misses: string[] = []
-  if (__misses_after_lru.length > 0) {
-    try {
-      const __db = await users_dal.users_discord_profiles_by_ids(__misses_after_lru)
-      for (const id of __misses_after_lru) {
-        const __r = __db.get(id)
-        if (__r?.discord_username && __r.discord_avatar) {
-          // - DB-partial: username + avatar only, no banner/badges/accent_color (we don't store     - \\
-          // - those columns). emit to client so the table populates immediately, but DO NOT cache    - \\
-          // - in LRU — otherwise a subsequent /user/{id} single-endpoint hit would serve the partial  - \\
-          // - profile forever (no banner). LRU is reserved for FULL Discord-sourced profiles; the     - \\
-          // - DB lookup runs again on every batch (~10ms, cheap) which is fine. when the single        - \\
-          // - endpoint or a future batch path actually fetches from Discord, the full profile lands    - \\
-          // - in LRU and subsequent batches will hit that instead of falling through to DB again.       - \\
-          const body = __build_response_from_db(id, __r.discord_username, __r.discord_avatar)
-          __ready.push({ id, body })
-          __db_hits++
-        } else {
-          __post_db_misses.push(id)
-        }
-      }
-    } catch (e) {
-      console.log('[ - DISCORD_USERS_BATCH - ] DB cache lookup failed:', (e as Error).message)
-      __post_db_misses.push(...__misses_after_lru)
-    }
-  }
-
-  // - negative-cache layer: 404'd-in-the-last-hour ids skip Discord. - \\
+  let __db_hits     = 0
   let __neg_skipped = 0
   const __discord_misses: string[] = []
-  for (const id of __post_db_misses) {
-    if (__is_neg_cached(id, __now)) {
-      __ready.push({ id, body: __build_response_unknown(id) })
-      __neg_skipped++
-    } else {
-      __discord_misses.push(id)
+
+  let __lru_hits = 0
+
+  if (__force_refresh) {
+    // - evict LRU entries up front so concurrent non-force readers don't keep serving the stale URL  - \\
+    // - while we re-fetch. DB + neg cache stay readable for non-force callers; the streaming fetch    - \\
+    // - below repopulates LRU + reconciles DB after each success.                                      - \\
+    for (const id of __ids) __cache.delete(id)
+    __discord_misses.push(...__ids)
+  } else {
+    const __misses_after_lru: string[] = []
+    for (const id of __ids) {
+      const __c = __cache.get(id)
+      if (__c && __c.expires > __now) { __ready.push({ id, body: __c.body }); __lru_hits++ }
+      else                            __misses_after_lru.push(id)
+    }
+
+    // - DB-cache layer (between LRU and Discord). single SQL round-trip for the LRU misses.       - \\
+    const __post_db_misses: string[] = []
+    if (__misses_after_lru.length > 0) {
+      try {
+        const __db = await users_dal.users_discord_profiles_by_ids(__misses_after_lru)
+        for (const id of __misses_after_lru) {
+          const __r = __db.get(id)
+          if (__r?.discord_username && __r.discord_avatar) {
+            // - DB-partial: username + avatar only, no banner/badges/accent_color (we don't store     - \\
+            // - those columns). emit to client so the table populates immediately, but DO NOT cache    - \\
+            // - in LRU — otherwise a subsequent /user/{id} single-endpoint hit would serve the partial  - \\
+            // - profile forever (no banner). LRU is reserved for FULL Discord-sourced profiles; the     - \\
+            // - DB lookup runs again on every batch (~10ms, cheap) which is fine. when the single        - \\
+            // - endpoint or a future batch path actually fetches from Discord, the full profile lands    - \\
+            // - in LRU and subsequent batches will hit that instead of falling through to DB again.       - \\
+            const body = __build_response_from_db(id, __r.discord_username, __r.discord_avatar)
+            __ready.push({ id, body })
+            __db_hits++
+          } else {
+            __post_db_misses.push(id)
+          }
+        }
+      } catch (e) {
+        console.log('[ - DISCORD_USERS_BATCH - ] DB cache lookup failed:', (e as Error).message)
+        __post_db_misses.push(...__misses_after_lru)
+      }
+    }
+
+    // - negative-cache layer: 404'd-in-the-last-hour ids skip Discord. - \\
+    for (const id of __post_db_misses) {
+      if (__is_neg_cached(id, __now)) {
+        __ready.push({ id, body: __build_response_unknown(id) })
+        __neg_skipped++
+      } else {
+        __discord_misses.push(id)
+      }
     }
   }
 
@@ -862,8 +883,9 @@ export async function handle_discord_users_batch(req: NextRequest): Promise<Resp
           caller_id      : __caller_id,
           discord_misses : __discord_misses.length,
           db_hits        : __db_hits,
-          lru_hits       : __ids.length - __misses_after_lru.length,
+          lru_hits       : __lru_hits,
           neg_skipped    : __neg_skipped,
+          force_refresh  : __force_refresh,
           locked_until   : __strike.locked_until,
         },
       })
@@ -946,11 +968,12 @@ export async function handle_discord_users_batch(req: NextRequest): Promise<Resp
       console.log(
         `[ - DISCORD_USERS_BATCH - ] caller=${__caller_id.slice(0, 8)}… ` +
         `total=${__ids.length} ` +
-        `lru=${__ids.length - __misses_after_lru.length} ` +
+        `lru=${__lru_hits} ` +
         `db=${__db_hits} ` +
         `neg=${__neg_skipped + __fail_404} ` +
         `discord_ok=${__discord_ok} ` +
-        `fail_404=${__fail_404} fail_429=${__fail_429} fail_other=${__fail_other}`,
+        `fail_404=${__fail_404} fail_429=${__fail_429} fail_other=${__fail_other}` +
+        (__force_refresh ? ' force_refresh=true' : ''),
       )
 
       try { controller.close() } catch { /* already closed */ }
