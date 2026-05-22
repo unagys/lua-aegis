@@ -39,6 +39,16 @@ const config: NextConfig = {
       './core/loader/loader.obfuscated.luau',
     ],
   },
+  // - override Cache-Control for /_next/static/ to remove `immutable`. Next.js default sends       - \\
+  // - `public, max-age=31536000, immutable` which traps 404 responses in browser disk cache       - \\
+  // - FOREVER (Chrome never revalidates immutable entries, even after cache clear). with            - \\
+  // - `must-revalidate` the browser checks origin after 1h, so a deploy-race 404 self-heals.       - \\
+  async headers() {
+    return [{
+      source: '/_next/static/:path*',
+      headers: [{ key: 'Cache-Control', value: 'public, max-age=3600, must-revalidate' }],
+    }]
+  },
   images: {
     remotePatterns: [
       { protocol: 'https', hostname: 'cdn.discordapp.com'    },
