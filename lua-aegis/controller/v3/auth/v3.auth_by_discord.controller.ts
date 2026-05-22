@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse }   from 'next/server'
 import * as jose                       from 'jose'
 import * as cookies                    from '@core/security/cookies'
+import * as csrf_token_mint             from '@core/security/csrf_token'
 import * as account_registry          from '@core/database/dal/account_registry'
 import { account_update }             from '@core/database/dal/accounts'
 import { is_account_banned }          from '@core/security/account_access'
@@ -308,13 +309,16 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
     cookies.mint_refresh_token({ ...jwt_payload, token_type: 'refresh' }),
   ])
 
-  const csrf_token = cookies.gen_token()
   const device_id  = cookies.resolve_device_id(req)
 
   const res = NextResponse.redirect(new URL('/dashboard', __base_url))
   // - clear oauth state cookie - \\
   res.cookies.delete('__atmc__oauth_state__')
-  cookies.set_auth_cookies(res, { access_token: jwt_access, refresh_token: jwt_refresh, csrf_token, device_id })
+  cookies.set_auth_cookies(res, { access_token: jwt_access, refresh_token: jwt_refresh, device_id })
+  // - mint header-based CSRF on the redirect response. dashboard JS reads X-CSRF-Token from the     - \\
+  // - response after the browser follows the 302 (next response will include it via /auth/me on      - \\
+  // - mount). storing in memory + sending via x-csrf-token req header is what the new gate validates. - \\
+  res.headers.set('X-CSRF-Token', await csrf_token_mint.mint_csrf(existing.uuid))
   // - api key cookies — auto-mint if missing (legacy users), refresh on every login - \\
   const api_key_record = await mint_api_key_for(existing.uuid)
   set_api_key_cookies(res, api_key_record)

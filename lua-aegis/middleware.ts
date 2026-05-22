@@ -2,12 +2,66 @@ import { NextRequest, NextResponse } from 'next/server'
 import { jwtVerify, SignJWT }       from 'jose'
 import { req_secret,
          req_secret_strict }        from '@/lib/env'
+import { env }                      from '@/lib/env'
+import { verify_csrf }              from '@core/security/csrf_token'
 import { __session_ttl_s,
          __refresh_ttl_s,
          __loader_allowed_ua_patterns } from '@/lib/constants'
 
 // - detect production outside cookies module - \\
 const __is_prod = process.env.NODE_ENV === 'production'
+
+// !!! 4-SUBDOMAIN ROUTING (PR-2) !!! \\
+// - production hosts: api.luaegis.net / ads.luaegis.net / loader.luaegis.net / luaegis.net.        - \\
+// - middleware reads the Host header and rejects requests whose pathname doesn't belong on that    - \\
+// - host (404). dev / preview deployments serve every path on one host (typically localhost), so   - \\
+// - the host filter only runs when __is_prod.                                                       - \\
+// - host names can be overridden via the same NEXT_PUBLIC_*_URL env that controls the URLs the     - \\
+// - app advertises — so a self-hosted deploy doesn't have to use luaegis.net.                       - \\
+
+function __host_from(url: string): string {
+  try { return new URL(url).host.toLowerCase() } catch { return '' }
+}
+
+const __HOST_API    = __host_from(env.api_url)        // - 'api.luaegis.net'    in prod, '192.168.1.5:3000' in dev - \\
+const __HOST_ADS    = __host_from(env.ads_url)
+const __HOST_LOADER = __host_from(env.loader_url)
+const __HOST_APP    = __host_from(env.app_url)
+
+// - regex matchers per subdomain. dev path resolution is identical across hosts so these all run    - \\
+// - against the same routes. matchers err on the side of permissive: missing match = 404 in prod.   - \\
+const __is_loader_path = (p: string): boolean =>
+  p.startsWith('/scripts/v4/') ||
+  p.startsWith('/api/v4/')      ||
+  p.startsWith('/api/v8/')      ||
+  p.startsWith('/api/v9/')
+
+const __is_ads_path = (p: string): boolean =>
+  p.startsWith('/ad-reward/')   ||
+  p.startsWith('/api/v3/r/')    ||
+  p.startsWith('/ads/')
+
+// - api subdomain owns /api/v3/* EXCEPT /api/v3/r/* (reward public, lives on ads.luaegis.net). - \\
+const __is_api_path = (p: string): boolean =>
+  p.startsWith('/api/v3/') && !p.startsWith('/api/v3/r/')
+
+// - main subdomain (luaegis.net) gets everything not claimed by the others, plus a few system    - \\
+// - paths (cron, init_, health, schedule). dashboard + marketing pages live here.                - \\
+const __is_main_path = (p: string): boolean =>
+  !__is_api_path(p) && !__is_ads_path(p) && !__is_loader_path(p)
+
+// - is the request's Host one of the recognised subdomains? unknown hosts (e.g. preview deploys, - \\
+// - direct-IP probes) are passed through without filtering so we don't 404 on legitimate test traffic. - \\
+function __subdomain_for(host: string): 'api' | 'ads' | 'loader' | 'main' | 'unknown' {
+  const __h = host.toLowerCase().split(':')[0]
+  const __strip = (s: string) => s.split(':')[0]
+  if (__h === __strip(__HOST_API))    return 'api'
+  if (__h === __strip(__HOST_ADS))    return 'ads'
+  if (__h === __strip(__HOST_LOADER)) return 'loader'
+  if (__h === __strip(__HOST_APP))    return 'main'
+  if (__h === 'www.luaegis.net')      return 'main'
+  return 'unknown'
+}
 
 // - protected route patterns - \\
 const __protected_prefixes = ['/scripts', '/dashboard', '/keys', '/analytics', '/api/v3']
@@ -205,6 +259,29 @@ function apply_cf_cache_headers(res: NextResponse, pathname: string): NextRespon
 }
 
 /**
+ * @description apply CORS headers to a response when the request is hitting the api subdomain
+ *   AND the request's Origin is in the allowlist (typically the dashboard origin at luaegis.net).
+ *   no-op when off the api subdomain or when no Origin / not-allowlisted — same-origin requests
+ *   don't need CORS, and disallowed origins must not receive credentials.
+ * @param {NextResponse} res
+ * @param {NextRequest}  req
+ * @param {'api' | 'ads' | 'loader' | 'main' | 'unknown'} sub
+ * @returns {void}
+ */
+function __apply_cors_headers(res: NextResponse, req: NextRequest, sub: 'api' | 'ads' | 'loader' | 'main' | 'unknown'): void {
+
+  if (sub !== 'api') return
+  const __origin = req.headers.get('origin') ?? ''
+  if (!__origin || !env.cors_allowed_origins.includes(__origin)) return
+  res.headers.set('Access-Control-Allow-Origin',      __origin)
+  res.headers.set('Access-Control-Allow-Credentials', 'true')
+  // - Vary so caches don't serve a cached response with the wrong origin echoed back. - \\
+  const __vary = res.headers.get('Vary')
+  res.headers.set('Vary', __vary ? `${__vary}, Origin` : 'Origin')
+
+}
+
+/**
  * @description apply security + CF cache response headers to every outgoing response. pathname
  *   is required so the cache helper can route static-loader paths to the long-cache branch.
  * @param {NextResponse} res
@@ -262,6 +339,8 @@ const __v8_sunset_iso = '2026-05-21T00:00:00Z'                       // - 14 day
 
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl
+  const __host    = req.headers.get('host') ?? ''
+  const __sub     = __subdomain_for(__host)
 
   // - per-request CSP nonce. encoded as base64 to fit CSP source-list shape. propagated to Next.js  - \\
   // - via the `x-nonce` request header so that the App Router can render <Script nonce={nonce}>     - \\
@@ -269,6 +348,51 @@ export async function middleware(req: NextRequest) {
   const __nonce_bytes = new Uint8Array(16)
   crypto.getRandomValues(__nonce_bytes)
   const __nonce = btoa(String.fromCharCode(...__nonce_bytes))
+
+  // - one place every middleware return runs through: apply security headers + CORS (CORS no-ops    - \\
+  // - when sub != api or origin not in allowlist). saves wiring `req` + `__sub` through 14 callsites. - \\
+  const __finalize = (res: NextResponse): NextResponse => {
+    apply_security_headers(res, pathname, __nonce)
+    __apply_cors_headers(res, req, __sub)
+    return res
+  }
+
+  // !!! HOST-BASED ROUTING + LEGACY 301 + CORS (prod-only) !!! \\
+  if (__is_prod && __sub !== 'unknown') {
+
+    // - backward-compat: luaegis.net/scripts/v4/* + /api/v[489]/* → 301 to loader.luaegis.net. - \\
+    // - deployed loaders in the wild bake the old origin; they follow this redirect once and the   - \\
+    // - executor caches the 301 so subsequent calls hit loader.* directly.                          - \\
+    if (__sub === 'main' && __is_loader_path(pathname)) {
+      return NextResponse.redirect(`${env.loader_url}${pathname}${req.nextUrl.search}`, 301)
+    }
+
+    // - host-path mismatch → 404. dev / unknown hosts pass through.                                 - \\
+    if (__sub === 'api'    && !__is_api_path(pathname))    return new NextResponse('Not Found', { status: 404 })
+    if (__sub === 'ads'    && !__is_ads_path(pathname))    return new NextResponse('Not Found', { status: 404 })
+    if (__sub === 'loader' && !__is_loader_path(pathname)) return new NextResponse('Not Found', { status: 404 })
+    if (__sub === 'main'   && !__is_main_path(pathname))   return new NextResponse('Not Found', { status: 404 })
+
+    // - CORS preflight on the api subdomain. dashboard JS at luaegis.net does cross-origin fetch to - \\
+    // - api.luaegis.net with credentials, so we must echo Access-Control-Allow-Origin (per-origin,    - \\
+    // - not '*') and Allow-Credentials.                                                                - \\
+    if (__sub === 'api' && req.method === 'OPTIONS') {
+      const __origin = req.headers.get('origin') ?? ''
+      if (env.cors_allowed_origins.includes(__origin)) {
+        return new NextResponse(null, {
+          status : 204,
+          headers: {
+            'Access-Control-Allow-Origin'     : __origin,
+            'Access-Control-Allow-Credentials': 'true',
+            'Access-Control-Allow-Methods'    : 'GET, POST, PATCH, DELETE, OPTIONS',
+            'Access-Control-Allow-Headers'    : 'Content-Type, X-CSRF-Token, Authorization',
+            'Access-Control-Max-Age'          : '86400',
+            'Vary'                            : 'Origin',
+          },
+        })
+      }
+    }
+  }
 
   // - v8 deprecation pass-through: don't touch auth, just add headers and let the route handler  - \\
   // - own the response body. matcher routes /api/v8/* through here; everything below is JWT path. - \\
@@ -278,14 +402,14 @@ export async function middleware(req: NextRequest) {
     __res.headers.set('Sunset',      __v8_sunset_iso)
     __res.headers.set('Link',        '</api/v9/auth/init>; rel="successor-version"')
     __res.headers.set('x-aegis-deprecation', `v8 sunset ${__v8_sunset_iso}; migrate to v9`)
-    return apply_security_headers(__res, pathname, __nonce)
+    return __finalize(__res)
   }
 
   // - bot-facing routes with Bearer auth — skip cookie JWT + CSRF, route handles its own auth. - \\
   const __auth_header = req.headers.get('authorization') ?? ''
   const __has_bearer  = __auth_header.toLowerCase().startsWith('bearer ')
   if (__has_bearer && __bot_route_patterns.some(rx => rx.test(pathname))) {
-    return apply_security_headers(NextResponse.next(), pathname, __nonce)
+    return __finalize(NextResponse.next())
   }
 
   // - root URL `/` is now the marketing landing page (public). dashboard moved to `/dashboard`.    - \\
@@ -310,7 +434,7 @@ export async function middleware(req: NextRequest) {
       if (!__ua_ok) {
         const url = req.nextUrl.clone()
         url.pathname = '/forbidden'
-        return apply_security_headers(NextResponse.rewrite(url), pathname, __nonce)
+        return __finalize(NextResponse.rewrite(url))
       }
     }
   }
@@ -326,18 +450,18 @@ export async function middleware(req: NextRequest) {
           await jwtVerify(token, secret, { algorithms: ['HS256'] })
           const url = req.nextUrl.clone()
           url.pathname = '/dashboard'
-          return apply_security_headers(NextResponse.redirect(url), pathname, __nonce)
+          return __finalize(NextResponse.redirect(url))
         } catch {
           // - invalid token, let through to login - \\
         }
       }
     }
-    return apply_security_headers(__next_with_nonce(), pathname, __nonce)
+    return __finalize(__next_with_nonce())
   }
 
   // - check protected routes - \\
   const is_protected = __protected_prefixes.some(p => pathname.startsWith(p))
-  if (!is_protected) return apply_security_headers(__next_with_nonce(), pathname, __nonce)
+  if (!is_protected) return __finalize(__next_with_nonce())
 
   const token = req.cookies.get('__atmc__sess__')?.value
 
@@ -345,41 +469,38 @@ export async function middleware(req: NextRequest) {
     // - api requests: return 401 with the canonical v3 envelope so clients reading - \\
     // - json.error / json.code / json.requestid get the values (not mangled keys).   - \\
     if (pathname.startsWith('/api/')) {
-      return apply_security_headers(
-        NextResponse.json({ success: false, error: 'Unauthorized', code: '401', requestid: crypto.randomUUID() }, { status: 401 }),
-        pathname,
-        __nonce,
-      )
+      return __finalize(NextResponse.json({ success: false, error: 'Unauthorized', code: '401', requestid: crypto.randomUUID() }, { status: 401 }))
     }
     // - page requests: redirect to login - \\
     const url = req.nextUrl.clone()
     url.pathname = '/login'
-    return apply_security_headers(NextResponse.redirect(url), pathname, __nonce)
+    return __finalize(NextResponse.redirect(url))
   }
 
   try {
     const secret      = new TextEncoder().encode(req_secret('JWT_SECRET', 'dev-secret-change-me'))
     const { payload } = await jwtVerify(token, secret, { algorithms: ['HS256'] })
 
-    // - csrf: double-submit cookie validation on protected api mutations - \\
+    // - csrf: HMAC-signed token in x-csrf-token request header, bound to the session's user_id.    - \\
+    // - the cookie-based double-submit was retired in PR-2 because a Domain=.luaegis.net cookie     - \\
+    // - would leak the token to ads/loader subdomains, defeating its purpose. mint side is in       - \\
+    // - core/security/csrf_token.ts; auth controllers return X-CSRF-Token on success and rotate       - \\
+    // - on every /auth/me poll (15min TTL).                                                            - \\
     if (pathname.startsWith('/api/') && __mutating_methods.has(req.method)) {
-      const header_csrf = req.headers.get('x-csrf-token')
-      const cookie_csrf = req.cookies.get('__csrf_token__')?.value
-      if (!header_csrf || !cookie_csrf || !__ct_equal(header_csrf, cookie_csrf)) {
-        return apply_security_headers(
-          NextResponse.json({ success: false, error: 'Invalid CSRF token', code: '403', requestid: crypto.randomUUID() }, { status: 403 }),
-          pathname,
-          __nonce,
-        )
+      const __user_id  = (payload as Record<string, unknown>).sub as string | undefined
+      const __header_csrf = req.headers.get('x-csrf-token')
+      const __csrf_ok = __user_id ? await verify_csrf(__header_csrf, __user_id) : false
+      if (!__csrf_ok) {
+        return __finalize(NextResponse.json({ success: false, error: 'Invalid CSRF token', code: '403', requestid: crypto.randomUUID() }, { status: 403 }))
       }
     }
 
     // - read-only gate: block the write if the account's plan has expired (exp_unix from JWT). - \\
     if (read_only_blocked(pathname, req.method, (payload as Record<string, unknown>).exp_unix)) {
-      return apply_security_headers(plan_expired_json(), pathname, __nonce)
+      return __finalize(plan_expired_json())
     }
 
-    return apply_security_headers(__next_with_nonce(), pathname, __nonce)
+    return __finalize(__next_with_nonce())
   } catch {
     // - access token invalid/expired — try silent refresh first - \\
     const refresh_token = req.cookies.get('__atmc__ref__')?.value
@@ -390,26 +511,22 @@ export async function middleware(req: NextRequest) {
       if (refreshed) {
         // - same read-only gate on the just-refreshed session (exp_unix carried in the token). - \\
         if (read_only_blocked(pathname, req.method, refreshed.exp_unix)) {
-          return apply_security_headers(plan_expired_json(), pathname, __nonce)
+          return __finalize(plan_expired_json())
         }
-        return apply_security_headers(next, pathname, __nonce)
+        return __finalize(next)
       }
     }
 
     // - no valid refresh token — full logout - \\
     if (pathname.startsWith('/api/')) {
-      return apply_security_headers(
-        NextResponse.json({ success: false, error: 'Unauthorized', code: '401', requestid: crypto.randomUUID() }, { status: 401 }),
-        pathname,
-        __nonce,
-      )
+      return __finalize(NextResponse.json({ success: false, error: 'Unauthorized', code: '401', requestid: crypto.randomUUID() }, { status: 401 }))
     }
     const url = req.nextUrl.clone()
     url.pathname = '/login'
     const res = NextResponse.redirect(url)
     res.cookies.delete('__atmc__sess__')
     res.cookies.delete('__atmc__ref__')
-    return apply_security_headers(res, pathname, __nonce)
+    return __finalize(res)
   }
 }
 
@@ -427,6 +544,7 @@ export const config = {
     '/ad-reward/:path*',                  // - public reward landing + done pages (allowlisted via __public_paths) - \\
     '/ads/:path*',                        // - opaque /ads/callback/<...>/<...> + /ads/postback/<...> (public)     - \\
     '/api/v3/:path*',
+    '/api/v4/:path*',                     // - PR-2: middleware needs to see /api/v4/* for host routing + 301 redirect to loader.* - \\
     '/api/v8/:path*',                     // - deprecation header injection + cache no-store - \\
     '/api/v9/:path*',                     // - cache no-store on every v9 auth response      - \\
   ],

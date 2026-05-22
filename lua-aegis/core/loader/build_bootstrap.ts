@@ -320,14 +320,16 @@ export function build_bootstrap(params: {
   const luaegisinit_url = app_url + '/scripts/v4/req/luaegisinit.luau'
 
   // - assemble final bootstrap lines - \\
-  // - cache layout: __lgcache7/bsloader/<template_hash>.lua  (folder, in executor workspace).         - \\
+  // - cache layout: __lgcache8/bsloader/<template_hash>.lua  (folder, in executor workspace).         - \\
   // - file API (readfile/writefile/makefolder/isfolder) is resolved robustly: rawget(_G) first, then  - \\
   // - fall back to the script env via getfenv — so executors that inject these through __index        - \\
   // - (MacSploit etc.) still resolve them instead of silently no-op'ing the cache.                     - \\
   // - cache busting: bump the trailing number on __cache_root (__lgcache7 → __lgcache8) to invalidate  - \\
-  // - every client cache (e.g. after a BOOTSTRAP_SECRET rotate that didn't change the template).        - \\
+  // - every client cache (e.g. after a BOOTSTRAP_SECRET rotate that didn't change the template). PR-2  - \\
+  // - bumped to __lgcache8 so every deployed loader fetches a fresh bootstrap pointing at              - \\
+  // - loader.luaegis.net (was bound to luaegis.net in the previous build).                              - \\
   // - template_hash = sha1(template + app_url) is the filename → template change auto-invalidates.       - \\
-  const __cache_root = '__lgcache7'
+  const __cache_root = '__lgcache8'
   const __cache_sub  = 'bsloader'
 
   // - sha1 of current template + app_url — cache key reflects what the served loader actually   - \\

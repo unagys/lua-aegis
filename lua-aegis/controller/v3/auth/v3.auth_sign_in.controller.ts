@@ -4,6 +4,7 @@ import { timingSafeEqual }                  from 'node:crypto'
 import * as rate_limit                      from '@core/security/rateLimit'
 import * as middleware                      from '@core/security/requestGuard'
 import * as cookies                         from '@core/security/cookies'
+import * as csrf_token_mint                 from '@core/security/csrf_token'
 import * as models                          from '@/models'
 import * as audit                           from '@core/logger/audit'
 import * as hash                            from '@core/crypto/hash'
@@ -112,11 +113,14 @@ export async function handle_auth_sign_in(req: NextRequest): Promise<NextRespons
     cookies.mint_refresh_token({ ...jwt_payload, token_type: 'refresh' }),
   ])
 
-  const csrf_token = cookies.gen_token()
   const device_id  = cookies.resolve_device_id(req)
 
   const res = NextResponse.json(models.ok_response({ redirect: '/dashboard' }), { status: 200, headers: hdrs })
-  cookies.set_auth_cookies(res, { access_token, refresh_token, csrf_token, device_id })
+  cookies.set_auth_cookies(res, { access_token, refresh_token, device_id })
+  // - mint a fresh CSRF token bound to this user_id and return it via X-CSRF-Token header. - \\
+  // - dashboard JS stores it in memory and echoes via x-csrf-token request header on mutating - \\
+  // - calls. token rotates on every sign-in / refresh / /auth/me, with a 15min TTL.            - \\
+  res.headers.set('X-CSRF-Token', await csrf_token_mint.mint_csrf(account.id))
   return res
 
 }
