@@ -1026,12 +1026,40 @@ export async function handle_postback(
     return new NextResponse('bad', { status: 400 })
   }
 
+  // - bind postback to a real, in-progress click that belongs to the SAME owner as the postback_token. - \\
+  // - without this, any attacker who learns an owner's postback_token (the only "secret" — pasted into - \\
+  // - Lootlabs, displayed in dashboard) can forge S2S postbacks pointing at ANY click_token, including - \\
+  // - clicks under rewards they don't own. that bypasses Lootlabs's ad-view requirement entirely and    - \\
+  // - lets the attacker mint keys without the visitor watching ads — financial-impact + Lootlabs ToS    - \\
+  // - violation risk. legitimate Lootlabs postbacks ALWAYS echo our `puid` which is the click_token, so - \\
+  // - cross-checking it against reward_clicks here adds no real failure mode for valid traffic.         - \\
+  // - return 200 on any mismatch (instead of 404) so Lootlabs's retry doesn't flood us — the postback   - \\
+  // - is genuinely "ack'd and discarded" from their side.                                                - \\
+  const owner_id = (data as { id: string }).id
+  const click = await reward_clicks.click_by_token(click_id).catch(() => null)
+  if (!click) {
+    console.log(`[ - REWARDS - ] postback rejected: unknown click_token (owner=${owner_id})`)
+    return new NextResponse('ok', { status: 200 })
+  }
+  if (click.status !== 'in_progress' && click.status !== 'processing') {
+    // - terminal state (completed/abandoned/blocked) — postback is stale, drop silently. - \\
+    console.log(`[ - REWARDS - ] postback rejected: click in terminal state=${click.status}`)
+    return new NextResponse('ok', { status: 200 })
+  }
+  const __reward = await rewards.reward_by_id(click.reward_id).catch(() => null)
+  if (!__reward || __reward.owner_id !== owner_id) {
+    // - postback_token belongs to one owner, click belongs to another owner's reward. cross-owner       - \\
+    // - forgery — drop. logging owner mismatch so it's discoverable in case of leaked-token incident.   - \\
+    console.log(`[ - REWARDS - ] postback rejected: owner mismatch (token_owner=${owner_id}, reward_owner=${__reward?.owner_id})`)
+    return new NextResponse('ok', { status: 200 })
+  }
+
   // - hash the IP with the same salt the click row used at /start so verify_completion's   - \\
   // - IP cross-check is a hash-to-hash comparison. raw IP never persists.                    - \\
   const ip_hash = ip_raw ? await hash_ip(ip_raw, __SESSION_SECRET()) : null
 
   await reward_postbacks.postback_insert_or_ignore({
-    owner_id : (data as { id: string }).id,
+    owner_id,
     provider : 'Lootlabs',
     click_id,
     ip_hash,
