@@ -660,8 +660,15 @@ export async function handle_discord_user(
     return NextResponse.json(models.err_response('Discord proxy not configured', 'NOT_CONFIGURED'), { status: 503, headers: hdrs })
   }
 
+  // - force_refresh=true skips the LRU cache AND evicts the existing entry, so the next caller too  - \\
+  // - gets the fresh fetch. used by the client when a stored CDN avatar URL 404s (Discord rotates    - \\
+  // - the avatar hash → old URL becomes a permanent 404 → re-fetch + persist the new URL). drift     - \\
+  // - reconcile below still runs so the users-table cache gets the fresh URL too.                     - \\
+  const __force_refresh = req.nextUrl.searchParams.get('force_refresh') === 'true'
+  if (__force_refresh) __cache.delete(params.discord_id)
+
   const __now    = Date.now()
-  const __cached = __cache.get(params.discord_id)
+  const __cached = __force_refresh ? null : __cache.get(params.discord_id)
   if (__cached && __cached.expires > __now) {
     // - even on an in-memory cache hit, reconcile the DB cache: if a previous request populated   - \\
     // - the memory cache before users rows existed for this id, the DB columns may still be stale. - \\

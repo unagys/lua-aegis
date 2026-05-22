@@ -178,30 +178,64 @@ function SortableColumnHeader({ children, sort_direction }: {
 
 /**
  * @description avatar that strictly waits on the Discord API response before rendering.
- *   while `pending` is true (request in flight) it shows a skeleton; the skeleton ALSO stays
- *   forever if the avatar URL fails to load (no onError handler) — caller-requested behavior so
- *   broken images don't fall back to an initial-letter chip.
- * @param {{ display_name: string; avatar: string | null; pending?: boolean }} props
+ *   while `pending` is true (request in flight) it shows a skeleton. when an avatar URL 404s
+ *   (Discord rotates the avatar hash → stored CDN URL becomes permanently broken), the
+ *   onError handler force-refreshes via /api/v3/discord/user/<id>?force_refresh=true. one
+ *   retry per mount — if the fresh URL also 404s, the skeleton stays up rather than flashing
+ *   an initial-letter chip.
+ * @param {{ display_name, avatar, pending?, discord_id? }} props
  * @returns {JSX.Element}
  */
-function UserAvatar({ display_name, avatar, pending }: {
-  display_name: string
-  avatar      : string | null
-  pending    ?: boolean
+function UserAvatar({ display_name, avatar, pending, discord_id }: {
+  display_name : string
+  avatar       : string | null
+  pending     ?: boolean
+  discord_id  ?: string | null
 }) {
-  const [img_loaded, set_img_loaded] = useState(false)
+  const [img_loaded, set_img_loaded]         = useState(false)
+  const [current_url, set_current_url]       = useState<string | null>(avatar)
+  const [refresh_tried, set_refresh_tried]   = useState(false)
+
+  // - keep local current_url in sync when the caller-supplied avatar changes (e.g. row hydrates - \\
+  // - via /details streaming). reset the refresh-try flag too so a brand-new URL gets one retry. - \\
+  useEffect(() => {
+
+    set_current_url(avatar)
+    set_refresh_tried(false)
+    set_img_loaded(false)
+
+  }, [avatar])
+
   // - "pending" = waiting on /api/v3/discord/user/details. "!img_loaded" stays true forever - \\
   // - if the image URL never fires onLoad — keeps the skeleton up instead of showing a letter. - \\
   const __show_skeleton = pending || !img_loaded
+
+  const __on_avatar_error = async () => {
+
+    // - one retry per mount. without the guard a stale `current_url` could ping-pong if Discord    - \\
+    // - also returns a 404 on /users/<id> (rare but possible).                                      - \\
+    if (refresh_tried || !discord_id) return
+    set_refresh_tried(true)
+    try {
+      const __res = await csrf_fetch(`/api/v3/discord/user/${discord_id}?force_refresh=true`)
+      if (!__res.ok) return
+      const __env = await __res.json() as { success: boolean; data?: { user?: { avatar_url?: string } } }
+      const __fresh = __env.success && __env.data?.user?.avatar_url ? __env.data.user.avatar_url : null
+      if (__fresh && __fresh !== current_url) set_current_url(__fresh)
+    } catch { /* swallow — skeleton stays */ }
+
+  }
+
   return (
     <div className="relative size-8 shrink-0">
       {__show_skeleton && <Skeleton className="absolute inset-0 size-8 rounded-lg" />}
-      {!pending && avatar && (
+      {!pending && current_url && (
         <Avatar size="sm" className={cn('rounded-lg', __show_skeleton && 'invisible')}>
           <Avatar.Image
-            src   ={avatar}
-            alt   ={display_name}
-            onLoad={() => set_img_loaded(true)}
+            src    ={current_url}
+            alt    ={display_name}
+            onLoad ={() => set_img_loaded(true)}
+            onError={__on_avatar_error}
           />
         </Avatar>
       )}
@@ -342,6 +376,7 @@ const UserRow = memo(function UserRow({
                     display_name={__display_name}
                     avatar      ={__avatar_url}
                     pending     ={false}
+                    discord_id  ={user.discord_id}
                   />
                   {user.active_instances > 0 && (
                     <Badge color="success" size="sm" placement="bottom-right">
