@@ -6,6 +6,11 @@ import { SystemGuard }        from '@/components/layout/system_guard'
 import { get_session_user }   from '@core/security/session'
 import './globals.css'
 
+// - cache-bust epoch: changing this value forces Turbopack to regenerate ALL chunk hashes because    - \\
+// - the root layout transitively imports everything. used to invalidate browser-cached 404 entries   - \\
+// - from deploy-race windows. bump this when you need a full chunk-hash reset.                       - \\
+export const __cache_epoch = 1716422401
+
 const __font = localFont({
   src: [
     { path: '../public/fonts/unica77.otf', weight: '300 500' },
