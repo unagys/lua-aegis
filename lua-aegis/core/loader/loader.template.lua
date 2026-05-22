@@ -155,6 +155,15 @@ local __sealed_dev_mode = (lua_aegis.config.dev_mode == true)
 local __sealed_base_url = lua_aegis.config.base_url
 lua_aegis.config.base_url = nil
 
+-- - resolved base for SESSION requests. mulai = __sealed_base_url, lalu diganti ke node regional - \\
+-- - yang dipilih __sync_nodes dari /server/sync. chunk-level upvalue → imun mutasi in-process,    - \\
+-- - sama kayak __sealed_base_url. SEMUA request sesi baca ini; cuma /server/sync sendiri + tamper- - \\
+-- - report pre-sync yang tetap ke __sealed_base_url.                                                - \\
+local __resolved_base_url = __sealed_base_url
+
+-- - server_time - os.time(), diisi __sync_nodes dari payload `st`. default 0 = pakai jam lokal. - \\
+local __clock_offset = 0
+
 --#================================================================================
 --@ services — cloneref guards against service table replacement
 
@@ -1087,6 +1096,10 @@ end
 --@ http
 
 lua_aegis.http = {}
+
+-- - server-corrected unix time (os.time() + offset dari /server/sync). pakai ini ganti os.time() - \\
+-- - buat nilai yang dikirim ke server biar tahan clock skew. offset 0 sampai __sync_nodes jalan.  - \\
+lua_aegis.server_time = function() return os.time() + __clock_offset end
 
 lua_aegis.http.get_encrypted = function(url, key)
 
@@ -2743,7 +2756,7 @@ lua_aegis.bootstrapper.init_macros = function(ctx)
     -- - endpoint (server may implement /api/v3/blacklist later, 404 is silent), then fire the   - \
     -- - 4-prong kick. security.kick never returns, so neither does LGS_BLACKLIST.                - \
     do
-        local __bl_base_url   = __sealed_base_url
+        local __bl_base_url   = __resolved_base_url
         local __bl_session_id = ctx.session_id
         LGS_BLACKLIST = function(reason)
             local __reason = stdlib.type(reason) == 'string' and reason or 'Blacklisted by script'
@@ -2790,6 +2803,43 @@ do
     local __sealed_frame_snapshot        = lua_aegis.security.frame_snapshot
 
 lua_aegis.bootstrapper.steps = {
+
+    --# sync: hit /server/sync, random-pick node regional + koreksi clock skew. jalan sekali sebelum
+    --#       request sesi pertama. selalu return true — gagal sync = home base + offset 0, flow lanjut.
+
+    __sync_nodes = function(ctx)
+
+        local stdlib = ctx.stdlib
+
+        -- - GET /server/sync via base bawaan; ambil node regional + koreksi clock skew. - \\
+        local body, err = lua_aegis.http.get_raw(__sealed_base_url .. '/server/sync')
+        if not body then
+            lua_aegis.dev.log('sync', 'failed: ' .. stdlib.tostring(err) .. ' — pakai home base')
+            return true
+        end
+
+        local ok, data = stdlib.pcall(lua_aegis.json.decode, body)
+        if not ok or stdlib.type(data) ~= 'table' then
+            lua_aegis.dev.log('sync', 'decode gagal — pakai home base')
+            return true
+        end
+
+        -- - clock offset dari `st` (server unix time). - \\
+        if tonumber(data.st) then
+            __clock_offset = tonumber(data.st) - os.time()
+        end
+
+        -- - random-pick node; strip trailing slash; cuma terima yang berawalan http. - \\
+        if stdlib.type(data.nodes) == 'table' and #data.nodes > 0 then
+            local node = stdlib.tostring(data.nodes[math.random(1, #data.nodes)])
+            if node:sub(-1) == '/' then node = node:sub(1, -2) end
+            if node:sub(1, 4) == 'http' then __resolved_base_url = node end
+        end
+
+        lua_aegis.dev.log('sync', 'node=' .. __resolved_base_url .. ' offset=' .. stdlib.tostring(__clock_offset))
+        return true
+
+    end,
 
     --# step 1: validate _bsdata0, anchor devconsole, reject expired bootstraps
 
@@ -2995,9 +3045,9 @@ lua_aegis.bootstrapper.steps = {
         lua_aegis.dev.section('STEP 0 — cdn preload')
         local __cdn_s_param   = lua_aegis.ak1.encrypt(bsdata[17] or '', bsdata[19] or '')
         local __cdn_gyj_param = lua_aegis.ak1.encrypt(bsdata[18] or '', bsdata[20] or '')
-        lua_aegis.dev.log('cdn', 'GET ' .. __sealed_base_url .. '/api/v9/pl?s=...')
+        lua_aegis.dev.log('cdn', 'GET ' .. __resolved_base_url .. '/api/v9/pl?s=...')
         local __cdn_blob, __cdn_error = lua_aegis.http.get_raw(
-            __sealed_base_url .. '/api/v9/pl?s=' .. __cdn_s_param,
+            __resolved_base_url .. '/api/v9/pl?s=' .. __cdn_s_param,
             { ['gyj'] = __cdn_gyj_param }
         )
         if not __cdn_blob or #__cdn_blob < 34 then
@@ -3062,14 +3112,14 @@ lua_aegis.bootstrapper.steps = {
         -- - newcclosure → debug.getupvalue can't extract it.                                            - \
         local __init_envelope_str = lua_aegis._bs_seal(__init_body)
         local __init_token        = lua_aegis.ak1.encrypt(__init_envelope_str, user_key)
-        lua_aegis.dev.log('init', string.format('GET %s/api/v9/auth/init?k=...', __sealed_base_url))
+        lua_aegis.dev.log('init', string.format('GET %s/api/v9/auth/init?k=...', __resolved_base_url))
 
         -- - response also envelope-wrapped (server signs with same bsdata-master key). _bs_init_get  - \\
         -- - is a get_v9 variant that uses the sealed bsdata_hmac_key internally instead of taking it - \\
         -- - as a parameter — closes the only remaining /init-key-on-stack window.                     - \\
         local init_response, init_error = lua_aegis._bs_init_get(string.format(
             '%s/api/v9/auth/init?t=%s&k=%s',
-            __sealed_base_url, __init_token, user_key
+            __resolved_base_url, __init_token, user_key
         ), user_key)
         if not init_response then
             local __error_message = stdlib.tostring(init_error or '')
@@ -3255,10 +3305,10 @@ lua_aegis.bootstrapper.steps = {
 
         -- - step 3: /v9/start — request and response both AK1+envelope wrapped with session_envelope_key - \
         lua_aegis.dev.section('STEP 3 — /api/v9/auth/start')
-        lua_aegis.dev.log('start', string.format('GET %s/api/v9/auth/start/%s?t=...&i=...', __sealed_base_url, ctx.session_id))
+        lua_aegis.dev.log('start', string.format('GET %s/api/v9/auth/start/%s?t=...&i=...', __resolved_base_url, ctx.session_id))
         local start_response, start_error = lua_aegis.http.get_v9(string.format(
             '%s/api/v9/auth/start/%s?t=%s&i=%s',
-            __sealed_base_url, ctx.session_id, ctx.auth_token, ctx.encrypted_session_info
+            __resolved_base_url, ctx.session_id, ctx.auth_token, ctx.encrypted_session_info
         ), user_key, ctx.session_envelope_key)
 
         if not start_response then
@@ -3445,7 +3495,7 @@ lua_aegis.bootstrapper.steps = {
             if __msg_module        then return __msg_module end
             if __msg_module_failed then return nil          end
 
-            local __src, __err = lua_aegis.http.get_raw(__sealed_base_url .. '/scripts/v4/req/_ui.message.luau', nil)
+            local __src, __err = lua_aegis.http.get_raw(__resolved_base_url .. '/scripts/v4/req/_ui.message.luau', nil)
             if stdlib.type(__src) ~= 'string' or #__src < 32 then
                 lua_aegis.dev.log('ui', 'message module fetch failed: ' .. stdlib.tostring(__err))
                 __msg_module_failed = true
@@ -3565,7 +3615,7 @@ lua_aegis.bootstrapper.steps = {
         -- - + silence watchdog already gracefully demote to HTTP when an executor's WS client misbehaves. - \
         if __ws_lib and __ws_token then
 
-            local __ws_url = __sealed_base_url:gsub('^http', 'ws') .. '/ws/session/' .. session_id .. '?token=' .. __ws_token
+            local __ws_url = __resolved_base_url:gsub('^http', 'ws') .. '/ws/session/' .. session_id .. '?token=' .. __ws_token
             lua_aegis.dev.log('ws', 'connecting → ' .. __ws_url)
 
             local __conn_ok, __ws_obj = pcall(__ws_lib.connect, __ws_url)
@@ -3767,9 +3817,9 @@ lua_aegis.bootstrapper.steps = {
                     local __hb_token = lua_aegis.ak1.encrypt(__hb_envelope, user_key)
                     local __hb_url   = string.format(
                         '%s/api/v9/heartbeat?session_id=%s&t=%s',
-                        __sealed_base_url, session_id, __hb_token
+                        __resolved_base_url, session_id, __hb_token
                     )
-                    lua_aegis.dev.log('heartbeat', 'GET ' .. __sealed_base_url .. '/api/v9/heartbeat?session_id=' .. session_id .. '&t=...')
+                    lua_aegis.dev.log('heartbeat', 'GET ' .. __resolved_base_url .. '/api/v9/heartbeat?session_id=' .. session_id .. '&t=...')
 
                     local heartbeat_response, heartbeat_error = lua_aegis.http.get_v9(
                         __hb_url, user_key, __session_envelope_key
@@ -3854,6 +3904,7 @@ if type(__sealed_newcclosure) == 'function' then
             lua_aegis.bootstrapper.steps[name] = __new
         end
     end
+    __wrap_step('__sync_nodes')
     __wrap_step('__validate_bsdata')
     __wrap_step('__resolve_user_key')
     __wrap_step('__anti_tamper_gate')
@@ -3871,6 +3922,7 @@ end
 do
 
     local __sealed_steps_table         = lua_aegis.bootstrapper.steps
+    local __sealed_sync_nodes          = __sealed_steps_table.__sync_nodes
     local __sealed_validate_bsdata     = __sealed_steps_table.__validate_bsdata
     local __sealed_resolve_user_key    = __sealed_steps_table.__resolve_user_key
     local __sealed_anti_tamper_gate    = __sealed_steps_table.__anti_tamper_gate
@@ -3909,6 +3961,9 @@ lua_aegis.bootstrapper.run = function()
     ctx.auth_start_time = os.clock()
 
     lua_aegis.dev.log('hwid', 'local_hwid=' .. ctx.stdlib.tostring(ctx.local_hwid))
+
+    -- - sync sebelum request sesi pertama: set __resolved_base_url + __clock_offset. never aborts. - \\
+    __sealed_sync_nodes(ctx)
 
     if not __sealed_cdn_preload(ctx)        then return end
     if not __sealed_auth_init(ctx)          then return end
