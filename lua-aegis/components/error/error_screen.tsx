@@ -1,3 +1,5 @@
+'use client'
+
 import Link            from 'next/link'
 import { ArrowRight }   from '@solar-icons/react'
 import type { ReactNode } from 'react'
