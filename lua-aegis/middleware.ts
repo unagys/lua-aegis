@@ -323,17 +323,27 @@ function apply_security_headers(res: NextResponse, pathname: string, nonce: stri
   // - inject in app/ad-reward/[slug]/page.tsx). connect-src too — the widget XHRs back to CF.    - \\
   const __dev    = process.env.NODE_ENV !== 'production'
   const __cf_ts  = 'https://challenges.cloudflare.com'
+  // - PR-2 4-subdomain split: dashboard JS on luaegis.net XHRs to api.luaegis.net (and the global   - \\
+  // - fetch interceptor in lib/utils.ts rewrites /api/v3/* to it). CSP `'self'` is host-exact, so   - \\
+  // - cross-subdomain fetch was silently blocked by the browser — surfaced as login form "Network   - \\
+  // - error, please try again" with ZERO requests in DevTools (the request never left the renderer). - \\
+  // - widen connect-src to cover api / ads / loader explicitly via env. same widening for form-action - \\
+  // - so cross-subdomain <form action="https://api.luaegis.net/...">-style submits aren't blocked.    - \\
+  const __subdomain_origins = [env.api_url, env.ads_url, env.loader_url, env.app_url]
+    .map(u => { try { return new URL(u).origin } catch { return '' } })
+    .filter(Boolean)
+    .join(' ')
   res.headers.set('Content-Security-Policy',
     "default-src 'self'; " +
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' ${__cf_ts}${__dev ? " 'unsafe-eval'" : ''}; ` +
     "style-src 'self' 'unsafe-inline'; " +
     "img-src 'self' blob: data: cdn.discordapp.com; " +
     "font-src 'self'; " +
-    `connect-src 'self' ${__cf_ts}; ` +
+    `connect-src 'self' ${__subdomain_origins} ${__cf_ts}; ` +
     `frame-src ${__cf_ts}; ` +
     "frame-ancestors 'none'; " +
     "object-src 'none'; " +
-    "form-action 'self'; " +
+    `form-action 'self' ${__subdomain_origins}; ` +
     "base-uri 'self'"
   )
   if (process.env.NODE_ENV === 'production') {
