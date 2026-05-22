@@ -38,6 +38,7 @@ import { UserRounded,
 import { Xmark }                 from '@gravity-ui/icons'
 import { cn,
          csrf_fetch }            from '@/lib/utils'
+import { DiscordAvatarImage }    from '@/components/discord_avatar'
 import { UserStatusBadge }       from './user_status_badge'
 import { SessionShutdownModal }  from './session_shutdown_modal'
 import { SessionMessageModal }   from './session_message_modal'
@@ -460,10 +461,11 @@ export function UserDetailModal({ state, user, set_user, set_users }: UserDetail
             {/* - falls back to a letter preview.                                                  - */}
             <div className="relative z-10 px-5 -mt-10">
               <Avatar size="lg" className="size-19 rounded-full ring-4 ring-overlay bg-overlay shadow-lg shrink-0">
-                <Avatar.Image
-                  src      ={view_dc_profile?.avatar_url ?? user.avatar ?? undefined}
-                  alt      ={user.display_name}
-                  className="rounded-full"
+                <DiscordAvatarImage
+                  src       ={view_dc_profile?.avatar_url ?? user.avatar ?? undefined}
+                  discord_id={user.discord_id}
+                  alt       ={user.display_name}
+                  className ="rounded-full"
                 />
                 <Avatar.Fallback className="rounded-full bg-transparent p-0">
                   <Skeleton className="size-full rounded-full" />
