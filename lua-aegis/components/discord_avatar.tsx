@@ -14,6 +14,10 @@ import { useState, useEffect } from 'react'
 import { Avatar }              from '@hui-component/avatar'
 import { csrf_fetch }          from '@/lib/utils'
 
+// - chunk-hash epoch: forces Turbopack to regenerate this shared chunk's hash. bump when deploy-race - \\
+// - 404 poisons browser cache for this chunk. see incident 2026-05-22.                                - \\
+const __chunk_epoch = 2
+
 // !!! SHARED REFRESH QUEUE !!! \\
 
 // - debounce window: short enough that a single render's worth of onError fires coalesce, long       - \\
