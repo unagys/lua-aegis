@@ -17,6 +17,15 @@ git reset --hard origin/main
 # - build-loader regenerates core/loader/loader.obfuscated.luau from the VPS prod .env          - \\
 # - (NEXT_PUBLIC_APP_URL + BOOTSTRAP_SECRET + LURAPH_API_KEY/LURAPH_ENABLED), so the served      - \\
 # - loader always carries the prod base_url + current template — never a stale dev-built copy.   - \\
+# - stop the web server BEFORE building. rebuilding .next/ in-place while pm2 serves causes        - \\
+# - transient 500s (SSR chunks deleted mid-build → ChunkLoadError) and client-side blackscreen    - \\
+# - (browser-cached 404 for chunks that didn't exist yet during rebuild). stopping first trades    - \\
+# - ~60s of explicit 502 from nginx (origin down) for zero 500s/blackscreens. users see a clean    - \\
+# - "site is temporarily unavailable" from CF/nginx instead of a broken React shell.                - \\
+# - bots stay up — their builds don't share the .next/ directory.                                   - \\
+echo "[ - DEPLOY - ] stopping lua-aegis-web for clean rebuild"
+pm2 stop lua-aegis-web || true
+
 echo "[ - DEPLOY - ] building lua-aegis (website)"
 ( cd lua-aegis \
     && npm ci \
@@ -29,7 +38,7 @@ echo "[ - DEPLOY - ] building lua-aegis-bot"
 echo "[ - DEPLOY - ] building lua-aegis-user-bot"
 ( cd lua-aegis-user-bot && npm ci && npm run build )
 
-echo "[ - DEPLOY - ] reloading PM2 (zero-downtime)"
+echo "[ - DEPLOY - ] starting PM2"
 pm2 reload ecosystem.config.js --update-env
 pm2 save
 
