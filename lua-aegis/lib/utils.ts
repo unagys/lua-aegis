@@ -117,10 +117,15 @@ export function get_csrf_token(): string | null {
 }
 
 /**
- * @description peek at a 403 response and, if the body is the canonical "Invalid CSRF token"
- *   shape the server returns when the token is missing OR expired, force a sign-out + /login
- *   redirect across the dashboard. matches the v3 envelope (error: 'Invalid CSRF token'). the
- *   response is cloned so the caller can still read it.
+ * @description peek at a 403 response. if it's the canonical "Invalid CSRF token" envelope, probe
+ *   /auth/me to disambiguate two cases that previously got conflated:
+ *     (a) session genuinely revoked server-side → /auth/me returns 401 → sign-out + /login redirect
+ *     (b) CSRF header just stale (15-min TTL race, first mutation after page load before the
+ *         interceptor captured a token) → /auth/me returns 200 + a fresh X-CSRF-Token header
+ *         that this same interceptor captures → in-memory token is healed, user stays signed in
+ *   The previous behavior force-called /sign-out on ANY 403/csrf, which logged users out the
+ *   moment a single mutating request happened to race a stale token — symptom user saw was
+ *   "tiba-tiba ada request ke /api/v3/auth/sign-out, padahal gw gaada klik tombol logout".
  * @param {Response} res
  * @returns {Promise<void>}
  */
@@ -145,15 +150,23 @@ async function __maybe_handle_csrf_revoke(res: Response): Promise<void> {
 
   __csrf_revoke_in_flight = true
 
-  // - clear the cached session immediately so any in-flight reads don't render stale state - \\
+  // - probe /auth/me. GET, no CSRF required. success → session alive, stale CSRF was the issue,    - \\
+  // - and the global interceptor (this same function chain) captured a new X-CSRF-Token from the    - \\
+  // - response headers — so the next mutating request will succeed. bail without sign-out.          - \\
+  let __session_alive = false
+  try {
+    const me_res = await fetch('/api/v3/auth/me', { credentials: 'include' })
+    __session_alive = me_res.ok
+  } catch { /* network failure — treat as not-alive */ }
+
+  if (__session_alive) {
+    __csrf_revoke_in_flight = false
+    return
+  }
+
+  // - session genuinely dead. clear local cache + force sign-out + redirect.                       - \\
   try { window.localStorage.removeItem(__SESSION_LS_KEY) } catch { /* private mode / quota */ }
-
-  // - drop the in-memory CSRF too so subsequent requests don't reuse a token that's already - \\
-  // - been rejected by the server.                                                            - \\
   __csrf_memory_token = null
-
-  // - hit sign-out so the auth cookies are cleared on the server side too. fire-and-forget; - \\
-  // - even if it fails the redirect still gets us off the page.                              - \\
   try {
     await fetch('/api/v3/auth/sign-out', { method: 'POST', credentials: 'include' })
   } catch { /* network down — redirect anyway */ }
