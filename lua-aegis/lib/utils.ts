@@ -1,6 +1,9 @@
 import { clsx, type ClassValue } from "clsx"
 import { twMerge } from "tailwind-merge"
 
+// - cache-bust: 2026-05-23T04 — force chunk hash change after CF 404 cache incident. safe to remove later. - \\
+export const __build_epoch = 1716422400
+
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
