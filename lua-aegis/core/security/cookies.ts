@@ -189,20 +189,30 @@ export function set_session_cookies(res: NextResponse, access_token: string, ref
  *   __device_id__ and __flags__ are now cleared too — they're not auth credentials but they leak
  *   identity / state across sign-out otherwise. legacy __csrf_token__ kept in the list for the
  *   same reason as before (pre-PR-2 carryover).
+ *   IMPLEMENTATION NOTE: NextResponse.cookies.set() dedupes by name only — calling it twice with
+ *   the same name and different domains just overwrites the previous entry. raw header append
+ *   bypasses that and emits two genuine Set-Cookie headers the browser treats as distinct deletions.
  * @param {NextResponse} res
  * @returns {void}
  */
 export function clear_auth_cookies(res: NextResponse): void {
   const __domain = __cookie_domain()
   const __names = ['__atmc__sess__', '__atmc__ref__', '__device_id__', '__flags__', '__csrf_token__']
+
+  const __mk = (name: string, with_domain: boolean): string => {
+    const parts = [`${name}=`, 'Path=/', 'Max-Age=0', 'SameSite=Lax']
+    if (with_domain && __domain) parts.push(`Domain=${__domain}`)
+    if (__is_prod) parts.push('Secure')
+    return parts.join('; ')
+  }
+
   for (const name of __names) {
     // - 1) clear the Domain=.luaegis.net variant (current cookies). - \\
-    res.cookies.set(name, '', { path: '/', maxAge: 0, domain: __domain })
-    // - 2) clear the host-only variant. browser treats (name, no-Domain) as distinct from           - \\
-    // -    (name, Domain=.luaegis.net), so a single Set-Cookie can't reach both. always emit the    - \\
-    // -    no-Domain clear in prod, since browsers in the wild may carry either or both.            - \\
+    res.headers.append('Set-Cookie', __mk(name, true))
+    // - 2) clear the host-only variant. only meaningful when we ALSO use Domain (prod) — in dev    - \\
+    // -    there's only the host-only variant and the first set above already covers it.           - \\
     if (__domain) {
-      res.cookies.set(name, '', { path: '/', maxAge: 0 })
+      res.headers.append('Set-Cookie', __mk(name, false))
     }
   }
 }
