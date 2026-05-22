@@ -85,7 +85,16 @@ export async function handle_v9_heartbeat(req: NextRequest): Promise<NextRespons
   }
   const { body, ip_hash } = parsed
 
-  if (typeof body.hwid !== 'string' || body.hwid.length < 4 || body.hwid.length > 256) {
+  // - M-6 fix: enforce exact shape on body.hwid. server canonical hash is sha256-hex (64 lowercase   - \\
+  // - hex chars); FFA sessions can carry literal 'ffa' when raw hwid was '?'. anything else is a      - \\
+  // - malformed/injected value → schema reject. previously length 4..256 accepted arbitrary strings,   - \\
+  // - giving a stolen-credential attacker freedom to craft body.hwid matching the server's bound hash.  - \\
+  if (typeof body.hwid !== 'string') {
+    return v9.v9_unauthorized('schema', opts, ip_hash, { reason: 'hwid_format' })
+  }
+  const __is_ffa_hwid = body.hwid === 'ffa'
+  const __is_hex64    = /^[0-9a-f]{64}$/.test(body.hwid)
+  if (!__is_ffa_hwid && !__is_hex64) {
     return v9.v9_unauthorized('schema', opts, ip_hash, { reason: 'hwid_format' })
   }
 

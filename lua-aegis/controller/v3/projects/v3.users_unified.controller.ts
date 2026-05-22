@@ -175,12 +175,20 @@ export async function handle_users_post(
       return NextResponse.json(models.err_response(__exp.message, 'VALIDATION'), { status: 422, headers: hdrs })
     }
 
-    // - per-plan active-keys cap. dedupe the batch (the loop skips already-whitelisted + repeat ids), - \\
-    // - then conservatively gate on the unique count so we never exceed the cap.                       - \\
+    // - per-plan active-keys cap. dedupe the batch (loop skips already-whitelisted + repeat ids),  - \\
+    // - then atomically reserve __unique_count slots inside a row-level lock. unused slots are     - \\
+    // - refunded after the loop so the counter reflects actual rows persisted.                     - \\
     const __unique_count = new Set(parsed.data.discord_ids).size
-    const __cap = await plan_enforcement.keys_capacity(account_id, __unique_count)
-    if (!__cap.allowed) {
-      return plan_enforcement.plan_limit_response(`Reached your plan's ${__cap.cap} active-key limit (currently ${__cap.current}). Upgrade or remove keys before whitelisting more.`, hdrs)
+    let __consumed = false
+    try {
+      const __res = await plan_enforcement.try_consume_keys(account_id, __unique_count)
+      if (!__res.allowed) {
+        return plan_enforcement.plan_limit_response(`Reached your plan's ${__res.cap} active-key limit. Upgrade or remove keys before whitelisting more.`, hdrs)
+      }
+      __consumed = true
+    } catch (e) {
+      console.log('[ - USERS_UNIFIED - ] try_consume_keys (bulk) failed:', (e as Error).message)
+      return NextResponse.json(models.err_response('Failed to validate plan limit', 'INTERNAL'), { status: 500, headers: hdrs })
     }
 
     const __generated: Array<{ discord_id: string; generated_key: string; key_expire: number | null }> = []
@@ -204,6 +212,11 @@ export async function handle_users_post(
       } else {
         __skipped.push({ discord_id: __did, reason: __r.reason })
       }
+    }
+
+    // - refund any reserved-but-unused slots (skipped + failed-issue ids) so the counter is accurate - \\
+    if (__consumed && __generated.length < __unique_count) {
+      await plan_enforcement.release_keys(account_id, __unique_count - __generated.length)
     }
 
     audit.audit_log({ event: 'key.generate', metadata: { mode: 'bot_bulk', project_id: project.id, count: __generated.length, owner_id: account_id } })
@@ -232,14 +245,23 @@ export async function handle_users_post(
     )
   }
 
-  // - per-plan active-keys cap. - \\
-  const __cap = await plan_enforcement.keys_capacity(account_id, 1)
-  if (!__cap.allowed) {
-    return plan_enforcement.plan_limit_response(`Reached your plan's ${__cap.cap} active-key limit (currently ${__cap.current}). Upgrade or remove keys.`, hdrs)
+  // - per-plan active-keys cap. atomically reserve 1 slot; refund on issue failure. - \\
+  let __consumed = false
+  try {
+    const __res = await plan_enforcement.try_consume_keys(account_id, 1)
+    if (!__res.allowed) {
+      return plan_enforcement.plan_limit_response(`Reached your plan's ${__res.cap} active-key limit. Upgrade or remove keys.`, hdrs)
+    }
+    __consumed = true
+  } catch (e) {
+    console.log('[ - USERS_UNIFIED - ] try_consume_keys (single) failed:', (e as Error).message)
+    return NextResponse.json(models.err_response('Failed to validate plan limit', 'INTERNAL'), { status: 500, headers: hdrs })
   }
 
   const __r = await __issue_key_for_discord(project, parsed.data.discord_id, parsed.data.note ?? null, __exp.expire)
   if (!__r.ok) {
+    // - refund the reserved slot since the issue failed - \\
+    if (__consumed) await plan_enforcement.release_keys(account_id, 1)
     return NextResponse.json(models.err_response(__r.reason, 'INTERNAL'), { status: 500, headers: hdrs })
   }
 

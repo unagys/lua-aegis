@@ -55,8 +55,9 @@ export interface container_component {
 export type top_level = container_component | text_component
 
 export interface message_payload {
-  flags     : number
-  components: top_level[]
+  flags           : number
+  components      : top_level[]
+  allowed_mentions?: { parse?: ('users' | 'roles' | 'everyone')[]; users?: string[]; roles?: string[] }
 }
 
 /**
@@ -169,15 +170,22 @@ export function container(components: container_child[], opts?: { accent_color?:
 }
 
 /**
- * @description build a top-level Component V2 message payload (flags: 32768)
- * @param {{ components: top_level[] }} opts
+ * @description build a top-level Component V2 message payload (flags: 32768).
+ *   L-7 fix: default allowed_mentions to `{ parse: [] }` so an owner-controlled string (e.g. a
+ *   panel title or audit summary that contains "@everyone") cannot ping the channel. callers that
+ *   genuinely need to mention users/roles must opt-in via the explicit param.
+ * @param {{ components, allowed_mentions? }} opts
  * @returns {message_payload}
  */
-export function build_message(opts: { components: top_level[] }): message_payload {
+export function build_message(opts: {
+  components       : top_level[]
+  allowed_mentions?: { parse?: ('users' | 'roles' | 'everyone')[]; users?: string[]; roles?: string[] }
+}): message_payload {
 
   return {
-    flags     : 32768,
-    components: opts.components,
+    flags           : 32768,
+    components      : opts.components,
+    allowed_mentions: opts.allowed_mentions ?? { parse: [] },
   }
 
 }

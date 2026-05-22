@@ -1,4 +1,5 @@
-import { SlashCommandBuilder } from 'discord.js'
+import { SlashCommandBuilder,
+         PermissionFlagsBits } from 'discord.js'
 import { Command }             from '@type/command'
 import { handle_generate }     from '@commands/management/key/handlers/generate.handler'
 import { handle_revoke }       from '@commands/management/key/handlers/revoke.handler'
@@ -9,6 +10,9 @@ export const command: Command = {
   data: new SlashCommandBuilder()
     .setName('key')
     .setDescription('Lua Aegis license key management')
+    // - L-6 fix: see account.commands.ts — Administrator-gate at the Discord layer in case global - \\
+    // - registration ever happens (GUILD_ID unset).                                                 - \\
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
     .addSubcommand(sub =>
       sub
         .setName('generate')

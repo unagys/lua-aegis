@@ -14,7 +14,8 @@ import { get_script_file_cached }    from '@core/storage/r2'
 import { derive_envelope_key }       from '@core/crypto/envelope'
 import * as v9                       from './_v9_envelope'
 import { __auth_uuid_re,
-         __rl_execute }              from '@/lib/constants'
+         __rl_execute,
+         __rl_script_serve }         from '@/lib/constants'
 import * as env                      from '@/lib/env'
 
 const __nonce_ttl_serve_s = 90
@@ -54,6 +55,12 @@ export async function handle_v9_script_serve(
 
   const session = await session_store.session_get(session_id).catch(() => null)
   if (!session || !session.started) return v9.v9_unauthorized('session_not_found', __opts_pre, __ip_hash, { session_id })
+
+  // - per-script rate bucket: caps script_uuid enumeration that would otherwise thrash the R2 blob - \\
+  // - cache via rotating IPs (per-IP bucket above is bypassable). bucket is keyed by the session's  - \\
+  // - script_uuid so legitimate users sharing one script aggregate into the same bucket.             - \\
+  const __scr_rl = rate_limit.check_rate_limit(rate_limit.rl_key_script('v9_serve', session.script_uuid), __rl_script_serve.window_ms, __rl_script_serve.max)
+  if (!__scr_rl.allowed) return v9.v9_rate_limited(hdrs)
 
   const __bs_secret  = env.req_secret_strict('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
   const envelope_key = derive_envelope_key(__bs_secret, session_id, 'session')

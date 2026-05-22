@@ -233,9 +233,12 @@ export function build_bootstrap(params: {
   // - the value the loader sees after Lua parses (numbers stay numbers; "..." becomes the inner    - \\
   // - string). HMAC slot 21 is computed over the canonical join of bsdata_raw so the loader's      - \\
   // - tostring(bsdata[i]) for i=1..20 produces the same bytes the server signed.                    - \\
+  // - M-5 fix: defensive _lua_escape() on every dynamic string slot. app_url + version were the   - \\
+  // - latent RCE surface (env + DB column); fingerprint/script_uuid/tokens are hex/UUID-shaped today - \\
+  // - but escaping costs nothing and future-proofs against any input path that ever flows in here.    - \\
   const __bsdata_lua_repr: (string | number)[] = [
     seed,
-    `"${encoded_id}"`,
+    `"${_lua_escape(encoded_id)}"`,
     checksum_v,
     hwid_salt,
     build_ts,
@@ -244,16 +247,16 @@ export function build_bootstrap(params: {
     __magic_a,
     __magic_b,
     flags,
-    `"${fingerprint}"`,
+    `"${_lua_escape(fingerprint)}"`,
     secret_bytes,
-    `"${script_uuid}"`,
-    `"${app_url}"`,
-    `"${version}"`,
+    `"${_lua_escape(script_uuid)}"`,
+    `"${_lua_escape(app_url)}"`,
+    `"${_lua_escape(version)}"`,
     heartbeat_interval,
-    `"${pl_token}"`,
-    `"${gyj_token}"`,
-    `"${s_wire_key}"`,
-    `"${gyj_wire_key}"`,
+    `"${_lua_escape(pl_token)}"`,
+    `"${_lua_escape(gyj_token)}"`,
+    `"${_lua_escape(s_wire_key)}"`,
+    `"${_lua_escape(gyj_wire_key)}"`,
   ]
   // - HMAC canonical: length-prefix format. for each slot: 4-byte big-endian length + raw bytes.   - \\
   // - no separators. avoids any encoding ambiguity (binary slots with arbitrary bytes work; '|' or  - \\

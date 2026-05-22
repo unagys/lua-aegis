@@ -1,10 +1,21 @@
 import type { NextConfig } from 'next'
 
+// - L-3 fix: dev origin sourced from env, not hardcoded. prod sets nothing → empty allowlist → no - \\
+// - extra-origin trust ever ships. dev sets NEXT_PUBLIC_DEV_ORIGIN=192.168.1.5 (or whatever LAN IP - \\
+// - they need) in their .env.local. accepts host or host:port — we normalize.                      - \\
+const __dev_origin_raw = process.env.NEXT_PUBLIC_DEV_ORIGIN ?? ''
+const __dev_origin_host = __dev_origin_raw.includes(':')
+  ? __dev_origin_raw.split(':')[0]
+  : __dev_origin_raw
+const __dev_origins      : string[] = __dev_origin_host ? [__dev_origin_host] : []
+const __action_origins   : string[] = ['localhost:3000']
+if (__dev_origin_host) __action_origins.push(`${__dev_origin_host}:3000`)
+
 const config: NextConfig = {
   output            : 'standalone',
-  allowedDevOrigins : ['192.168.1.5'],
+  allowedDevOrigins : __dev_origins,
   experimental: {
-    serverActions: { allowedOrigins: ['localhost:3000', '192.168.1.5:3000'] },
+    serverActions: { allowedOrigins: __action_origins },
   },
   // - include loader template + branding in standalone output for runtime fs reads - \\
   outputFileTracingIncludes: {

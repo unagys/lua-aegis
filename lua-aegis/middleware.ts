@@ -11,11 +11,19 @@ const __is_prod = process.env.NODE_ENV === 'production'
 
 // - protected route patterns - \\
 const __protected_prefixes = ['/scripts', '/dashboard', '/keys', '/analytics', '/api/v3']
-const __public_paths       = ['/login', '/api/v3/auth', '/api/v3/execute', '/api/v3/keys/validate', '/api/v3/keys/check', '/scripts/v4/loaders', '/scripts/v4/req', '/ad-reward/', '/api/v3/r/', '/ads/callback/', '/ads/postback/', '/api/cron/']
+// - M-4 fix: /terms, /privacy-policy, /cookies added so middleware runs on them — earns the CSP +    - \\
+// - HSTS + X-Frame-Options headers (clickjacking shield) the rest of the site already has. matcher    - \\
+// - extended below in the same direction.                                                              - \\
+const __public_paths       = ['/login', '/terms', '/privacy-policy', '/cookies', '/api/v3/auth', '/api/v3/execute', '/api/v3/keys/validate', '/api/v3/keys/check', '/scripts/v4/loaders', '/scripts/v4/req', '/ad-reward/', '/api/v3/r/', '/ads/callback/', '/ads/postback/', '/api/cron/']
 
 // - bot-facing routes — auth via `Authorization: Bearer <api_key>` (apiKeyAuth middleware on the route).      - \\
 // - middleware lets these through (no cookie + no CSRF) ONLY when an Authorization header is present.        - \\
 // - update this list whenever a new bot endpoint is added; otherwise the bot's request 401s before the route. - \\
+// - L-4 fix: the `users/<id>` regex was `[^/]+` for the identifier, which also swallowed sibling routes - \\
+// - like users/keys, users/import, users/compensate. those are cookie-only today so it wasn't exploitable, - \\
+// - but the broad shape was latent risk if a future bot route ever lived under users/. now constrained to  - \\
+// - the actual identifier shapes: UUID (whitelist users.id), Discord snowflake (17-20 digits), or the      - \\
+// - `key:<hex>`/`script:<hex>` resolver prefix the bot uses for keyed/scripted lookups.                     - \\
 const __bot_route_patterns: RegExp[] = [
   /^\/api\/v3\/me(\/|$)/,
   // - panel-button + per-session ops (no v3-redesign equivalents — kept as canonical paths). -\\
@@ -24,7 +32,7 @@ const __bot_route_patterns: RegExp[] = [
   // - v3 redesign: REST-style user family + project add-ons. all Bearer-auth, identifier-flexible.   -\\
   /^\/api\/v3\/projects\/[^/]+\/users\/?$/,                                       // - POST/PATCH/DELETE/GET on the collection -\\
   /^\/api\/v3\/projects\/[^/]+\/users\/get_sessions$/,                            // - GET ?discord_id= alias                  -\\
-  /^\/api\/v3\/projects\/[^/]+\/users\/[^/]+(\/(shutdown|message|reset-hwid|stats|sessions|ban|unban))?$/, // - GET single OR POST/GET sub-action -\\
+  /^\/api\/v3\/projects\/[^/]+\/users\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d{17,20}|[A-Za-z0-9]{32})(\/(shutdown|message|reset-hwid|stats|sessions|ban|unban))?$/, // - GET single OR POST/GET sub-action; identifier shape: UUID / Discord snowflake / 32-char script_key (matches resolve_user_identifier) -\\
   /^\/api\/v3\/projects\/[^/]+\/(analytics|audit|webhooks)$/,                     // - per-project add-ons                     -\\
 ]
 
@@ -408,6 +416,9 @@ export const config = {
   matcher: [
     '/',                                  // - root — public marketing landing page (CSP nonce still applied) - \\
     '/login',
+    '/terms',                             // - M-4 fix: marketing legal pages need CSP/HSTS/X-Frame-Options too - \\
+    '/privacy-policy',
+    '/cookies',
     '/dashboard/:path*',
     '/scripts/:path*',
     '/keys/:path*',

@@ -1,6 +1,7 @@
 // - discord execution webhook — component v2 payload, fire-and-forget only - \\
 
-import { fingerprint_row } from './_fingerprint_emoji'
+import * as rate_limit          from '@core/security/rateLimit'
+import { fingerprint_row }      from './_fingerprint_emoji'
 
 // - SSRF protection: only allow Discord's official webhook hosts over HTTPS - \\
 // - blocks user-supplied internal IPs, metadata endpoints, and arbitrary external URLs - \\
@@ -10,6 +11,28 @@ const __allowed_hosts: ReadonlySet<string> = new Set([
   'canary.discord.com',
   'ptb.discord.com',
 ])
+
+// - M-2 fix: per-webhook-URL outbound rate limit. without this, 1k concurrent execs all fire 1k       - \\
+// - HTTP POSTs to the same Discord URL at once → Discord 429s our IP (CF ban risk), and our request   - \\
+// - handler stacks open sockets waiting on Discord's response. cap 100 fires/min/webhook keeps a       - \\
+// - busy project visible without becoming a DoS amplifier.                                              - \\
+const __WH_BUCKET_MAX     = 100
+const __WH_BUCKET_WINDOW  = 60_000
+
+/**
+ * @description derive a stable bucket key for rate-limiting outbound webhook fires. uses the Discord
+ *   webhook numeric id (immutable, the URL's first path segment after /api/webhooks/). the token half
+ *   stays out of logs/metrics. unmatched URLs (shouldn't happen post-SSRF-guard) fall back to a hash of
+ *   the URL prefix so the rate limit still applies.
+ * @param {string} url
+ * @returns {string}
+ */
+export function __wh_bucket_key(url: string): string {
+
+  const __m = url.match(/\/api\/webhooks\/(\d{10,25})\//)
+  return __m ? __m[1] : url.slice(0, 40)
+
+}
 
 /**
  * @description validate a webhook URL is a real Discord webhook endpoint.
@@ -59,6 +82,11 @@ export async function send_ffa_exec_webhook(
 
   // - SSRF guard: silently drop if URL fails the allowlist - \\
   if (!is_valid_discord_webhook(url)) return
+
+  // - M-2 fix: per-webhook outbound rate limit (silent drop on overflow). - \\
+  if (!rate_limit.check_rate_limit(`wh:exec:${__wh_bucket_key(url)}`, __WH_BUCKET_WINDOW, __WH_BUCKET_MAX).allowed) {
+    return
+  }
 
   const __executor = data.executor ?? 'Unknown'
   const __job_id   = data.job_id && data.job_id.length > 0 ? data.job_id : 'unknown'
@@ -145,6 +173,11 @@ export async function send_exec_log_webhook(
 
   // - SSRF guard: silently drop if URL fails the allowlist - \\
   if (!is_valid_discord_webhook(url)) return
+
+  // - M-2 fix: per-webhook outbound rate limit (silent drop on overflow). - \\
+  if (!rate_limit.check_rate_limit(`wh:exec:${__wh_bucket_key(url)}`, __WH_BUCKET_WINDOW, __WH_BUCKET_MAX).allowed) {
+    return
+  }
 
   const __executor = data.executor ?? 'Unknown'
   const __discord  = data.discord_id ? `<@${data.discord_id}>` : 'Not linked'

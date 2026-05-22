@@ -167,14 +167,16 @@ export async function handle_mass_generate(
     return NextResponse.json(models.err_response('Failed to validate key cap', 'INTERNAL'), { status: 500, headers: hdrs })
   }
 
-  // - per-plan active-keys cap (claimed users + unclaimed keys across the account). - \\
+  // - per-plan active-keys cap — atomic reservation of `amount` slots inside a row-level lock. - \\
+  let __consumed = false
   try {
-    const __cap = await plan_enforcement.keys_capacity(owner_id, amount)
-    if (!__cap.allowed) {
-      return plan_enforcement.plan_limit_response(`Reached your plan's ${__cap.cap} active-key limit (currently ${__cap.current}). Upgrade or remove keys before generating ${amount} more.`, hdrs)
+    const __res = await plan_enforcement.try_consume_keys(owner_id, amount)
+    if (!__res.allowed) {
+      return plan_enforcement.plan_limit_response(`Reached your plan's ${__res.cap} active-key limit. Upgrade or remove keys before generating ${amount} more.`, hdrs)
     }
+    __consumed = true
   } catch (e) {
-    console.log('[ - MASS_GEN - ] keys_capacity failed:', (e as Error).message)
+    console.log('[ - MASS_GEN - ] try_consume_keys failed:', (e as Error).message)
     return NextResponse.json(models.err_response('Failed to validate plan limit', 'INTERNAL'), { status: 500, headers: hdrs })
   }
 
@@ -203,7 +205,14 @@ export async function handle_mass_generate(
     inserted = await unused_keys.unused_insert_batch(rows)
   } catch (e) {
     console.log('[ - MASS_GEN - ] insert failed:', (e as Error).message)
+    // - refund the reserved slots so the counter stays accurate after a failed insert - \\
+    if (__consumed) await plan_enforcement.release_keys(owner_id, amount)
     return NextResponse.json(models.err_response('Failed to generate keys', 'INTERNAL'), { status: 500, headers: hdrs })
+  }
+
+  // - partial insert: refund the diff so counter reflects actual rows persisted - \\
+  if (__consumed && inserted.length < amount) {
+    await plan_enforcement.release_keys(owner_id, amount - inserted.length)
   }
 
   audit.audit_log({
@@ -381,14 +390,16 @@ export async function handle_users_import(
   }
   const entries = __parsed.data.entries
 
-  // - per-plan active-keys cap (claimed users + unclaimed keys across the account). - \\
+  // - per-plan active-keys cap — atomic reservation of entries.length slots inside row-level lock. - \\
+  let __consumed = false
   try {
-    const __cap = await plan_enforcement.keys_capacity(owner_id, entries.length)
-    if (!__cap.allowed) {
-      return plan_enforcement.plan_limit_response(`Reached your plan's ${__cap.cap} active-key limit (currently ${__cap.current}). Upgrade or remove keys before importing ${entries.length} more.`, hdrs)
+    const __res = await plan_enforcement.try_consume_keys(owner_id, entries.length)
+    if (!__res.allowed) {
+      return plan_enforcement.plan_limit_response(`Reached your plan's ${__res.cap} active-key limit. Upgrade or remove keys before importing ${entries.length} more.`, hdrs)
     }
+    __consumed = true
   } catch (e) {
-    console.log('[ - USERS_IMPORT - ] keys_capacity failed:', (e as Error).message)
+    console.log('[ - USERS_IMPORT - ] try_consume_keys failed:', (e as Error).message)
     return NextResponse.json(models.err_response('Failed to validate plan limit', 'INTERNAL'), { status: 500, headers: hdrs })
   }
 
@@ -424,7 +435,14 @@ export async function handle_users_import(
     inserted = __batch.length
   } catch (e) {
     console.log('[ - USERS_IMPORT - ] users_redeem_batch failed:', (e as Error).message)
+    // - refund the reserved slots so the counter stays accurate after a failed insert - \\
+    if (__consumed) await plan_enforcement.release_keys(owner_id, entries.length)
     return NextResponse.json(models.err_response('Failed to whitelist users — check for collisions on (project_id, user_key) or (project_id, discord_id)', 'INTERNAL'), { status: 500, headers: hdrs })
+  }
+
+  // - partial insert: refund the diff so counter reflects actual rows persisted - \\
+  if (__consumed && inserted < entries.length) {
+    await plan_enforcement.release_keys(owner_id, entries.length - inserted)
   }
 
   audit.audit_log({

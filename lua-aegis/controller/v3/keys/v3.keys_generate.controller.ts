@@ -115,14 +115,17 @@ export async function handle_keys_generate(req: NextRequest): Promise<NextRespon
     return NextResponse.json(models.err_response('Failed to validate key cap', 'INTERNAL'), { status: 500, headers: hdrs })
   }
 
-  // - per-plan active-keys cap (claimed users + unclaimed keys across the account). - \\
+  // - per-plan active-keys cap. atomically reserves 1 slot inside a row-level lock so concurrent  - \\
+  // - generate requests can't collectively exceed the cap (closes TOCTOU race vs. keys_capacity). - \\
+  let __consumed = false
   try {
-    const __cap = await plan_enforcement.keys_capacity(owner_id, 1)
-    if (!__cap.allowed) {
-      return plan_enforcement.plan_limit_response(`Reached your plan's ${__cap.cap} active-key limit (currently ${__cap.current}). Upgrade or remove keys.`, hdrs)
+    const __res = await plan_enforcement.try_consume_keys(owner_id, 1)
+    if (!__res.allowed) {
+      return plan_enforcement.plan_limit_response(`Reached your plan's ${__res.cap} active-key limit. Upgrade or remove keys.`, hdrs)
     }
+    __consumed = true
   } catch (e) {
-    console.log('[ - KEY_GENERATE - ] keys_capacity failed:', (e as Error).message)
+    console.log('[ - KEY_GENERATE - ] try_consume_keys failed:', (e as Error).message)
     return NextResponse.json(models.err_response('Failed to validate plan limit', 'INTERNAL'), { status: 500, headers: hdrs })
   }
 
@@ -142,6 +145,8 @@ export async function handle_keys_generate(req: NextRequest): Promise<NextRespon
     }])
   } catch (e) {
     console.log('[ - KEY_GENERATE - ] insert failed:', (e as Error).message)
+    // - refund the reserved slot so the counter stays accurate after a failed insert - \\
+    if (__consumed) await plan_enforcement.release_keys(owner_id, 1)
     return NextResponse.json(models.err_response('Failed to generate key', 'INTERNAL'), { status: 500, headers: hdrs })
   }
 

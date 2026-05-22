@@ -159,27 +159,6 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
 
   const script_row = await projects_dal.script_by_id(script_uuid).catch(() => null)
 
-  // !!! TAMPER-REPORT BRANCH (loader-side detection escalation) !!! \\
-  // - if body.tamper ∈ {4, 5}, treat this /init as a tamper report instead of a real auth attempt.  - \\
-  // - hidden inside normal /init traffic so an attacker can't drop tamper signals selectively.       - \\
-  if (typeof body.tamper === 'number' && (body.tamper === 4 || body.tamper === 5)) {
-    const __tamper_code = body.tamper as 4 | 5
-    const __ttl_s       = __tamper_code === 4 ? __TAMPER_TTL_TYPE_4_S : __TAMPER_TTL_TYPE_5_S
-    // - resolve user (best-effort) so whitelisted execs get user_ban + HWID ban; FFA gets HWID only - \\
-    const __resolved_for_ban = await resolve_key(k, script_uuid, hwid).catch(() => null)
-    return v9.v9_tamper_kick({
-      type_code      : __tamper_code,
-      opts,
-      ip_hash,
-      project_id     : script_row?.project_id ?? '',
-      ban_duration_s : __ttl_s,
-      user_id        : __resolved_for_ban?.user_id ?? null,
-      hwid_hash      : hwid,
-      roblox_username: __safe_username(body.u),
-      meta           : { reported_via: 'init', script_uuid, key_prefix: k.slice(0, 12) },
-    })
-  }
-
   // !!! HWID BLACKLIST GATE !!! \\
   // - check banned_hwids BEFORE the (more expensive) resolve_key call. lookup is a single indexed   - \\
   // - row and avoids paying the 30ms timing-floor on a banned HWID. surface the actual ban_reason   - \\
@@ -324,6 +303,9 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
   const __hwidless = __settings?.hwidless === true
 
   // - HWID binding gate. v8 logic preserved, augmented with hwidless skip. - \\
+  // - __binding_proven=true iff key already had a bound HWID AND it matches probed HWID. tamper - \\
+  // - branch below requires this proof, otherwise stolen-key attacker could DoS the owner.       - \\
+  let __binding_proven = false
   if (!__hwidless) {
     if (key_row.hwid === null) {
       if (resolved.source === 'users' && resolved.user_id) {
@@ -345,7 +327,40 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
       return v9.v9_user_kick('hwid_mismatch', opts, ip_hash,
         'HWID Mismatch, this key is bound to a different device.',
         { key_id: key_row.id, script_uuid, source: resolved.source })
+    } else {
+      // - key.hwid was non-null AND matches probed hwid: binding proven, tamper signals trusted. - \\
+      __binding_proven = true
     }
+  }
+
+  // !!! TAMPER-REPORT BRANCH (M-7 fix: moved after HWID binding verify) !!! \\
+  // - require binding-proven before accepting loader-side tamper signal. without this, a stolen   - \\
+  // - user_key let an attacker fire body.tamper=5 from any machine → 42h ban the owner.            - \\
+  // - in hwidless mode or first-use (no prior binding), tamper signal is logged + ignored — loader - \\
+  // - already exits on its end, so falling through to normal /init causes no client-side issue.     - \\
+  if (typeof body.tamper === 'number' && (body.tamper === 4 || body.tamper === 5)) {
+    if (__binding_proven) {
+      const __tamper_code = body.tamper as 4 | 5
+      const __ttl_s       = __tamper_code === 4 ? __TAMPER_TTL_TYPE_4_S : __TAMPER_TTL_TYPE_5_S
+      return v9.v9_tamper_kick({
+        type_code      : __tamper_code,
+        opts,
+        ip_hash,
+        project_id     : key_row.project_id,
+        ban_duration_s : __ttl_s,
+        user_id        : resolved.user_id ?? null,
+        hwid_hash      : hwid,
+        roblox_username: __safe_username(body.u),
+        meta           : { reported_via: 'init', script_uuid, key_prefix: k.slice(0, 12) },
+      })
+    }
+    audit.audit_log({
+      event    : 'anomaly.detected',
+      ip_hash,
+      hwid,
+      script_id: script_uuid,
+      metadata : { kind: 'tamper_ignored', reason: __hwidless ? 'hwidless_mode' : 'binding_not_proven', tamper_code: body.tamper, key_prefix: k.slice(0, 12) },
+    })
   }
 
   // - per-key concurrency gates. both checks require resolved.user_id (whitelist path); FFA already - \\

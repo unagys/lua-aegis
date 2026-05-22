@@ -193,6 +193,41 @@ export async function session_set_metadata(
 }
 
 /**
+ * @description L-1 fix: clear `metadata.ws_token` so a leaked WS upgrade token cannot reconnect.
+ *   used by notify_shutdown as a contract — every shutdown notification revokes the token alongside
+ *   closing the live socket. session_set_metadata above filters null values (to avoid clobbering on
+ *   partial patches), so this dedicated path explicitly strips the key from the merged object.
+ * @param {string} session_id
+ * @returns {Promise<void>}
+ */
+export async function session_clear_ws_token(session_id: string): Promise<void> {
+
+  const __sb = get_supabase()
+
+  const { data: __existing, error: __read_err } = await __sb.from('sessions')
+    .select('metadata')
+    .eq('session_id', session_id)
+    .maybeSingle()
+
+  if (__read_err) throw __read_err
+  if (!__existing) return
+
+  const __meta = (__existing.metadata as Record<string, unknown> | null) ?? {}
+  if (!('ws_token' in __meta)) return                          // - already absent, no write needed - \\
+
+  const __stripped: Record<string, unknown> = { ...__meta }
+  delete __stripped.ws_token
+
+  const { error: __write_err } = await __sb.from('sessions')
+    .update({ metadata: __stripped })
+    .eq('session_id', session_id)
+  if (__write_err) throw __write_err
+
+  await session_cache_invalidate(session_id)
+
+}
+
+/**
  * @description heartbeat keepalive: extend TTL only (caller must verify started=true).
  *   P0.2 (round 6): Redis-first — tries `EXPIRE sess:row:<id>` to atomically refresh the cached
  *   row's TTL. on hit: returns cached row with bumped expires_at, ZERO PG roundtrip. on miss
@@ -372,6 +407,11 @@ export async function sessions_active_by_user(user_id: string): Promise<session_
  * @description write the (ip_hash, hwid_hash, executor) tuple onto top-level columns at /v9/start.
  *   these columns are immutable from /actions (which only mutates metadata), so a bot/dashboard
  *   call cannot accidentally clear the binding. heartbeat compares against these on every call.
+ *   L-2 note: `bound_executor` is AUDIT-ONLY — it is stashed for forensic correlation (which
+ *   executor was used during the session) but is NOT part of the binding-equality check inside
+ *   session_check_binding. enforcing executor equality would gate legitimate users on the
+ *   client-supplied executor label (spoofable + can change mid-session if executor updates),
+ *   without raising attacker cost (whoever has the binding can spoof the label too).
  * @param {string} session_id
  * @param {string} project_id - tenant scope guard
  * @param {{ ip_hash: string; hwid_hash: string; executor: string | null }} binding
@@ -410,6 +450,8 @@ export async function session_set_binding(
  *   callers can decide whether to fail-closed (v9 controllers) or skip the check (v8 fallback).
  *   the check uses Buffer.compare-style timing-safe equality at the application layer; the columns
  *   are already hashed (sha256 hex), so leaking length is non-meaningful.
+ *   L-2 note: `bound_executor` is intentionally NOT part of this check — see session_set_binding
+ *   above for the rationale. it stays as an audit-only column.
  * @param {string} session_id
  * @param {string} project_id
  * @param {{ ip_hash: string; hwid_hash: string }} probe

@@ -1,4 +1,5 @@
-import { SlashCommandBuilder }  from 'discord.js'
+import { SlashCommandBuilder,
+         PermissionFlagsBits }  from 'discord.js'
 import { Command }              from '@type/command'
 import { __plan_choices }       from '@commands/management/account/_shared'
 import { handle_info }          from '@commands/management/account/handlers/info.handler'
@@ -15,6 +16,10 @@ export const command: Command = {
   data: new SlashCommandBuilder()
     .setName('account')
     .setDescription('Manage customer accounts and plans')
+    // - L-6 fix: defaultMemberPermissions=Administrator gates the command at the Discord UI/permission - \\
+    // - layer regardless of guild_id. previously only cfg.guild_id (a registration gate) limited reach; - \\
+    // - if GUILD_ID env was ever unset the command auto-registers globally and any user can invoke.    - \\
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
     .addSubcommand(sub =>
       sub
         .setName('info')

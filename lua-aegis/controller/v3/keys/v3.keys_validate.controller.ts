@@ -9,6 +9,8 @@ import * as hash                     from '@core/crypto/hash'
 import * as users_dal                from '@core/database/dal/users'
 import { resolve_key }               from '@core/auth/key_resolver'
 import { __rl_execute,
+         __rl_execute_script,
+         __rl_execute_key,
          __key_pattern }             from '@/lib/constants'
 import * as env                      from '@/lib/env'
 
@@ -33,7 +35,7 @@ const __schema = z.object({
 export async function handle_keys_validate(req: NextRequest): Promise<NextResponse> {
 
   const ip   = middleware.get_client_ip(req)
-  const rl   = rate_limit.check_rate_limit(`validate:${ip}`, __rl_execute.window_ms, __rl_execute.max)
+  const rl   = rate_limit.check_rate_limit(rate_limit.rl_key_ip('validate', ip), __rl_execute.window_ms, __rl_execute.max)
   const hdrs = rate_limit.rate_limit_headers(__rl_execute.max, rl.remaining, rl.reset_ms)
 
   if (!rl.allowed) {
@@ -55,6 +57,18 @@ export async function handle_keys_validate(req: NextRequest): Promise<NextRespon
   }
 
   const { key, script_id, hwid, nonce } = parsed.data
+
+  // - secondary rate buckets stack with the per-IP bucket above. catches enumeration / brute force - \\
+  // - that uses rotating IPs to bypass the per-IP cap. payload is already shape-validated here so   - \\
+  // - no extra check is needed.                                                                      - \\
+  const __scr_rl = rate_limit.check_rate_limit(rate_limit.rl_key_script('validate', script_id), __rl_execute_script.window_ms, __rl_execute_script.max)
+  if (!__scr_rl.allowed) {
+    return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })
+  }
+  const __key_rl = rate_limit.check_rate_limit(rate_limit.rl_key_credential('validate', key), __rl_execute_key.window_ms, __rl_execute_key.max)
+  if (!__key_rl.allowed) {
+    return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })
+  }
 
   // - replay protection: Redis SETNX EX with PG auth_nonces fallback. single-use across cluster. - \\
   if (!(await consume_nonce(nonce, 'init', 5 * 60))) {

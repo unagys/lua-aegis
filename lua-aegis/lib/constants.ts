@@ -33,7 +33,17 @@ export const __page_size_default = 20
 export const __page_size_max     = 100
 
 // - rate limit buckets - \\
-export const __rl_execute        = { window_ms: 10_000, max: 5  }  // - 5 executions / 10s - \\
+export const __rl_execute        = { window_ms: 10_000, max: 5  }  // - 5 executions / 10s per-IP - \\
+// - secondary buckets for /keys/check + /keys/validate. per-IP alone is bypassable by a botnet      - \\
+// - rotating IPs, so we stack a per-script bucket (wide radius — catches enumeration touching one   - \\
+// - script with many keys) and a per-key bucket (narrow — catches brute force on a specific key).    - \\
+// - all three must pass before the controller proceeds.                                                - \\
+export const __rl_execute_script = { window_ms: 10_000, max: 100 } // - 100 attempts / 10s per script (across all sources) - \\
+export const __rl_execute_key    = { window_ms: 10_000, max: 20  } // - 20 attempts / 10s per key prefix (12 chars)         - \\
+// - per-script bucket for /api/v9/script/<session_id>. caps script_uuid enumeration that would     - \\
+// - thrash the R2 blob cache (one fetch per unique script). per-IP bucket above is bypassable by    - \\
+// - rotating IPs; this bucket trips regardless of source.                                            - \\
+export const __rl_script_serve   = { window_ms: 60_000, max: 120 } // - 120 fetches / min per script - \\
 export const __rl_key_generate   = { window_ms: 60_000, max: 10 }  // - 10 keys / min - \\
 export const __rl_api_public     = { window_ms: 60_000, max: 60 }  // - 60 req / min - \\
 export const __rl_admin_invite   = { window_ms: 60_000, max: 30 }  // - 30 invite codes / min (bot) - \\

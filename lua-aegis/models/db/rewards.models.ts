@@ -4,7 +4,11 @@
 
 import type { reward_provider } from '@/models/idx/rewards.models'
 
-export type reward_click_status = 'in_progress' | 'completed' | 'abandoned' | 'blocked'
+// - 'processing' is a short-lived intermediate set by /finish's CAS guard. it blocks concurrent  - \\
+// - /finish calls from both inserting a users row for the same click_token. winner flips         - \\
+// - in_progress → processing → completed; loser sees 'processing' and is rejected with INVALID_STATE - \\
+// - (or, if the winner has already landed, redirected to respond_with_existing).                     - \\
+export type reward_click_status = 'in_progress' | 'processing' | 'completed' | 'abandoned' | 'blocked'
 
 export type reward_blacklist_kind = 'visitor' | 'ip' | 'discord' | 'asn'
 
