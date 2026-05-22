@@ -67,7 +67,7 @@ export async function handle_v9_auth_start(
   const t = req.nextUrl.searchParams.get('t')
   const i = req.nextUrl.searchParams.get('i')
 
-  const __sec      = env.req_secret('SESSION_SECRET', 'dev-secret-change-me')
+  const __sec      = env.session_secret()
   const __ip_hash  = await hash.hash_ip(ip, __sec)
 
   // - schema gates BEFORE any DB hit - \\

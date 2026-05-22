@@ -163,6 +163,24 @@ function parse_nodes(key: string, fallback: string): string[] {
   return [fallback]
 }
 
+// !!! SESSION_SECRET CANONICAL FALLBACK !!! \\
+// - one dev fallback for SESSION_SECRET across the whole codebase. previously 3 different fallback - \\
+// - strings were hardcoded across 13 files — in dev with no SESSION_SECRET set, HWID + IP hashes    - \\
+// - computed in different controllers would diverge → spurious "HWID mismatch" 401s.                 - \\
+// - this string is in __known_weak_secrets so production refuses to boot if anyone copies a dev      - \\
+// - .env into prod (the long form is the safest of the historic fallbacks).                          - \\
+const __SESSION_SECRET_DEV_FALLBACK = 'dev-lua-aegis-session-secret-change-in-production-0000000000000000000000'
+
+/**
+ * @description resolve SESSION_SECRET with a canonical dev fallback. callers MUST use this helper
+ *   instead of calling `req_secret('SESSION_SECRET', '...some literal...')` directly — otherwise
+ *   different modules end up hashing with different "secrets" in dev.
+ * @returns {string}
+ */
+export function session_secret(): string {
+  return req_secret('SESSION_SECRET', __SESSION_SECRET_DEV_FALLBACK)
+}
+
 export const env = {
   // - supabase - \\
   supabase_url          : require_env('NEXT_PUBLIC_SUPABASE_URL'),
@@ -185,13 +203,17 @@ export const env = {
   // - redis - \\
   redis_url             : optional_env('REDIS_URL', 'redis://localhost:6379'),
 
-  // - cloudflare r2 (s3-compatible) - \\
-  s3_bucket             : req_secret('R2_BUCKET',             'lua-aegis-scripts'),
-  s3_region             : optional_env('R2_REGION',           'auto'),
-  s3_access_key_id      : req_secret('R2_ACCESS_KEY_ID',      ''),
-  s3_secret_access_key  : req_secret('R2_SECRET_ACCESS_KEY',  ''),
-  s3_endpoint           : req_secret('R2_ENDPOINT',           ''),
-  r2_public_url         : optional_env('R2_PUBLIC_URL',       ''),
+  // - cloudflare r2 (s3-compatible). all OPTIONAL — req_secret previously made the entire app refuse - \\
+  // - to boot when R2 wasn't configured, even for deploys that don't upload anything (e.g. dashboard- - \\
+  // - only stacks). credentials default to empty string; core/storage/r2.ts lazy-throws on the FIRST   - \\
+  // - actual storage op if any required field is empty, so misconfiguration still surfaces clearly,    - \\
+  // - but only when a write/read is attempted.                                                          - \\
+  s3_bucket             : optional_env('R2_BUCKET',             'lua-aegis-scripts'),
+  s3_region             : optional_env('R2_REGION',             'auto'),
+  s3_access_key_id      : optional_env('R2_ACCESS_KEY_ID',      ''),
+  s3_secret_access_key  : optional_env('R2_SECRET_ACCESS_KEY',  ''),
+  s3_endpoint           : optional_env('R2_ENDPOINT',           ''),
+  r2_public_url         : optional_env('R2_PUBLIC_URL',         ''),
 
   // - rate limiting - \\
   rate_limit_window_ms  : parseInt(optional_env('RATE_LIMIT_WINDOW_MS',   '60000'), 10),

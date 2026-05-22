@@ -43,12 +43,14 @@ export function audit_log(entry: Omit<audit_entry, 'timestamp'>): void {
     timestamp: new Date().toISOString(),
   }
 
-  // - in production: write to DB / external SIEM - \\
-  if (process.env.NODE_ENV === 'development') {
-    console.log(`[ - AUDIT - ] ${record.event}`, JSON.stringify(record))
-  }
+  // - log to stdout in every env. structured JSON so a SIEM / log aggregator can parse + index   - \\
+  // - by event type. previously gated to development-only, which meant ALL prod audit events     - \\
+  // - (auth.failure, key.ban, anomaly.detected, tamper signals) silently vanished — defeating    - \\
+  // - the purpose of having an audit log.                                                          - \\
+  console.log(`[ - AUDIT - ] ${record.event}`, JSON.stringify(record))
 
-  // - TODO: persist to audit_logs table via db_query - \\
+  // - TODO: persist to audit_logs table via db_query (the in-DB sink is the next step; stdout     - \\
+  // - alone is enough for SIEM ingest via the process's log driver).                                - \\
 }
 
 // !!! v9 AUTH FAILURE LOGGING !!! \\

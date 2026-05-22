@@ -10,12 +10,33 @@ import { env }                 from '@/lib/env'
 let __r2_client: S3Client | null = null
 
 /**
+ * @description fail-fast guard. R2_* env are all optional at boot — we lazy-validate here so a
+ *   deploy that never touches storage doesn't have to configure R2. callers get a clear error on
+ *   the first attempted op instead of an opaque AWS SDK exception about empty credentials.
+ * @returns {void}
+ */
+function __assert_r2_configured(): void {
+
+  const __missing: string[] = []
+  if (!env.s3_access_key_id)     __missing.push('R2_ACCESS_KEY_ID')
+  if (!env.s3_secret_access_key) __missing.push('R2_SECRET_ACCESS_KEY')
+  if (!env.s3_endpoint)          __missing.push('R2_ENDPOINT')
+  if (!env.s3_bucket)            __missing.push('R2_BUCKET')
+  if (__missing.length > 0) {
+    throw new Error(`[ - R2 - ] storage requested but not configured — set ${__missing.join(', ')} in your env`)
+  }
+
+}
+
+/**
  * @description get (or lazily init) the singleton r2/s3 client
  * @returns {S3Client}
  */
 function get_r2(): S3Client {
 
   if (__r2_client) return __r2_client
+
+  __assert_r2_configured()
 
   __r2_client = new S3Client({
     region         : env.s3_region,

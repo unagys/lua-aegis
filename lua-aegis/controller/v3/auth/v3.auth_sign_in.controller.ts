@@ -48,7 +48,7 @@ export async function handle_auth_sign_in(req: NextRequest): Promise<NextRespons
   const { api_key } = parsed.data
   const user_agent  = req.headers.get('user-agent') ?? 'unknown'
   const cookie      = req.headers.get('cookie')      ?? ''
-  const ip_hash     = await hash.hash_ip(ip, env.req_secret('SESSION_SECRET', 'dev-secret-change-me'))
+  const ip_hash     = await hash.hash_ip(ip, env.session_secret())
 
   audit.audit_log({
     event   : 'auth.login',

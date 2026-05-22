@@ -53,7 +53,7 @@ export async function handle_v9_preload(req: NextRequest): Promise<NextResponse>
 
   if (!rl.allowed) return new NextResponse('! Too Many Requests', { status: 429, headers: hdrs })
 
-  const __sec     = env.req_secret('SESSION_SECRET', 'dev-secret-change-me')
+  const __sec     = env.session_secret()
   const __ip_hash = await hash.hash_ip(ip, __sec)
 
   const __unauth = (reason: audit.auth_failure_reason, meta?: Record<string, unknown>) => {

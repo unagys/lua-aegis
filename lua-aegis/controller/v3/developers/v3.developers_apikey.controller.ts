@@ -3,6 +3,24 @@ import * as jose                       from 'jose'
 import { account_by_id, account_update } from '@core/database/dal/accounts'
 import * as models                     from '@/models'
 import * as env                        from '@/lib/env'
+import * as rate_limit                 from '@core/security/rateLimit'
+import * as middleware                 from '@core/security/requestGuard'
+import { __rl_api_public }             from '@/lib/constants'
+
+/**
+ * @description shared per-IP rate-limit gate for GET + DELETE. POST already has a 12h cooldown so
+ *   it gets a much more permissive bucket via the same gate (rotation costs more than reads).
+ * @param {NextRequest} req
+ * @returns {NextResponse | null} 429 envelope when over limit, null when allowed
+ */
+function __rate_gate(req: NextRequest): NextResponse | null {
+
+  const __ip = middleware.get_client_ip(req)
+  const __rl = rate_limit.check_rate_limit(`dev_apikey:${__ip}`, __rl_api_public.window_ms, __rl_api_public.max)
+  if (__rl.allowed) return null
+  return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429 })
+
+}
 
 // !!! API KEY (db-backed) !!! \\
 // - one api key per account, persisted in accounts.api_key + accounts.api_key_rotated_at - \\
@@ -118,6 +136,9 @@ export function set_api_key_cookies(res: NextResponse, state: api_key_state): vo
  */
 export async function handle_developers_apikey_get(req: NextRequest): Promise<NextResponse> {
 
+  const __limited = __rate_gate(req)
+  if (__limited) return __limited
+
   const user_id = await get_user_id(req)
   if (!user_id) {
     return NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401 })
@@ -163,6 +184,10 @@ export async function handle_developers_apikey_post(req: NextRequest): Promise<N
     const remaining_ms = __ROTATE_COOLDOWN_MS - since
     if (remaining_ms > 0) {
       const retry_at = last_rotated_at + __ROTATE_COOLDOWN_MS
+      // - LEGACY ENVELOPE SHAPE: remaining_ms + retry_at smuggled at top level alongside the         - \\
+      // - err_response fields. settings/profile/page.tsx reads them as `data.remaining_ms` (parallel  - \\
+      // - to `data.data.key`). standard Retry-After header is also set; future cleanup can drop the   - \\
+      // - smuggle once the frontend reads from the header instead.                                     - \\
       return NextResponse.json(
         { ...models.err_response('Cooldown active — wait before rotating again', 'COOLDOWN'), remaining_ms, retry_at },
         { status: 429, headers: { 'Retry-After': Math.ceil(remaining_ms / 1000).toString() } },
@@ -189,6 +214,9 @@ export async function handle_developers_apikey_post(req: NextRequest): Promise<N
  * @returns {NextResponse} 200 { revoked: true } | 401 | 404
  */
 export async function handle_developers_apikey_delete(req: NextRequest): Promise<NextResponse> {
+
+  const __limited = __rate_gate(req)
+  if (__limited) return __limited
 
   const user_id = await get_user_id(req)
   if (!user_id) {

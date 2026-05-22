@@ -112,7 +112,7 @@ export async function handle_auth_init(req: NextRequest): Promise<NextResponse> 
   // - HWID source-of-truth: the executor-injected *-fingerprint header is what /start re-validates against, - \\
   // - so /init must bind the SAME source. fall back to the loader's `h` field only when no header arrives.  - \\
   // - the `h` field is sent inside the encrypted token so it's still useful as a tamper-evident backup.      - \\
-  const __secret  = env.req_secret('SESSION_SECRET', 'dev-secret-change-me')
+  const __secret  = env.session_secret()
   const __exec_fp = middleware.get_executor_fingerprint(req)
   const __raw_for_hwid = __exec_fp?.fingerprint ?? raw_hwid
   const hwid     = await hash.hash_hwid(__raw_for_hwid, __secret)

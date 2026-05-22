@@ -342,10 +342,11 @@ export async function middleware(req: NextRequest) {
   const token = req.cookies.get('__atmc__sess__')?.value
 
   if (!token) {
-    // - api requests: return 401 - \\
+    // - api requests: return 401 with the canonical v3 envelope so clients reading - \\
+    // - json.error / json.code / json.requestid get the values (not mangled keys).   - \\
     if (pathname.startsWith('/api/')) {
       return apply_security_headers(
-        NextResponse.json({ success: false, __error: 'Unauthorized', ______code: '401', _________requestid__: crypto.randomUUID() }, { status: 401 }),
+        NextResponse.json({ success: false, error: 'Unauthorized', code: '401', requestid: crypto.randomUUID() }, { status: 401 }),
         pathname,
         __nonce,
       )
@@ -366,7 +367,7 @@ export async function middleware(req: NextRequest) {
       const cookie_csrf = req.cookies.get('__csrf_token__')?.value
       if (!header_csrf || !cookie_csrf || !__ct_equal(header_csrf, cookie_csrf)) {
         return apply_security_headers(
-          NextResponse.json({ success: false, __error: 'Invalid CSRF token', ______code: '403', _________requestid__: crypto.randomUUID() }, { status: 403 }),
+          NextResponse.json({ success: false, error: 'Invalid CSRF token', code: '403', requestid: crypto.randomUUID() }, { status: 403 }),
           pathname,
           __nonce,
         )
@@ -398,7 +399,7 @@ export async function middleware(req: NextRequest) {
     // - no valid refresh token — full logout - \\
     if (pathname.startsWith('/api/')) {
       return apply_security_headers(
-        NextResponse.json({ success: false, __error: 'Unauthorized', ______code: '401', _________requestid__: crypto.randomUUID() }, { status: 401 }),
+        NextResponse.json({ success: false, error: 'Unauthorized', code: '401', requestid: crypto.randomUUID() }, { status: 401 }),
         pathname,
         __nonce,
       )

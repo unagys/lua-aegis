@@ -91,7 +91,7 @@ async function __kick_invalid_signature(
   if (!__auth_uuid_re.test(script_uuid)) return v9.v9_unauthorized('envelope_sig', opts, ip_hash)
 
   // - hash the hwid the SAME way the normal path + ban gate do, so the ban matches on re-auth. - \\
-  const __sec      = env.req_secret('SESSION_SECRET', 'dev-secret-change-me')
+  const __sec      = env.session_secret()
   const __raw_hwid = (typeof body.h === 'string' && /^[0-9a-v?]{1,32}$/.test(body.h)) ? body.h : '?'
   const __exec_fp  = middleware.get_executor_fingerprint(req)
   const hwid       = await hash.hash_hwid(__exec_fp?.fingerprint ?? __raw_hwid, __sec)
@@ -140,12 +140,12 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
 
   // - both params required; key length must match before we waste a DB hit on nonce_consume - \\
   if (!t || !k) {
-    const __sec = env.req_secret('SESSION_SECRET', 'dev-secret-change-me')
+    const __sec = env.session_secret()
     const __ip_hash = await hash.hash_ip(ip, __sec)
     return v9.v9_unauthorized('schema', { endpoint: 'v9.init', scope: 'init', envelope_key: '', nonce_ttl_s: 0, rate_hdrs: hdrs }, __ip_hash, { missing: !t ? 't' : 'k' })
   }
   if (k.length !== __auth_key_len) {
-    const __sec = env.req_secret('SESSION_SECRET', 'dev-secret-change-me')
+    const __sec = env.session_secret()
     const __ip_hash = await hash.hash_ip(ip, __sec)
     return v9.v9_unauthorized('schema', { endpoint: 'v9.init', scope: 'init', envelope_key: '', nonce_ttl_s: 0, rate_hdrs: hdrs }, __ip_hash, { reason: 'key_len' })
   }
@@ -153,7 +153,7 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
   // - per-key + per-source rate-limit. defeats IP-rotation key bruteforce.                          - \\
   const __rl_key = rate_limit.check_rate_limit(rate_limit.rl_key_credential('v9_init', k), 5 * 60_000, 6)
   if (!__rl_key.allowed) {
-    const __sec = env.req_secret('SESSION_SECRET', 'dev-secret-change-me')
+    const __sec = env.session_secret()
     const __ip_hash = await hash.hash_ip(ip, __sec)
     audit.audit_auth_failure({ reason: 'rate_limit_key', endpoint: 'v9.init', ip_hash: __ip_hash, key_prefix: k.slice(0, 12) })
     return v9.v9_rate_limited(hdrs)
@@ -216,7 +216,7 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
     : await resolve_country(req)
 
   // - HWID: prefer executor-injected fingerprint header (matches /v9/start re-validation source).  - \\
-  const __sec      = env.req_secret('SESSION_SECRET', 'dev-secret-change-me')
+  const __sec      = env.session_secret()
   const __exec_fp  = middleware.get_executor_fingerprint(req)
   const __raw_for  = __exec_fp?.fingerprint ?? __raw_hwid
   const hwid       = await hash.hash_hwid(__raw_for, __sec)

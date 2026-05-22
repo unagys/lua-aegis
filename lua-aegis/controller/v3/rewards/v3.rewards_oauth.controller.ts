@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import * as jose                      from 'jose'
 import * as env                        from '@/lib/env'
+import * as rate_limit                 from '@core/security/rateLimit'
+import * as middleware                 from '@core/security/requestGuard'
 import * as rewards                    from '@core/database/dal/rewards'
 import { discord_avatar_url }          from '@/lib/discord_avatar'
 import * as models                     from '@/models'
+import { __rl_api_public }             from '@/lib/constants'
 
 // - visitor-side Discord OAuth for the rewards public flow. SEPARATE from the dashboard       - \\
 // - sign-in flow at /api/v3/auth/by-discord — that one mints a dashboard JWT session;          - \\
@@ -108,6 +111,12 @@ export async function read_visitor_discord(req: NextRequest): Promise<visitor_di
  */
 export async function handle_oauth_start(req: NextRequest, params: { slug: string }): Promise<NextResponse> {
 
+  // - per-IP rate limit. without this, anyone can loop the OAuth start endpoint to mint signed-     - \\
+  // - state JWTs at line-rate (Discord's response time is the only natural throttle).                - \\
+  const __ip = middleware.get_client_ip(req)
+  const __rl = rate_limit.check_rate_limit(`rwd_oauth_start:${__ip}`, __rl_api_public.window_ms, __rl_api_public.max)
+  if (!__rl.allowed) return new NextResponse('rate limit exceeded', { status: 429 })
+
   // - reward must exist + actually require oauth before we send a visitor through. params.slug    - \\
   // - is the opaque slug_token from the URL — look up via reward_by_slug_token so the human-       - \\
   // - friendly slug never appears in the API path.                                                  - \\
@@ -166,6 +175,12 @@ interface discord_me_response {
  * @returns {Promise<NextResponse>}
  */
 export async function handle_oauth_callback(req: NextRequest): Promise<NextResponse> {
+
+  // - per-IP rate limit so a CSRF attempt can't hammer the callback with bogus state JWTs to       - \\
+  // - amplify Discord-API calls.                                                                     - \\
+  const __ip = middleware.get_client_ip(req)
+  const __rl = rate_limit.check_rate_limit(`rwd_oauth_cb:${__ip}`, __rl_api_public.window_ms, __rl_api_public.max)
+  if (!__rl.allowed) return new NextResponse('rate limit exceeded', { status: 429 })
 
   const code  = req.nextUrl.searchParams.get('code')  ?? ''
   const state = req.nextUrl.searchParams.get('state') ?? ''
