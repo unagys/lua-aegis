@@ -112,6 +112,19 @@ const __photo_text_shadow: React.CSSProperties = { textShadow: '0 1px 14px rgba(
 // - don't recognise it fall back gracefully to the standard rounded corner.                       - \\
 const __squircle: React.CSSProperties = { cornerShape: 'squircle' } as React.CSSProperties
 
+// - provider name → reward-icon asset path. mirrors the table in app/(dashboard)/rewards/page.tsx - \\
+// - unknown providers fall through to null and the icon isn't rendered (text-only).                - \\
+const __provider_icons: Record<string, string> = {
+  'Linkvertise': '/assets/rewards/linkvertise.reward.png',
+  'Work.ink'   : '/assets/rewards/workink.reward.png',
+  'Lootlabs'   : '/assets/rewards/lootlabs.reward.png',
+  'Lockr.so'   : '/assets/rewards/lockr.reward.png',
+  'Shrtfly'    : '/assets/rewards/shrtfly.reward.png',
+  'ShrinkEarn' : '/assets/rewards/shrinkearn.reward.png',
+  'Rinku.pro'  : '/assets/rewards/rinkupro.reward.png',
+  'BstShrt'    : '/assets/rewards/bstshrt.png',
+}
+
 function fmt_remaining(seconds: number): string {
 
   if (seconds <= 0) return 'Expired'
@@ -191,7 +204,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
   // - slug_token + position; the click_token still rides the httpOnly cookie the step handler     - \\
   // - reads. set from the URL in a mount effect (NOT a lazy initializer) so SSR + client agree —  - \\
   // - reading window.location during render diverges the two trees and trips React hydration.     - \\
-  const [checkpoint_done, set_checkpoint_done] = useState<{ position: number; next_url: string } | null>(null)
+  const [checkpoint_done, set_checkpoint_done] = useState<{ position: number; next_url: string; next_provider: string | null } | null>(null)
 
   // - flow error surfaced via ?err= when a navigation endpoint (the /ads callback or a /p/[idx]   - \\
   // - step) found the session expired/finished. instead of dumping raw JSON on those top-level    - \\
@@ -259,12 +272,18 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
     const position = parseInt(cp_raw, 10)
     if (!Number.isFinite(position) || position < 1) return
 
+    // - server stashes the NEXT checkpoint's provider on the bounce URL as `np=` so we can name it - \\
+    // - in the completion panel without an extra round-trip. unknown / missing → null = generic line. - \\
+    const __np_raw    = (params.get('np') ?? '').trim()
+    const next_provider = __np_raw.length > 0 && __np_raw.length <= 64 ? __np_raw : null
+
     params.delete('cp')
     params.delete('total')
+    params.delete('np')
     const new_url = window.location.pathname + (params.toString() ? `?${params}` : '')
     window.history.replaceState({}, '', new_url)
 
-    set_checkpoint_done({ position, next_url: `/api/v3/r/${slug_token}/p/${position + 1}` })
+    set_checkpoint_done({ position, next_url: `/api/v3/r/${slug_token}/p/${position + 1}`, next_provider })
 
   }, [slug_token])
 
@@ -935,6 +954,25 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
               </div>
               <h1 className="mt-4 text-[20px] sm:text-[24px] font-medium text-white tracking-[-1px]">Checkpoint {checkpoint_done.position} completed!</h1>
               <p className="mt-2 text-[15px] sm:text-[17px] text-white/50 max-w-[420px]">Taking you to the next checkpoint…</p>
+              {/* - tertiary line: only shown when the server attached the next provider name on the   - */}
+              {/* - bounce URL. small + low-emphasis so it reads as a footnote, not a second subtitle.    - */}
+              {/* - provider icon pulled from /assets/rewards/<provider>.reward.png via the lookup map.    - */}
+              {/* - unknown providers omit the icon and just show the name.                                - */}
+              {checkpoint_done.next_provider && (
+                <p className="mt-6 text-[12px] sm:text-[13px] text-white/35">
+                  Redirecting to next checkpoint ( <span className="inline-flex items-center gap-1.5 text-white/55 align-middle">
+                    {__provider_icons[checkpoint_done.next_provider] && (
+                      <img
+                        src    ={__provider_icons[checkpoint_done.next_provider]}
+                        alt    =""
+                        aria-hidden
+                        className="w-3.5 h-3.5 rounded-[3px] object-cover"
+                      />
+                    )}
+                    {checkpoint_done.next_provider}
+                  </span> )
+                </p>
+              )}
             </div>
           ) : verify_open ? (
             <div className="flex-1 flex flex-col justify-center px-9 sm:px-14">
