@@ -337,14 +337,25 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
   // - WARNING: captcha_token (the Turnstile token) is sent as a plain header, NOT inside the          - \\
   // - encrypted body. that's intentional — server's verify_turnstile reads the header before          - \\
   // - decrypting anything, so it has to be plaintext-on-the-wire.                                     - \\
+  // - dedupe guard: prevent double-fire on the SAME click_token. React StrictMode (dev) re-runs       - \\
+  // - useEffect on mount and any time `do_finish`'s identity changes (when its deps change), and a    - \\
+  // - double-tap of the Continue button can also re-enter. once /finish wins the server-side CAS,     - \\
+  // - the second call hits "Session is being processed" and surfaces a confusing error to the user.    - \\
+  // - keying the guard by click_token means each token fires at most once per page load.                - \\
+  const __finish_fired_for = useRef<string | null>(null)
+
   const do_finish = useCallback(async (captcha_token: string | null) => {
 
     if (!result_ct) return
+    if (__finish_fired_for.current === result_ct) return
+    __finish_fired_for.current = result_ct
     if (!session) {
       // - session_key never landed (e.g. /b failed). nothing to encrypt with; bail with a clear     - \\
       // - error rather than firing a plaintext fallback.                                              - \\
       set_result_err('Session not initialised')
       set_result_phase('error')
+      // - reset the guard so the user can retry once a session lands (e.g. after a Turnstile recovery). - \\
+      __finish_fired_for.current = null
       return
     }
     set_result_phase('issuing')
@@ -373,6 +384,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
       if (typeof r_b !== 'string' || typeof r_n !== 'string') {
         set_result_err('Unable to issue key')
         set_result_phase('error')
+        __finish_fired_for.current = null
         return
       }
       const json = rw.decrypt_payload<api_envelope<{ script_key: string; expires_at: number }>>(
@@ -384,6 +396,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
       if (!json.success || !json.data) {
         set_result_err(json.error ?? 'Unable to issue key')
         set_result_phase('error')
+        __finish_fired_for.current = null
         return
       }
       set_result_phase('success')
@@ -411,6 +424,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
     } catch {
       set_result_err('Network error')
       set_result_phase('error')
+      __finish_fired_for.current = null
     }
 
   }, [result_ct, slug_token, session])
