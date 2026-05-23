@@ -6,7 +6,7 @@
 # - a URL prefix, never a file system path (file system uses .next/ with a dot).                   - \\
 set -euo pipefail
 
-BUILD_DIR=".next"
+BUILD_DIR="${NEXT_DIST_DIR:-.next}"
 if [ ! -d "$BUILD_DIR" ]; then
   echo "[ - STEALTH - ] build dir not found — skipping post-build patch"
   exit 0

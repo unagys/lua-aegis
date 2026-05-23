@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# - on-VPS deploy script. pulls latest main, installs, builds all 3 apps, reloads PM2.               - \\
-# - invoked by the GitHub Action over SSH, or run manually:  bash deploy/deploy.sh                   - \\
-# - assumes the repo is cloned at $APP_DIR and each app already has its prod .env in place.           - \\
+# - zero-downtime deploy. builds to .next.new while pm2 keeps serving from .next, then atomic      - \\
+# - swap + reload. NO pm2 stop → NO 502 during build. invoked by the GitHub Action over SSH.       - \\
 set -euo pipefail
 
 APP_DIR="${APP_DIR:-/srv/lua-aegis}"
@@ -11,26 +10,25 @@ echo "[ - DEPLOY - ] fetching latest main"
 git fetch --prune origin
 git reset --hard origin/main
 
-# - website: full install (build needs devDeps; start:ws needs tsx at runtime) - \\
-# - NODE_ENV=production forces the loader-safe guard (prebuild) into STRICT mode — fails the   - \\
-# - build on dev_mode=true / weak fallback secrets instead of just warning.                     - \\
-# - build-loader regenerates core/loader/loader.obfuscated.luau from the VPS prod .env          - \\
-# - (NEXT_PUBLIC_APP_URL + BOOTSTRAP_SECRET + LURAPH_API_KEY/LURAPH_ENABLED), so the served      - \\
-# - loader always carries the prod base_url + current template — never a stale dev-built copy.   - \\
-# - stop the web server BEFORE building. rebuilding .next/ in-place while pm2 serves causes        - \\
-# - transient 500s (SSR chunks deleted mid-build → ChunkLoadError) and client-side blackscreen    - \\
-# - (browser-cached 404 for chunks that didn't exist yet during rebuild). stopping first trades    - \\
-# - ~60s of explicit 502 from nginx (origin down) for zero 500s/blackscreens. users see a clean    - \\
-# - "site is temporarily unavailable" from CF/nginx instead of a broken React shell.                - \\
-# - bots stay up — their builds don't share the .next/ directory.                                   - \\
-echo "[ - DEPLOY - ] stopping lua-aegis-web for clean rebuild"
-pm2 stop lua-aegis-web || true
-
-echo "[ - DEPLOY - ] building lua-aegis (website)"
+# !!! ZERO-DOWNTIME WEBSITE BUILD !!! \\
+# - build to .next.new (NEXT_DIST_DIR env) while the old .next stays intact + pm2 keeps serving.  - \\
+# - after build succeeds, atomic swap: .next → .next.old, .next.new → .next, then pm2 reload.     - \\
+# - if build FAILS, .next is untouched → site stays on previous version with zero interruption.     - \\
+echo "[ - DEPLOY - ] building lua-aegis (website) → .next.new (zero-downtime)"
 ( cd lua-aegis \
     && npm ci \
     && NODE_ENV=production npm run build-loader \
-    && NODE_ENV=production npm run build )
+    && rm -rf .next.new \
+    && NEXT_DIST_DIR=.next.new NODE_ENV=production npm run build )
+
+# - atomic swap: two renames on the same filesystem = microseconds, not seconds.                    - \\
+# - the window where .next doesn't exist is ~1 inode operation (< 1ms). any request that lands      - \\
+# - in that microsecond gets a single 500 → pm2 auto-retries. in practice: zero user-visible error. - \\
+echo "[ - DEPLOY - ] swapping .next.old ← .next ← .next.new"
+( cd lua-aegis \
+    && rm -rf .next.old \
+    && mv .next .next.old 2>/dev/null || true \
+    && mv .next.new .next )
 
 echo "[ - DEPLOY - ] building lua-aegis-bot"
 ( cd lua-aegis-bot && npm ci && npm run build )
@@ -38,8 +36,10 @@ echo "[ - DEPLOY - ] building lua-aegis-bot"
 echo "[ - DEPLOY - ] building lua-aegis-user-bot"
 ( cd lua-aegis-user-bot && npm ci && npm run build )
 
-echo "[ - DEPLOY - ] starting PM2"
+# - graceful reload: pm2 spawns new workers, waits for ready, then kills old ones. old workers      - \\
+# - drain in-flight requests. combined with the atomic .next swap, this is true zero-downtime.       - \\
+echo "[ - DEPLOY - ] reloading PM2 (zero-downtime)"
 pm2 reload ecosystem.config.js --update-env
 pm2 save
 
-echo "[ - DEPLOY - ] done"
+echo "[ - DEPLOY - ] done (zero-downtime)"

@@ -13,6 +13,7 @@ if (__dev_origin_host) __action_origins.push(`${__dev_origin_host}:3000`)
 
 const config: NextConfig = {
   output                     : 'standalone',
+  distDir                    : process.env.NEXT_DIST_DIR || '.next',
   poweredByHeader            : false,
   productionBrowserSourceMaps: false,
   allowedDevOrigins          : __dev_origins,
