@@ -177,6 +177,8 @@ export async function handle_projects_users(req: NextRequest): Promise<NextRespo
   const url             = new URL(req.url)
   const __from          = __parse_from(url.searchParams.get('from'))
   const __project_scope = url.searchParams.get('project')
+  const __search_raw    = (url.searchParams.get('_search') ?? '').replace(/^"|"$/g, '').trim().toLowerCase()
+  const __search        = __search_raw.length >= 2 ? __search_raw : null
 
   // - cache only when listing ALL projects for the owner. scoped (?project=UUID) calls keep their - \\
   // - existing fast path (filter rows before enrichment) since they're cheaper anyway.            - \\
@@ -279,13 +281,25 @@ export async function handle_projects_users(req: NextRequest): Promise<NextRespo
     ? __full_projects.filter(p => p.uuid === __project_scope)
     : __full_projects
 
-  const __projects = __scoped.map(p => ({
-    uuid     : p.uuid,
-    proj_name: p.proj_name,
-    proj_desc: p.proj_desc,
-    prod_usrs: __from ? p.entries.slice(__from.start - 1, __from.end) : p.entries,
-    total    : p.entries.length,
-  }))
+  const __projects = __scoped.map(p => {
+    // - server-side search: filter entries BEFORE slicing so `total` reflects the filtered count - \\
+    // - and pagination stays consistent. matches against discord_id, discord_username, user_key,  - \\
+    // - and whitelist_note. min 2 chars to avoid returning everything on single-char typos.       - \\
+    const __filtered = __search
+      ? p.entries.filter(e =>
+          e.user_discord_id.toLowerCase().includes(__search) ||
+          (e.user_dc_username ?? '').toLowerCase().includes(__search) ||
+          e.user_key.toLowerCase().includes(__search) ||
+          (e.whitelist_note ?? '').toLowerCase().includes(__search))
+      : p.entries
+    return {
+      uuid     : p.uuid,
+      proj_name: p.proj_name,
+      proj_desc: p.proj_desc,
+      prod_usrs: __from ? __filtered.slice(__from.start - 1, __from.end) : __filtered,
+      total    : __filtered.length,
+    }
+  })
 
   const response: proj_users_response = {
     proj: __projects,

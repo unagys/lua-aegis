@@ -812,10 +812,14 @@ export default function UsersPage() {
   }, [])
 
   // - refetch a single project's user slice (server-side pagination for large projects) - \\
-  const refetch_project = async (project_uuid: string, from_start: number, from_end: number) => {
+  const refetch_project = async (project_uuid: string, from_start: number, from_end: number, search_query?: string) => {
 
     try {
-      const res  = await fetch(`/api/v3/projects/users?project=${project_uuid}&from=${from_start}-${from_end}`)
+      let __url = `/api/v3/projects/users?project=${project_uuid}&from=${from_start}-${from_end}`
+      if (search_query && search_query.trim().length >= 2) {
+        __url += `&_search=${encodeURIComponent(search_query.trim())}`
+      }
+      const res  = await fetch(__url)
       const json = await res.json() as { success: boolean; data: { proj: proj_users_item[] } }
       if (!res.ok || !json.success || !json.data) { toast.danger('Failed to load page'); return }
       const __proj = json.data.proj.find(p => p.uuid === project_uuid)
@@ -831,6 +835,16 @@ export default function UsersPage() {
     } catch {
       toast.danger('Network error')
     }
+
+  }
+
+  // - server-side search: triggered on Enter in search input. resets pagination to page 1. - \\
+  const handle_server_search = (project_uuid: string) => {
+
+    const q = get_search(project_uuid)
+    reset_page(project_uuid)
+    const __ps = get_page_size(project_uuid)
+    void refetch_project(project_uuid, 1, __ps, q)
 
   }
 
@@ -1154,6 +1168,9 @@ export default function UsersPage() {
                   onChange={e => {
                     set_search(prev => ({ ...prev, [uuid]: e.target.value }))
                     reset_page(uuid)
+                  }}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') handle_server_search(uuid)
                   }}
                   className="pl-7 w-full bg-white/[0.06] hover:bg-white/[0.08]"
                 />
