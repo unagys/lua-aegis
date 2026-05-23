@@ -3,6 +3,7 @@ import localFont              from 'next/font/local'
 import { TopbarProvider }     from '@/components/layout/topbar'
 import { ToastProvider }      from '@hui-component/toast'
 import { SystemGuard }        from '@/components/layout/system_guard'
+import { ConsoleSilencer }    from '@/components/system/console_silencer'
 import { get_session_user }   from '@core/security/session'
 import './globals.css'
 
@@ -52,6 +53,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang="en" className={`dark ${__font.variable}`} suppressHydrationWarning>
       <body className="font-sans antialiased">
+        <ConsoleSilencer />
         <SystemGuard>
           <TopbarProvider initial_user={initial_user}>
             {/* - z-400 keeps the toast region above the user-detail modal (backdrop=z-299, content=z-300) - */}

@@ -19,6 +19,11 @@ const config: NextConfig = {
   experimental: {
     serverActions: { allowedOrigins: __action_origins },
   },
+  // - production: strip console.* from app code at build time. console.error stays so real errors - \\
+  // - tetap nyampe ke browser. node_modules nggak ke-strip — di-handle runtime ConsoleSilencer.    - \\
+  compiler: {
+    removeConsole: { exclude: ['error'] },
+  },
   // - include loader template + branding in standalone output for runtime fs reads - \\
   outputFileTracingIncludes: {
     '/api/v3/projects/[project_uuid]/scripts/[script_uuid]/loader': [
