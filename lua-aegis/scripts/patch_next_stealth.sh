@@ -10,6 +10,6 @@ if [ ! -d "$TARGET" ]; then
   exit 0
 fi
 
-COUNT=$(find "$TARGET" -name '*.js' ! -name '*.map' | wc -l)
-find "$TARGET" -name '*.js' ! -name '*.map' -exec sed -i 's|/_next/|/_s/|g' {} +
+COUNT=$(find "$TARGET" -type f -name '*.js' ! -name '*.map' | wc -l)
+find "$TARGET" -type f -name '*.js' ! -name '*.map' -exec sed -i 's|/_next/|/_s/|g' {} +
 echo "[ - STEALTH - ] patched /_next/ → /_s/ in $COUNT files"
