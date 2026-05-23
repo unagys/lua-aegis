@@ -6,7 +6,7 @@
     "dev": "next dev --turbopack",
     "dev:ws": "tsx server.ts",
     "prebuild": "tsx scripts/assert_loader_safe.ts",
-    "build": "next build",
+    "build": "next build && bash scripts/patch_build_stealth.sh",
     "start": "next start",
     "start:ws": "NODE_ENV=production tsx server.ts",
     "lint": "next lint",
