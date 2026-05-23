@@ -11,15 +11,8 @@ const __dev_origins      : string[] = __dev_origin_host ? [__dev_origin_host] : 
 const __action_origins   : string[] = ['localhost:3000']
 if (__dev_origin_host) __action_origins.push(`${__dev_origin_host}:3000`)
 
-// - asset prefix: changes ALL /_next/static/ URLs to /_a2/_next/static/. browser has ZERO cached    - \\
-// - entries for the new path → guaranteed fresh fetch. bump the number (_a2 → _a3) if a future       - \\
-// - deploy-race poisons browser caches again. nginx rewrites /_a2/_next/static/* → /_next/static/*.   - \\
-// - dev: no prefix (localhost serves /_next/static/ directly).                                        - \\
-const __asset_prefix = process.env.NODE_ENV === 'production' ? '/_a2' : undefined
-
 const config: NextConfig = {
   output            : 'standalone',
-  assetPrefix       : __asset_prefix,
   allowedDevOrigins : __dev_origins,
   experimental: {
     serverActions: { allowedOrigins: __action_origins },
