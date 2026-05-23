@@ -17,6 +17,8 @@ export default function Error({ error, reset }: { error: Error & { digest?: stri
       lines={[
         'An unexpected error occurred while loading this page.',
         'You can try again, or head back home.',
+        '',
+        error?.message ?? '',
       ]}
     >
       <RetryButton on_retry={reset} />
