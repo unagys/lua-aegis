@@ -11,8 +11,14 @@ const __dev_origins      : string[] = __dev_origin_host ? [__dev_origin_host] : 
 const __action_origins   : string[] = ['localhost:3000']
 if (__dev_origin_host) __action_origins.push(`${__dev_origin_host}:3000`)
 
+// - asset prefix: cache-bust all /_next/static/ URLs. browser has zero cached entries for the new  - \\
+// - path /_a2/_next/static/ → guaranteed fresh fetch. bump _a2 → _a3 if needed.                    - \\
+// - note: hiding _next from URL via nginx sub_filter BREAKS React hydration — don't try it.        - \\
+const __asset_prefix = process.env.NODE_ENV === 'production' ? '/_a2' : undefined
+
 const config: NextConfig = {
   output            : 'standalone',
+  assetPrefix       : __asset_prefix,
   allowedDevOrigins : __dev_origins,
   experimental: {
     serverActions: { allowedOrigins: __action_origins },
