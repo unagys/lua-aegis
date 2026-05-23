@@ -815,10 +815,11 @@ export default function UsersPage() {
   const refetch_project = async (project_uuid: string, from_start: number, from_end: number, search_query?: string) => {
 
     try {
-      let __url = `/api/v3/projects/users?project=${project_uuid}&from=${from_start}-${from_end}`
+      const __params = new URLSearchParams({ from: `${from_start}-${from_end}` })
       if (search_query && search_query.trim().length >= 2) {
-        __url += `&_search=${encodeURIComponent(search_query.trim())}`
+        __params.set('_search', search_query.trim())
       }
+      const __url = `/api/v3/projects/${project_uuid}/users?${__params}`
       const res  = await fetch(__url)
       const json = await res.json() as { success: boolean; data: { proj: proj_users_item[] } }
       if (!res.ok || !json.success || !json.data) { toast.danger('Failed to load page'); return }
