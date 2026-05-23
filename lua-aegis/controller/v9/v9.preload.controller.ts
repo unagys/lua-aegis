@@ -11,7 +11,6 @@ import * as ak1                      from '@core/crypto/ak1'
 import * as hash                     from '@core/crypto/hash'
 import * as audit                    from '@core/logger/audit'
 import * as projects_dal             from '@core/database/dal/projects'
-import { consume_nonce }             from '@core/security/nonce_store'
 import { get_script_file_cached }    from '@core/storage/r2'
 import { derive_cdn_key,
          derive_ffa_cdn_key }        from '@core/crypto/derive_key'
@@ -112,17 +111,12 @@ export async function handle_v9_preload(req: NextRequest): Promise<NextResponse>
     return __unauth('envelope_sig', { stage: 'gyj_cross_check' })
   }
 
-  // - REPLAY GUARD: single-use nonce keyed on (script_uuid, seed, build_ts). previously a captured  - \\
-  // - bsdata triple was replayable for the entire __bootstrap_ttl_s window from any IP, letting a   - \\
-  // - leaker fetch the wrapped+obfuscated blob unlimited times. now an atomic INSERT into            - \\
-  // - auth_nonces per (script, seed, build) makes the first call consume; later calls hit unique-    - \\
-  // - violation and 401. nonce string carries the v9pl scope tag for log filtering.                  - \\
-  // - 32-char hex prefix keeps the nonce ≤128 chars (auth_nonces validation cap) while encoding all - \\
-  // - three identifiers — collision-safe because `${seed}:${build_ts}` is a numeric pair.            - \\
-  const __pl_nonce = `v9pl:${script_uuid}:${seed.toString(16)}:${build_ts.toString(16)}`
-  if (!(await consume_nonce(__pl_nonce, 'preload', __bootstrap_ttl_s + 60))) {
-    return __unauth('envelope_stale', { stage: 'pl_nonce_replay', script_uuid, seed })
-  }
+  // - REPLAY GUARD REMOVED: the nonce here was keyed on (script_uuid, seed, build_ts) which are    - \\
+  // - shared across all executions while the server-side bootstrap cache (5min TTL in                - \\
+  // - v4.loader_serve) is alive — causing "Failed to Fetch" on every re-execution within the cache  - \\
+  // - window. anti-replay is still covered by: (1) auth_init envelope nonce (per-execution random,  - \\
+  // - DB-backed), (2) AK1-encrypted blob (useless without cdn_key revealed post-auth_init),          - \\
+  // - (3) build_ts TTL expiry (__bootstrap_ttl_s). the preload nonce added no security value on top. - \\
 
   let script_row: Awaited<ReturnType<typeof projects_dal.script_by_id>>
   try   { script_row = await projects_dal.script_by_id(script_uuid) }
