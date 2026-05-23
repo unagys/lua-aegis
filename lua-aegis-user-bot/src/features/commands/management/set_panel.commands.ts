@@ -102,7 +102,7 @@ export const command: Command = {
           components: [
             component.container({
               accent_color: component.accent.danger,
-              components  : [component.text('You need the **Manage Server** permission to run /set_panel.')],
+              components  : [component.text('You need the **Administrator** permission to run /set_panel.')],
             }),
           ],
         }),
