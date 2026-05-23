@@ -13,7 +13,8 @@
     "type-check": "tsc --noEmit",
     "loader-safe": "tsx scripts/assert_loader_safe.ts",
     "build-loader": "tsx scripts/build_loader.ts",
-    "db:backup": "node scripts/db_backup.mjs"
+    "db:backup": "node scripts/db_backup.mjs",
+    "postinstall": "bash scripts/patch_next_stealth.sh"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1039.0",
