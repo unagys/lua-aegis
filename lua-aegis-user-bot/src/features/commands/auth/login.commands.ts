@@ -34,7 +34,7 @@ export const command: Command = {
           components: [
             component.container({
               accent_color: component.accent.danger,
-              components  : [component.text('You need the **Manage Server** permission to run /login.')],
+              components  : [component.text('You need the **Administrator** permission to run /login.')],
             }),
           ],
         }),

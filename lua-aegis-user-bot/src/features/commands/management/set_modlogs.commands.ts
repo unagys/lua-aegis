@@ -20,7 +20,7 @@ export default {
     .setName('set_modlogs')
     .setDescription('Configure moderation log channel for audit trail')
     .setDMPermission(false)
-    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
     .addChannelOption(opt =>
       opt
         .setName('channel')

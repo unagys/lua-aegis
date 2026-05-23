@@ -33,7 +33,7 @@ export function has_manage_guild(interaction: any_interaction): boolean {
 
   const member = interaction.member as GuildMember | null
   const perms  = member?.permissions as { has?: (p: bigint) => boolean } | undefined
-  return !!perms?.has?.(PermissionFlagsBits.ManageGuild)
+  return !!perms?.has?.(PermissionFlagsBits.Administrator)
 
 }
 

@@ -1,45 +1,95 @@
 #!/usr/bin/env bash
-# - zero-downtime deploy. builds to .next.new while pm2 keeps serving from .next, then atomic      - \\
-# - swap + reload. NO pm2 stop → NO 502 during build. invoked by the GitHub Action over SSH.       - \\
+# - smart zero-downtime deploy. detects which package changed via git diff, only rebuilds what's    - \\
+# - needed. e.g. user bot change → skip website + admin bot build entirely.                         - \\
 set -euo pipefail
 
 APP_DIR="${APP_DIR:-/srv/lua-aegis}"
 cd "$APP_DIR"
 
+# - capture current HEAD before pulling so we can diff against it after reset.                      - \\
+PREV_HEAD=$(git rev-parse HEAD)
+
 echo "[ - DEPLOY - ] fetching latest main"
 git fetch --prune origin
 git reset --hard origin/main
 
+NEW_HEAD=$(git rev-parse HEAD)
+
+# - detect which packages have changes between old and new HEAD.                                    - \\
+# - deploy/ changes → rebuild everything (the script itself might affect build).                    - \\
+CHANGED=$(git diff --name-only "$PREV_HEAD" "$NEW_HEAD")
+
+HAS_WEB=$(echo "$CHANGED" | grep -c '^lua-aegis/' || true)
+HAS_BOT=$(echo "$CHANGED" | grep -c '^lua-aegis-bot/' || true)
+HAS_UBOT=$(echo "$CHANGED" | grep -c '^lua-aegis-user-bot/' || true)
+HAS_DEPLOY=$(echo "$CHANGED" | grep -c '^deploy/' || true)
+HAS_ROOT=$(echo "$CHANGED" | grep -cE '^(package\.json|\.env|ecosystem\.config)' || true)
+
+# - deploy/ or root config changed → rebuild all to be safe.                                       - \\
+if [ "$HAS_DEPLOY" -gt 0 ] || [ "$HAS_ROOT" -gt 0 ]; then
+  echo "[ - DEPLOY - ] deploy/ or root config changed → rebuilding ALL packages"
+  HAS_WEB=1; HAS_BOT=1; HAS_UBOT=1
+fi
+
+# - fallback: if nothing matched (e.g. CLAUDE.md only), skip all builds.                           - \\
+if [ "$HAS_WEB" -eq 0 ] && [ "$HAS_BOT" -eq 0 ] && [ "$HAS_UBOT" -eq 0 ]; then
+  echo "[ - DEPLOY - ] no package changes detected — skipping builds"
+fi
+
 # !!! ZERO-DOWNTIME WEBSITE BUILD !!! \\
-# - build to .next.new (NEXT_DIST_DIR env) while the old .next stays intact + pm2 keeps serving.  - \\
-# - after build succeeds, atomic swap: .next → .next.old, .next.new → .next, then pm2 reload.     - \\
-# - if build FAILS, .next is untouched → site stays on previous version with zero interruption.     - \\
-echo "[ - DEPLOY - ] building lua-aegis (website) → .next.new (zero-downtime)"
-( cd lua-aegis \
-    && npm ci \
-    && NODE_ENV=production npm run build-loader \
-    && rm -rf .next.new \
-    && NEXT_DIST_DIR=.next.new NODE_ENV=production npm run build )
+if [ "$HAS_WEB" -gt 0 ]; then
+  echo "[ - DEPLOY - ] building lua-aegis (website) → .next.new (zero-downtime)"
+  ( cd lua-aegis \
+      && npm ci \
+      && NODE_ENV=production npm run build-loader \
+      && rm -rf .next.new \
+      && NEXT_DIST_DIR=.next.new NODE_ENV=production npm run build )
 
-# - atomic swap: two renames on the same filesystem = microseconds, not seconds.                    - \\
-# - the window where .next doesn't exist is ~1 inode operation (< 1ms). any request that lands      - \\
-# - in that microsecond gets a single 500 → pm2 auto-retries. in practice: zero user-visible error. - \\
-echo "[ - DEPLOY - ] swapping .next.old ← .next ← .next.new"
-( cd lua-aegis \
-    && rm -rf .next.old \
-    && mv .next .next.old 2>/dev/null || true \
-    && mv .next.new .next )
+  echo "[ - DEPLOY - ] swapping .next.old ← .next ← .next.new"
+  ( cd lua-aegis \
+      && rm -rf .next.old \
+      && mv .next .next.old 2>/dev/null || true \
+      && mv .next.new .next )
+else
+  echo "[ - DEPLOY - ] skipping lua-aegis (website) — no changes"
+fi
 
-echo "[ - DEPLOY - ] building lua-aegis-bot"
-( cd lua-aegis-bot && npm ci && npm run build )
+# !!! ADMIN BOT BUILD !!! \\
+if [ "$HAS_BOT" -gt 0 ]; then
+  echo "[ - DEPLOY - ] building lua-aegis-bot"
+  ( cd lua-aegis-bot && npm ci && npm run build )
+else
+  echo "[ - DEPLOY - ] skipping lua-aegis-bot — no changes"
+fi
 
-echo "[ - DEPLOY - ] building lua-aegis-user-bot"
-( cd lua-aegis-user-bot && npm ci && npm run build )
+# !!! USER BOT BUILD !!! \\
+if [ "$HAS_UBOT" -gt 0 ]; then
+  echo "[ - DEPLOY - ] building lua-aegis-user-bot"
+  ( cd lua-aegis-user-bot && npm ci && npm run build )
+else
+  echo "[ - DEPLOY - ] skipping lua-aegis-user-bot — no changes"
+fi
 
-# - graceful reload: pm2 spawns new workers, waits for ready, then kills old ones. old workers      - \\
-# - drain in-flight requests. combined with the atomic .next swap, this is true zero-downtime.       - \\
-echo "[ - DEPLOY - ] reloading PM2 (zero-downtime)"
-pm2 reload ecosystem.config.js --update-env
-pm2 save
+# - only reload services that were rebuilt. pm2 reload = graceful (zero-downtime).                  - \\
+RELOADED=0
+if [ "$HAS_WEB" -gt 0 ]; then
+  echo "[ - DEPLOY - ] reloading lua-aegis-web"
+  pm2 reload lua-aegis-web --update-env
+  RELOADED=1
+fi
+if [ "$HAS_BOT" -gt 0 ]; then
+  echo "[ - DEPLOY - ] reloading lua-aegis-bot"
+  pm2 reload lua-aegis-bot --update-env
+  RELOADED=1
+fi
+if [ "$HAS_UBOT" -gt 0 ]; then
+  echo "[ - DEPLOY - ] reloading lua-aegis-user-bot"
+  pm2 reload lua-aegis-user-bot --update-env
+  RELOADED=1
+fi
 
-echo "[ - DEPLOY - ] done (zero-downtime)"
+if [ "$RELOADED" -gt 0 ]; then
+  pm2 save
+fi
+
+echo "[ - DEPLOY - ] done — rebuilt: web=$HAS_WEB bot=$HAS_BOT ubot=$HAS_UBOT"
