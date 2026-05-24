@@ -140,7 +140,7 @@ export default function ApiTokensPage() {
       </div>
 
       <p className="text-[13px] text-foreground/35 leading-relaxed">
-        Bearer tokens for programmatic access to your projects via the Developer API.
+        Bearer tokens for HTTP API calls to <code>api.luaegis.net/api/v3/*</code> — scripts, CI, third-party tools. <strong className="text-foreground/55">Not</strong> for dashboard sign-in or the Discord bot&apos;s <code>/login</code> — use your <a href="/settings/profile" className="underline hover:text-foreground/55">Login Key</a> for that.
       </p>
 
       {/* - new token reveal — shown once after generation - */}

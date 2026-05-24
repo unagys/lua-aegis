@@ -211,18 +211,18 @@ export default function ProfilePage() {
               <span className="text-foreground/25 shrink-0">
                 <Key size={13} color="currentColor" weight="Bold" />
               </span>
-              <span className="text-[13px] text-foreground/40">API Key</span>
+              <span className="text-[13px] text-foreground/40">Login Key</span>
               <Popover>
                 <Popover.Trigger>
-                  <button type="button" aria-label="API Key info" className="flex items-center text-foreground/35 hover:text-foreground/65 transition-colors">
+                  <button type="button" aria-label="Login Key info" className="flex items-center text-foreground/35 hover:text-foreground/65 transition-colors">
                     <QuestionSquare size={15} color="currentColor" weight="Linear" />
                   </button>
                 </Popover.Trigger>
                 <Popover.Content className="max-w-60" placement="top">
                   <Popover.Dialog>
-                    <Popover.Heading className="text-sm font-medium">What is the API Key?</Popover.Heading>
+                    <Popover.Heading className="text-sm font-medium">What is the Login Key?</Popover.Heading>
                     <p className="mt-1.5 text-xs text-foreground/50 leading-relaxed">
-                      Used to authenticate CLI logins and register bots with Lua Aegis. Keep it secret — regenerating immediately revokes the old key.
+                      Signs you in to the dashboard and the Discord bot (paste into <code>/login</code>). <strong>Not</strong> for HTTP API calls — use an API Token from Settings → API Tokens for that. Regenerating immediately revokes the old key.
                     </p>
                   </Popover.Dialog>
                 </Popover.Content>
@@ -241,7 +241,7 @@ export default function ProfilePage() {
                   {display_key}
                 </code>
                 <button
-                  aria-label={api_key_reveal ? 'Hide API key' : 'Reveal API key'}
+                  aria-label={api_key_reveal ? 'Hide login key' : 'Reveal login key'}
                   onClick={() => set_api_key_reveal(v => !v)}
                   className="shrink-0 w-7 h-7 rounded-lg flex items-center justify-center hover:bg-foreground/[0.06] transition-colors"
                 >
@@ -251,15 +251,15 @@ export default function ProfilePage() {
                   }
                 </button>
                 <button
-                  aria-label="Copy API key"
+                  aria-label="Copy login key"
                   onClick={handle_copy_key}
                   className="shrink-0 w-7 h-7 rounded-lg flex items-center justify-center hover:bg-foreground/[0.06] transition-colors"
                 >
                   <Copy size={13} color={api_key_copied ? 'rgb(34,197,94)' : 'rgba(255,255,255,0.5)'} weight="Bold" />
                 </button>
                 <button
-                  aria-label={on_cooldown ? `Cooldown — ${cooldown_label} remaining` : 'Regenerate API key'}
-                  title={on_cooldown ? `Cooldown — ${cooldown_label} remaining` : 'Regenerate API key'}
+                  aria-label={on_cooldown ? `Cooldown — ${cooldown_label} remaining` : 'Regenerate login key'}
+                  title={on_cooldown ? `Cooldown — ${cooldown_label} remaining` : 'Regenerate login key'}
                   onClick={() => { if (!api_key_busy && !on_cooldown) regenerate_state.open() }}
                   disabled={api_key_busy || on_cooldown}
                   className="shrink-0 w-7 h-7 rounded-lg flex items-center justify-center hover:bg-foreground/[0.06] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
@@ -302,7 +302,7 @@ export default function ProfilePage() {
       </Card>
 
       <p className="text-[12px] text-foreground/20">
-        Profile data comes from your Discord account. The API key authenticates CLI logins and bot registrations — keep it secret. Regenerating revokes the old key immediately.
+        Profile data comes from your Discord account. The Login Key signs you in to the dashboard and the Discord bot (<code>/login</code>) — keep it secret, regenerating revokes the old one immediately. For HTTP API calls, use an <a href="/settings/api_tokens" className="underline hover:text-foreground/45">API Token</a> instead.
       </p>
 
       {/* - regenerate api key confirm dialog - */}
@@ -315,16 +315,15 @@ export default function ProfilePage() {
                 <AlertDialog.Icon className="bg-warning/10 text-warning">
                   <DangerTriangle size={20} color="currentColor" weight="Bold" />
                 </AlertDialog.Icon>
-                <AlertDialog.Heading>Regenerate API key?</AlertDialog.Heading>
+                <AlertDialog.Heading>Regenerate login key?</AlertDialog.Heading>
               </AlertDialog.Header>
               <AlertDialog.Body>
                 <p className="text-[13px] text-foreground/55 leading-relaxed">
-                  Regenerating immediately revokes your current API key. <span className="text-foreground/80 font-medium">Everything authenticated with it will be signed out</span>:
+                  Regenerating immediately revokes your current login key. <span className="text-foreground/80 font-medium">Everything authenticated with it will be signed out</span>:
                 </p>
                 <ul className="text-[13px] text-foreground/45 mt-2.5 space-y-1 list-disc pl-5">
-                  <li>All active CLI login sessions</li>
-                  <li>All registered bots using this key</li>
-                  <li>Any service or device authenticated with the current key</li>
+                  <li>All dashboard sign-ins using this key</li>
+                  <li>All Discord servers logged in to the bot with this key</li>
                 </ul>
                 <p className="text-[12px] text-foreground/35 mt-3 leading-relaxed">
                   You&apos;ll need to re-authenticate everything with the new key. This action cannot be undone.

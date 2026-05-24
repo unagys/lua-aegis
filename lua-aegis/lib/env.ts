@@ -220,6 +220,13 @@ export const env = {
   // - internal - \\
   internal_api_key      : require_env('INTERNAL_API_KEY'),
 
+  // - shared secret between lua-aegis (verifier) and lua-aegis-user-bot (sender). bot sends     - \\
+  // - `X-Aegis-Bot-Secret: <this>` on every API call; only with a matching header does the      - \\
+  // - server accept a 32-hex login_key as Bearer. without it, login_key Bearer is rejected with - \\
+  // - LOGIN_KEY_AS_BEARER. allows the bot to keep using the user-supplied login_key as Bearer    - \\
+  // - while external scripts must use a 64-hex developer_api_tokens token from /settings/api_tokens. - \\
+  bot_api_shared_secret : req_secret_strict('BOT_API_SHARED_SECRET', 'dev-bot-shared-secret-change-me-in-production-0000'),
+
   // - crypto - \\
   encryption_key        : require_env('SCRIPT_ENCRYPTION_KEY'),
   hmac_secret           : require_env('SCRIPT_HMAC_SECRET'),

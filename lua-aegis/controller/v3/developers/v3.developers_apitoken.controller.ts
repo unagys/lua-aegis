@@ -147,10 +147,13 @@ export async function handle_developers_apitoken_post(req: NextRequest): Promise
 
   const { name, access, allowlist } = parsed.data
 
-  const raw    = Array.from(crypto.getRandomValues(new Uint8Array(32)))
+  // - token format: pure 64-char hex (no prefix). detection at the apiKeyAuth.ts gate is now      - \\
+  // - length-based: 32 hex = login_key (accounts.api_key), 64 hex = developer_api_tokens. dropping - \\
+  // - the lae_ prefix removes the wire-shape ambiguity at the cost of needing a fresh re-mint for  - \\
+  // - any previously-issued lae_* tokens (acceptable: feature was orphan-stored, no real callers). - \\
+  const token  = Array.from(crypto.getRandomValues(new Uint8Array(32)))
     .map(b => b.toString(16).padStart(2, '0')).join('')
-  const token  = `lae_${raw}`
-  const prefix = `lae_${raw.slice(0, 6)}…`
+  const prefix = `${token.slice(0, 8)}…`
   const hash   = await sha256(token)
 
   const { data, error } = await get_supabase()
@@ -246,16 +249,17 @@ export async function handle_developers_apitoken_patch(req: NextRequest): Promis
 }
 
 /**
- * @description verify a Bearer token from an inbound request against the DB. used by bot-route
- *   middleware paths that auth via `Authorization: Bearer <token>`. constant-time compare against
- *   the stored hash; revoked tokens are excluded from the lookup.
- * @param {string} bearer - raw bearer string (already with `lae_` prefix)
+ * @description verify a Bearer token from an inbound request against the DB. used by apiKeyAuth.ts
+ *   for `Authorization: Bearer <token>` routes. token must be exactly 64 lowercase-hex chars (no
+ *   prefix); legacy lae_* tokens no longer match (auto-invalidate). hash lookup is a single indexed
+ *   query, no enumeration risk because the stored value is a one-way sha-256.
+ * @param {string} bearer - raw bearer string, expected shape /^[0-9a-f]{64}$/i
  * @returns {Promise<stored_token_row | null>}
  */
 export async function verify_apitoken(bearer: string): Promise<stored_token_row | null> {
 
-  if (!bearer.startsWith('lae_') || bearer.length < 16 || bearer.length > 256) return null
-  const __hash = await sha256(bearer)
+  if (!/^[0-9a-f]{64}$/i.test(bearer)) return null
+  const __hash = await sha256(bearer.toLowerCase())
 
   const { data, error } = await get_supabase()
     .from('developer_api_tokens')
@@ -266,5 +270,27 @@ export async function verify_apitoken(bearer: string): Promise<stored_token_row 
 
   if (error || !data) return null
   return data as stored_token_row
+
+}
+
+// - slim resolution returned to apiKeyAuth: only the fields it needs to enforce scopes + load - \\
+// - the owning account. avoids leaking the full DB row shape to call sites that don't need it. - \\
+export interface apitoken_resolution {
+  account_id: string
+  access    : token_access[]
+}
+
+/**
+ * @description verify a 64-hex Bearer token and return the owning account_id + scope access
+ *   array. used by apiKeyAuth.ts to (1) load the account and (2) enforce per-token scopes
+ *   against the request method/path. returns null on missing / revoked / shape mismatch.
+ * @param {string} token - raw bearer (64 hex chars)
+ * @returns {Promise<apitoken_resolution | null>}
+ */
+export async function resolve_apitoken(token: string): Promise<apitoken_resolution | null> {
+
+  const row = await verify_apitoken(token)
+  if (!row) return null
+  return { account_id: row.user_id, access: row.access }
 
 }

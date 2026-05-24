@@ -3,6 +3,10 @@ import * as accounts                  from '@core/database/dal/accounts'
 import * as rate_limit                 from '@core/security/rateLimit'
 import * as middleware                 from '@core/security/requestGuard'
 import * as models                     from '@/models'
+import * as env                        from '@/lib/env'
+import { resolve_apitoken }            from '@/controller/v3/developers/v3.developers_apitoken.controller'
+import { token_scope_allows }          from '@core/security/token_scopes'
+import type { token_access }           from '@core/security/token_scopes'
 import type { account_record }         from '@core/database/dal/accounts'
 import { __rl_api_public }             from '@/lib/constants'
 import { is_account_expired,
@@ -14,9 +18,28 @@ import { is_account_expired,
 // - account is read-only); GET + other safe reads still pass so the bot can keep serving lookups.   - \\
 const __mutating_methods = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 
-// - bearer api-key auth — used by the lua-aegis-user-bot to call /api/v3/* endpoints. - \\
-// - parses `Authorization: Bearer <api_key>` and validates against accounts.api_key.   - \\
-// - all bot-facing endpoints should call __api_key_gate(req, bucket) at their entry.   - \\
+// - bearer api-key auth — handles BOTH credential classes:                                          - \\
+// -   1. 64-hex developer_api_tokens (user-facing /settings/api_tokens) → general API access.       - \\
+// -   2. 32-hex accounts.api_key (login key, /settings/profile) → ONLY when X-Aegis-Bot-Secret      - \\
+// -      header matches BOT_API_SHARED_SECRET. lets lua-aegis-user-bot keep using user's login_key   - \\
+// -      as Bearer (no breaking change for /login flow) while rejecting external scripts that       - \\
+// -      try the same trick.                                                                          - \\
+// - rejection: 32-hex without bot-secret → LOGIN_KEY_AS_BEARER. anything else (legacy lae_*, junk)  - \\
+// - → UNAUTHORIZED.                                                                                   - \\
+
+// - constant-time string compare. mirrors the edge-runtime-safe pattern in middleware.ts:112-119.  - \\
+// - XOR-accumulates over the full length so it doesn't short-circuit on the first differing byte.   - \\
+function __ct_equal(a: string, b: string): boolean {
+
+  if (a.length !== b.length) return false
+  let __diff = 0
+  for (let __i = 0; __i < a.length; __i++) __diff |= a.charCodeAt(__i) ^ b.charCodeAt(__i)
+  return __diff === 0
+
+}
+
+const __is_hex_32 = (s: string): boolean => /^[0-9a-f]{32}$/i.test(s)
+const __is_hex_64 = (s: string): boolean => /^[0-9a-f]{64}$/i.test(s)
 
 export interface api_key_gate_ok {
   ok      : true
@@ -92,9 +115,50 @@ export async function api_key_gate(
     }
   }
 
-  let account: account_record | null
+  let account: account_record | null = null
+  let __token_scopes: token_access[] | null = null   // - null = no scope-check needed (bot path); array = enforce scopes - \\
+
   try {
-    account = await accounts.account_by_api_key(token)
+
+    if (__is_hex_64(token)) {
+
+      // - 64-hex = developer_api_tokens. resolve through the api-tokens controller (single indexed - \\
+      // - hash lookup; revoked rows excluded). returns account_id + scopes so we can enforce per-   - \\
+      // - token access rules below (read_only / delete / update_script / admin).                     - \\
+      const __resolved = await resolve_apitoken(token)
+      account          = __resolved ? await accounts.account_by_id(__resolved.account_id) : null
+      __token_scopes   = __resolved?.access ?? null
+
+    } else if (__is_hex_32(token)) {
+
+      // - 32-hex = login_key (accounts.api_key). only accept when the bot's shared-secret header   - \\
+      // - is present AND constant-time matches BOT_API_SHARED_SECRET. external scripts that paste  - \\
+      // - their login_key as Bearer get LOGIN_KEY_AS_BEARER with a pointer to /settings/api_tokens. - \\
+      const __bot_secret = req.headers.get('x-aegis-bot-secret') ?? req.headers.get('X-Aegis-Bot-Secret') ?? ''
+      if (!__bot_secret || !__ct_equal(__bot_secret, env.env.bot_api_shared_secret)) {
+        return {
+          ok      : false,
+          response: NextResponse.json(
+            models.err_response('Login keys cannot be used as Bearer tokens — generate an API token at /settings/api_tokens', 'LOGIN_KEY_AS_BEARER'),
+            { status: 401, headers: hdrs },
+          ),
+        }
+      }
+      account = await accounts.account_by_api_key(token)
+
+    } else {
+
+      // - anything else (legacy lae_* tokens, malformed input, junk) → unauthorized. - \\
+      return {
+        ok      : false,
+        response: NextResponse.json(
+          models.err_response('Invalid API key', 'UNAUTHORIZED'),
+          { status: 401, headers: hdrs },
+        ),
+      }
+
+    }
+
   } catch (e) {
     console.log('[ - API_KEY_AUTH - ] lookup failed:', (e as Error).message)
     return {
@@ -113,6 +177,26 @@ export async function api_key_gate(
         models.err_response('Invalid API key', 'UNAUTHORIZED'),
         { status: 401, headers: hdrs },
       ),
+    }
+  }
+
+  // - per-token scope enforcement (only when authed via developer_api_tokens). bot-internal traffic - \\
+  // - via login_key + shared secret skips this — bot is trusted with full admin equivalence. for     - \\
+  // - api tokens, the access[] array on the row determines what (method, path) combos are allowed:    - \\
+  // - read_only=GET, delete=DELETE, update_script=PUT/PATCH on /scripts paths, admin=*.                - \\
+  if (__token_scopes !== null) {
+    const __pathname = req.nextUrl?.pathname ?? new URL(req.url).pathname
+    if (!token_scope_allows(__token_scopes, req.method, __pathname)) {
+      return {
+        ok      : false,
+        response: NextResponse.json(
+          models.err_response(
+            `Token does not have permission for ${req.method} ${__pathname} — current scopes: [${__token_scopes.join(', ') || 'none'}]`,
+            'SCOPE_DENIED',
+          ),
+          { status: 403, headers: hdrs },
+        ),
+      }
     }
   }
 

@@ -17,7 +17,7 @@ export const command: Command = {
     .addStringOption(opt =>
       opt
         .setName('api_key')
-        .setDescription('Your Lua Aegis API key (from Settings → Profile)')
+        .setDescription('Your Login Key from Settings → Profile (NOT the API Token from Settings → API Tokens)')
         .setRequired(true)
         .setMinLength(8)
         .setMaxLength(128),
@@ -44,6 +44,28 @@ export const command: Command = {
 
     const api_key = interaction.options.getString('api_key', true).trim()
 
+    // - credential-type guard: 64-hex strings are developer_api_tokens (Bearer-only, can't be used   - \\
+    // - for /login). reply with a clear pointer instead of letting the API reject with a generic     - \\
+    // - "Invalid credentials" the user will misread as a typo. login_key is always 32 hex.            - \\
+    if (/^[0-9a-f]{64}$/i.test(api_key)) {
+      await interaction.editReply({
+        ...component.build_message({
+          components: [
+            component.container({
+              accent_color: component.accent.warning,
+              components  : [
+                component.text('## Wrong Credential Type'),
+                component.divider(),
+                component.text('That looks like an **API token** from Settings → API Tokens.'),
+                component.text('For `/login`, use your **Login Key** from Settings → Profile (32-char string). API tokens only work for direct HTTP calls to `api.luaegis.net`.'),
+              ],
+            }),
+          ],
+        }),
+      })
+      return
+    }
+
     let account
     try {
       const res = await aegis.me_account(api_key)
@@ -60,7 +82,7 @@ export const command: Command = {
                 component.text('## Login Failed'),
                 component.divider(),
                 component.text(`- Error: \`${msg}\``),
-                component.text('Make sure the API key is correct. You can copy it from the dashboard at Settings → Profile → API Key.'),
+                component.text('Make sure the Login Key is correct. You can copy it from the dashboard at Settings → Profile → Login Key.'),
               ],
             }),
           ],

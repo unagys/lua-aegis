@@ -47,6 +47,18 @@ export async function handle_auth_sign_in(req: NextRequest): Promise<NextRespons
   }
 
   const { api_key } = parsed.data
+
+  // - credential-type guard: 64-hex strings are developer_api_tokens (Bearer-only). reject early - \\
+  // - with a clear pointer instead of silently failing the accounts.api_key lookup as "Invalid     - \\
+  // - credentials" (which would leave the user confused about why a token from /settings/api_tokens - \\
+  // - doesn't work for sign-in). login_key is always 32 hex; tokens are always 64 hex.              - \\
+  if (/^[0-9a-f]{64}$/i.test(api_key)) {
+    return NextResponse.json(
+      models.err_response('API tokens cannot be used for sign-in — use your login key from /settings/profile', 'API_TOKEN_AS_LOGIN_KEY'),
+      { status: 400, headers: hdrs },
+    )
+  }
+
   const user_agent  = req.headers.get('user-agent') ?? 'unknown'
   const cookie      = req.headers.get('cookie')      ?? ''
   const ip_hash     = await hash.hash_ip(ip, env.session_secret())

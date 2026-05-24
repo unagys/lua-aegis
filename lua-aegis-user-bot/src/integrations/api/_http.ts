@@ -6,13 +6,18 @@ import axios, { AxiosInstance } from 'axios'
 // - api_envelope<T> is the generic shape every dashboard response wraps results in. per-endpoint files - \\
 // -  unwrap `r.data.data` when returning to callers.                                                   - \\
 
-const __base_url = process.env.AEGIS_BASE_URL ?? 'http://localhost:3000'
-const __timeout  = 12_000
+const __base_url     = process.env.AEGIS_BASE_URL          ?? 'http://localhost:3000'
+const __bot_secret   = process.env.BOT_API_SHARED_SECRET   ?? ''
+const __timeout      = 12_000
 
 let __client: AxiosInstance | null = null
 
 /**
  * @description axios singleton — base URL, default headers, 12s timeout.
+ *   ALL bot HTTP calls go through this client. `X-Aegis-Bot-Secret` is auto-injected on every
+ *   request: lua-aegis (server) requires it to accept a 32-hex login_key as Bearer (see
+ *   core/security/apiKeyAuth.ts). without the matching secret, the user's stored login_key is
+ *   rejected with LOGIN_KEY_AS_BEARER. value MUST match BOT_API_SHARED_SECRET on the server.
  * @returns {AxiosInstance}
  */
 export function http_client(): AxiosInstance {
@@ -21,7 +26,10 @@ export function http_client(): AxiosInstance {
     __client = axios.create({
       baseURL: __base_url,
       timeout: __timeout,
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type'       : 'application/json',
+        'X-Aegis-Bot-Secret' : __bot_secret,
+      },
     })
   }
   return __client
