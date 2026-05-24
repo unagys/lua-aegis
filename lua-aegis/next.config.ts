@@ -1,5 +1,6 @@
 import type { NextConfig } from 'next'
 import createMDX            from '@next/mdx'
+import path                 from 'node:path'
 
 // - L-3 fix: dev origin sourced from env, not hardcoded. prod sets nothing → empty allowlist → no - \\
 // - extra-origin trust ever ships. dev sets NEXT_PUBLIC_DEV_ORIGIN=192.168.1.5 (or whatever LAN IP - \\
@@ -20,6 +21,10 @@ const config: NextConfig = {
   allowedDevOrigins          : __dev_origins,
   // - register .md / .mdx as routable page extensions so app/(docs)/docs/<slug>/page.mdx works. - \\
   pageExtensions             : ['ts', 'tsx', 'js', 'jsx', 'md', 'mdx'],
+  // - pin Turbopack's workspace root to lua-aegis/. there's an orphan package-lock.json at the   - \\
+  // - repo root with no matching package.json; Next would otherwise infer that as the root and    - \\
+  // - fail to resolve node_modules (tailwindcss / @solar-icons / etc.) from the wrong directory.  - \\
+  turbopack                  : { root: path.resolve(__dirname) },
   experimental: {
     serverActions: { allowedOrigins: __action_origins },
   },
@@ -49,15 +54,28 @@ const config: NextConfig = {
       './core/loader/loader.template.lua',
       './core/loader/loader.obfuscated.luau',
     ],
+    // - docs/raw route reads .mdx source files at runtime to serve "Copy as Markdown" / "View raw". - \\
+    // - bundle every page.mdx under app/(docs)/docs/ into the standalone output.                   - \\
+    '/docs/raw/[[...slug]]': [
+      './app/(docs)/docs/**/page.mdx',
+    ],
   },
-  // - override Cache-Control for /_next/static/ to remove `immutable`. Next.js default sends       - \\
-  // - `public, max-age=31536000, immutable` which traps 404 responses in browser disk cache       - \\
-  // - FOREVER (Chrome never revalidates immutable entries, even after cache clear). with            - \\
-  // - `must-revalidate` the browser checks origin after 1h, so a deploy-race 404 self-heals.       - \\
+  // - Cache-Control override. PROD: drop the default `immutable` so 404 deploy-race responses can - \\
+  // - self-heal after max-age (Chrome never revalidates `immutable` entries, even after manual    - \\
+  // - cache-clear). DEV: kill caching entirely — Turbopack rebuilds chunks on every save, and any - \\
+  // - stale chunk in browser cache surfaces as "module factory not available" errors.              - \\
   async headers() {
+
+    const __is_dev = process.env.NODE_ENV !== 'production'
+
     return [{
-      source: '/_next/static/:path*',
-      headers: [{ key: 'Cache-Control', value: 'public, max-age=3600, must-revalidate' }],
+      source : '/_next/static/:path*',
+      headers: [{
+        key  : 'Cache-Control',
+        value: __is_dev
+          ? 'no-store, no-cache, must-revalidate, max-age=0'
+          : 'public, max-age=3600, must-revalidate',
+      }],
     }]
   },
   images: {
@@ -71,9 +89,24 @@ const config: NextConfig = {
   },
 }
 
+// - GFM = tables, strikethrough, task lists, autolinks. rehype-slug = stable id on every heading - \\
+// - so the right-rail TOC can anchor to them, and so /docs/foo#section deep-links keep working.   - \\
+// -                                                                                                - \\
+// - Turbopack needs plugin entries as serializable [moduleName, options] tuples, NOT imported     - \\
+// - function references. Imports break the dev server with "does not have serializable options".  - \\
+// - GFM = tables, strikethrough, task lists, autolinks. rehype-slug = stable id on every heading.   - \\
+// - remark-frontmatter parses the YAML --- block at the top of MDX files; remark-mdx-frontmatter    - \\
+// - exposes it as `export const frontmatter = {...}` inside the compiled module so per-page metadata - \\
+// - (title, icon, description) can drive Next.js metadata + the sidebar without hand-writing it.    - \\
 const __withMDX = createMDX({
-  // - markdown remark/rehype plugins go here later (gfm, autolink headings, slug). - \\
-  options: {},
+  options: {
+    remarkPlugins: [
+      ['remark-frontmatter',      { type: 'yaml', marker: '-' }],
+      ['remark-mdx-frontmatter',  { name: 'frontmatter' }],
+      ['remark-gfm',              {}],
+    ],
+    rehypePlugins: [['rehype-slug', {}]],
+  },
 })
 
 export default __withMDX(config)

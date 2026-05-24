@@ -1,0 +1,44 @@
+---
+title: "User Manual"
+icon : "book"
+description: "Day-to-day workflows in the Lua Aegis dashboard."
+---
+
+# User Manual
+
+This section is the field guide for running Lua Aegis day-to-day. The [Get Started](/docs/get-started) page gets you in the door — these pages walk through every screen you'll touch as you ship a real product.
+
+If you're code-first, the [API reference](/docs/api) covers HTTP calls. If you live on Discord, the [Discord bot](/docs/discord-bot) page covers slash-command workflows. The pages below are the dashboard tour.
+
+## The full workflow at a glance
+
+Five things you'll do in roughly this order:
+
+1. **[Create a project](/docs/user-manual/projects)** — a container for one product (your hub, your script collection, etc.).
+2. **[Add a script](/docs/user-manual/scripts)** to the project — the actual Lua code, with metadata. Each script gets its own loader URL.
+3. **[Whitelist users](/docs/user-manual/whitelisting)** — bind specific Discord IDs, HWIDs, or unused keys to your script.
+4. **Run the loader** — share `loader.luaegis.net/<id>` (or your custom URL) with your customers.
+5. **Manage** — [reset HWIDs](/docs/user-manual/hwid-reset), [kill rogue sessions](/docs/user-manual/sessions), [blacklist bad actors](/docs/user-manual/blacklist), set up free-key flows via ads.
+
+## In this section
+
+<CardGroup cols={2}>
+  <Card title="Projects & Scripts" icon="key" href="/docs/user-manual/projects">
+    Create a project, add your first script, copy the stable loader URL to share with customers.
+  </Card>
+  <Card title="Whitelisting" icon="shield-check" href="/docs/user-manual/whitelisting">
+    Three ways to whitelist: dashboard, Discord bot, bulk import. Plus unused keys for giveaways.
+  </Card>
+  <Card title="HWID reset" icon="rocket" href="/docs/user-manual/hwid-reset">
+    When customers change devices. Dashboard / Discord / API paths + rate-limit policy.
+  </Card>
+  <Card title="Sessions" icon="bolt" href="/docs/user-manual/sessions">
+    Live executor sessions. Watch who's running what, kill leaked keys remotely.
+  </Card>
+  <Card title="Blacklist" icon="lock" href="/docs/user-manual/blacklist">
+    Permanent and temporary bans by Discord ID, HWID, or script key.
+  </Card>
+  <Card title="FAQ" icon="question" href="/docs/user-manual/faq">
+    Quick answers to the most common operational questions.
+  </Card>
+</CardGroup>

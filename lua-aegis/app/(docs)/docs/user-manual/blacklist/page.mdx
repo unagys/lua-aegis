@@ -1,0 +1,45 @@
+---
+title: "Blacklist"
+icon : "lock"
+description: "Permanent and temporary bans by Discord ID, HWID, or script key."
+---
+
+# Blacklist
+
+When you need to ban a customer entirely — refunds, chargebacks, ToS violations — use the project's **Blacklist** tab.
+
+<ImagePlaceholder
+  hint   ="screenshot · blacklist tab"
+  caption="The blacklist for a project. Each row: identifier, reason, duration, who added it, expiry."
+/>
+
+## What you can blacklist by
+
+- **Discord ID** — most common; bans the user across all their devices.
+- **HWID fingerprint** — bans a specific machine, regardless of Discord account. Useful when one user creates multiple accounts.
+- **Script key** — bans a specific key, without affecting the Discord ID it's tied to.
+
+## Duration
+
+Every blacklist entry has a **duration** field.
+
+- **Permanent** — duration set to `null`. Stays banned forever.
+- **Temporary** — count down in real time. Once the duration elapses, the entry auto-deletes and the user is allowed back in.
+
+Configurable defaults live in `core/blacklist/*.json` and can be overridden per-project.
+
+## Velocity-fail (auto) bans
+
+When Lua Aegis auto-bans a user for suspicious behavior — too many HWID resets in a short window, too many concurrent sessions, executor signature mismatch — the ban is **always temporary, never permanent**.
+
+<Info title="Why auto-bans are time-limited">
+  You always have the chance to manually upgrade an auto-ban to permanent after reviewing the activity log. This protects against false positives during noisy rollouts. Manual bans you add yourself can be permanent if you choose.
+</Info>
+
+## Lifting a blacklist
+
+Open the entry row, click **Remove**. Effective immediately — the user can load again on their next loader call (no waiting for cache).
+
+## Next
+
+If you've worked through every page in this section and still have questions, the [FAQ](/docs/user-manual/faq) covers the most common ones.

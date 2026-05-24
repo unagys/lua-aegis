@@ -1,0 +1,53 @@
+---
+title: "Sessions"
+icon : "bolt"
+description: "View live script sessions for a user, shut them down, or send an in-game message to the running client."
+---
+
+# Sessions
+
+A session is one running instance of your script. It starts the moment a whitelisted user runs your loader and ends when the user closes the game, the script disconnects on its own, or you shut it down manually.
+
+Sessions are managed per user. To act on them, you open the user's detail modal from the dashboard, or you use one of the session slash commands on the Discord bot.
+
+## From the dashboard
+
+1. Open the Users page, either at the top level or from inside a project.
+2. Click the eye icon on the user's row to open their detail modal.
+3. Switch to the Active Sessions tab. If the user has no live sessions, the tab shows "No active sessions". Otherwise it lists one row per session.
+
+Each row shows the running session at a glance:
+
+- Member, the Roblox avatar, display name, and @username of the player in-game.
+- Active Since, the relative time since the session started.
+- Executor, the name of the executor the user is running.
+- Script Used, the script bound to this session.
+- Place, the Roblox place the user is currently in.
+
+On the right of each row are two action buttons.
+
+### Shutdown
+
+Click the shutdown icon to force-expire the session. A confirmation modal asks for a Title and a Description, both prefilled with a generic "Session Expired" message. The text you enter is shown to the user on their loader as the disconnect reason, so you can replace the defaults with something specific if you want. After you confirm, the row is removed from the table and the client is kicked.
+
+### Send message
+
+Click the message icon to push a toast to the running session. The modal takes a Title and a Description, which the user sees in-game on their loader. The session stays active after the message lands.
+
+In both cases the request waits for the client to confirm before the dashboard reports success. If the client is briefly offline, the toast reports that the action will land on the next heartbeat instead.
+
+## From the Discord bot
+
+The bot exposes the same actions plus a few list helpers. Every command is scoped to one project; if your account manages multiple projects, the bot opens a project picker after you submit.
+
+| Command | What it does |
+|---|---|
+| `/view_session user:@someone` | Lists the user's active sessions on a project. |
+| `/shutdown_session user:@someone` | Shuts down every active session for that user. |
+| `/kill_session user:@someone session_id:` | Shuts down one specific session. The `session_id` field has autocomplete suggestions. |
+| `/message_session user:@someone message:` | Sends the same toast to every active session for that user. |
+| `/notify_session user:@someone session_id: message:` | Sends a toast to one specific session. |
+
+Toast messages are limited to 256 characters.
+
+The bulk commands (`/shutdown_session`, `/message_session`) wait up to 25 seconds for each session to confirm. The reply summarises how many sessions terminated or received the toast, how many are still pending an acknowledgement, and how long the operation took. Sessions that did not confirm in time still take effect on their next heartbeat.

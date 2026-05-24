@@ -40,6 +40,7 @@ import { Select, ListBox }       from '@hui-component/select'
 
 import { UserDetailModal }       from './elements/user_detail_modal'
 import { ManageUsersModal }      from './elements/manage_users_modal'
+import { AddUserModal }          from './elements/add_user_modal'
 import type { user_status,
               user_view,
               discord_profile } from './elements/user_detail_modal'
@@ -523,6 +524,10 @@ export default function UsersPage() {
   // - every internal form / loading / file ref lives inside ManageUsersModal.              - \\
   const manage_state                                 = useOverlayState()
   const [manage_project,     set_manage_project]     = useState<project_view | null>(null)
+
+  // - add user modal (single-user whitelist). same parent-owns-overlay pattern as manage. - \\
+  const add_state                                    = useOverlayState()
+  const [add_project,        set_add_project]        = useState<project_view | null>(null)
 
   // - realtime discord profile cache, keyed by discord_id. stores the FULL profile (display_name +  - \\
   // - username + avatar_url) instead of just the avatar URL, so the Member column can show the live - \\
@@ -1131,7 +1136,11 @@ export default function UsersPage() {
                   <Card.Description className="mt-0.5 truncate">{project.uuid}</Card.Description>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <Button variant="primary" size="sm">
+                  <Button
+                    variant="primary"
+                    size   ="sm"
+                    onPress={() => { set_add_project(project); add_state.open() }}
+                  >
                     <AddCircle size={13} color="currentColor" />
                     Add Users
                   </Button>
@@ -1381,6 +1390,20 @@ export default function UsersPage() {
       })}
 
       <ManageUsersModal state={manage_state} project={manage_project} />
+
+      <AddUserModal
+        state    ={add_state}
+        project  ={add_project}
+        on_added ={() => {
+          if (!add_project) return
+          const __uuid  = add_project.uuid
+          const __cur   = get_page(__uuid)
+          const __psize = get_page_size(__uuid)
+          const __start = (__cur - 1) * __psize + 1
+          const __end   = __cur * __psize
+          void refetch_project(__uuid, __start, __end)
+        }}
+      />
 
       {/* - delete confirm modal - */}
       <AppModal

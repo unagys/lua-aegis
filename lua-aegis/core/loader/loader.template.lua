@@ -3748,12 +3748,17 @@ lua_aegis.bootstrapper.steps = {
             lua_aegis.dev.log('ws', 'WebSocket library or ws_token unavailable — falling back to HTTP GET heartbeat')
         end
 
-        -- - external-kick detection — checks the canonical Roblox kick UI path                  - \
-        -- - (CoreGui.RobloxPromptGui.promptOverlay.ErrorPrompt). previously did a recursive       - \
-        -- - CoreGui scan which matched any descendant named 'ErrorPrompt' (leftover prompts from  - \
-        -- - a prior session, unrelated Roblox UI), shutting down the new session before its first - \
-        -- - heartbeat tick. all real kick paths (anti-cheat / server :Kick / AFK / our own)       - \
-        -- - surface at this exact path, so the narrower check is sufficient.                      - \
+        -- - external-kick detection — watches the canonical Roblox kick UI path                  - \
+        -- - (CoreGui.RobloxPromptGui.promptOverlay.ErrorPrompt). real kicks (anti-cheat / server   - \
+        -- - :Kick / AFK / our own) surface here, but the same path is reused for transient        - \
+        -- - dialogs (server messages, teleport errors, network blip prompts) and leftover         - \
+        -- - prompts from a prior session. two guards keep us from killing live sessions:           - \
+        -- -   1) snapshot whichever ErrorPrompt exists at the END of the grace period. that         - \
+        -- -      specific instance is ignored for the rest of the session (it's noise carried       - \
+        -- -      over from before we connected).                                                    - \
+        -- -   2) on a NEW instance, wait 3s and verify BOTH the prompt is still up AND the          - \
+        -- -      LocalPlayer has been detached from the Players service. real kicks reparent        - \
+        -- -      LocalPlayer to nil before disconnect; transient prompts leave it in place.         - \
         task.spawn(__ncl_wrap(function()
 
             -- - grace period: a leftover ErrorPrompt from the previous session can still be in  - \
@@ -3764,6 +3769,17 @@ lua_aegis.bootstrapper.steps = {
                 task.wait(1)
             end
 
+            -- - snapshot the prompt instance (if any) present after grace. that instance is the  - \
+            -- - leftover-from-previous-session signal; we treat it as background noise and only  - \
+            -- - react to a NEW, distinct ErrorPrompt instance.                                    - \
+            local __ignored_prompt = nil
+            pcall(function()
+                local __cg = game:GetService('CoreGui')
+                local __rp = __cg:FindFirstChild('RobloxPromptGui') ; if not __rp then return end
+                local __ov = __rp:FindFirstChild('promptOverlay')   ; if not __ov then return end
+                __ignored_prompt = __ov:FindFirstChild('ErrorPrompt')
+            end)
+
             while not __session_terminated do
                 task.wait(1)
                 local __ok, __hit = pcall(function()
@@ -3772,7 +3788,29 @@ lua_aegis.bootstrapper.steps = {
                     local __ov = __rp:FindFirstChild('promptOverlay')   ; if not __ov then return nil end
                     return __ov:FindFirstChild('ErrorPrompt')
                 end)
-                if __ok and __hit then __shutdown_session('ErrorPrompt detected') ; return end
+                if __ok and __hit and __hit ~= __ignored_prompt then
+                    -- - confirm-then-kill: wait 3s and verify the prompt is still up AND that      - \
+                    -- - LocalPlayer.Parent is nil. real kicks satisfy both; transient prompts      - \
+                    -- - (server messages, teleport errors, executor UI named ErrorPrompt) clear     - \
+                    -- - on their own or leave the player in-game.                                   - \
+                    task.wait(3)
+                    if __session_terminated then return end
+                    local __confirm_ok, __confirm_kill = pcall(function()
+                        local __cg = game:GetService('CoreGui')
+                        local __rp = __cg:FindFirstChild('RobloxPromptGui') ; if not __rp then return false end
+                        local __ov = __rp:FindFirstChild('promptOverlay')   ; if not __ov then return false end
+                        if not __ov:FindFirstChild('ErrorPrompt') then return false end
+                        local __lp = game:GetService('Players').LocalPlayer
+                        return __lp == nil or __lp.Parent == nil
+                    end)
+                    if __confirm_ok and __confirm_kill then
+                        __shutdown_session('ErrorPrompt detected')
+                        return
+                    end
+                    -- - false positive — remember this instance so we don't pay the 3s confirm    - \
+                    -- - cost on every subsequent tick while the same dialog is still up.           - \
+                    __ignored_prompt = __hit
+                end
             end
 
         end))

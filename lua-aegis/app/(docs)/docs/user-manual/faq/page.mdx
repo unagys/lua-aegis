@@ -1,0 +1,44 @@
+---
+title: "FAQ"
+icon : "question"
+description: "Quick answers to the most common operational questions."
+---
+
+# FAQ
+
+## Why doesn't my script see `LA_*` macros at runtime?
+
+Intentional. The loader runs in a sealed environment to prevent your script source from snooping on Lua Aegis internals. If you need server-validated data (premium status, expiry, Discord ID), use the [SDK library](/docs/sdk-key-check) — its `api.check_key()` call returns the same data, just routed through a signed endpoint.
+
+## Can I have one key work across multiple projects?
+
+Not directly. Each project has its own user list. If a customer pays for two products, [whitelist them](/docs/user-manual/whitelisting) in both projects. You can streamline this with the bulk import or webhook integration.
+
+## Are my scripts encrypted on Lua Aegis servers?
+
+Yes. Source is AES-256-GCM-encrypted at rest. The decryption key never leaves the loader runtime. Even a database leak doesn't expose customer scripts in plaintext.
+
+## How fast does Shutdown actually reach a running session?
+
+Median ~700ms in production. The loader heartbeats every 1s, and on heartbeat the client checks for shutdown signals. Worst case is one heartbeat interval (~1s).
+
+## What happens if my Lua Aegis subscription expires?
+
+Existing whitelisted users keep working for **14 days** after expiry (grace period). New whitelist additions, script edits, and bulk imports are blocked until you renew.
+
+## My customer says their key doesn't work — what do I check first?
+
+In order:
+
+1. **Blacklist** — open the project's [Blacklist](/docs/user-manual/blacklist) tab and search their Discord ID / HWID / key.
+2. **Expiry** — open their user row in the Users tab and check the expiry date.
+3. **HWID lock** — they may have changed devices. Use [Reset HWID](/docs/user-manual/hwid-reset).
+4. **Executor** — Lua Aegis only allows certain trusted executors. If they're on an unsupported one, the loader silently rejects them.
+
+## Can I rate-limit a specific customer?
+
+Per-project, not per-user. Use the project's **Instance limit** in [Settings](/docs/user-manual/projects) to cap concurrent sessions per user. If you need finer control, fire a webhook on session-start and reject through the webhook response.
+
+## Where do I get help?
+
+[Discord](https://redirect.luaegis.net/discord) — we usually reply within an hour. Include your project UUID + the customer's Discord ID in the message and we can dig into the activity log directly.

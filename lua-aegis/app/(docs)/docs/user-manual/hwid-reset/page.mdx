@@ -1,0 +1,56 @@
+---
+title: "HWID Reset"
+icon : "rocket"
+description: "How customers reset their hardware ID, and how admins force a reset from Discord or the dashboard."
+---
+
+# Reset HWID
+
+If a user changes their device or executor, they need to reset their HWID before they can run the script again.
+
+There are three ways to do it: the customer can reset themselves from a panel you set up, or you can reset them from Discord or the dashboard.
+
+## Customer self-serve, from the panel
+
+Customers reset their HWID through a panel you set up in a public Discord channel, which contains a Reset HWID button. Setting up the panel is part of the bot configuration; see [Discord bot](/docs/discord-bot) for the install steps.
+
+When a customer clicks Reset HWID, the bot replies privately with one of the following:
+
+- A success notice confirming the reset, with a prompt to run the script again on the new device.
+- A cooldown notice with the time remaining, if the project's cooldown has not yet elapsed.
+- The blacklist notice, if the customer is banned.
+- A message that the feature is disabled, if you have turned HWID reset off on the project.
+- The Redeem prompt, if the customer is not yet whitelisted on the project.
+
+## Admin override, from Discord
+
+You can reset any whitelisted user's HWID from Discord without opening the dashboard.
+
+```text
+/force_resethwid user:@someone
+```
+
+The bot reads the project context from the channel. If your account manages multiple projects, a project picker appears so you can choose which one to act on. After confirmation, the reply is one of:
+
+- HWID Reset, showing the target user and project, with a note that the next execution will bind a fresh HWID.
+- Reset Disabled, if the project has the feature turned off. Re-enable it from project settings.
+
+The command bypasses both the customer-side flow and the project's cooldown, so an admin can reset a user immediately even if the user is still within their wait window.
+
+## Admin override, from the dashboard
+
+1. Open Users, either from the top-level Users page or from inside a project.
+2. Find the user you want to reset and click the eye icon in the Actions column to open their detail modal.
+3. Scroll to the Others section near the bottom of the modal.
+4. Click Reset on the Reset HWID row, labelled "Rebind on next execution."
+
+The button briefly shows a "Resetting…" state while the request runs. The modal stays open afterwards so you can verify the change.
+
+## Project-level controls
+
+Two settings on the project's Settings tab govern how resets behave:
+
+- Allow HWID Reset turns the whole feature on or off. When disabled, none of the three paths above will work for users on this project.
+- HWID Reset Cooldown sets the number of hours a user has to wait between consecutive resets. The default is 24 hours. Set it to 0 to remove the cooldown entirely.
+
+The cooldown applies to the customer panel button and the dashboard reset. `/force_resethwid` is an admin override and ignores the cooldown, so raising the cooldown is the only durable defense against a user resetting too aggressively.
