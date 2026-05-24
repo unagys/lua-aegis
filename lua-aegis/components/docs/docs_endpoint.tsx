@@ -14,10 +14,11 @@ import { cn }                    from '@/lib/utils'
 
 type method = 'GET' | 'POST' | 'PATCH' | 'DELETE' | 'PUT' | 'OPTIONS'
 
-// - method → HeroUI Chip color. green = read, blue = create, yellow = update, red = delete. - \\
-const __chip_color: Record<method, 'primary' | 'success' | 'warning' | 'danger' | 'default'> = {
+// - method → HeroUI Chip color. green = read, accent = create, yellow = update, red = delete.    - \\
+// - HeroUI v3 dropped 'primary' — POST routes use 'accent' instead (the new HeroUI brand color).  - \\
+const __chip_color: Record<method, 'accent' | 'success' | 'warning' | 'danger' | 'default'> = {
   GET    : 'success',
-  POST   : 'primary',
+  POST   : 'accent',
   PATCH  : 'warning',
   PUT    : 'warning',
   DELETE : 'danger',
