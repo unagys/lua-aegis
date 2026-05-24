@@ -1,0 +1,68 @@
+---
+title: "User stats"
+icon : "api"
+description: "Read a customer-facing stats summary for one user."
+---
+
+# User stats
+
+<Endpoint
+  method="GET"
+  path  ="https://api.luaegis.net/api/v3/projects/:project_uuid/users/:identifier/stats"
+/>
+
+Returns the same summary the bot's panel **Get Stats** button shows to a customer. Cached server-side per `(project_id, identifier)`.
+
+## Request
+
+```bash
+curl https://api.luaegis.net/api/v3/projects/<project_uuid>/users/<identifier>/stats \
+  -H "Authorization: Bearer YOUR_API_KEY"
+```
+
+## Response
+
+```json
+{
+  "success": true,
+  "data": {
+    "stats": {
+      "user_id":          "uuid",
+      "status":           "active",
+      "total_executions": 259,
+      "total_resets":     2,
+      "last_seen_at":     1748419200,
+      "last_executor":    "Synapse X",
+      "last_place_id":    "606849621",
+      "key_expire":       1761868800,
+      "fingerprint_set":  true,
+      "key":              "<32-char>",
+      "last_reset_at":    1748332800,
+      "banned":           false,
+      "ban_reason":       null,
+      "user_note":        "Premium",
+      "active_sessions":  1
+    }
+  },
+  "requestid": "uuid"
+}
+```
+
+## Fields
+
+| Field | Type | Meaning |
+|---|---|---|
+| `status` | string | One of `active`, `no_hwid`, `reset`, `banned`. |
+| `total_executions` | number | Cumulative count of script executions. |
+| `total_resets` | number | Cumulative HWID resets the user has performed. |
+| `last_seen_at` | number \| null | Unix seconds of the last successful loader call. |
+| `last_executor` | string \| null | Executor label recorded on the last call. |
+| `last_place_id` | string \| null | Roblox place ID recorded on the last call. |
+| `key_expire` | number \| null | Unix seconds when the key expires. `null` means permanent. |
+| `fingerprint_set` | boolean | `true` when the user has a bound HWID. |
+| `key` | string | The user's 32-character script key. |
+| `last_reset_at` | number \| null | Unix seconds of the last HWID reset. Drives the cooldown timer. |
+| `banned` | boolean | Effective ban state. `true` if the user is banned or has a `ban_until` in the future. |
+| `ban_reason` | string \| null | Reason stored on the row, if the user is banned. |
+| `user_note` | string \| null | Internal note attached to the key on the dashboard. |
+| `active_sessions` | number | Count of live sessions the user currently has. |

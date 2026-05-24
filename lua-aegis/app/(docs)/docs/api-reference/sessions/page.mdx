@@ -1,0 +1,119 @@
+---
+title: "Sessions"
+icon : "api"
+description: "List a user's active sessions, shut them down, and push in-game toast messages."
+---
+
+# Sessions
+
+A session represents one running instance of your script. The bulk shutdown and message endpoints wait up to **25 seconds** for running clients to acknowledge before they return, so the caller always knows the real outcome.
+
+## List a user's sessions
+
+<Endpoint
+  method="GET"
+  path  ="https://api.luaegis.net/api/v3/projects/:project_uuid/users/:identifier/sessions"
+/>
+
+Active sessions for the resolved user.
+
+```json
+{
+  "user_id": "uuid",
+  "sessions": [
+    {
+      "session_id":      "uuid",
+      "place_id":        "606849621",
+      "place_name":      "Adopt Me!",
+      "executor":        "Synapse X",
+      "script_id":       "uuid",
+      "script_name":     "main",
+      "script_version":  "1.4.2",
+      "roblox_uid":      "12345",
+      "roblox_username": "PlayerName",
+      "started":         true,
+      "executions":      1,
+      "expires_at":      1748430000,
+      "created_at":      "2026-05-24T16:14:46.000Z"
+    }
+  ]
+}
+```
+
+The same data is also reachable via a query-string alias:
+
+<Endpoint
+  method="GET"
+  path  ="https://api.luaegis.net/api/v3/projects/:project_uuid/users/get_sessions?discord_id=…"
+/>
+
+The alias accepts either `?discord_id=` or `?identifier=` and resolves the same three identifier shapes.
+
+## Shut down every session for a user
+
+<Endpoint
+  method="POST"
+  path  ="https://api.luaegis.net/api/v3/projects/:project_uuid/users/:identifier/shutdown"
+/>
+
+Force-expire every active session for the resolved user. Optional `?message=...` query string enqueues an in-game toast before the disconnect so the user sees a reason. The call blocks for up to 25 seconds while the server waits for each session to acknowledge.
+
+```json
+{
+  "success":      true,
+  "message":      "All sessions terminated",
+  "terminated":   2,
+  "pending":      0,
+  "elapsed_time": 412
+}
+```
+
+`elapsed_time` is in milliseconds. When the 25-second window passes before every session acknowledges, `pending` is non-zero; those sessions will still terminate on their next heartbeat because the server has already marked them expired.
+
+If the user has no active sessions, the response is `{ "success": true, "message": "No active sessions", "terminated": 0, "pending": 0, "elapsed_time": 0 }`.
+
+## Message every session for a user
+
+<Endpoint
+  method="POST"
+  path  ="https://api.luaegis.net/api/v3/projects/:project_uuid/users/:identifier/message"
+/>
+
+Push the same in-game toast to every active session for the resolved user.
+
+Query parameters:
+
+| Name | Required | Notes |
+|---|---|---|
+| `message` | yes | Toast body. |
+| `title` | no | Optional title rendered as `"{title}\n{message}"`. Combined text is truncated to 256 characters. |
+
+```json
+{
+  "success":      true,
+  "message":      "All toasts delivered",
+  "delivered":    2,
+  "pending":      0,
+  "elapsed_time": 314
+}
+```
+
+The same 25-second sync wait and `pending` semantics apply. With no active sessions, `delivered` is `0` and the response message is `"No active sessions to message"`.
+
+## Shut down one specific session
+
+<Endpoint
+  method="POST"
+  path  ="https://api.luaegis.net/api/v3/projects/:project_uuid/sessions/:session_id/shutdown"
+/>
+
+Force-expire a single session by its ID. Use this when you already have a `session_id` from a `GET /sessions` call and want to kick exactly that one. No body required. The response mirrors the bulk shutdown, with `terminated` and `pending` set to `0` or `1`.
+
+## Message one specific session
+
+<Endpoint
+  method="POST"
+  path  ="https://api.luaegis.net/api/v3/projects/:project_uuid/sessions/:session_id/message"
+/>
+
+Push a single in-game toast to one session. Same `?title=&message=` query parameters as the user-level message endpoint, scoped to one session.

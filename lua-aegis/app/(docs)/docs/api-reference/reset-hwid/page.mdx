@@ -1,0 +1,53 @@
+---
+title: "Reset HWID"
+icon : "api"
+description: "Clear a user's hardware ID so the next execution rebinds to a new device."
+---
+
+# Reset HWID
+
+<Endpoint
+  method="POST"
+  path  ="https://api.luaegis.net/api/v3/projects/:project_uuid/users/:identifier/reset-hwid"
+/>
+
+Clears the fingerprint on the user row and flips status to `reset`. The next loader call from any device rebinds the new HWID and the row returns to `active`.
+
+The call respects the project's **HWID Reset Cooldown** setting. Calls inside the cooldown window return `429` with `code: "COOLDOWN"` and a message that includes the remaining wait in hours. See [HWID reset](/docs/user-manual/hwid-reset) for the operator-facing flow.
+
+## Request
+
+```bash
+curl -X POST https://api.luaegis.net/api/v3/projects/<project_uuid>/users/<identifier>/reset-hwid \
+  -H "Authorization: Bearer YOUR_API_KEY"
+```
+
+No body required.
+
+## Response
+
+```json
+{
+  "success": true,
+  "data": {
+    "reset":       true,
+    "no_hwid_yet": false,
+    "user_id":     "uuid"
+  },
+  "requestid": "uuid"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `reset` | `true` when the fingerprint was cleared. `false` when there was nothing to clear. |
+| `no_hwid_yet` | `true` when the user has never bound an HWID. In that case `reset` is `false` and the call is effectively a no-op. |
+| `user_id` | The internal UUID of the user the reset applied to. |
+
+## Errors
+
+| Code | When |
+|---|---|
+| `NOT_FOUND` (404) | No user on the project matches the identifier. |
+| `FORBIDDEN` (403) | The project's **Allow HWID Reset** toggle is off. |
+| `COOLDOWN` (429) | The user's cooldown has not elapsed. The error message reports the wait in hours. |

@@ -1,0 +1,65 @@
+---
+title: "Ban / Unban"
+icon : "api"
+description: "Set or clear a user's blacklist on a project."
+---
+
+# Ban / Unban
+
+Both endpoints flip the `status` field on a user row. Both are idempotent.
+
+## Ban a user
+
+<Endpoint
+  method="POST"
+  path  ="https://api.luaegis.net/api/v3/projects/:project_uuid/users/:identifier/ban"
+/>
+
+Mark the user as banned. Optional body with a reason and an expiry.
+
+```json
+{
+  "ban_reason": "Refund chargeback",
+  "ban_until":  1764057600
+}
+```
+
+| Field | Type | Notes |
+|---|---|---|
+| `ban_reason` | string | Optional, capped at 256 characters. The text is shown to the user on their loader kick dialog. |
+| `ban_until` | number | Optional Unix timestamp in seconds. Omit or pass `null` for a permanent ban. Negative or non-finite values are silently treated as permanent. |
+
+Response:
+
+```json
+{
+  "banned":  true,
+  "already": false,
+  "user_id": "uuid"
+}
+```
+
+If the user is already banned, the response sets `already: true` and the row is not touched.
+
+## Unban a user
+
+<Endpoint
+  method="POST"
+  path  ="https://api.luaegis.net/api/v3/projects/:project_uuid/users/:identifier/unban"
+/>
+
+Clear the ban and remove the HWID-level block the ban created. No body required.
+
+The call restores `status` to `active` (or `no_hwid` when the user has no bound fingerprint) and removes the orphaned HWID-level entry the original ban added, so the same machine can authenticate again on the next loader call.
+
+Response:
+
+```json
+{
+  "unbanned": true,
+  "already":  false,
+  "user_id":  "uuid"
+}
+```
+
+If the user is not currently banned, `already: true` is returned and no row is touched.

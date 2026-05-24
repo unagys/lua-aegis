@@ -1,0 +1,54 @@
+---
+title: "Projects"
+icon : "api"
+description: "List every project owned by the account behind the API key."
+---
+
+# Projects
+
+<Endpoint
+  method="GET"
+  path  ="https://api.luaegis.net/api/v3/me/projects"
+/>
+
+Returns the projects on the account, with the scripts attached to each one. The response is cached server-side for 60 seconds.
+
+## Request
+
+```bash
+curl https://api.luaegis.net/api/v3/me/projects \
+  -H "Authorization: Bearer YOUR_API_KEY"
+```
+
+## Response
+
+```json
+{
+  "success": true,
+  "data": {
+    "projects": [
+      {
+        "uuid":        "da36724e-029f-4b39-9391-6e94063d00e2",
+        "name":        "Atomic Hubs",
+        "description": "Hub script for X game",
+        "user_count":  312,
+        "scripts": [
+          { "uuid": "uuid", "name": "main", "version": "1.4.2" },
+          { "uuid": "uuid", "name": "beta", "version": "0.9.0" }
+        ]
+      }
+    ]
+  },
+  "requestid": "uuid"
+}
+```
+
+## Fields
+
+| Field | Type | Meaning |
+|---|---|---|
+| `uuid` | string | The project's UUID. Use it as `:project_uuid` on every project-scoped endpoint in this section. |
+| `name` | string | Display name set on the dashboard. |
+| `description` | string | Optional description set on the dashboard. |
+| `user_count` | number \| undefined | Number of claimed users on the project. Unclaimed keys in the project's pool are not counted. The field is `undefined` if the count failed for this project alone. |
+| `scripts` | array | Scripts attached to the project. Each entry has `uuid`, `name`, and `version`. |

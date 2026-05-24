@@ -35,4 +35,19 @@ export const __docs_nav: docs_nav_group[] = [
       { href: '/docs/user-manual/faq',                        label: 'FAQ'                         },
     ],
   },
+  {
+    title: 'API Reference',
+    items: [
+      { href: '/docs/api-reference',                  label: 'Overview',                  exact: true },
+      { href: '/docs/api-reference/account',          label: 'Account'                                },
+      { href: '/docs/api-reference/projects',         label: 'Projects'                               },
+      { href: '/docs/api-reference/users',            label: 'Users'                                  },
+      { href: '/docs/api-reference/bans',             label: 'Ban / Unban'                            },
+      { href: '/docs/api-reference/sessions',         label: 'Sessions'                               },
+      { href: '/docs/api-reference/reset-hwid',       label: 'Reset HWID'                             },
+      { href: '/docs/api-reference/user-stats',       label: 'User stats'                             },
+      { href: '/docs/api-reference/redeem',           label: 'Redeem key'                             },
+      { href: '/docs/api-reference/analytics',        label: 'Analytics'                              },
+    ],
+  },
 ]
