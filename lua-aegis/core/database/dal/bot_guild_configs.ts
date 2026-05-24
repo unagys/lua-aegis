@@ -6,7 +6,7 @@ import { get_supabase } from '@core/database/supabase'
 export interface bot_guild_config_row {
   guild_id           : string
   account_id         : string
-  api_key_hash       : string | null                 // - nullable after migration 084: "logged out" rows clear both key fields - \\
+  api_key_hash       : string | null                 // - nullable after migration 086: "logged out" rows clear both key fields - \\
   api_key_ciphertext : string | null                 // - AES-256-GCM (BOT_API_KEY_SECRET); migration 025 - \\
   project_uuid       : string | null
   manager_role_id    : string | null
@@ -17,7 +17,7 @@ export interface bot_guild_config_row {
   panel_description  : string | null
   loader_script_text : string | null
   modlog_webhook_url : string | null                 // - migration `add_modlog_webhook_url` - \\
-  mod_log_channel_id : string | null                 // - migration 083 - \\
+  mod_log_channel_id : string | null                 // - migration 085 - \\
   created_at         : string
   updated_at         : string
 }

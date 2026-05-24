@@ -19,6 +19,7 @@ import { UserRounded,
 import { cn,
          csrf_fetch }           from '@/lib/utils'
 import { normalise_discord_avatar } from '@/lib/discord_avatar'
+import { request_discord_avatar_refresh } from '@/components/discord_avatar'
 
 import { AppModal,
          useOverlayState }       from '@hui-component/modal'
@@ -212,17 +213,13 @@ function UserAvatar({ display_name, avatar, pending, discord_id }: {
 
   const __on_avatar_error = async () => {
 
-    // - one retry per mount. without the guard a stale `current_url` could ping-pong if Discord    - \\
-    // - also returns a 404 on /users/<id> (rare but possible).                                      - \\
+    // - one retry per mount. delegates to the shared queue (components/discord_avatar.tsx) which     - \\
+    // - coalesces concurrent 404s on the page into ONE batched POST so the 50-row /users page can't - \\
+    // - fan out 50 sequential single-endpoint calls against the tighter 60/5min single budget.        - \\
     if (refresh_tried || !discord_id) return
     set_refresh_tried(true)
-    try {
-      const __res = await csrf_fetch(`/api/v3/discord/user/${discord_id}?force_refresh=true`)
-      if (!__res.ok) return
-      const __env = await __res.json() as { success: boolean; data?: { user?: { avatar_url?: string } } }
-      const __fresh = __env.success && __env.data?.user?.avatar_url ? __env.data.user.avatar_url : null
-      if (__fresh && __fresh !== current_url) set_current_url(__fresh)
-    } catch { /* swallow — skeleton stays */ }
+    const __fresh = await request_discord_avatar_refresh(discord_id)
+    if (__fresh && __fresh !== current_url) set_current_url(__fresh)
 
   }
 
@@ -815,10 +812,15 @@ export default function UsersPage() {
   }, [])
 
   // - refetch a single project's user slice (server-side pagination for large projects) - \\
-  const refetch_project = async (project_uuid: string, from_start: number, from_end: number) => {
+  const refetch_project = async (project_uuid: string, from_start: number, from_end: number, search_query?: string) => {
 
     try {
-      const res  = await fetch(`/api/v3/projects/users?project=${project_uuid}&from=${from_start}-${from_end}`)
+      const __params = new URLSearchParams({ from: `${from_start}-${from_end}` })
+      if (search_query && search_query.trim().length >= 2) {
+        __params.set('_search', search_query.trim())
+      }
+      const __url = `/api/v3/projects/${project_uuid}/users?${__params}`
+      const res  = await fetch(__url)
       const json = await res.json() as { success: boolean; data: { proj: proj_users_item[] } }
       if (!res.ok || !json.success || !json.data) { toast.danger('Failed to load page'); return }
       const __proj = json.data.proj.find(p => p.uuid === project_uuid)
@@ -834,6 +836,16 @@ export default function UsersPage() {
     } catch {
       toast.danger('Network error')
     }
+
+  }
+
+  // - server-side search: triggered on Enter in search input. resets pagination to page 1. - \\
+  const handle_server_search = (project_uuid: string) => {
+
+    const q = get_search(project_uuid)
+    reset_page(project_uuid)
+    const __ps = get_page_size(project_uuid)
+    void refetch_project(project_uuid, 1, __ps, q)
 
   }
 
@@ -1157,6 +1169,9 @@ export default function UsersPage() {
                   onChange={e => {
                     set_search(prev => ({ ...prev, [uuid]: e.target.value }))
                     reset_page(uuid)
+                  }}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') handle_server_search(uuid)
                   }}
                   className="pl-7 w-full bg-white/[0.06] hover:bg-white/[0.08]"
                 />

@@ -16,8 +16,10 @@ import { AegisLogo }              from '@/components/icons/aegis_logo'
 import { MobileTrigger }          from '@/components/layout/sidebar'
 import { DashboardMobileDrawer }  from '@/components/layout/dashboard_mobile_drawer'
 import { ExpiredAccountModal }    from '@/components/features/expired_modal'
+import { ExpiringSoonModal }     from '@/components/features/expiring_soon_modal'
 import { __nav_items }            from '@/lib/nav_items'
 import { cn, csrf_fetch }          from '@/lib/utils'
+import { DiscordAvatarImage }     from '@/components/discord_avatar'
 import { plan_label }              from '@/lib/plan_limits'
 import type { account_plan }       from '@/models'
 
@@ -230,7 +232,7 @@ export function Navbar() {
                 <Popover.Trigger>
                     <button aria-label={`User menu for ${user.username}`} className="flex items-center gap-2 px-1 py-1 rounded-xl hover:bg-white/[0.04] transition-colors">
                     <Avatar size="sm" className="w-6 h-6 text-[10px]">
-                      <Avatar.Image src={avatar_url ?? ''} alt={user.username} />
+                      <DiscordAvatarImage src={avatar_url} discord_id={user.discord_id} alt={user.username} />
                       <Avatar.Fallback>{user.username[0]?.toUpperCase() ?? '?'}</Avatar.Fallback>
                     </Avatar>
                     <span className="text-xs text-white/70 font-medium">{user.username}</span>
@@ -241,7 +243,7 @@ export function Navbar() {
                   <div className="w-52">
                     <div className="px-3.5 py-2.5 flex items-center gap-2.5">
                       <Avatar size="sm">
-                        <Avatar.Image src={avatar_url ?? ''} alt={user.username} />
+                        <DiscordAvatarImage src={avatar_url} discord_id={user.discord_id} alt={user.username} />
                         <Avatar.Fallback>{user.username[0]?.toUpperCase() ?? '?'}</Avatar.Fallback>
                       </Avatar>
                       <div className="min-w-0">
@@ -384,6 +386,14 @@ export function TopbarProvider({
     return __exp > 0 && Math.floor(Date.now() / 1000) > __exp
   }, [user])
 
+  // - expiring-soon: show warning modal 3 days before expiry (while account still works). - \\
+  const __days_left = useMemo(() => {
+    const __exp = user?.exp_unix ?? 0
+    if (__exp <= 0) return -1
+    return Math.floor((__exp - Date.now() / 1000) / 86400)
+  }, [user])
+  const expiring_soon = __days_left >= 0 && __days_left <= 3 && !read_only
+
   const session_value = useMemo(
     () => ({ user, sign_out, read_only }),
     [user, sign_out, read_only],
@@ -397,6 +407,7 @@ export function TopbarProvider({
           {children}
         </DashboardShell>
         <ExpiredAccountModal read_only={read_only} />
+        <ExpiringSoonModal days_left={__days_left} visible={expiring_soon} />
       </TopbarContext.Provider>
     </SessionContext.Provider>
   )

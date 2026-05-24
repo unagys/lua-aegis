@@ -94,18 +94,18 @@ async function __issue_key_for_discord(
   discord_id: string,
   note      : string | null,
   key_expire: number | null,
+  pre_resolved?: { discord_username?: string | null; discord_avatar?: string | null },
 
 ): Promise<{ ok: true; user: users_dal.user_row } | { ok: false; reason: string }> {
 
   const __script_id = project.scripts?.[0]?.id
   if (!__script_id) return { ok: false, reason: 'Project has no scripts to bind keys to' }
 
-  // - resolve Discord username + avatar server-side via the cached /api/v3/discord/user/details core. -\\
-  // -  the bot used to pass these as body fields, but the dashboard now owns the lookup so callers     -\\
-  // -  don't need DISCORD_BOT_TOKEN. cache hit → ~0ms; cold → ~200-500ms (1h TTL). null on Discord     -\\
-  // -  failure → degrade gracefully, the row stores null for both fields and the dashboard falls back -\\
-  // -  to its initial-letter avatar.                                                                   -\\
-  const __dc = await discord_user_lookup(discord_id).catch(() => null)
+  // - if caller already has username/avatar (e.g. bot fetched from Discord cache), skip the API      - \\
+  // - lookup entirely. otherwise fall back to server-side resolve via discord_user_lookup (LRU cache  - \\
+  // - → DB → Discord API with bot token round-robin). null on failure → degrade gracefully.            - \\
+  const __has_pre = pre_resolved?.discord_username
+  const __dc = __has_pre ? null : await discord_user_lookup(discord_id).catch(() => null)
 
   const __key = __gen_key()
   try {
@@ -114,8 +114,8 @@ async function __issue_key_for_discord(
       script_id       : __script_id,
       user_key        : __key,
       discord_id,
-      discord_username: __dc?.username   ?? null,
-      discord_avatar  : __dc?.avatar_url ?? null,
+      discord_username: pre_resolved?.discord_username ?? __dc?.username   ?? null,
+      discord_avatar  : pre_resolved?.discord_avatar   ?? __dc?.avatar_url ?? null,
       key_note        : note,
       key_expire      : key_expire,
     })
@@ -130,9 +130,11 @@ async function __issue_key_for_discord(
 // !!! POST — whitelist (single or bulk depending on body shape) !!! \\
 
 const __post_single_schema = z.object({
-  discord_id : z.string().regex(__discord_id_re),
-  note       : z.string().max(256).optional(),
-  expire_time: z.union([z.string(), z.number()]).optional(),
+  discord_id      : z.string().regex(__discord_id_re),
+  discord_username: z.string().max(64).optional(),
+  discord_avatar  : z.string().max(256).nullable().optional(),
+  note            : z.string().max(256).optional(),
+  expire_time     : z.union([z.string(), z.number()]).optional(),
 })
 
 const __post_bulk_schema = z.object({
@@ -258,7 +260,10 @@ export async function handle_users_post(
     return NextResponse.json(models.err_response('Failed to validate plan limit', 'INTERNAL'), { status: 500, headers: hdrs })
   }
 
-  const __r = await __issue_key_for_discord(project, parsed.data.discord_id, parsed.data.note ?? null, __exp.expire)
+  const __r = await __issue_key_for_discord(project, parsed.data.discord_id, parsed.data.note ?? null, __exp.expire, {
+    discord_username: parsed.data.discord_username ?? null,
+    discord_avatar  : parsed.data.discord_avatar   ?? null,
+  })
   if (!__r.ok) {
     // - refund the reserved slot since the issue failed - \\
     if (__consumed) await plan_enforcement.release_keys(account_id, 1)

@@ -96,17 +96,10 @@ export async function handle_system_announcement(req: NextRequest): Promise<Next
         expires_at: account.expiry_date_unix,
         read_only : false,
       })
-    } else if (__remain <= __WARN_SECONDS) {
-      list.push({
-        id        : `acct_expiring_7d:${account.uuid}`,
-        kind      : 'expiry_warning',
-        level     : 'warning',
-        title     : 'Account expiring soon',
-        message   : `${Math.ceil(__remain / 86400)} days left before your account expires.`,
-        expires_at: account.expiry_date_unix,
-        read_only : false,
-      })
     }
+    // - expiry warning banner removed — replaced by ExpiringSoonModal (3-day pre-expiry modal    - \\
+    // - in components/features/expiring_soon_modal.tsx). the banner was redundant + always-visible - \\
+    // - which annoyed users. modal shows once/day, dismissible, same info.                        - \\
   }
 
   // - merge in any global announcements (maintenance, etc.) - \\

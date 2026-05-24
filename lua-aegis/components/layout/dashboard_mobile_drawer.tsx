@@ -19,6 +19,7 @@ import { useManageGuildLink }        from '@/lib/use_manage_guild_link'
 import { useProjectSubNav }          from '@/lib/use_project_sub_nav'
 import type { nav_item }             from '@/components/layout/sidebar'
 import type { session_user }         from '@/components/layout/topbar'
+import { DiscordAvatarImage }        from '@/components/discord_avatar'
 
 import { Avatar }                    from '@hui-component/avatar'
 import { Popover }                   from '@hui-component/popover'
@@ -222,7 +223,7 @@ export function DashboardMobileDrawer({
                 className ="flex items-center gap-3 w-full px-2.5 py-2.5 rounded-full bg-transparent hover:bg-white/[0.04] transition-colors"
               >
                 <Avatar size="sm" className="w-8 h-8 text-[12px] shrink-0">
-                  <Avatar.Image src={avatar_url ?? ''} alt={user.username} />
+                  <DiscordAvatarImage src={avatar_url} discord_id={user.discord_id} alt={user.username} />
                   <Avatar.Fallback>{user.username[0]?.toUpperCase() ?? '?'}</Avatar.Fallback>
                 </Avatar>
                 <span className="text-[14px] font-medium text-white/85 truncate">{user.username}</span>

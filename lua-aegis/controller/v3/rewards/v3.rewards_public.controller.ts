@@ -21,6 +21,7 @@ import { detect_bot_signals,
 import { proj_users_cache_invalidate }       from '@core/cache/projects_users_cache'
 import { account_details_cache_invalidate }  from '@core/cache/account_details_cache'
 import { rewards_overview_cache_invalidate } from '@core/cache/rewards_overview_cache'
+import * as postback_token_cache             from '@core/cache/postback_token_cache'
 import { hmac_sign, sha256 }                  from '@core/crypto/hash'
 import * as projects                        from '@core/database/dal/projects'
 import * as users                           from '@core/database/dal/users'
@@ -1003,19 +1004,29 @@ export async function handle_postback(
     return new NextResponse('rate_limited', { status: 429 })
   }
 
-  const sb = (await import('@core/database/supabase')).get_supabase()
-  // - direct supabase query — no DAL function for this since it's only called from here, - \\
-  // - and we want the smallest possible code path.                                         - \\
-  const { data, error } = await sb
-    .from('accounts')
-    .select('id')
-    .eq('postback_token', params.postback_token)
-    .maybeSingle()
+  // - cache the postback_token → owner_id resolution. owners rotate this rarely (manual paste     - \\
+  // - into Lootlabs dashboard), so 5-min TTL is safe. cache miss falls through to PG. invalidation - \\
+  // - happens explicitly in the rotate endpoint (caller's responsibility).                          - \\
+  let owner_id = await postback_token_cache.postback_token_owner_get(params.postback_token)
+  if (!owner_id) {
 
-  if (error || !data) {
-    // - 404 (not 401) — postback URLs are unguessable; a bad token means the owner          - \\
-    // - rotated theirs or pasted a stale value. don't confirm or deny existence.            - \\
-    return new NextResponse('not_found', { status: 404 })
+    const sb = (await import('@core/database/supabase')).get_supabase()
+    // - direct supabase query — no DAL function for this since it's only called from here, - \\
+    // - and we want the smallest possible code path.                                         - \\
+    const { data, error } = await sb
+      .from('accounts')
+      .select('id')
+      .eq('postback_token', params.postback_token)
+      .maybeSingle()
+
+    if (error || !data) {
+      // - 404 (not 401) — postback URLs are unguessable; a bad token means the owner          - \\
+      // - rotated theirs or pasted a stale value. don't confirm or deny existence.            - \\
+      return new NextResponse('not_found', { status: 404 })
+    }
+    owner_id = (data as { id: string }).id
+    // - seed the cache so subsequent postbacks for this same owner skip the PG hop. - \\
+    void postback_token_cache.postback_token_owner_seed(params.postback_token, owner_id)
   }
 
   const click_id  = req.nextUrl.searchParams.get('click_id')  ?? ''
@@ -1026,12 +1037,39 @@ export async function handle_postback(
     return new NextResponse('bad', { status: 400 })
   }
 
+  // - bind postback to a real, in-progress click that belongs to the SAME owner as the postback_token. - \\
+  // - without this, any attacker who learns an owner's postback_token (the only "secret" — pasted into - \\
+  // - Lootlabs, displayed in dashboard) can forge S2S postbacks pointing at ANY click_token, including - \\
+  // - clicks under rewards they don't own. that bypasses Lootlabs's ad-view requirement entirely and    - \\
+  // - lets the attacker mint keys without the visitor watching ads — financial-impact + Lootlabs ToS    - \\
+  // - violation risk. legitimate Lootlabs postbacks ALWAYS echo our `puid` which is the click_token, so - \\
+  // - cross-checking it against reward_clicks here adds no real failure mode for valid traffic.         - \\
+  // - return 200 on any mismatch (instead of 404) so Lootlabs's retry doesn't flood us — the postback   - \\
+  // - is genuinely "ack'd and discarded" from their side.                                                - \\
+  const click = await reward_clicks.click_by_token(click_id).catch(() => null)
+  if (!click) {
+    console.log(`[ - REWARDS - ] postback rejected: unknown click_token (owner=${owner_id})`)
+    return new NextResponse('ok', { status: 200 })
+  }
+  if (click.status !== 'in_progress' && click.status !== 'processing') {
+    // - terminal state (completed/abandoned/blocked) — postback is stale, drop silently. - \\
+    console.log(`[ - REWARDS - ] postback rejected: click in terminal state=${click.status}`)
+    return new NextResponse('ok', { status: 200 })
+  }
+  const __reward = await rewards.reward_by_id(click.reward_id).catch(() => null)
+  if (!__reward || __reward.owner_id !== owner_id) {
+    // - postback_token belongs to one owner, click belongs to another owner's reward. cross-owner       - \\
+    // - forgery — drop. logging owner mismatch so it's discoverable in case of leaked-token incident.   - \\
+    console.log(`[ - REWARDS - ] postback rejected: owner mismatch (token_owner=${owner_id}, reward_owner=${__reward?.owner_id})`)
+    return new NextResponse('ok', { status: 200 })
+  }
+
   // - hash the IP with the same salt the click row used at /start so verify_completion's   - \\
   // - IP cross-check is a hash-to-hash comparison. raw IP never persists.                    - \\
   const ip_hash = ip_raw ? await hash_ip(ip_raw, __SESSION_SECRET()) : null
 
   await reward_postbacks.postback_insert_or_ignore({
-    owner_id : (data as { id: string }).id,
+    owner_id,
     provider : 'Lootlabs',
     click_id,
     ip_hash,

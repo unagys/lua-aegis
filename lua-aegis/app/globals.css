@@ -20,6 +20,20 @@
 }
 .animate-dmx-ring { animation: dmx-ring 1.2s ease-in-out infinite; }
 
+/* - error/empty pages — staggered fade-up entrance. each child sets its own animation-delay - */
+/* - inline; the blur+rise resolves over 0.8s. reduced-motion guard below disables it.        - */
+@keyframes err-rise {
+  from { opacity: 0; transform: translateY(20px); filter: blur(6px); }
+  to   { opacity: 1; transform: translateY(0);    filter: blur(0);   }
+}
+.err-rise {
+  animation     : err-rise 0.8s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change   : transform, opacity;
+}
+@media (prefers-reduced-motion: reduce) {
+  .err-rise { animation: none; }
+}
+
 @theme inline {
   --font-sans : var(--font-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono : var(--font-sans), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;

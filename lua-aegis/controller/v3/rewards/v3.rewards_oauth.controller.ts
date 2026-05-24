@@ -71,9 +71,33 @@ function get_redirect_uri(): string {
 
 }
 
-function jwt_secret(): Uint8Array {
+// - HIGH-3 fix: separate secret for visitor reward OAuth so a JWT_SECRET leak doesn't also         - \\
+// - compromise the reward visitor flow (and vice versa). falls back to JWT_SECRET if                - \\
+// - JWT_REWARDS_SECRET is unset — graceful migration, no forced env change on deploy.                - \\
+function jwt_rewards_secret(): Uint8Array {
 
+  const __val = process.env.JWT_REWARDS_SECRET
+  if (__val && __val.length >= 32) return new TextEncoder().encode(__val)
   return new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
+
+}
+
+// - verify visitor cookies/state JWTs: try JWT_REWARDS_SECRET first, then fall back to JWT_SECRET   - \\
+// - so cookies minted BEFORE the secret rotation are still accepted during the migration window.    - \\
+// - once all visitors have re-OAuth'd (24h TTL on visitor cookie), remove the fallback.             - \\
+async function jwt_verify_visitor(raw: string): Promise<jose.JWTVerifyResult | null> {
+
+  try {
+    return await jose.jwtVerify(raw, jwt_rewards_secret(), { algorithms: ['HS256'] })
+  } catch {
+    // - fallback: try old JWT_SECRET in case cookie was minted before rotation - \\
+    const __fallback = new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
+    try {
+      return await jose.jwtVerify(raw, __fallback, { algorithms: ['HS256'] })
+    } catch {
+      return null
+    }
+  }
 
 }
 
@@ -89,7 +113,9 @@ export async function read_visitor_discord(req: NextRequest): Promise<visitor_di
   const raw = req.cookies.get(__visitor_cookie_key)?.value
   if (!raw) return null
   try {
-    const { payload } = await jose.jwtVerify(raw, jwt_secret(), { algorithms: ['HS256'] })
+    const result = await jwt_verify_visitor(raw)
+    if (!result) return null
+    const { payload } = result
     if (typeof payload.discord_id !== 'string' || typeof payload.username !== 'string') return null
     return {
       discord_id: payload.discord_id,
@@ -138,7 +164,7 @@ export async function handle_oauth_start(req: NextRequest, params: { slug: strin
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
     .setExpirationTime(`${__state_ttl_s}s`)
-    .sign(jwt_secret())
+    .sign(jwt_rewards_secret())
 
   const url = new URL(__discord_auth_url)
   url.searchParams.set('client_id'    , __discord_client_id)
@@ -205,7 +231,9 @@ export async function handle_oauth_callback(req: NextRequest): Promise<NextRespo
   // - verify state JWT + cookie nonce - \\
   let slug: string
   try {
-    const { payload } = await jose.jwtVerify(state, jwt_secret(), { algorithms: ['HS256'] })
+    const __verified = await jwt_verify_visitor(state)
+    if (!__verified) return fail('invalid_state')
+    const { payload } = __verified
     if (payload.purpose !== 'visitor_oauth' || typeof payload.slug !== 'string' || typeof payload.nonce !== 'string') {
       return fail('bad_state')
     }
@@ -268,7 +296,7 @@ export async function handle_oauth_callback(req: NextRequest): Promise<NextRespo
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
     .setExpirationTime(`${__visitor_cookie_ttl}s`)
-    .sign(jwt_secret())
+    .sign(jwt_rewards_secret())
 
   const out = NextResponse.redirect(new URL(`/ad-reward/${slug}`, get_base_url()), { status: 302 })
   out.cookies.set(__visitor_cookie_key, cookie_jwt, {

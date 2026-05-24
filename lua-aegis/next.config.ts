@@ -13,12 +13,20 @@ const __action_origins   : string[] = ['localhost:3000']
 if (__dev_origin_host) __action_origins.push(`${__dev_origin_host}:3000`)
 
 const config: NextConfig = {
-  output            : 'standalone',
-  allowedDevOrigins : __dev_origins,
+  output                     : 'standalone',
+  distDir                    : process.env.NEXT_DIST_DIR || '.next',
+  poweredByHeader            : false,
+  productionBrowserSourceMaps: false,
+  allowedDevOrigins          : __dev_origins,
   // - register .md / .mdx as routable page extensions so app/(docs)/docs/<slug>/page.mdx works. - \\
-  pageExtensions    : ['ts', 'tsx', 'js', 'jsx', 'md', 'mdx'],
+  pageExtensions             : ['ts', 'tsx', 'js', 'jsx', 'md', 'mdx'],
   experimental: {
     serverActions: { allowedOrigins: __action_origins },
+  },
+  // - production: strip console.* from app code at build time. console.error stays so real errors - \\
+  // - tetap nyampe ke browser. node_modules nggak ke-strip — di-handle runtime ConsoleSilencer.    - \\
+  compiler: {
+    removeConsole: { exclude: ['error'] },
   },
   // - include loader template + branding in standalone output for runtime fs reads - \\
   outputFileTracingIncludes: {
@@ -41,6 +49,16 @@ const config: NextConfig = {
       './core/loader/loader.template.lua',
       './core/loader/loader.obfuscated.luau',
     ],
+  },
+  // - override Cache-Control for /_next/static/ to remove `immutable`. Next.js default sends       - \\
+  // - `public, max-age=31536000, immutable` which traps 404 responses in browser disk cache       - \\
+  // - FOREVER (Chrome never revalidates immutable entries, even after cache clear). with            - \\
+  // - `must-revalidate` the browser checks origin after 1h, so a deploy-race 404 self-heals.       - \\
+  async headers() {
+    return [{
+      source: '/_next/static/:path*',
+      headers: [{ key: 'Cache-Control', value: 'public, max-age=3600, must-revalidate' }],
+    }]
   },
   images: {
     remotePatterns: [

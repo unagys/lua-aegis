@@ -1,36 +1,95 @@
 #!/usr/bin/env bash
-# - on-VPS deploy script. pulls latest main, installs, builds all 3 apps, reloads PM2.               - \\
-# - invoked by the GitHub Action over SSH, or run manually:  bash deploy/deploy.sh                   - \\
-# - assumes the repo is cloned at $APP_DIR and each app already has its prod .env in place.           - \\
+# - smart zero-downtime deploy. detects which package changed via git diff, only rebuilds what's    - \\
+# - needed. e.g. user bot change → skip website + admin bot build entirely.                         - \\
 set -euo pipefail
 
 APP_DIR="${APP_DIR:-/srv/lua-aegis}"
 cd "$APP_DIR"
 
+# - capture current HEAD before pulling so we can diff against it after reset.                      - \\
+PREV_HEAD=$(git rev-parse HEAD)
+
 echo "[ - DEPLOY - ] fetching latest main"
 git fetch --prune origin
 git reset --hard origin/main
 
-# - website: full install (build needs devDeps; start:ws needs tsx at runtime) - \\
-# - NODE_ENV=production forces the loader-safe guard (prebuild) into STRICT mode — fails the   - \\
-# - build on dev_mode=true / weak fallback secrets instead of just warning.                     - \\
-# - build-loader regenerates core/loader/loader.obfuscated.luau from the VPS prod .env          - \\
-# - (NEXT_PUBLIC_APP_URL + BOOTSTRAP_SECRET + LURAPH_API_KEY/LURAPH_ENABLED), so the served      - \\
-# - loader always carries the prod base_url + current template — never a stale dev-built copy.   - \\
-echo "[ - DEPLOY - ] building lua-aegis (website)"
-( cd lua-aegis \
-    && npm ci \
-    && NODE_ENV=production npm run build-loader \
-    && NODE_ENV=production npm run build )
+NEW_HEAD=$(git rev-parse HEAD)
 
-echo "[ - DEPLOY - ] building lua-aegis-bot"
-( cd lua-aegis-bot && npm ci && npm run build )
+# - detect which packages have changes between old and new HEAD.                                    - \\
+# - deploy/ changes → rebuild everything (the script itself might affect build).                    - \\
+CHANGED=$(git diff --name-only "$PREV_HEAD" "$NEW_HEAD")
 
-echo "[ - DEPLOY - ] building lua-aegis-user-bot"
-( cd lua-aegis-user-bot && npm ci && npm run build )
+HAS_WEB=$(echo "$CHANGED" | grep -c '^lua-aegis/' || true)
+HAS_BOT=$(echo "$CHANGED" | grep -c '^lua-aegis-bot/' || true)
+HAS_UBOT=$(echo "$CHANGED" | grep -c '^lua-aegis-user-bot/' || true)
+HAS_DEPLOY=$(echo "$CHANGED" | grep -c '^deploy/' || true)
+HAS_ROOT=$(echo "$CHANGED" | grep -cE '^(package\.json|\.env|ecosystem\.config)' || true)
 
-echo "[ - DEPLOY - ] reloading PM2 (zero-downtime)"
-pm2 reload ecosystem.config.js --update-env
-pm2 save
+# - deploy/ or root config changed → rebuild all to be safe.                                       - \\
+if [ "$HAS_DEPLOY" -gt 0 ] || [ "$HAS_ROOT" -gt 0 ]; then
+  echo "[ - DEPLOY - ] deploy/ or root config changed → rebuilding ALL packages"
+  HAS_WEB=1; HAS_BOT=1; HAS_UBOT=1
+fi
 
-echo "[ - DEPLOY - ] done"
+# - fallback: if nothing matched (e.g. CLAUDE.md only), skip all builds.                           - \\
+if [ "$HAS_WEB" -eq 0 ] && [ "$HAS_BOT" -eq 0 ] && [ "$HAS_UBOT" -eq 0 ]; then
+  echo "[ - DEPLOY - ] no package changes detected — skipping builds"
+fi
+
+# !!! ZERO-DOWNTIME WEBSITE BUILD !!! \\
+if [ "$HAS_WEB" -gt 0 ]; then
+  echo "[ - DEPLOY - ] building lua-aegis (website) → .next.new (zero-downtime)"
+  ( cd lua-aegis \
+      && npm ci \
+      && NODE_ENV=production npm run build-loader \
+      && rm -rf .next.new \
+      && NEXT_DIST_DIR=.next.new NODE_ENV=production npm run build )
+
+  echo "[ - DEPLOY - ] swapping .next.old ← .next ← .next.new"
+  ( cd lua-aegis \
+      && rm -rf .next.old \
+      && mv .next .next.old 2>/dev/null || true \
+      && mv .next.new .next )
+else
+  echo "[ - DEPLOY - ] skipping lua-aegis (website) — no changes"
+fi
+
+# !!! ADMIN BOT BUILD !!! \\
+if [ "$HAS_BOT" -gt 0 ]; then
+  echo "[ - DEPLOY - ] building lua-aegis-bot"
+  ( cd lua-aegis-bot && npm ci && npm run build )
+else
+  echo "[ - DEPLOY - ] skipping lua-aegis-bot — no changes"
+fi
+
+# !!! USER BOT BUILD !!! \\
+if [ "$HAS_UBOT" -gt 0 ]; then
+  echo "[ - DEPLOY - ] building lua-aegis-user-bot"
+  ( cd lua-aegis-user-bot && npm ci && npm run build )
+else
+  echo "[ - DEPLOY - ] skipping lua-aegis-user-bot — no changes"
+fi
+
+# - only reload services that were rebuilt. pm2 reload = graceful (zero-downtime).                  - \\
+RELOADED=0
+if [ "$HAS_WEB" -gt 0 ]; then
+  echo "[ - DEPLOY - ] reloading lua-aegis-web"
+  pm2 reload lua-aegis-web --update-env
+  RELOADED=1
+fi
+if [ "$HAS_BOT" -gt 0 ]; then
+  echo "[ - DEPLOY - ] reloading lua-aegis-bot"
+  pm2 reload lua-aegis-bot --update-env
+  RELOADED=1
+fi
+if [ "$HAS_UBOT" -gt 0 ]; then
+  echo "[ - DEPLOY - ] reloading lua-aegis-user-bot"
+  pm2 reload lua-aegis-user-bot --update-env
+  RELOADED=1
+fi
+
+if [ "$RELOADED" -gt 0 ]; then
+  pm2 save
+fi
+
+echo "[ - DEPLOY - ] done — rebuilt: web=$HAS_WEB bot=$HAS_BOT ubot=$HAS_UBOT"

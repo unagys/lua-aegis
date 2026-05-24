@@ -121,14 +121,20 @@ export async function handle_v9_heartbeat(req: NextRequest): Promise<NextRespons
     return v9.v9_unauthorized('session_not_found', opts, ip_hash, { session_id })
   }
   if (__binding === 'mismatch') {
-    // - portable-session attempt detected = tamper type 3. force-expire (contain leak) + ban user  - \\
-    // - (auto-ban via v9_tamper_kick) so the bound credentials can't be reused even with a fresh    - \\
-    // - /v9/init.                                                                                    - \\
+    // - HWID changed = tamper type 3. different device using a stolen session. force-expire +       - \\
+    // - permanent ban so the bound credentials can't be reused even with a fresh /v9/init.           - \\
     if (__raw_session.project_id) {
       await sessions_dal.session_force_expire(session_id, __raw_session.project_id).catch(() => {})
     }
     const __uname_hb3 = typeof __session_meta.roblox_username === 'string' ? __session_meta.roblox_username : null
-    return v9.v9_tamper_kick({ type_code: 3, opts, ip_hash, project_id: __raw_session.project_id ?? '', ban_duration_s: null, user_id: __raw_session.user_id ?? null, hwid_hash: probe_hwid, roblox_username: __uname_hb3, meta: { session_id, bound_vs_probe: 'ip_or_hwid_diff' } })
+    return v9.v9_tamper_kick({ type_code: 3, opts, ip_hash, project_id: __raw_session.project_id ?? '', ban_duration_s: null, user_id: __raw_session.user_id ?? null, hwid_hash: probe_hwid, roblox_username: __uname_hb3, meta: { session_id, bound_vs_probe: 'hwid_diff' } })
+  }
+  if (__binding === 'ip_changed') {
+    // - HWID same, IP different. normal behavior: mobile network switch, ISP DHCP renewal, VPN     - \\
+    // - reconnect. audit-only (no ban, no session kill). update the stored IP so next heartbeat     - \\
+    // - matches — prevents repeated ip_changed audit floods for the same roaming event.             - \\
+    audit.audit_auth_failure({ reason: 'ip_roamed', endpoint: 'v9.heartbeat', ip_hash, session_id })
+    await sessions_dal.session_update_bound_ip(session_id, __raw_session.project_id ?? '', ip_hash).catch(() => {})
   }
   if (__binding === 'unbound') {
     // - v9 endpoint hit a session that was created without bindings (shouldn't happen post-migration  - \\

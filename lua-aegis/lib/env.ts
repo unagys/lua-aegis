@@ -63,6 +63,7 @@ const __known_weak_secrets: ReadonlySet<string> = new Set([
   '72e089c9-8b8c-4a1c-9fbb-cc214d0c8b3',
   'dev-refresh-secret-change-me-in-production-0000000000000000',
   'dev-signup-secret-change-me-in-production-0000000000000000',
+  'dev-rewards-jwt-secret-change-me-in-production-00000000000',
   '',
 ])
 
@@ -75,6 +76,7 @@ const __critical_secret_names: ReadonlySet<string> = new Set([
   'SESSION_SECRET',
   'SCRIPT_ENCRYPTION_KEY',
   'SCRIPT_HMAC_SECRET',
+  'JWT_REWARDS_SECRET',
   'REWARDS_HMAC_SECRET',
   'SIGNUP_TOKEN_SECRET',
   'BOOTSTRAP_SECRET',

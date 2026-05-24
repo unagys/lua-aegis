@@ -445,6 +445,32 @@ export async function session_set_binding(
 }
 
 /**
+ * @description update the bound IP hash when the session's device roams to a new network. called
+ *   from heartbeat on 'ip_changed' result so subsequent heartbeats match without re-firing the
+ *   ip_roamed audit entry. HWID stays immutable — only IP is mutable.
+ * @param {string} session_id
+ * @param {string} project_id
+ * @param {string} new_ip_hash
+ * @returns {Promise<void>}
+ */
+export async function session_update_bound_ip(
+  session_id : string,
+  project_id : string,
+  new_ip_hash: string,
+): Promise<void> {
+
+  const { error } = await get_supabase()
+    .from('sessions')
+    .update({ bound_ip_hash: new_ip_hash })
+    .eq('session_id', session_id)
+    .eq('project_id', project_id)
+
+  if (error) throw error
+  await session_cache_invalidate(session_id)
+
+}
+
+/**
  * @description constant-time check of an inbound (ip_hash, hwid_hash) tuple against the values
  *   bound at /v9/start. returns 'unbound' for sessions created before migration 034 (or via v8) so
  *   callers can decide whether to fail-closed (v9 controllers) or skip the check (v8 fallback).
@@ -463,7 +489,7 @@ export async function session_check_binding(
   project_id : string,
   probe      : { ip_hash: string; hwid_hash: string },
 
-): Promise<'match' | 'mismatch' | 'unbound' | 'not_found'> {
+): Promise<'match' | 'mismatch' | 'ip_changed' | 'unbound' | 'not_found'> {
 
   const { data, error } = await get_supabase()
     .from('sessions')
@@ -483,13 +509,24 @@ export async function session_check_binding(
 
   // - constant-time string comparison. lengths must match (both sha256 hex = 64 chars).      - \\
   // - if lengths somehow differ we treat as mismatch rather than throwing — fail-closed.     - \\
-  if (__ip_b.length !== probe.ip_hash.length || __hwid_b.length !== probe.hwid_hash.length) {
-    return 'mismatch'
+  // - IP + HWID are checked SEPARATELY so the caller can distinguish "IP roamed" (benign —   - \\
+  // - mobile network switch, ISP DHCP renewal) from "HWID changed" (real tamper — different   - \\
+  // - device using a stolen session). previous code merged both into one diff accumulator,    - \\
+  // - so an innocent IP change triggered a permanent ban (false positive reported 2026-05-22). - \\
+  const __hwid_len_ok = __hwid_b.length === probe.hwid_hash.length
+  let __hwid_diff = __hwid_len_ok ? 0 : 1
+  if (__hwid_len_ok) {
+    for (let i = 0; i < __hwid_b.length; i++) __hwid_diff |= __hwid_b.charCodeAt(i) ^ probe.hwid_hash.charCodeAt(i)
   }
-  let __diff = 0
-  for (let i = 0; i < __ip_b.length;   i++) __diff |= __ip_b.charCodeAt(i)   ^ probe.ip_hash.charCodeAt(i)
-  for (let i = 0; i < __hwid_b.length; i++) __diff |= __hwid_b.charCodeAt(i) ^ probe.hwid_hash.charCodeAt(i)
-  return __diff === 0 ? 'match' : 'mismatch'
+  if (__hwid_diff !== 0) return 'mismatch'
+
+  // - HWID matches. IP may differ (roaming) — that's 'ip_changed', not a tamper signal.      - \\
+  const __ip_len_ok = __ip_b.length === probe.ip_hash.length
+  let __ip_diff = __ip_len_ok ? 0 : 1
+  if (__ip_len_ok) {
+    for (let i = 0; i < __ip_b.length; i++) __ip_diff |= __ip_b.charCodeAt(i) ^ probe.ip_hash.charCodeAt(i)
+  }
+  return __ip_diff === 0 ? 'match' : 'ip_changed'
 
 }
 

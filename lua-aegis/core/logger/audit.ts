@@ -64,7 +64,8 @@ export type auth_failure_reason =
   | 'envelope_parse'      // - malformed envelope                                                   - \\
   | 'nonce_replay'        // - DB INSERT 23505 — nonce already consumed                             - \\
   | 'nonce_store_error'   // - DB write failed; fail-closed                                         - \\
-  | 'binding_mismatch'    // - heartbeat (ip, hwid) tuple doesn't match /start binding              - \\
+  | 'binding_mismatch'    // - heartbeat HWID doesn't match /start binding (real tamper)             - \\
+  | 'ip_roamed'           // - heartbeat IP changed but HWID same (benign network roaming)          - \\
   | 'binding_unbound'     // - v9 endpoint hit a session with no binding (post-migration anomaly)   - \\
   | 'session_expired'     // - session row TTL elapsed                                              - \\
   | 'session_not_found'   // - unknown session_id                                                   - \\
