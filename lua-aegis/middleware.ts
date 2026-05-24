@@ -428,6 +428,12 @@ export async function middleware(req: NextRequest) {
       return NextResponse.redirect(`${env.ads_url}${pathname}${req.nextUrl.search}`, 301)
     }
 
+    // - docs subdomain root → redirect to /docs landing page. browsers hitting docs.luaegis.net      - \\
+    // - expect the docs index, not a bare 404.                                                       - \\
+    if (__sub === 'docs' && pathname === '/') {
+      return NextResponse.redirect(`${env.docs_url}/docs`, 308)
+    }
+
     // - host-path mismatch → 404. dev / unknown hosts pass through.                                 - \\
     if (__sub === 'api'    && !__is_api_path(pathname))    return new NextResponse('Not Found', { status: 404 })
     if (__sub === 'ads'    && !__is_ads_path(pathname))    return new NextResponse('Not Found', { status: 404 })
