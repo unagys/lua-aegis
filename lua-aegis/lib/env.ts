@@ -252,6 +252,10 @@ export const env = {
   api_url          : require_url_in_prod('NEXT_PUBLIC_API_URL',    'http://192.168.1.5:3000'),
   ads_url          : require_url_in_prod('NEXT_PUBLIC_ADS_URL',    'http://192.168.1.5:3000'),
   loader_url       : require_url_in_prod('NEXT_PUBLIC_LOADER_URL', 'http://192.168.1.5:3000'),
+  // -   docs_url    — public documentation site (docs.luaegis.net) - \\
+  // -   sdk_url     — public SDK surface (sdk.luaegis.net), e.g. /sdk/keycheck called from Roblox - \\
+  docs_url         : require_url_in_prod('NEXT_PUBLIC_DOCS_URL',   'http://192.168.1.5:3000'),
+  sdk_url          : require_url_in_prod('NEXT_PUBLIC_SDK_URL',    'http://192.168.1.5:3000'),
   // - CORS allowlist for api subdomain. comma-separated origins (e.g. https://luaegis.net,https://www.luaegis.net). - \\
   // - falls back to [app_url] when unset.                                                                  - \\
   cors_allowed_origins: parse_origins('CORS_ALLOWED_ORIGINS', require_url_in_prod('NEXT_PUBLIC_APP_URL', 'http://192.168.1.5:3000')),

@@ -1,0 +1,142 @@
+<h2>Manage Server — Refined Layout</h2>
+<p class="subtitle">Berdasarkan spec yang barusan: multi-project, utility, bot settings (plan-gated), danger zone, satu Save button.</p>
+
+<div class="mockup">
+  <div class="mockup-header">Manage: My Test Server</div>
+  <div class="mockup-body">
+
+    <!-- header row -->
+    <div style="display:flex;align-items:center;gap:12px;padding-bottom:12px;border-bottom:1px solid rgba(255,255,255,0.08);margin-bottom:14px">
+      <div style="font-size:13px;color:rgba(255,255,255,0.65)">← Back</div>
+      <div style="width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,#4ade80,#22c55e)"></div>
+      <div style="flex:1">
+        <div style="font-size:14px;font-weight:600">My Test Server</div>
+        <div style="font-size:10.5px;color:rgba(255,255,255,0.4)">512 members · Bot online · Synced 12s ago</div>
+      </div>
+      <a style="font-size:11px;color:rgba(88,101,242,0.85)">⤴ Open in Discord</a>
+    </div>
+
+    <!-- LINKED PROJECTS -->
+    <div style="margin-bottom:14px">
+      <p style="font-size:10px;color:rgba(255,255,255,0.45);margin-bottom:8px;letter-spacing:0.05em">🔗 LINKED PROJECTS</p>
+
+      <!-- Project A card -->
+      <div style="border:1px solid rgba(255,255,255,0.07);border-radius:10px;padding:12px;margin-bottom:8px;background:rgba(255,255,255,0.02)">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <div style="font-size:12.5px;font-weight:600">Project A</div>
+          <div style="display:flex;gap:6px">
+            <button class="mock-button" style="font-size:10px;padding:3px 8px">Loader</button>
+            <button class="mock-button" style="font-size:10px;padding:3px 8px">Edit Message</button>
+            <button style="background:rgba(248,113,113,0.1);border:1px solid rgba(248,113,113,0.25);color:rgb(252,165,165);font-size:10px;padding:3px 8px;border-radius:6px">Remove</button>
+          </div>
+        </div>
+        <div style="font-size:10.5px;color:rgba(255,255,255,0.55);line-height:1.7;display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <div>Channel: <code style="background:rgba(255,255,255,0.05);padding:1px 5px;border-radius:3px">#welcome</code></div>
+          <div>Message: <code style="background:rgba(255,255,255,0.05);padding:1px 5px;border-radius:3px">82xxxxxxx</code></div>
+          <div>Manager: <code style="background:rgba(255,255,255,0.05);padding:1px 5px;border-radius:3px">@admin</code></div>
+          <div>Buyer: <code style="background:rgba(255,255,255,0.05);padding:1px 5px;border-radius:3px">@customer</code></div>
+        </div>
+      </div>
+
+      <!-- Project B card (collapsed) -->
+      <div style="border:1px solid rgba(255,255,255,0.07);border-radius:10px;padding:12px;margin-bottom:8px;background:rgba(255,255,255,0.02)">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div style="font-size:12.5px;font-weight:600">Project B <span style="font-size:10px;color:rgba(255,255,255,0.4);font-weight:400">#general · @booster · @vip</span></div>
+          <div style="display:flex;gap:6px">
+            <button class="mock-button" style="font-size:10px;padding:3px 8px">Loader</button>
+            <button class="mock-button" style="font-size:10px;padding:3px 8px">Edit Message</button>
+            <button style="background:rgba(248,113,113,0.1);border:1px solid rgba(248,113,113,0.25);color:rgb(252,165,165);font-size:10px;padding:3px 8px;border-radius:6px">Remove</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- hint -->
+      <div style="font-size:10.5px;color:rgba(255,255,255,0.4);padding:8px 12px;background:rgba(88,101,242,0.06);border-left:2px solid rgba(88,101,242,0.5);border-radius:0 6px 6px 0">
+        ⓘ Buat link project baru, run <code style="background:rgba(255,255,255,0.06);padding:1px 5px;border-radius:3px">/set_panel</code> di Discord server. Linking ga bisa via dashboard.
+      </div>
+    </div>
+
+    <!-- UTILITY -->
+    <div style="margin-bottom:14px">
+      <p style="font-size:10px;color:rgba(255,255,255,0.45);margin-bottom:8px;letter-spacing:0.05em">⚙ UTILITY</p>
+      <div style="border:1px solid rgba(255,255,255,0.07);border-radius:10px;padding:12px;background:rgba(255,255,255,0.02)">
+        <div style="font-size:12px;font-weight:500;margin-bottom:8px">Moderation Logs</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:11px">
+          <div>
+            <label style="color:rgba(255,255,255,0.6);display:block;margin-bottom:4px">Channel</label>
+            <select class="mock-input" style="width:100%;font-size:11px;padding:6px">
+              <option>— Pick a channel —</option>
+              <option>#mod-log</option>
+              <option>#audit</option>
+            </select>
+          </div>
+          <div>
+            <label style="color:rgba(255,255,255,0.6);display:block;margin-bottom:4px">— or — Webhook URL</label>
+            <input class="mock-input" placeholder="https://discord.com/api/webhooks/..." style="width:100%;font-size:11px;padding:6px">
+          </div>
+        </div>
+        <div style="font-size:10px;color:rgba(255,255,255,0.4);margin-top:6px">Pick one. Webhook overrides channel kalau dua-duanya di-set.</div>
+      </div>
+    </div>
+
+    <!-- BOT SETTINGS -->
+    <div style="margin-bottom:14px">
+      <p style="font-size:10px;color:rgba(255,255,255,0.45);margin-bottom:8px;letter-spacing:0.05em">🤖 BOT SETTINGS <span style="background:linear-gradient(135deg,#fbbf24,#f59e0b);color:#1a1a1a;padding:1px 6px;border-radius:4px;font-size:9px;font-weight:600;margin-left:6px">MAX PLAN</span></p>
+      <div style="border:1px solid rgba(255,255,255,0.07);border-radius:10px;padding:12px;background:rgba(255,255,255,0.02)">
+        <div style="font-size:10.5px;color:rgba(255,255,255,0.5);margin-bottom:10px">Per-server bot appearance. Changes applied immediately via Discord API, ga di-persist ke DB.</div>
+        <div style="display:grid;grid-template-columns:80px 1fr 80px 1fr;gap:10px;font-size:11px;align-items:center">
+          <div style="width:60px;height:60px;border-radius:50%;background:rgba(255,255,255,0.05);border:1px dashed rgba(255,255,255,0.2);display:flex;align-items:center;justify-content:center;font-size:9px;color:rgba(255,255,255,0.4)">Avatar</div>
+          <button class="mock-button" style="font-size:10px;padding:6px 10px">Upload avatar</button>
+          <div style="height:30px;border-radius:6px;background:rgba(255,255,255,0.05);border:1px dashed rgba(255,255,255,0.2);display:flex;align-items:center;justify-content:center;font-size:9px;color:rgba(255,255,255,0.4)">Banner</div>
+          <button class="mock-button" style="font-size:10px;padding:6px 10px">Upload banner</button>
+        </div>
+        <div style="margin-top:10px;font-size:11px">
+          <label style="color:rgba(255,255,255,0.6);display:block;margin-bottom:4px">Description / bio</label>
+          <textarea class="mock-input" placeholder="Bot description for this server..." style="width:100%;min-height:50px;font-size:11px;padding:6px;resize:vertical"></textarea>
+        </div>
+      </div>
+    </div>
+
+    <!-- DANGER -->
+    <div style="margin-bottom:14px">
+      <p style="font-size:10px;color:rgba(248,113,113,0.65);margin-bottom:8px;letter-spacing:0.05em">⚠ DANGER ZONE</p>
+      <div style="border:1px solid rgba(248,113,113,0.2);border-radius:10px;padding:12px;background:rgba(248,113,113,0.04);display:flex;justify-content:space-between;align-items:center">
+        <div style="font-size:11px;color:rgba(255,255,255,0.65)">Logout from this server. Bot tetap di server, tapi binding ke account dilepas. Semua linked projects + panels ikut hilang.</div>
+        <button style="background:rgba(248,113,113,0.18);border:1px solid rgba(248,113,113,0.35);color:rgb(252,165,165);font-size:11px;padding:6px 12px;border-radius:6px;flex-shrink:0;margin-left:10px">Logout</button>
+      </div>
+    </div>
+
+    <!-- SAVE BAR -->
+    <div style="position:sticky;bottom:0;display:flex;justify-content:flex-end;padding-top:12px;border-top:1px solid rgba(255,255,255,0.08);background:rgba(12,12,14,0.85);backdrop-filter:blur(8px)">
+      <button class="mock-button" style="background:#5865F2;border-color:#5865F2;color:white;font-size:12px;padding:8px 18px;font-weight:600">Save changes</button>
+    </div>
+
+  </div>
+</div>
+
+<h3 style="margin-top:2rem">⚠ Dua ambiguity yang perlu diputusin:</h3>
+
+<div class="options">
+  <div class="option" data-choice="desc-nickname" onclick="toggleSelect(this)">
+    <div class="letter">1</div>
+    <div class="content">
+      <h3>"Bot Description" — Discord ga punya per-guild bot bio</h3>
+      <p>Discord cuma support <strong>per-guild member nickname + avatar + banner</strong> via <code>PATCH /guilds/{id}/members/@me</code>. Bot description itu GLOBAL (kena semua server).<br><br>
+      <strong>Pilihan:</strong><br>
+      (a) Rename jadi "Server nickname" — set bot's nick in that server (e.g. ganti "Lua Aegis" jadi "MyShop Bot")<br>
+      (b) Drop Description, cuma avatar + banner aja yang per-server<br>
+      (c) Description tetap, tapi save ke DB kita aja (cuma ditampilkan di dashboard, ga ke Discord)</p>
+    </div>
+  </div>
+  <div class="option" data-choice="save-scope" onclick="toggleSelect(this)">
+    <div class="letter">2</div>
+    <div class="content">
+      <h3>"Save changes" button — scope-nya apa aja?</h3>
+      <p>Bot Settings tadi disebut "ga ke save ke database" — applied immediately on upload. Tapi ada satu Save button di pojok kanan bawah.<br><br>
+      <strong>Pilihan:</strong><br>
+      (a) Save button cover SEMUA kecuali Bot Settings (avatar/banner upload langsung). Save dipake buat Utility + per-project edits.<br>
+      (b) Save button cover semua section termasuk Bot Settings (upload jadi cuma "stage", baru applied saat Save). Konsisten tapi nambah satu klik.<br>
+      (c) Tiap section punya save button sendiri (lebih granular, no global Save).</p>
+    </div>
+  </div>
+</div>

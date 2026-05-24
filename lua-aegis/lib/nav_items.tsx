@@ -1,6 +1,7 @@
 // - lua-aegis sidebar nav items shared across layout + mobile trigger - \\
 import { Widget, FolderWithFiles,
          UserRounded, Gift,
+         LinkCircle,
          Notebook, PenNewSquare,
          History, WalletMoney,
          Key, UsersGroupRounded,
@@ -31,6 +32,13 @@ export const __nav_items: nav_item[] = [
     label: 'Rewards',
     exact: false,
     icon : (a) => <Gift            size={16} color={a ? '#fff' : 'rgba(255,255,255,0.35)'} weight="Bold" />,
+  },
+  {
+    href         : '/integrations/discord',
+    label        : 'Discord Bot',
+    section_title: 'Integrations',
+    exact        : false,
+    icon         : (a) => <LinkCircle    size={16} color={a ? '#fff' : 'rgba(255,255,255,0.35)'} weight="Bold" />,
   },
 ]
 

@@ -656,12 +656,12 @@ const UserSection = memo(function UserSection({
 // - now ships its own <MarketingNavbar /> — and since the match is `=== p || startsWith(p + '/')`, - \\
 // - listing '/' bails ONLY on the exact root, not on every route. /terms, /privacy-policy, /cookies - \\
 // - live in the (marketing) group and inherit MarketingNavbar too, so they bail here as well.        - \\
-const __DEV_TOPBAR_HIDDEN_PREFIXES = ['/', '/rewards-flow', '/ad-reward', '/terms', '/privacy-policy', '/cookies']
+const __DEV_TOPBAR_HIDDEN_PREFIXES = ['/', '/rewards-flow', '/ad-reward', '/terms', '/privacy-policy', '/cookies', '/docs']
 
 // - dashboard routes get the left full-height mobile drawer (DashboardMobileDrawer); everything    - \\
 // - else keeps the bottom-sheet. /project is intentionally excluded — those pages own their mobile - \\
 // - config + nav, so they stay on the bottom-sheet path.                                            - \\
-const __DASHBOARD_DRAWER_PREFIXES = ['/dashboard', '/scripts', '/users', '/rewards', '/keys', '/analytics', '/settings']
+const __DASHBOARD_DRAWER_PREFIXES = ['/dashboard', '/scripts', '/users', '/rewards', '/keys', '/analytics', '/settings', '/integrations', '/project']
 
 export function Topbar({
   nav_state,

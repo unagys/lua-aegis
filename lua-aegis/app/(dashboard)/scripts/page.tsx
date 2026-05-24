@@ -494,14 +494,14 @@ export default function ScriptsPage() {
                     </Button>
                     <Dropdown.Popover placement="bottom end">
                       <Dropdown.Menu onAction={key => {
-                        if (key === 'copy-uuid') navigator.clipboard.writeText(project.uuid).then(() => toast.success('Project UUID copied')).catch(() => {})
+                        if (key === 'copy-uuid') navigator.clipboard.writeText(project.uuid).then(() => toast.success('Project ID copied')).catch(() => {})
                         if (key === 'edit')       router.push(`/project/${project.uuid}`)
                         if (key === 'delete')   { set_delete_project(project); delete_project_state.open() }
                       }}>
                         <Dropdown.Item id="detail"   textValue="Project Detail"><Label>Project Detail</Label></Dropdown.Item>
                         <Dropdown.Item id="edit"     textValue="Edit Project">  <Label>Edit Project</Label>  </Dropdown.Item>
                         <Dropdown.Section>
-                          <Dropdown.Item id="copy-uuid" textValue="Copy Project UUID">           <Label>Copy Project UUID</Label>           </Dropdown.Item>
+                          <Dropdown.Item id="copy-uuid" textValue="Copy Project ID">           <Label>Copy Project ID</Label>           </Dropdown.Item>
                           <Dropdown.Item id="delete"    textValue="Delete Project" variant="danger"><Label>Delete Project</Label></Dropdown.Item>
                         </Dropdown.Section>
                       </Dropdown.Menu>
@@ -587,7 +587,7 @@ export default function ScriptsPage() {
                                     if (key === 'edit')      set_edit_script({ script, project_uuid: project.uuid })
                                     if (key === 'copy-uuid') {
                                       if (navigator?.clipboard?.writeText) {
-                                        navigator.clipboard.writeText(script.uuid).then(() => toast.success('Script UUID copied')).catch(() => {})
+                                        navigator.clipboard.writeText(script.uuid).then(() => toast.success('Script ID copied')).catch(() => {})
                                       } else {
                                         const _el = document.createElement('textarea')
                                         _el.value = script.uuid
@@ -597,7 +597,7 @@ export default function ScriptsPage() {
                                         _el.select()
                                         document.execCommand('copy')
                                         document.body.removeChild(_el)
-                                        toast.success('Script UUID copied')
+                                        toast.success('Script ID copied')
                                       }
                                     }
                                     if (key === 'delete')   { set_delete_script({ script, project_uuid: project.uuid }); delete_script_state.open() }
@@ -607,7 +607,7 @@ export default function ScriptsPage() {
                                     <Dropdown.Item id="edit"     textValue="Edit Script">    <Label>Edit Script</Label>    </Dropdown.Item>
                                     <Dropdown.Item id="download" textValue="Download Loader"><Label>Download Loader</Label></Dropdown.Item>
                                     <Dropdown.Section>
-                                      <Dropdown.Item id="copy-uuid" textValue="Copy Script UUID">             <Label>Copy Script UUID</Label>             </Dropdown.Item>
+                                      <Dropdown.Item id="copy-uuid" textValue="Copy Script ID">             <Label>Copy Script ID</Label>             </Dropdown.Item>
                                       <Dropdown.Item id="delete"    textValue="Delete Script" variant="danger"><Label>Delete Script</Label></Dropdown.Item>
                                     </Dropdown.Section>
                                   </Dropdown.Menu>

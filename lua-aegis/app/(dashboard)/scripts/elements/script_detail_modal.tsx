@@ -452,7 +452,7 @@ export function ScriptDetailModal({ script, project_uuid, state }: script_detail
                         <div className="flex items-center gap-4 px-5 py-2.5">
                           <div className="flex items-center gap-2.5 w-44 shrink-0">
                             <Copy size={13} color="currentColor" weight="Bold" className="text-foreground/35" />
-                            <span className="text-[13px] text-foreground/40">Script UUID</span>
+                            <span className="text-[13px] text-foreground/40">Script ID</span>
                           </div>
                           <button
                             type     ="button"
