@@ -428,6 +428,17 @@ export async function middleware(req: NextRequest) {
       return NextResponse.redirect(`${env.ads_url}${pathname}${req.nextUrl.search}`, 301)
     }
 
+    // - backward-compat: luaegis.net/api/v3/auth/by-discord* → api.luaegis.net (browser-visible OAuth   - \\
+    // - callback). narrow to this ONE path because /api/v3/* is normally same-origin XHR (no redirect    - \\
+    // - safe to follow) — but THIS path is a Discord-initiated GET that browsers will gladly chase. if   - \\
+    // - the Discord portal still has a stale luaegis.net redirect URI registered, or any in-flight       - \\
+    // - OAuth init was emitted under the old (wrong) DISCORD_REDIRECT_URI env, this self-heals the       - \\
+    // - callback to the right host instead of 404'ing. real fix lives in v3.auth_by_discord.controller   - \\
+    // - which now derives __redirect_uri from env.api_url — this is the safety net.                       - \\
+    if (__sub === 'main' && pathname === '/api/v3/auth/by-discord') {
+      return NextResponse.redirect(`${env.api_url}${pathname}${req.nextUrl.search}`, 301)
+    }
+
     // - docs subdomain root → redirect to /docs landing page. browsers hitting docs.luaegis.net      - \\
     // - expect the docs index, not a bare 404.                                                       - \\
     if (__sub === 'docs' && pathname === '/') {

@@ -26,15 +26,16 @@ const __discord_auth_url = 'https://discord.com/api/oauth2/authorize'
 const __discord_token_url = 'https://discord.com/api/oauth2/token'
 const __discord_user_url  = 'https://discord.com/api/users/@me'
 
-// - SECURITY: redirect_uri / base_url MUST come from server-controlled env, never from the      - \\
-// - Host header. previously the helpers fell back to `req.headers.get('host')` when env was      - \\
-// - missing — an attacker who controls the Host (no upstream Host allowlist) could inject        - \\
-// - `Host: evil.example` on the OAuth init request and have Discord redirect the authorization   - \\
-// - code to a domain they control (account takeover when the Discord app has a wildcard redirect  - \\
-// - URI registered, or in any dev/staging env where DISCORD_REDIRECT_URI isn't set).               - \\
-// - resolved once at module load — req_secret throws in production if missing.                      - \\
-const __redirect_uri = env.req_secret('DISCORD_REDIRECT_URI', 'http://192.168.1.5:3000/api/v3/auth/by-discord')
-const __base_url     = env.req_secret('NEXT_PUBLIC_WEB_URL',  'http://192.168.1.5:3000')
+// - SECURITY: redirect_uri / base_url MUST come from the config-pinned env helpers in @/lib/env, - \\
+// - never from req.headers.host. host-header poisoning → Discord redirects the auth code to a    - \\
+// - domain the attacker controls (account takeover when the Discord app has wildcard redirects).  - \\
+// - PR-2 4-subdomain split: dashboard OAuth init + callback BOTH live on api.luaegis.net (single   - \\
+// - host → __atmc__oauth_state__ cookie readable across the round-trip). only the FINAL redirect    - \\
+// - lands on luaegis.net (dashboard). same pattern as v3.rewards_oauth.controller.ts:50-71 which     - \\
+// - derives from ads_url. raw DISCORD_REDIRECT_URI / NEXT_PUBLIC_WEB_URL env reads were retired —     - \\
+// - if those drifted from api_url / app_url, callbacks 404'd on the wrong host.                       - \\
+const __redirect_uri = `${env.env.api_url.replace(/\/+$/, '')}/api/v3/auth/by-discord`
+const __base_url     = env.env.app_url.replace(/\/+$/, '')
 
 interface discord_user {
   id          : string
@@ -71,6 +72,7 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
     '/login',
     '/dashboard',
     '/integrations/discord',                 // - regrant flow returns here after Discord consent - \\
+    '/settings/profile',                     // - email-not-loaded fallback link on the profile page - \\
   ])
   const safe_return_path = __allowed_return_paths.has(return_path) ? return_path : '/dashboard'
 

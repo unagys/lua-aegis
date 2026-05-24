@@ -196,7 +196,7 @@ export default function ProfilePage() {
               <span className="text-[13px] text-foreground/30 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
                 Not loaded —{' '}
                 <a
-                  href={api_url('/api/v3/auth/discord?return_to=/settings/profile')}
+                  href={api_url('/api/v3/auth/by-discord?return=/settings/profile')}
                   className="text-foreground/50 underline underline-offset-2 hover:text-foreground/80 transition-colors whitespace-nowrap"
                 >
                   sign in again

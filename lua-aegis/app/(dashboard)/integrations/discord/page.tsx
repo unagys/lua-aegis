@@ -14,7 +14,7 @@ import { Refresh,
          LinkCircle,
          AltArrowRight }              from '@solar-icons/react'
 import { DiscordLogo }                 from '@/components/icons/discord_logo'
-import { cn }                          from '@/lib/utils'
+import { cn, api_url }                 from '@/lib/utils'
 import { Button }                      from '@hui-component/button'
 import { Card }                        from '@hui-component/card'
 import { Skeleton }                    from '@hui-component/skeleton'
@@ -199,7 +199,10 @@ export default function DiscordBotPage() {
     // - `identify email guilds`. without this, Discord silently re-grants the OLD scope and the    - \\
     // - page loops in regrant_required forever. return=/integrations/discord brings them back here  - \\
     // - after auth (instead of /dashboard).                                                          - \\
-    window.location.href = '/api/v3/auth/by-discord?return=/integrations/discord&force_consent=1'
+    // - api_url() prepends NEXT_PUBLIC_API_URL so top-level navigation (which bypasses the fetch     - \\
+    // - interceptor) lands on api.luaegis.net in prod — without it the relative path 404s on        - \\
+    // - luaegis.net under 4-subdomain routing.                                                       - \\
+    window.location.href = api_url('/api/v3/auth/by-discord?return=/integrations/discord&force_consent=1')
   }, [])
 
   return (
