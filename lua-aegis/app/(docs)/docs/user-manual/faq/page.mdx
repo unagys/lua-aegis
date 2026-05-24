@@ -1,44 +1,65 @@
 ---
 title: "FAQ"
 icon : "question"
-description: "Quick answers to the most common operational questions."
+description: "Quick answers to the most common questions we get."
 ---
 
 # FAQ
 
-## Why doesn't my script see `LA_*` macros at runtime?
+<AccordionGroup>
 
-Intentional. The loader runs in a sealed environment to prevent your script source from snooping on Lua Aegis internals. If you need server-validated data (premium status, expiry, Discord ID), use the [SDK library](/docs/sdk-key-check) — its `api.check_key()` call returns the same data, just routed through a signed endpoint.
+  <Accordion title="My customer says their key doesn't work. What do I check first?">
+    Open the user's row in the **Users** tab and walk through the status badge:
 
-## Can I have one key work across multiple projects?
+    - If the badge reads **Banned**, switch to the Manage tab on the user detail modal to see the ban reason. Turn the toggle off there if you want to lift the ban. See [Blacklist](/docs/user-manual/blacklist) for the full flow.
+    - If it reads **HWID Reset**, the user's hardware ID was cleared and is waiting to rebind on the next execution. Ask them to run the script again. See [HWID reset](/docs/user-manual/hwid-reset).
+    - If it reads **Whitelisted** and they still can't run, check the **Days Left** column on the same row for expiry, and confirm they are using a supported executor.
 
-Not directly. Each project has its own user list. If a customer pays for two products, [whitelist them](/docs/user-manual/whitelisting) in both projects. You can streamline this with the bulk import or webhook integration.
+    If none of those explain it, ping us on [Discord](https://redirect.luaegis.net/discord) with the project UUID and the customer's Discord ID. We can pull the activity log from our side.
+  </Accordion>
 
-## Are my scripts encrypted on Lua Aegis servers?
+  <Accordion title="Why does my local script error with `LGS_ScriptName is nil`?">
+    The `LGS_*` macros only exist when the script runs through the Lua Aegis loader. While you are testing locally, every `LGS_*` global is `nil` and reading it throws.
 
-Yes. Source is AES-256-GCM-encrypted at rest. The decryption key never leaves the loader runtime. Even a database leak doesn't expose customer scripts in plaintext.
+    Paste the local-development block at the top of your source so the macros stay defined in dev mode and the real values take over in production. The snippet is on [Projects & Scripts → Local development](/docs/user-manual/projects#local-development).
+  </Accordion>
 
-## How fast does Shutdown actually reach a running session?
+  <Accordion title="What executors are supported?">
+    Lua Aegis only allows a curated set of trusted executors at the loader stage. Anything outside that set is rejected with an "unsupported executor" message.
 
-Median ~700ms in production. The loader heartbeats every 1s, and on heartbeat the client checks for shutdown signals. Worst case is one heartbeat interval (~1s).
+    The set updates as new executors release and as old ones drift out of compliance, so the safest source of truth is [Discord](https://redirect.luaegis.net/discord). Ask there for what is accepted right now if a customer is hitting the rejection.
+  </Accordion>
 
-## What happens if my Lua Aegis subscription expires?
+  <Accordion title="Why isn't a user's session showing in the Active Sessions tab?">
+    The Active Sessions tab only shows sessions when the script has **Heartbeat Connection** enabled in its settings. With heartbeat off, the dashboard cannot see live sessions even while users are running your script.
 
-Existing whitelisted users keep working for **14 days** after expiry (grace period). New whitelist additions, script edits, and bulk imports are blocked until you renew.
+    Re-enable it on the script and the next execution will appear in the tab. See [Sessions](/docs/user-manual/sessions) for the full surface and the data the dashboard records per session.
+  </Accordion>
 
-## My customer says their key doesn't work — what do I check first?
+  <Accordion title="Can one key work across multiple projects?">
+    No. Each project has its own user list, so a key whitelisted in Project A does not grant access to Project B.
 
-In order:
+    If a customer paid for both products, whitelist them in both projects. The bulk import flow on [Whitelisting](/docs/user-manual/whitelisting) makes it quick to mirror a large list from one project to another.
+  </Accordion>
 
-1. **Blacklist** — open the project's [Blacklist](/docs/user-manual/blacklist) tab and search their Discord ID / HWID / key.
-2. **Expiry** — open their user row in the Users tab and check the expiry date.
-3. **HWID lock** — they may have changed devices. Use [Reset HWID](/docs/user-manual/hwid-reset).
-4. **Executor** — Lua Aegis only allows certain trusted executors. If they're on an unsupported one, the loader silently rejects them.
+  <Accordion title="Can I rate-limit a specific user?">
+    Limits are set on the project, not on individual users. Open the project's Settings tab and adjust **Instance limit** (concurrent sessions per user) and **Account limit** (linked Roblox accounts per user). Both default to unlimited; lowering them applies the cap to every user on that project.
+  </Accordion>
 
-## Can I rate-limit a specific customer?
+  <Accordion title="Are my uploaded scripts safe?">
+    Yes. Your source is processed when you upload it and only the protected output is kept on our servers. The original file is removed once processing completes.
+  </Accordion>
 
-Per-project, not per-user. Use the project's **Instance limit** in [Settings](/docs/user-manual/projects) to cap concurrent sessions per user. If you need finer control, fire a webhook on session-start and reject through the webhook response.
+  <Accordion title="How fast does a shutdown reach a running session?">
+    When the client is on the live socket, the shutdown lands in well under a second. When the client has dropped to the HTTP fallback path, it lands on the next heartbeat, typically within 25 seconds. The dashboard shows you which path the action took and reports success once the client acknowledges.
+  </Accordion>
 
-## Where do I get help?
+  <Accordion title="Why does the loader bar freeze at 67%?">
+    The 67% mark covers the loader's authentication round-trip plus its integrity checks. On slow executors or high-latency networks this can take a few seconds, during which the bar text changes from "Loading User Data" to "Authenticating session" and then "Executing script". If the bar sits there longer than ten seconds, the network call to our server has stalled — ask the user to retry, and if it persists, send us the executor and region on Discord.
+  </Accordion>
 
-[Discord](https://redirect.luaegis.net/discord) — we usually reply within an hour. Include your project UUID + the customer's Discord ID in the message and we can dig into the activity log directly.
+  <Accordion title="Where do I get help?">
+    On [Discord](https://redirect.luaegis.net/discord), we usually reply within an hour. Include your project UUID and the customer's Discord ID and we can dig into the activity log directly.
+  </Accordion>
+
+</AccordionGroup>

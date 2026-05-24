@@ -3283,6 +3283,11 @@ lua_aegis.bootstrapper.steps = {
         local config   = ctx.config
         local user_key = ctx.user_key
 
+        -- - bump the progress bar OFF 67% before the pre-/start anti-tamper sweep + the network    - \\
+        -- - round-trip to /api/v9/auth/start. without this the bar visibly hangs for 2-5s on slow   - \\
+        -- - executors / high-RTT connections. pure UX — no behavior change, no security trade.      - \\
+        lua_aegis.debug.edit(2.3, 3, 'Authenticating session')
+
         -- - anti-tamper between /init response and /start request: closes the window where an    - \\
         -- - attacker could hook ak1.decrypt during /init to also capture /start's response          - \\
         -- - (which contains cdn_key — the key needed to decrypt the script blob). runs for FFA too  - \\
@@ -3355,6 +3360,11 @@ lua_aegis.bootstrapper.steps = {
     __execute_script = function(ctx)
 
         local stdlib = ctx.stdlib
+
+        -- - bump the progress bar before the pre-exec anti-tamper sweep + cdn blob decrypt. covers   - \\
+        -- - the second visible chunk of the 67% → 100% gap so the user sees movement instead of a    - \\
+        -- - stuck bar. pure UX — anti-tamper still runs in full, decrypt still runs in full.          - \\
+        lua_aegis.debug.edit(2.7, 3, 'Executing script')
 
         -- - second anti-tamper pass — catches hooks installed during the network round-trips. - \
         -- - runs for FFA too now (HWID-blacklist on detect). the window between cdn_blob decrypt   - \

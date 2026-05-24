@@ -1,45 +1,63 @@
 ---
-title: "Blacklist"
+title: "Blacklisting a user"
 icon : "lock"
-description: "Permanent and temporary bans by Discord ID, HWID, or script key."
+description: "Block a user from running your script, either temporarily for a set duration or permanently."
 ---
 
 # Blacklist
 
-When you need to ban a customer entirely — refunds, chargebacks, ToS violations — use the project's **Blacklist** tab.
+Blacklisting a user blocks them from running your script. The block takes effect on the user's next loader call. Sessions that are already running keep going until they next contact the server, which then disconnects them.
 
-<ImagePlaceholder
-  hint   ="screenshot · blacklist tab"
-  caption="The blacklist for a project. Each row: identifier, reason, duration, who added it, expiry."
-/>
+Blacklists are scoped to one user on one project. To blacklist a customer across several projects, repeat the steps on each one.
 
-## What you can blacklist by
+## From the dashboard
 
-- **Discord ID** — most common; bans the user across all their devices.
-- **HWID fingerprint** — bans a specific machine, regardless of Discord account. Useful when one user creates multiple accounts.
-- **Script key** — bans a specific key, without affecting the Discord ID it's tied to.
+<Steps>
 
-## Duration
+  <Step
+    title   ="Open the user's detail modal"
+    image   ="/assets/docs/_usermanual/blacklistingakey/1.png"
+    imageAlt="Users list with the eye icon highlighted on the user's row"
+  >
+    Open the Users page, either at the top level or from inside a project, and click the eye icon on the user's row.
+  </Step>
 
-Every blacklist entry has a **duration** field.
+  <Step
+    title   ="Switch to the Manage tab"
+    image   ="/assets/docs/_usermanual/blacklistingakey/2.png"
+    imageAlt="User detail modal with the Manage tab highlighted"
+  >
+    Inside the modal, click the **Manage** tab.
+  </Step>
 
-- **Permanent** — duration set to `null`. Stays banned forever.
-- **Temporary** — count down in real time. Once the duration elapses, the entry auto-deletes and the user is allowed back in.
+  <Step
+    title   ="Turn the Blacklist user toggle on"
+    image   ="/assets/docs/_usermanual/blacklistingakey/3.png"
+    imageAlt="Manage tab showing the Blacklist user row with its toggle highlighted"
+  >
+    In the **Moderation** section, find the **Blacklist user** row and turn the toggle on. The subtitle "Block script resolution" confirms that the loader will reject this user on the next call.
+  </Step>
 
-Configurable defaults live in `core/blacklist/*.json` and can be overridden per-project.
+  <Step
+    title   ="Set a reason and duration, then save"
+    image   ="/assets/docs/_usermanual/blacklistingakey/4.png"
+    imageAlt="Blacklist fields revealed: reason input, expire date picker, and Permanent toggle"
+  >
+    With the toggle on, two more fields appear. Fill in a **Reason** for the blacklist; the field is optional, but if you leave it blank the user sees a generic notice instead. The reason you type here is shown to the user on their loader when they try to run the script, so write it the way you want them to read it. Pick an **Expire date** for the blacklist to lift on its own, or click **Permanent** to keep it on indefinitely. While Permanent is on, the date picker is greyed out.
 
-## Velocity-fail (auto) bans
+    Click **Save Changes** at the bottom. The blacklist takes effect immediately and the user's row in the Users list flips to a **Banned** badge.
+  </Step>
 
-When Lua Aegis auto-bans a user for suspicious behavior — too many HWID resets in a short window, too many concurrent sessions, executor signature mismatch — the ban is **always temporary, never permanent**.
-
-<Info title="Why auto-bans are time-limited">
-  You always have the chance to manually upgrade an auto-ban to permanent after reviewing the activity log. This protects against false positives during noisy rollouts. Manual bans you add yourself can be permanent if you choose.
-</Info>
+</Steps>
 
 ## Lifting a blacklist
 
-Open the entry row, click **Remove**. Effective immediately — the user can load again on their next loader call (no waiting for cache).
+Open the user's detail modal, switch to the Manage tab, and turn the **Blacklist user** toggle off. Save the modal. The user can run your script again on their next loader call.
 
-## Next
+Temporary blacklists also lift themselves once the expire date passes. No manual action is needed; the loader starts accepting the user again on the next call after the date elapses.
 
-If you've worked through every page in this section and still have questions, the [FAQ](/docs/user-manual/faq) covers the most common ones.
+## Auto-bans from tamper detection
+
+Lua Aegis writes its own blacklist entries when the loader catches tampering or forged credentials during the authentication handshake. These bans are decided by the server, not by you, and they show up the same way as a manual blacklist: the user's row flips to **Banned** with a server-supplied reason such as `Tampering detected — anti-tamper hook`.
+
+Some categories ban for a fixed window and lift themselves; others stay until you remove them. Open the user's Manage tab to review the entry. If you believe the ban was a false positive (for example, an executor update that tripped the integrity check), turn the toggle off there and the user is unbanned immediately.

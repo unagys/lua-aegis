@@ -29,8 +29,10 @@ export const __docs_nav: docs_nav_group[] = [
       { href: '/docs/user-manual/whitelisting', label: 'Whitelisting'                    },
       { href: '/docs/user-manual/hwid-reset',   label: 'HWID reset'                },
       { href: '/docs/user-manual/sessions',     label: 'Sessions'                  },
-      { href: '/docs/user-manual/blacklist',    label: 'Blacklist'                 },
-      { href: '/docs/user-manual/faq',          label: 'FAQ'                       },
+      { href: '/docs/user-manual/blacklist',                  label: 'Blacklist'                   },
+      { href: '/docs/user-manual/discord-bot-configuration',  label: 'Discord bot configuration'   },
+      { href: '/docs/user-manual/key-check-library',          label: 'Key Check Library'           },
+      { href: '/docs/user-manual/faq',                        label: 'FAQ'                         },
     ],
   },
 ]
