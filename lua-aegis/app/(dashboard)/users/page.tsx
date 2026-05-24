@@ -80,10 +80,16 @@ function map_user(u: proj_user_entry, project_uuid: string): user_view {
   const days_left = u.key_expire != null
     ? Math.max(0, Math.floor((u.key_expire - now_s) / 86400))
     : null
+  // - status comes from the controller (proj_user_status): 'banned' | 'expired' | 'no_hwid' |    - \\
+  // - 'assigned'. 'no_hwid' means the user is in a pending-rebind state (fingerprint cleared by   - \\
+  // - reset OR never bound). once /v9/init re-binds a fresh HWID, the controller flips status to  - \\
+  // - 'assigned' → badge clears to 'whitelisted'. previously this used `total_resets > 0` which   - \\
+  // - is a LIFETIME counter (never decremented), so the badge stuck on "HWID Reset" forever even  - \\
+  // - after the user successfully re-executed the script.                                          - \\
   const status: user_status =
-    u.banned           ? 'banned'     :
-    u.total_resets > 0 ? 'hwid_reset' :
-                           'whitelisted'
+    u.banned               ? 'banned'     :
+    u.status === 'no_hwid' ? 'hwid_reset' :
+                             'whitelisted'
   return {
     id               : u.user_uuid,
     project_uuid,

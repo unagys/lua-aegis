@@ -37,7 +37,7 @@ export function useManageGuildLink(): manage_guild_link | null {
     if (cached) { set_guild_name(cached); return }
 
     let cancelled = false
-    fetch(`/api/v3/integrations/discord/guilds/${guild_id}`, { credentials: 'same-origin' })
+    fetch(`/api/v3/integrations/discord/guilds/${guild_id}`, { credentials: 'include' })
       .then(r => r.json())
       .then(json => {
         if (cancelled) return
