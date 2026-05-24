@@ -9,14 +9,15 @@ import { pop_panel_setup }                                   from '@utils/panel_
 import { render_panel_message }                              from '@utils/panel_message_render'
 import {
   panel_create,
+  panel_delete,
   panel_set_message_id,
 }                                                            from '@managers/guild_panels.manager'
 
 // - panel_customize:<nonce> modal handler — final step of the /set_panel flow.                       - \\
 // -  pops the pending record, INSERTs bot_guild_panels with the operator-customized title + desc,     - \\
 // -  posts the buyer-facing panel message to the chosen channel, then patches message_id back onto    - \\
-// -  the row. on any failure between INSERT and post, the row is left intact (deletable via the       - \\
-// -  out-of-scope /delete_panel command later).                                                        - \\
+// -  the row. if the channel POST fails the row is rolled back so the operator can just retry         - \\
+// -  /set_panel after fixing perms — no orphan rows, no manual /delete_panel needed.                   - \\
 
 register_modal('panel_customize:', async (interaction: ModalSubmitInteraction) => {
 
@@ -130,21 +131,20 @@ register_modal('panel_customize:', async (interaction: ModalSubmitInteraction) =
     })
     __message_id = __msg.id
   } catch (err) {
-    const msg = error.extract_err_msg(err)
     error.debug_err('PANEL_CUSTOMIZE_POST', err)
-    // - the row exists but the panel message wasn't posted. surface the error so the operator can      -\\
-    // -  decide to /delete_panel + retry (or fix channel perms + manually re-render). don't auto-rollback. -\\
+    // - rollback: drop the row we just inserted so the failed setup leaves no orphan. swallow the     -\\
+    // -  delete error — if it somehow fails the next /set_panel will surface a unique-constraint hit   -\\
+    // -  and the operator can clean up manually with /delete_panel.                                    -\\
+    await panel_delete(__row.id, __pending.guild_id).catch(e => {
+      error.debug_err('PANEL_CUSTOMIZE_ROLLBACK', e)
+    })
     await interaction.editReply({
       ...component.build_message({
         components: [
           component.container({
-            accent_color: component.accent.warning,
+            accent_color: component.accent.danger,
             components  : [
-              component.text('## Panel Created — But Message Post Failed'),
-              component.divider(),
-              component.text(`- Error: \`${msg}\``),
-              component.text(`- Panel ID: \`${__row.id}\``),
-              component.text('Verify the bot has **View Channel** + **Send Messages** in <#' + __pending.channel_id + '>, then retry by running `/set_panel` again (or use `/delete_panel` to remove this row first).'),
+              component.text(`## Failed to Create Panel\nThe bot can't post in <#${__pending.channel_id}>. Give it **View Channel** + **Send Messages**, then run \`/set_panel\` again.`),
             ],
           }),
         ],
