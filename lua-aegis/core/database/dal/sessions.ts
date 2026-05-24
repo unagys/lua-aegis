@@ -247,24 +247,12 @@ export async function session_refresh(
   const __now        = Math.floor(Date.now() / 1000)
   const __expires_at = __now + extend_s
 
-  // - Redis-first path: re-SEED the cached row with an advanced expires_at + fresh TTL. we must      - \\
-  // - rewrite the STORED expires_at field, not just bump the Redis key TTL — otherwise the cached    - \\
-  // - row's expires_at stays frozen at its seed value, and once real time passes it, session_get's   - \\
-  // - freshness guard (`cached.expires_at > now`) rejects the row and falls through to PG, whose      - \\
-  // - expires_at is ALSO stale on this path → null → live WS sessions get spuriously kicked ~1 TTL    - \\
-  // - window (~60s) after start (server.ts WS tick reads via session_get). re-seeding keeps the cache - \\
-  // - authoritative; PG is only consulted on a cache miss. re-seed with only_if_exists (Redis XX) so   - \\
-  // - a force_expire / delete that DEL'd the key between our get and this write can't be resurrected — - \\
-  // - XX refuses to recreate a missing key, so a kicked session stays dead.                            - \\
-  const cached = await session_cache_get(session_id)
-  if (cached) {
-    const __fresh = { ...cached, expires_at: __expires_at }
-    await session_cache_seed(__fresh, extend_s, true)
-    return __fresh
-  }
-
-  // - PG fallback: original UPDATE path. fires when Redis is unavailable, cache evicted, or first - \\
-  // - heartbeat after session_start (cache not yet seeded).                                        - \\
+  // - PG IS AUTHORITATIVE. always UPDATE PG so the dashboard list query (sessions_active_by_user, - \\
+  // - which hits PG directly) and the periodic purge (sessions_purge_expired) see the right        - \\
+  // - expires_at. previously this function returned early on a cache hit and only wrote PG on a    - \\
+  // - cache miss — PG `expires_at` drifted behind cache, the purge job deleted the still-live row,  - \\
+  // - and the WS-tick's `session_get` kept hitting the warm cache forever, leaving a phantom        - \\
+  // - session that the dashboard couldn't see.                                                       - \\
   const { data, error } = await get_supabase()
     .from('sessions')
     .update({ expires_at: __expires_at })
@@ -276,9 +264,17 @@ export async function session_refresh(
   if (error) throw error
   const row = (data as session_row | null) ?? null
 
-  // - seed cache on PG success so next heartbeats stay on the Redis path. - \\
-  if (row) await session_cache_seed(row, extend_s)
+  // - PG row gone (purged / force-expired / deleted) — invalidate cache so a subsequent session_get - \\
+  // - can't resurrect a ghost from Redis. the WS tick reads via session_get next, so this is what    - \\
+  // - lets the orphan branch in server.ts fire and shut down the dangling socket.                    - \\
+  if (!row) {
+    await session_cache_invalidate(session_id).catch(() => {})
+    return null
+  }
 
+  // - happy path: keep cache warm so the next read on the WS-tick / heartbeat path stays in Redis - \\
+  // - and skips the PG round-trip.                                                                  - \\
+  await session_cache_seed(row, extend_s)
   return row
 
 }
@@ -312,6 +308,12 @@ export async function sessions_purge_expired(limit = 5000): Promise<void> {
     .in('session_id', ids)
 
   if (del_err) throw del_err
+
+  // - invalidate cache for every purged id so the WS-tick / heartbeat path stops returning the    - \\
+  // - now-deleted row from Redis. without this, a cached row whose TTL hasn't elapsed yet can     - \\
+  // - keep a session "alive" in the WS registry while the dashboard list query already shows it     - \\
+  // - as gone (PG and cache drifted apart).                                                          - \\
+  await Promise.all(ids.map(id => session_cache_invalidate(id).catch(() => {})))
 
 }
 
