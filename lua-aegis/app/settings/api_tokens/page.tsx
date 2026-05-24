@@ -295,7 +295,7 @@ export default function ApiTokensPage() {
               rows={3}
               className="w-full resize-none"
             />
-            <Description>Optional — one IP or CIDR per line</Description>
+            <Description>Optional — one IP or CIDR per line. Empty = no restriction; non-empty = client IP must match (exact or IPv4 CIDR).</Description>
           </TextField>
 
           <div className="space-y-1.5">

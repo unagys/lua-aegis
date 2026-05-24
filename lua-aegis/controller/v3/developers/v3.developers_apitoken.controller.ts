@@ -273,17 +273,19 @@ export async function verify_apitoken(bearer: string): Promise<stored_token_row 
 
 }
 
-// - slim resolution returned to apiKeyAuth: only the fields it needs to enforce scopes + load - \\
-// - the owning account. avoids leaking the full DB row shape to call sites that don't need it. - \\
+// - slim resolution returned to apiKeyAuth: only the fields it needs to enforce scopes + ip      - \\
+// - allowlist + load the owning account. avoids leaking the full DB row shape to call sites.     - \\
 export interface apitoken_resolution {
   account_id: string
   access    : token_access[]
+  allowlist : string[]
 }
 
 /**
- * @description verify a 64-hex Bearer token and return the owning account_id + scope access
- *   array. used by apiKeyAuth.ts to (1) load the account and (2) enforce per-token scopes
- *   against the request method/path. returns null on missing / revoked / shape mismatch.
+ * @description verify a 64-hex Bearer token and return owning account_id + scopes + IP allowlist.
+ *   used by apiKeyAuth.ts to (1) load account, (2) enforce per-token scopes against the request
+ *   method/path, and (3) enforce IP allowlist against the resolved client IP. returns null on
+ *   missing / revoked / shape mismatch.
  * @param {string} token - raw bearer (64 hex chars)
  * @returns {Promise<apitoken_resolution | null>}
  */
@@ -291,6 +293,6 @@ export async function resolve_apitoken(token: string): Promise<apitoken_resoluti
 
   const row = await verify_apitoken(token)
   if (!row) return null
-  return { account_id: row.user_id, access: row.access }
+  return { account_id: row.user_id, access: row.access, allowlist: row.allowlist ?? [] }
 
 }

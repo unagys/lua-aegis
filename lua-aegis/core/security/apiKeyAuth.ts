@@ -5,8 +5,9 @@ import * as middleware                 from '@core/security/requestGuard'
 import * as models                     from '@/models'
 import * as env                        from '@/lib/env'
 import { resolve_apitoken }            from '@/controller/v3/developers/v3.developers_apitoken.controller'
-import { token_scope_allows }          from '@core/security/token_scopes'
-import type { token_access }           from '@core/security/token_scopes'
+import { token_scope_allows,
+         ip_in_allowlist }              from '@core/security/token_scopes'
+import type { token_access }            from '@core/security/token_scopes'
 import type { account_record }         from '@core/database/dal/accounts'
 import { __rl_api_public }             from '@/lib/constants'
 import { is_account_expired,
@@ -116,18 +117,20 @@ export async function api_key_gate(
   }
 
   let account: account_record | null = null
-  let __token_scopes: token_access[] | null = null   // - null = no scope-check needed (bot path); array = enforce scopes - \\
+  let __token_scopes   : token_access[] | null = null   // - null = no scope-check needed (bot path); array = enforce scopes - \\
+  let __token_allowlist: string[]      | null = null   // - null = no IP check (bot path); array (may be empty) = enforce  - \\
 
   try {
 
     if (__is_hex_64(token)) {
 
       // - 64-hex = developer_api_tokens. resolve through the api-tokens controller (single indexed - \\
-      // - hash lookup; revoked rows excluded). returns account_id + scopes so we can enforce per-   - \\
-      // - token access rules below (read_only / delete / update_script / admin).                     - \\
-      const __resolved = await resolve_apitoken(token)
-      account          = __resolved ? await accounts.account_by_id(__resolved.account_id) : null
-      __token_scopes   = __resolved?.access ?? null
+      // - hash lookup; revoked rows excluded). returns account_id + scopes + IP allowlist so we    - \\
+      // - can enforce per-token access rules + IP gate below.                                       - \\
+      const __resolved   = await resolve_apitoken(token)
+      account            = __resolved ? await accounts.account_by_id(__resolved.account_id) : null
+      __token_scopes     = __resolved?.access    ?? null
+      __token_allowlist  = __resolved?.allowlist ?? null
 
     } else if (__is_hex_32(token)) {
 
@@ -193,6 +196,26 @@ export async function api_key_gate(
           models.err_response(
             `Token does not have permission for ${req.method} ${__pathname} — current scopes: [${__token_scopes.join(', ') || 'none'}]`,
             'SCOPE_DENIED',
+          ),
+          { status: 403, headers: hdrs },
+        ),
+      }
+    }
+  }
+
+  // - per-token IP allowlist (only when authed via developer_api_tokens). empty allowlist = no    - \\
+  // - restriction. non-empty = client IP must exact-match a rule OR fall inside an IPv4 CIDR.     - \\
+  // - same bot-internal exemption: login_key + shared secret bypasses this check entirely.        - \\
+  // - returned error includes the client IP so the operator can copy it straight into the         - \\
+  // - allowlist UI if they meant to authorize this source.                                          - \\
+  if (__token_allowlist !== null) {
+    if (!ip_in_allowlist(ip, __token_allowlist)) {
+      return {
+        ok      : false,
+        response: NextResponse.json(
+          models.err_response(
+            `Token does not allow requests from ${ip} — add this IP (or a CIDR covering it) to the token's allowlist at /settings/api_tokens`,
+            'IP_NOT_ALLOWED',
           ),
           { status: 403, headers: hdrs },
         ),
