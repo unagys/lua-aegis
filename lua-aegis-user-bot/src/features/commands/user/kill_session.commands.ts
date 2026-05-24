@@ -156,15 +156,25 @@ export const command: Command = {
 
       const __matches = list.sessions.filter(s => {
         if (!__q) return true
-        if (s.session_id.toLowerCase().startsWith(__q)) return true
-        if ((s.place_id ?? '').toLowerCase().includes(__q)) return true
+        if (s.session_id.toLowerCase().startsWith(__q))         return true
+        if ((s.roblox_username ?? '').toLowerCase().includes(__q)) return true
+        if ((s.place_name      ?? '').toLowerCase().includes(__q)) return true
+        if ((s.place_id        ?? '').toLowerCase().includes(__q)) return true
         return false
       })
 
-      const __out = __matches.slice(0, 25).map((s, i) => ({
-        name : `#${i + 1} — ${s.session_id.slice(0, 12)}… — place ${s.place_id ?? '—'} — ${s.executions}x`.slice(0, 100),
-        value: s.session_id,
-      }))
+      // - format: `#1 — <session_id…> — Username: <rbx> — <PlaceName>`. fallback chain for missing  - \\
+      // - fields: roblox_username → '—', place_name → place_id → '—'. discord caps autocomplete    - \\
+      // - name at 100 chars, so the slice guards the tail in case place_name is unusually long.    - \\
+      const __out = __matches.slice(0, 25).map((s, i) => {
+        const __sid   = `${s.session_id.slice(0, 8)}…`
+        const __user  = s.roblox_username ?? '—'
+        const __place = s.place_name ?? s.place_id ?? '—'
+        return {
+          name : `#${i + 1} — ${__sid} — Username: ${__user} — ${__place}`.slice(0, 100),
+          value: s.session_id,
+        }
+      })
 
       await interaction.respond(__out).catch(() => {})
 
