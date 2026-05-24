@@ -1,15 +1,36 @@
-// - server component: shiki tokenises the code at build time. dark chrome regardless of theme,    - \\
-// - with refined typography (Geist Mono via .docs-root font-family override), elevated shadow, and  - \\
-// - a soft accent dot in the header.                                                                 - \\
+// - server component: Vercel-style code fence — subtle elevated surface, hairline border, brand-     - \\
+// - aware language icon (TypeScript, Python, Lua, Bash, etc.) in the label row. shiki tokenises at  - \\
+// - build time. icons live in docs_lang_icons.tsx so this file stays focused on layout + tokens.    - \\
 import { codeToTokens,
          type BundledLanguage,
          type ThemedToken } from 'shiki'
 import { CopyButton }       from './copy_button'
+import { LangIcon }         from './docs_lang_icons'
 
 interface props {
   code   : string
-  lang  ?: BundledLanguage     // - shiki language id: 'ts' | 'tsx' | 'bash' | 'lua' | 'json' | 'http' ... - \\
-  label ?: string              // - shown in the chrome bar above the code (e.g. file name or HTTP verb) - \\
+  lang  ?: BundledLanguage
+  label ?: string
+}
+
+const __terminal_langs = new Set<string>(['bash', 'sh', 'shell', 'zsh', 'console', 'ps', 'powershell'])
+
+const __label_map: Record<string, string> = {
+  ts  : 'typescript',
+  tsx : 'tsx',
+  js  : 'javascript',
+  jsx : 'jsx',
+  json: 'json',
+  lua : 'lua',
+  http: 'http',
+  md  : 'markdown',
+  mdx : 'mdx',
+  yaml: 'yaml',
+  yml : 'yaml',
+  py  : 'python',
+  go  : 'go',
+  css : 'css',
+  html: 'html',
 }
 
 export async function DocsCode({ code, lang = 'ts', label }: props) {
@@ -19,28 +40,35 @@ export async function DocsCode({ code, lang = 'ts', label }: props) {
     theme: 'github-dark-default',
   })
 
+  const is_terminal   = __terminal_langs.has(lang)
+  const display_label = label ?? (is_terminal ? 'terminal' : __label_map[lang] ?? lang)
+
   return (
-    <figure className="docs-code-block my-6 overflow-hidden rounded-xl bg-[#0b0b0e] ring-1 ring-white/[0.06]">
-      <header className="docs-code-header flex h-10 items-center justify-between border-b border-white/[0.06] px-3.5">
-        <div className="flex items-center gap-2">
-          <span className="h-2 w-2 rounded-full bg-emerald-500/80 shadow-[0_0_6px_rgba(16,185,129,0.4)]" aria-hidden="true" />
-          <span className="text-[12px] text-zinc-400 tracking-[-0.005em]">
-            {label ?? lang}
+    <div className="docs-code-fence my-6 overflow-hidden rounded-lg border border-foreground/10 bg-[oklch(0.18_0_0)]">
+
+      {/* LABEL ROW — brand icon + mono label on the left, copy on the right, hairline divider below */}
+      <div className="flex h-9 items-center justify-between border-b border-foreground/10 pl-3.5 pr-2">
+        <div className="flex items-center gap-2 text-zinc-400">
+          <LangIcon lang={lang} size={13} />
+          <span className="font-mono text-[12px] tracking-tight">
+            {display_label}
           </span>
         </div>
         <CopyButton text={code} variant="dark" />
-      </header>
-      <pre className="overflow-x-auto px-4 py-4 text-[13px] leading-[1.7] text-zinc-200">
-        <code>
+      </div>
+
+      {/* CODE — transparent inside the fence; surface fill comes from the parent. */}
+      <pre className="docs-code-pre overflow-x-auto px-4 py-3.5 font-mono text-[12.75px] leading-[1.65] text-zinc-200">
+        <code className="bg-transparent! p-0!">
           {tokens.map((line: ThemedToken[], i: number) => (
-            <span key={i} className="block">
+            <span key={i} className="block bg-transparent!">
               {line.length === 0 ? ' ' : line.map((tok, j) => (
-                <span key={j} style={{ color: tok.color }}>{tok.content}</span>
+                <span key={j} className="bg-transparent!" style={{ color: tok.color }}>{tok.content}</span>
               ))}
             </span>
           ))}
         </code>
       </pre>
-    </figure>
+    </div>
   )
 }

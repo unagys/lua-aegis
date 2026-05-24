@@ -391,42 +391,28 @@
   color: var(--foreground);
 }
 
-/* - elevated code block chrome: soft outer shadow + accent-tinted top border, gradient header. - */
-.docs-root .docs-code-block {
-  box-shadow:
-    0 1px 0 0 color-mix(in oklab, var(--foreground) 5%, transparent),
-    0 12px 24px -16px color-mix(in oklab, var(--foreground) 30%, transparent);
-}
-.docs-root .docs-code-header {
-  background: linear-gradient(to bottom, rgba(255,255,255,0.04), rgba(255,255,255,0));
-}
-
-/* - code-block scrollbar: pre uses overflow-x-auto, which CSS implicitly upgrades to overflow-y:auto - */
-/* - too. Browsers then paint phantom vertical scrollbar endpoints (the rounded-thumb capsules) at the - */
-/* - left edge from the global ::-webkit-scrollbar rule. Lock vertical to hidden + redefine scrollbar  - */
-/* - chrome locally so only a thin bottom track ever paints, no buttons, no corner artifacts.            - */
-.docs-root .docs-code-block pre {
+/* - code fence: a flat surface — no panel, no shadow, no gradient. just a label row above a pre. - */
+/* - scrollbar styles re-defined locally so the global ::-webkit-scrollbar rule doesn't paint     - */
+/* - phantom thumb capsules at the corners.                                                        - */
+.docs-root .docs-code-pre {
   overflow-y       : hidden;
   scrollbar-width  : thin;
   scrollbar-color  : rgba(255,255,255,0.14) transparent;
   scrollbar-gutter : auto;
 }
-.docs-root .docs-code-block pre::-webkit-scrollbar          { width: 0; height: 6px; }
-.docs-root .docs-code-block pre::-webkit-scrollbar-track    { background: transparent; }
-.docs-root .docs-code-block pre::-webkit-scrollbar-thumb    { background: rgba(255,255,255,0.14); border-radius: 9999px; }
-.docs-root .docs-code-block pre::-webkit-scrollbar-button   { display: none; width: 0; height: 0; }
-.docs-root .docs-code-block pre::-webkit-scrollbar-corner   { background: transparent; }
+.docs-root .docs-code-pre::-webkit-scrollbar          { width: 0; height: 6px; }
+.docs-root .docs-code-pre::-webkit-scrollbar-track    { background: transparent; }
+.docs-root .docs-code-pre::-webkit-scrollbar-thumb    { background: rgba(255,255,255,0.14); border-radius: 9999px; }
+.docs-root .docs-code-pre::-webkit-scrollbar-button   { display: none; width: 0; height: 0; }
+.docs-root .docs-code-pre::-webkit-scrollbar-corner   { background: transparent; }
 
-/* - inline-code prose styles (`[&_code:not([class*="line"])]:bg-default ...` in docs_page.tsx) also  - */
-/* - catch the <code> inside <pre><code>. Because that <code> is display:inline but its children are  - */
-/* - <span class="block">, the bg-default paints in the slivers BETWEEN block children — phantom dark - */
-/* - capsules appear top/bottom of the block. Reset the inherited prose look for code inside pre.       - */
-.docs-root .docs-prose pre code {
+/* - prose-cascaded inline-code chip styles (`[&_code]:bg-default` in docs_page.tsx) would otherwise - */
+/* - paint a chip background on the <code> inside the docs-code-fence. force transparent + reset.    - */
+.docs-root .docs-code-fence code {
   background    : transparent !important;
   padding       : 0           !important;
   border-radius : 0           !important;
   font-size     : inherit     !important;
-  color         : inherit     !important;
 }
 
 /* - landing card lift: hardware-accelerated transform-only hover. CSS, not JS, so it never blocks - */

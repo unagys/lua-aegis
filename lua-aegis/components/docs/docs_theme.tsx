@@ -8,7 +8,6 @@ import { createContext,
          useLayoutEffect,
          useState,
          type ReactNode }   from 'react'
-import { Button }           from '@hui-component/button'
 import { SunFog, MoonFog }  from '@solar-icons/react'
 
 export type docs_theme = 'light' | 'dark'
@@ -69,19 +68,23 @@ export function useDocsTheme(): ctx_value {
 }
 
 export function DocsThemeToggle() {
+
   const { theme, set_theme } = useDocsTheme()
   const is_dark = theme === 'dark'
+
+  // - Bold weight + explicit text-foreground/80 so the icon stays readable on the light backdrop. - \\
+  // - bare <button> (not Button ghost) because HeroUI's ghost hover fills with `foreground` which   - \\
+  // - inverts to dark in light mode — looked like a black circle behind the icon.                  - \\
   return (
-    <Button
-      variant   ="ghost"
-      size      ="sm"
-      isIconOnly
-      onPress   ={() => set_theme(is_dark ? 'light' : 'dark')}
+    <button
+      type      ="button"
+      onClick   ={() => set_theme(is_dark ? 'light' : 'dark')}
       aria-label={is_dark ? 'Switch to light mode' : 'Switch to dark mode'}
+      className ="inline-flex h-9 w-9 items-center justify-center rounded-md text-foreground/75 hover:bg-default hover:text-foreground transition-colors"
     >
       {is_dark
-        ? <SunFog  size={16} color="currentColor" weight="Linear" />
-        : <MoonFog size={16} color="currentColor" weight="Linear" />}
-    </Button>
+        ? <SunFog  size={17} color="currentColor" weight="Bold" />
+        : <MoonFog size={17} color="currentColor" weight="Bold" />}
+    </button>
   )
 }

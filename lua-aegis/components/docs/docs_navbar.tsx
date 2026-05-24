@@ -1,65 +1,123 @@
 'use client'
 
-// - docs top bar — Vercel-style chrome built on HeroUI primitives. theme tokens drive color, the - \\
-// - .light / .dark class on .docs-root flips them.                                                - \\
-import Link               from 'next/link'
-import { Magnifer,
-         HamburgerMenu }  from '@solar-icons/react'
-import { Button }         from '@hui-component/button'
-import { Input }          from '@hui-component/input'
-import { AegisLogo }      from '@/components/icons/aegis_logo'
+// - docs top bar — Vercel-style chrome. logo + inline nav items on the left, flexible spacer, then  - \\
+// - the ⌘K search pill + theme toggle + Dashboard CTA on the right. theme tokens drive color so the - \\
+// - .light / .dark class on .docs-root flips everything together.                                    - \\
+import Link                from 'next/link'
+import { usePathname }     from 'next/navigation'
+import { AltArrowDown }    from '@solar-icons/react'
+import { Button }          from '@hui-component/button'
+import { AegisLogo }       from '@/components/icons/aegis_logo'
 import { DocsThemeToggle } from './docs_theme'
+import { DocsSearch }      from './docs_search'
 
-export function DocsNavbar({ onOpenMobileNav }: { onOpenMobileNav: () => void }) {
+interface nav_item {
+  label    : string
+  href    ?: string
+  /** - dropdown trigger when present; chevron is rendered automatically. - */
+  dropdown?: boolean
+  /** - mark active when the current path starts with this prefix (or matches `href`). - */
+  match   ?: string
+  /** - active only when the current pathname equals `match` exactly. for "/" entries. - */
+  exact   ?: boolean
+  /** - render as <a target="_blank"> instead of next/link; never marked active. - */
+  external?: boolean
+}
+
+const __nav: nav_item[] = [
+  { label: 'Home',      href: '/',                                       match: '/', exact: true },
+  { label: 'Pricing',   href: '/pricing',                                match: '/pricing'        },
+  { label: 'Resources', href: '/resources',                              match: '/resources'      },
+  { label: 'Discord',   href: 'https://redirect.luaegis.net/discord',    external: true           },
+]
+
+// - drop the mobile-hamburger from the navbar — DocsSectionBar owns the drawer toggle at <md. - \\
+// - kept as a prop for back-compat with DocsShell but currently unused inside this component.   - \\
+
+export function DocsNavbar(_props: { onOpenMobileNav: () => void }) {
+
+  const pathname = usePathname() ?? ''
+
   return (
     <header className="sticky top-0 z-30 border-b border-separator bg-background/85 backdrop-blur">
-      <div className="mx-auto flex h-[60px] max-w-[1400px] items-center gap-5 px-4 sm:px-6 lg:px-8">
+      <div className="mx-auto flex h-[60px] max-w-[1216px] items-center gap-6 px-4 sm:px-6 lg:px-8">
 
-        <Button
-          variant   ="ghost"
-          size      ="sm"
-          isIconOnly
-          onPress   ={onOpenMobileNav}
-          aria-label="Open navigation"
-          className ="md:hidden"
+        {/* LOGO + brand */}
+        <Link
+          href     ="/docs"
+          className="flex items-center gap-2 text-foreground no-underline shrink-0"
+          aria-label="Lua Aegis docs home"
         >
-          <HamburgerMenu size={18} color="currentColor" />
-        </Button>
-
-        <Link href="/docs" className="flex items-center gap-2.5 text-foreground">
-          <AegisLogo className="h-[18px] w-[18px]" />
-          <span className="text-[14px] font-semibold tracking-[-0.01em]">
+          <AegisLogo className="h-5 w-5" />
+          <span className="text-[15px] font-semibold tracking-[-0.01em]">
             Lua Aegis
-          </span>
-          <span className="border-l border-separator pl-2.5 text-[14px] text-muted">
-            Docs
           </span>
         </Link>
 
-        <div className="relative ml-auto hidden md:block">
-          <Magnifer size={13} color="currentColor" className="pointer-events-none absolute left-3 top-1/2 z-10 -translate-y-1/2 text-muted" />
-          <Input
-            type        ="search"
-            placeholder ="Search docs"
-            aria-label  ="Search documentation"
-            className   ="h-9 w-64 pl-9 text-[13px] bg-default"
-          />
-        </div>
+        {/* INLINE NAV (md+) */}
+        <nav className="hidden md:flex items-center gap-1">
+          {__nav.map((item) => {
 
-        <nav className="ml-auto flex items-center gap-2 md:ml-0">
-          <Link
-            href     ="/"
-            className="hidden sm:block px-2 text-[13.5px] text-muted hover:text-foreground transition-colors"
-          >
-            Home
-          </Link>
+            // - external items never get the active state; exact-match items only activate on the - \\
+            // - precise path; everything else uses startsWith.                                     - \\
+            const is_active = !item.external && !!item.match && (
+              item.exact
+                ? pathname === item.match
+                : pathname.startsWith(item.match)
+            )
+
+            const cls = `inline-flex items-center gap-1 rounded-full px-3 h-8 text-[13.5px] transition-colors no-underline ${
+              is_active
+                ? 'bg-default text-foreground font-medium'
+                : 'text-foreground/75 hover:text-foreground hover:bg-default/60'
+            }`
+
+            const inner = (
+              <>
+                {item.label}
+                {item.dropdown && (
+                  <AltArrowDown size={11} color="currentColor" weight="Bold" className="opacity-70" />
+                )}
+              </>
+            )
+
+            if (!item.href) {
+              return (
+                <button key={item.label} type="button" className={cls}>
+                  {inner}
+                </button>
+              )
+            }
+
+            if (item.external) {
+              return (
+                <a key={item.label} href={item.href} target="_blank" rel="noopener noreferrer" className={cls}>
+                  {inner}
+                </a>
+              )
+            }
+
+            return (
+              <Link key={item.label} href={item.href} className={cls}>
+                {inner}
+              </Link>
+            )
+          })}
+        </nav>
+
+        {/* SPACER */}
+        <div className="flex-1" />
+
+        {/* RIGHT: search + theme + CTA */}
+        <div className="flex items-center gap-2">
+          <DocsSearch />
           <DocsThemeToggle />
-          <Link href="/dashboard" className="!no-underline">
+          <Link href="/dashboard" className="!no-underline shrink-0">
             <Button variant="primary" size="sm">
               Dashboard
             </Button>
           </Link>
-        </nav>
+        </div>
       </div>
     </header>
   )

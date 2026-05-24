@@ -1,7 +1,7 @@
 'use client'
 
-// - docs sidebar — light-themed nav grouped by section. matches pathname (and hash, for anchored - \\
-// - items inside multi-section pages like /docs/api).                                              - \\
+// - docs sidebar — Vercel-style nav grouped by section. matches pathname (and hash, for anchored  - \\
+// - items that point at #fragments inside a page).                                                  - \\
 import Link               from 'next/link'
 import { usePathname }    from 'next/navigation'
 import { useEffect,
@@ -15,9 +15,9 @@ export function DocsSidebar() {
   const pathname           = usePathname()
   const [hash, set_hash]   = useState<string>('')
 
-  // - keep `hash` in sync with the URL so anchor-style sidebar items can highlight as the user scrolls.  - \\
-  // - hashchange covers manual clicks; the IntersectionObserver inside DocsSection updates window.hash    - \\
-  // - via history.replaceState which fires no event, so we also poll once per animation frame on scroll.   - \\
+  // - keep `hash` in sync with the URL so anchor-style sidebar items can highlight as the user navs. - \\
+  // - hashchange covers manual clicks; scroll polling catches programmatic history.replaceState that - \\
+  // - the right-rail TOC uses (which doesn't fire a hashchange event).                                - \\
   useEffect(() => {
     if (typeof window === 'undefined') return
     const read = () => set_hash(window.location.hash)
@@ -38,10 +38,10 @@ export function DocsSidebar() {
   }
 
   return (
-    <aside className="hidden md:flex flex-col w-60 shrink-0 sticky top-14 max-h-[calc(100vh-3.5rem)] overflow-y-auto py-8 pr-6">
+    <aside className="hidden md:flex flex-col w-60 shrink-0 sticky top-14 max-h-[calc(100vh-3.5rem)] overflow-y-auto py-8 pl-4 pr-6">
       {__docs_nav.map((group, idx) => (
-        <div key={group.title} className={cn('flex flex-col', idx > 0 && 'mt-7')}>
-          <p className="pb-2 text-[12px] font-semibold text-foreground">
+        <div key={group.title} className={cn('flex flex-col gap-0.5', idx > 0 && 'mt-7')}>
+          <p className="pb-2 text-[12.5px] text-foreground/65">
             {group.title}
           </p>
           {group.items.map(item => {
@@ -51,10 +51,10 @@ export function DocsSidebar() {
                 key      ={item.href}
                 href     ={item.href}
                 className={cn(
-                  'block py-1.5 text-[13.5px] leading-snug transition-colors',
+                  'block rounded-md px-2.5 py-1.5 text-[13.5px] leading-snug transition-colors',
                   active
-                    ? 'text-foreground font-medium'
-                    : 'text-muted hover:text-foreground',
+                    ? 'bg-default text-foreground'
+                    : 'text-muted hover:bg-default/50 hover:text-foreground',
                 )}
               >
                 {item.label}

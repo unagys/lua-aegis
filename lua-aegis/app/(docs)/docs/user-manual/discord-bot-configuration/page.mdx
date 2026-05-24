@@ -1,0 +1,116 @@
+---
+title: "Discord Bot Configuration"
+icon : "settings"
+description: "Link the bot to your Lua Aegis account, post a customer-facing panel in a channel, and route the bot's moderation log webhook."
+---
+
+# Discord Bot Configuration
+
+After the bot is installed in your server, three commands wire it into your account and your community. `/login` links the bot to your Lua Aegis account, `/set_panel` posts a customer-facing panel in a channel, and `/set_modlogs` routes the bot's audit log to a channel of your choice.
+
+All three commands require the **Administrator** permission on the Discord server. If you have not added the bot to your server yet, see [Discord bot](/docs/discord-bot) first.
+
+## Log the server into your account
+
+`/login` binds a Discord server to one Lua Aegis account. From this point on, every command run in this server acts against that account.
+
+<Steps>
+
+  <Step
+    title   ="Run the /login command"
+    image   ="/assets/docs/_usermanual/setupbot/1.png"
+    imageAlt="The /login slash command in the Discord composer with the api_key field filled in"
+  >
+    Type `/login` in any channel the bot can see, paste your Lua Aegis API key into the `api_key` field, and submit.
+
+    Refer to [Copy your login key](/docs/discord-bot#copy-your-login-key) for the tutorial on how to get your API key.
+  </Step>
+
+  <Step
+    title   ="Confirm the login response"
+    image   ="/assets/docs/_usermanual/setupbot/2.png"
+    imageAlt="The Logged in confirmation showing the linked account's username, plan, join date, and API key expiry"
+  >
+    The bot replies privately with a "Logged in!" confirmation containing the linked account's username, plan, join date, and API key expiry. The reply is only visible to you. If you see "Login Failed" instead, double-check that you copied the key from **Profile** and not from **API Tokens**; those two pages look similar but the keys are different.
+  </Step>
+
+</Steps>
+
+Running `/login` again on the same server replaces the linked account.
+
+## Set up the customer panel
+
+`/set_panel` posts a customer-facing panel in one of your channels. The panel is a message with five buttons your customers use to redeem keys, fetch the loader, claim a buyer role, reset their HWID, and check their stats. One panel is bound to one project.
+
+<Steps>
+
+  <Step
+    title   ="Run /set_panel with all four options"
+    image   ="/assets/docs/_usermanual/setupbot/3.png"
+    imageAlt="The /set_panel slash command in the Discord composer with channel, manager_role, buyer_role, and loader_file filled in"
+  >
+    Submit `/set_panel` with the four required options:
+
+    - The **channel** is the text or announcement channel where the panel message will be posted.
+    - The **manager_role** is the role allowed to run management commands like `/whitelist`, `/view_session`, and `/shutdown_session` against this panel's project.
+    - The **buyer_role** is the role the panel's "Get Role" button assigns to a customer once they redeem a key.
+    - The **loader_file** is your Lua loader source as an attachment, capped at 64 KB and validated as UTF-8.
+  </Step>
+
+  <Step
+    title   ="Customize the panel title and description"
+    image   ="/assets/docs/_usermanual/setupbot/3.5.png"
+    imageAlt="Customize Panel modal with pre-filled Panel title and Panel description fields"
+  >
+    After you submit, the bot validates the loader file and opens a **Customize Panel** modal pre-filled with a default title (`<Project Name> Control Panel`) and description. Edit either field if you want a different copy, or leave the defaults and submit the modal.
+  </Step>
+
+  <Step
+    title   ="Pick the project this panel manages"
+    image   ="/assets/docs/_usermanual/setupbot/4.png"
+    imageAlt="Setup Project dropdown listing the projects on the linked account"
+  >
+    The bot then shows a **Setup Project** dropdown listing the projects on the linked account. Each entry shows the project name and the first few characters of its project ID. Pick the project this panel manages.
+  </Step>
+
+  <Step
+    title   ="Confirm the panel was posted"
+    image   ="/assets/docs/_usermanual/setupbot/5.png"
+    imageAlt="Panel Created confirmation followed by the posted panel with Redeem Key, Get Script, Get Role, Reset HWID, and Get Stats buttons"
+  >
+    The bot posts the panel message in the channel you chose and replies with a **Panel Created!** confirmation. The reply shows the panel ID, the bound project, and both roles for your records.
+  </Step>
+
+</Steps>
+
+The posted panel contains five buttons:
+
+- The **Redeem Key** button opens a modal where a customer pastes a redemption key. On success the user is whitelisted on the project.
+- The **Get Script** button sends the customer the loader source file you uploaded with `/set_panel`.
+- The **Get Role** button assigns the `buyer_role` to a customer who has been whitelisted on the project.
+- The **Reset HWID** button clears the customer's HWID so the next execution rebinds to a new device. See [HWID reset](/docs/user-manual/hwid-reset) for the full flow and the cooldown rules.
+- The **Get Stats** button shows the customer their whitelist status, key expiry, and HWID reset cooldown.
+
+To replace an existing panel, run `/set_panel` again with the same channel. The previous panel entry is overwritten and a new message is posted.
+
+## Configure moderation logs
+
+`/set_modlogs` routes the bot's audit trail to a webhook. Every whitelist, blacklist, HWID reset, panel action, and login event is forwarded there so you have a record outside the dashboard.
+
+You can either let the bot create the webhook for you, or paste a webhook URL you already have:
+
+```text
+/set_modlogs channel:#mod-logs
+```
+
+```text
+/set_modlogs webhook:https://discord.com/api/webhooks/...
+```
+
+At least one of the two options has to be provided. When you pass a channel, the bot creates a webhook named **Lua Aegis Logs** in that channel and uses it. The bot needs the **Manage Webhooks** permission on the channel for this to work. When you pass a webhook URL directly, the bot validates the prefix and stores it as-is.
+
+After the webhook is saved, the bot sends a test message to confirm the connection. If the test message lands in the channel, the setup is complete.
+
+## Replacing the configuration
+
+Each of the three commands is an overwrite. Re-running `/login` swaps the linked account. Re-running `/set_panel` replaces the panel bound to the chosen channel. Re-running `/set_modlogs` replaces the stored webhook URL. There is no separate "unset" command; the configuration is per-server and persists across bot restarts until you replace it.
