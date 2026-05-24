@@ -1,0 +1,65 @@
+---
+title: "Redeem key"
+icon : "api"
+description: "Claim an unused key for a Discord user, or bind a Discord ID onto an unowned claimed key."
+---
+
+# Redeem key
+
+<Endpoint
+  method="POST"
+  path  ="https://api.luaegis.net/api/v3/projects/:project_uuid/users/redeem"
+/>
+
+Atomically claims a key on behalf of a Discord user. If the key is still in the project's unused pool, it is moved into the user list and bound to the Discord ID. If the key is already a claimed row with no Discord ID, the Discord ID is attached to that existing row.
+
+The endpoint enforces **one key per Discord ID per project**. A Discord ID that already has a key returns `409` with `code: "ALREADY_HAS_KEY"`.
+
+## Request
+
+```bash
+curl -X POST https://api.luaegis.net/api/v3/projects/<project_uuid>/users/redeem \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"discord_id":"1118453649727823974","key":"<32-char>"}'
+```
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `discord_id` | string | yes | 17–20 digit Discord snowflake. |
+| `key` | string | yes | 32-character key to redeem. |
+
+The Discord username and avatar are resolved server-side; you do not need to pass them.
+
+## Response
+
+```json
+{
+  "success": true,
+  "data": {
+    "redeemed":   true,
+    "stage":      "unclaimed_claim",
+    "user_id":    "uuid",
+    "key":        "<32-char>",
+    "key_note":   "Premium",
+    "key_expire": 1761868800
+  },
+  "requestid": "uuid"
+}
+```
+
+`stage` is one of:
+
+| Stage | Meaning |
+|---|---|
+| `unclaimed_claim` | The key was in the unused pool and is now a user row bound to the Discord ID. |
+| `claimed_bind` | The key was already a claimed row with no Discord ID. The Discord ID has now been attached. |
+
+## Errors
+
+| Code | When |
+|---|---|
+| `ALREADY_HAS_KEY` (409) | The Discord ID already has a key in this project. |
+| `EXPIRED` (410) | The key's expiry date has already passed. |
+| `NOT_FOUND` (404) | The key is not in this project's unused pool or user list. |
+| `VALIDATION` (422) | `discord_id` or `key` is missing or malformed. |

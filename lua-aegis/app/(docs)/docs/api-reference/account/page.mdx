@@ -1,0 +1,53 @@
+---
+title: "Account"
+icon : "api"
+description: "Resolve the account that owns the Bearer key on the request."
+---
+
+# Account
+
+<Endpoint
+  method="GET"
+  path  ="https://api.luaegis.net/api/v3/me/account"
+/>
+
+Returns the account row for the Bearer key on the request. Use this to confirm a key is valid and to display the linked account in your tool.
+
+## Request
+
+```bash
+curl https://api.luaegis.net/api/v3/me/account \
+  -H "Authorization: Bearer YOUR_API_KEY"
+```
+
+## Response
+
+```json
+{
+  "success": true,
+  "data": {
+    "account": {
+      "id":            "uuid",
+      "discord_id":    "1118453649727823974",
+      "username":      "SyN SoYoun",
+      "plan":          "max",
+      "server_region": "us-east-1",
+      "reg_date_unix": 1748419200
+    }
+  },
+  "requestid": "uuid"
+}
+```
+
+## Fields
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | string | The account's internal UUID. |
+| `discord_id` | string | Discord snowflake the account is linked to. |
+| `username` | string | Username shown on the dashboard. |
+| `plan` | string | Current plan tier such as `free`, `starter`, or `max`. |
+| `server_region` | string | The region the account's data is hosted in. |
+| `reg_date_unix` | number | Unix timestamp (seconds) of when the account was created. |
+
+A missing or invalid Bearer key returns `401` with `code: "UNAUTHORIZED"`.

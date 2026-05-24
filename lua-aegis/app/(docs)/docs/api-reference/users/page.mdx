@@ -1,0 +1,177 @@
+---
+title: "Users"
+icon : "api"
+description: "List, whitelist, fetch, update, and delete users on a project."
+---
+
+# Users
+
+The user collection lives under `/api/v3/projects/:project_uuid/users`. Four methods are available on the collection itself, and one `GET` on the single-user path.
+
+## List users
+
+<Endpoint
+  method="GET"
+  path  ="https://api.luaegis.net/api/v3/projects/:project_uuid/users"
+/>
+
+Paginated list of every user on the project.
+
+Query parameters:
+
+| Name | Default | Notes |
+|---|---|---|
+| `limit` | `50` | Max `200`. |
+| `offset` | `0` | Zero-based row offset. |
+
+Response:
+
+```json
+{
+  "users":  [ /* user row objects */ ],
+  "limit":  50,
+  "offset": 0
+}
+```
+
+## Whitelist a user
+
+<Endpoint
+  method="POST"
+  path  ="https://api.luaegis.net/api/v3/projects/:project_uuid/users"
+/>
+
+Generates one or more keys and binds them to Discord IDs. The body shape selects between single and bulk modes.
+
+### Single
+
+```json
+{
+  "discord_id":  "1118453649727823974",
+  "note":        "Premium tier",
+  "expire_time": 30
+}
+```
+
+`note` is optional and capped at 256 characters. `expire_time` accepts either a number of days (`30`) or an absolute date string (`"2026-12-31"`). Omit it for a permanent key.
+
+Response:
+
+```json
+{
+  "message":       "Whitelisted",
+  "generated_key": "<32-char key>",
+  "key_expire":    1761868800,
+  "discord_id":    "1118453649727823974"
+}
+```
+
+### Bulk
+
+```json
+{
+  "discord_ids": ["111...", "222...", "333..."],
+  "note":        "Imported batch",
+  "expire_time": "2026-12-31"
+}
+```
+
+Up to 100 Discord IDs per call. Response:
+
+```json
+{
+  "message":   "Bulk whitelist complete",
+  "generated": [
+    { "discord_id": "111...", "generated_key": "...", "key_expire": null }
+  ],
+  "skipped": [
+    { "discord_id": "222...", "reason": "already_whitelisted" }
+  ]
+}
+```
+
+Hitting the account's plan key cap returns the plan-limit error from the enforcement layer.
+
+## Get a user
+
+<Endpoint
+  method="GET"
+  path  ="https://api.luaegis.net/api/v3/projects/:project_uuid/users/:identifier"
+/>
+
+Full user row plus the user's currently active sessions. `:identifier` accepts a Discord ID, a 32-character script key, or the user UUID. See [Overview](/docs/api-reference#user-identifiers) for the formats.
+
+```json
+{
+  "identifier": { "kind": "discord_id", "raw": "1118..." },
+  "user_data": {
+    "id":               "uuid",
+    "project_id":       "uuid",
+    "discord_id":       "1118...",
+    "user_key":         "<32-char>",
+    "status":           "active",
+    "key_note":         "Premium",
+    "key_expire":       1761868800,
+    "fingerprint":      "<sha256-hex>",
+    "total_executions": 259,
+    "total_resets":     2,
+    "last_seen_at":     1748419200,
+    "ban_reason":       null,
+    "ban_until":        null
+  },
+  "sessions": [ /* active session rows */ ]
+}
+```
+
+`identifier.kind` echoes back which shape the server detected. `status` is one of `active`, `no_hwid`, `reset`, or `banned`.
+
+## Update a user
+
+<Endpoint
+  method="PATCH"
+  path  ="https://api.luaegis.net/api/v3/projects/:project_uuid/users"
+/>
+
+Update the note or expiry on a key.
+
+Body:
+
+```json
+{
+  "script_key":  "<32-char>",
+  "note":        "Renewed",
+  "expire_time": 60
+}
+```
+
+`script_key` is required. Both `note` and `expire_time` are optional and only the fields you include are touched.
+
+Response:
+
+```json
+{
+  "message":   "User updated",
+  "user_data": { /* refreshed user row */ }
+}
+```
+
+A `404` with `code: "NOT_FOUND"` is returned if no claimed user matches the key in this project. To toggle ban state, use [Ban / Unban](/docs/api-reference/bans) instead.
+
+## Delete a user
+
+<Endpoint
+  method="DELETE"
+  path  ="https://api.luaegis.net/api/v3/projects/:project_uuid/users"
+/>
+
+Delete a key. Claimed keys remove the user row; unclaimed keys remove the pool entry.
+
+Body:
+
+```json
+{
+  "script_key": "<32-char>"
+}
+```
+
+If the key has been claimed, the user row is deleted and the response is `{ "message": "Deleted user and revoked key" }`. If the key is still in the unused pool, only that row is deleted and the response is `{ "message": "Deleted unclaimed key" }`. A `404` is returned if the key is in neither table on this project.
