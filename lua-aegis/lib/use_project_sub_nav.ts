@@ -62,7 +62,7 @@ export function useProjectSubNav(): project_sub_nav | null {
     if (cached) { set_name(cached); return }
 
     let cancelled = false
-    fetch(`/api/v3/projects/${uuid}`, { credentials: 'same-origin' })
+    fetch(`/api/v3/projects/${uuid}`, { credentials: 'include' })
       .then(r => r.json())
       .then(json => {
         if (cancelled) return

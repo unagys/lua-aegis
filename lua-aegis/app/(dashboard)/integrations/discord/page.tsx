@@ -156,7 +156,9 @@ export default function DiscordBotPage() {
         : '/api/v3/integrations/discord/bots'
       const res = await fetch(__url, {
         method     : 'GET',
-        credentials: 'same-origin',
+        // - 'include' biar cookie session ikut kebawa cross-origin ke api.luaegis.net. - \\
+        // - 'same-origin' nge-strip cookie pas fetch interceptor rewrite ke api subdomain → 401. - \\
+        credentials: 'include',
         cache      : 'no-store',
       })
       const json = await res.json() as { success: boolean; data?: bots_response_data; error?: string }

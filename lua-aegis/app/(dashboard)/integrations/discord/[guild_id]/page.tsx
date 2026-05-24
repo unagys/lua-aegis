@@ -235,7 +235,8 @@ export default function ManageServerPage({ params }: { params: Promise<{ guild_i
     try {
       const res = await fetch(`/api/v3/integrations/discord/guilds/${guild_id}`, {
         method     : 'GET',
-        credentials: 'same-origin',
+        // - 'include' biar cookie session ikut kebawa cross-origin ke api.luaegis.net. - \\
+        credentials: 'include',
         cache      : 'no-store',
       })
 
