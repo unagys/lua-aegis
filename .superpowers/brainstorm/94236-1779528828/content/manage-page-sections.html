@@ -1,0 +1,114 @@
+<h2>Manage Server Page — Section Proposal</h2>
+<p class="subtitle">Slide-over dari list /integrations/discord. Sidebar tab tetep "Discord Bot".</p>
+
+<div class="section">
+  <p class="label">Layout konsep</p>
+  <div class="mockup">
+    <div class="mockup-header">/integrations/discord  ←slide→  Manage Server</div>
+    <div class="mockup-body">
+      <div style="display:flex;gap:1rem;align-items:flex-start">
+
+        <!-- left: list view (compressed for context) -->
+        <div style="flex:0 0 38%;opacity:0.5;border:1px solid rgba(255,255,255,0.1);border-radius:10px;padding:12px;background:rgba(255,255,255,0.02)">
+          <p style="font-size:11px;color:rgba(255,255,255,0.4);margin-bottom:8px">CONNECTED SERVERS</p>
+          <div style="padding:8px;background:rgba(255,255,255,0.03);border-radius:8px;margin-bottom:6px;display:flex;align-items:center;gap:8px">
+            <div style="width:24px;height:24px;border-radius:50%;background:linear-gradient(135deg,#4ade80,#22c55e)"></div>
+            <div style="font-size:12px;flex:1">My Test Server</div>
+            <div style="font-size:10px;color:rgba(255,255,255,0.4)">Manage →</div>
+          </div>
+          <div style="padding:8px;background:rgba(255,255,255,0.03);border-radius:8px;display:flex;align-items:center;gap:8px">
+            <div style="width:24px;height:24px;border-radius:50%;background:linear-gradient(135deg,#60a5fa,#3b82f6)"></div>
+            <div style="font-size:12px;flex:1">Community Hub</div>
+            <div style="font-size:10px;color:rgba(255,255,255,0.4)">Manage →</div>
+          </div>
+        </div>
+
+        <!-- arrow -->
+        <div style="flex:0 0 auto;align-self:center;font-size:24px;color:rgba(88,101,242,0.7)">→</div>
+
+        <!-- right: manage view (active) -->
+        <div style="flex:1;border:1px solid rgba(88,101,242,0.4);border-radius:10px;padding:14px;background:rgba(88,101,242,0.04)">
+
+          <!-- back row -->
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">
+            <div style="font-size:14px;color:rgba(255,255,255,0.65)">← Back</div>
+            <div style="width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#4ade80,#22c55e)"></div>
+            <div style="flex:1">
+              <div style="font-size:13px;font-weight:600">My Test Server</div>
+              <div style="font-size:10px;color:rgba(255,255,255,0.4)">123 members · Connected</div>
+            </div>
+            <div style="font-size:10px;color:rgba(255,255,255,0.45)">⤴ Discord</div>
+          </div>
+
+          <!-- section: project link -->
+          <div style="border:1px solid rgba(255,255,255,0.06);border-radius:8px;padding:10px;margin-bottom:8px">
+            <p style="font-size:10px;color:rgba(255,255,255,0.45);margin-bottom:6px">LINKED PROJECT</p>
+            <div style="display:flex;gap:8px;align-items:center">
+              <div style="flex:1;background:rgba(255,255,255,0.04);padding:6px 10px;border-radius:6px;font-size:11px;color:rgba(255,255,255,0.55)">— No project linked —</div>
+              <button class="mock-button" style="font-size:10px;padding:4px 10px">Link</button>
+            </div>
+          </div>
+
+          <!-- section: panel -->
+          <div style="border:1px solid rgba(255,255,255,0.06);border-radius:8px;padding:10px;margin-bottom:8px">
+            <p style="font-size:10px;color:rgba(255,255,255,0.45);margin-bottom:6px">PANEL</p>
+            <div style="font-size:10.5px;color:rgba(255,255,255,0.7);line-height:1.6">
+              Channel: <code style="background:rgba(255,255,255,0.05);padding:1px 5px;border-radius:3px">#welcome</code><br>
+              Manager role: <code style="background:rgba(255,255,255,0.05);padding:1px 5px;border-radius:3px">@admin</code><br>
+              Buyer role: <code style="background:rgba(255,255,255,0.05);padding:1px 5px;border-radius:3px">@customer</code><br>
+              <span style="color:rgba(255,255,255,0.5)">Title: <em>"Get your script"</em></span>
+            </div>
+            <button class="mock-button" style="font-size:10px;padding:4px 10px;margin-top:8px">Edit panel</button>
+          </div>
+
+          <!-- section: danger -->
+          <div style="border:1px solid rgba(248,113,113,0.2);border-radius:8px;padding:10px;background:rgba(248,113,113,0.04)">
+            <p style="font-size:10px;color:rgba(248,113,113,0.7);margin-bottom:6px">DANGER ZONE</p>
+            <div style="font-size:10px;color:rgba(255,255,255,0.55);margin-bottom:6px">Disconnect server from this account. Panel di Discord ga dihapus.</div>
+            <button style="background:rgba(248,113,113,0.15);border:1px solid rgba(248,113,113,0.3);color:rgb(252,165,165);font-size:10px;padding:4px 10px;border-radius:6px">Disconnect</button>
+          </div>
+
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<h3 style="margin-top:2rem">Section yang diusulkan</h3>
+<div class="options" data-multiselect>
+  <div class="option" data-choice="project" onclick="toggleSelect(this)">
+    <div class="letter">1</div>
+    <div class="content">
+      <h3>Linked Project</h3>
+      <p>Pick/change which Lua Aegis project ini server represent. Maps ke <code>bot_guild_configs.project_uuid</code>.</p>
+    </div>
+  </div>
+  <div class="option" data-choice="panel" onclick="toggleSelect(this)">
+    <div class="letter">2</div>
+    <div class="content">
+      <h3>Panel</h3>
+      <p>Channel + manager_role + buyer_role + panel title/description (custom embed). Plus button "Repost panel" buat refresh message di Discord. Setara <code>/set_panel</code>.</p>
+    </div>
+  </div>
+  <div class="option" data-choice="loader" onclick="toggleSelect(this)">
+    <div class="letter">3</div>
+    <div class="content">
+      <h3>Loader Script (per-panel custom)</h3>
+      <p>Override loader script text yang panel ini deliver. Maps ke <code>bot_guild_configs.loader_script_text</code>. Defaults ke project's loader kalau kosong.</p>
+    </div>
+  </div>
+  <div class="option" data-choice="status" onclick="toggleSelect(this)">
+    <div class="letter">4</div>
+    <div class="content">
+      <h3>Server Status</h3>
+      <p>Member count, bot online?, last sync, server icon. Read-only info banner di atas.</p>
+    </div>
+  </div>
+  <div class="option" data-choice="danger" onclick="toggleSelect(this)">
+    <div class="letter">5</div>
+    <div class="content">
+      <h3>Disconnect (Danger Zone)</h3>
+      <p>Tombol unbind: hapus row di <code>bot_guild_configs</code>. Panel embed di Discord ga otomatis ke-delete (bot tetap di server, tapi gak associate ke account).</p>
+    </div>
+  </div>
+</div>

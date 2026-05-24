@@ -1,4 +1,5 @@
 import type { NextConfig } from 'next'
+import createMDX            from '@next/mdx'
 
 // - L-3 fix: dev origin sourced from env, not hardcoded. prod sets nothing → empty allowlist → no - \\
 // - extra-origin trust ever ships. dev sets NEXT_PUBLIC_DEV_ORIGIN=192.168.1.5 (or whatever LAN IP - \\
@@ -17,6 +18,8 @@ const config: NextConfig = {
   poweredByHeader            : false,
   productionBrowserSourceMaps: false,
   allowedDevOrigins          : __dev_origins,
+  // - register .md / .mdx as routable page extensions so app/(docs)/docs/<slug>/page.mdx works. - \\
+  pageExtensions             : ['ts', 'tsx', 'js', 'jsx', 'md', 'mdx'],
   experimental: {
     serverActions: { allowedOrigins: __action_origins },
   },
@@ -68,4 +71,9 @@ const config: NextConfig = {
   },
 }
 
-export default config
+const __withMDX = createMDX({
+  // - markdown remark/rehype plugins go here later (gfm, autolink headings, slug). - \\
+  options: {},
+})
+
+export default __withMDX(config)

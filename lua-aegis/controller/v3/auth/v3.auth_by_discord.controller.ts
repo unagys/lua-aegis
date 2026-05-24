@@ -7,6 +7,8 @@ import { account_update }             from '@core/database/dal/accounts'
 import { is_account_banned }          from '@core/security/account_access'
 import { mint_api_key_for,
          set_api_key_cookies }         from '@/controller/v3/developers/v3.developers_apikey.controller'
+import { user_discord_token_upsert }   from '@core/database/dal/user_discord_tokens'
+import { encrypt_discord_token }       from '@core/security/discord_token_cipher'
 import * as env                        from '@/lib/env'
 
 // - discord oauth constants - \\
@@ -16,7 +18,10 @@ const __discord_client_secret = process.env.DISCORD_CLIENT_SECRET ?? ''
 // - short-lived oauth state cookie TTL - \\
 const __oauth_state_ttl_s = 300  // - 5 min - \\
 
-const __discord_scope    = 'identify email'
+// - scope `guilds` is required for the /integrations/discord page to enumerate the user's servers - \\
+// - via GET https://discord.com/api/users/@me/guilds. existing sessions without this scope will be   - \\
+// - prompted to re-sign-in (see regrant_required flag returned from /api/v3/integrations/discord/bots). - \\
+const __discord_scope    = 'identify email guilds'
 const __discord_auth_url = 'https://discord.com/api/oauth2/authorize'
 const __discord_token_url = 'https://discord.com/api/oauth2/token'
 const __discord_user_url  = 'https://discord.com/api/users/@me'
@@ -62,17 +67,29 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
   // - `/login.evil` slip through (technically same-origin but lands users on attacker-staged       - \\
   // - paths that read `__atmc__signup_ui__` or hit signup_ctx). strict match closes the path-       - \\
   // - prefix abuse and any sub-path is rejected back to '/login'.                                    - \\
-  const __allowed_return_paths: ReadonlySet<string> = new Set(['/login', '/dashboard'])
-  const safe_return_path = __allowed_return_paths.has(return_path) ? return_path : '/login'
+  const __allowed_return_paths: ReadonlySet<string> = new Set([
+    '/login',
+    '/dashboard',
+    '/integrations/discord',                 // - regrant flow returns here after Discord consent - \\
+  ])
+  const safe_return_path = __allowed_return_paths.has(return_path) ? return_path : '/dashboard'
+
+  // - force_consent=1 overrides the default prompt=none. used by the regrant flow on /integrations/discord - \\
+  // - so existing users (only `identify email` scope) actually see the consent screen and grant the new   - \\
+  // - `guilds` scope. without this override, Discord silently re-grants only the old scope and the page    - \\
+  // - loops in a regrant_required state forever.                                                            - \\
+  const force_consent = searchParams.get('force_consent') === '1'
 
   // - initiate: redirect to Discord consent screen - \\
   if (!code) {
     // - generate cryptographically random state nonce (CSRF protection) - \\
     const state_nonce = crypto.randomUUID()
-    // - encode mode+return_path as the state payload, prefixed with nonce - \\
+    // - encode mode+return_path as the state payload, prefixed with nonce. login mode now ALSO  - \\
+    // - encodes return_path (previously hardcoded `/dashboard`) so the regrant flow lands back  - \\
+    // - on /integrations/discord.                                                                - \\
     const state_value = mode === 'link'
       ? `${state_nonce}:link:${encodeURIComponent(safe_return_path)}`
-      : `${state_nonce}:login`
+      : `${state_nonce}:login:${encodeURIComponent(safe_return_path)}`
 
     const params = new URLSearchParams({
       client_id    : __discord_client_id,
@@ -80,6 +97,7 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
       response_type: 'code',
       scope        : __discord_scope,
       state        : state_value,
+      prompt       : force_consent ? 'consent' : 'none',    // - default silent; regrant forces consent so scope upgrades stick - \\
     })
 
     // - store nonce in short-lived httpOnly cookie for verification on callback - \\
@@ -119,7 +137,10 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
     return fail_res
   }
 
-  let dc_access_token: string
+  let dc_access_token : string
+  let dc_refresh_token: string
+  let dc_expires_in   : number
+  let dc_scope        : string
 
   try {
     const token_res = await fetch(__discord_token_url, {
@@ -140,8 +161,16 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
       return NextResponse.redirect(err_url)
     }
 
-    const token_data = await token_res.json() as { access_token: string }
+    const token_data = await token_res.json() as {
+      access_token : string
+      refresh_token: string
+      expires_in   : number
+      scope        : string
+    }
     dc_access_token  = token_data.access_token
+    dc_refresh_token = token_data.refresh_token
+    dc_expires_in    = token_data.expires_in
+    dc_scope         = token_data.scope
   } catch {
     const err_url = new URL('/login', __base_url)
     err_url.searchParams.set('error', 'discord_error')
@@ -291,6 +320,21 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
     email   : discord_user.email,
   }).catch(() => {})
 
+  // - persist Discord OAuth tokens (encrypted) for later guild enumeration. failure here ga blocking - \\
+  // - sign-in — kalau encrypt/upsert error, user tetap bisa login, cuma /integrations/discord nanti  - \\
+  // - akan show regrant banner (treats as missing token).                                            - \\
+  try {
+    const __expires_at = new Date(Date.now() + dc_expires_in * 1000).toISOString()
+    await user_discord_token_upsert(existing.uuid, {
+      access_token_enc : encrypt_discord_token(dc_access_token),
+      refresh_token_enc: encrypt_discord_token(dc_refresh_token),
+      expires_at       : __expires_at,
+      scope            : dc_scope,
+    })
+  } catch (e) {
+    console.log('[ - DISCORD_OAUTH - ] token persist failed (non-blocking):', (e as Error).message)
+  }
+
   const jwt_payload = {
     sub       : existing.uuid,
     discord_id: discord_user.id,
@@ -311,7 +355,21 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
 
   const device_id  = cookies.resolve_device_id(req)
 
-  const res = NextResponse.redirect(new URL('/dashboard', __base_url))
+  // - parse return_path from state payload (format: "login:<encoded_path>"). validates against the - \\
+  // - same allowlist as the initiate step to prevent open-redirect via state tampering. backward    - \\
+  // - compatible: old states without encoded path (just "login") fall through to /dashboard.        - \\
+  let login_return_path = '/dashboard'
+  if (state_payload.startsWith('login:')) {
+    const __encoded = state_payload.slice('login:'.length)
+    if (__encoded.length > 0) {
+      try {
+        const __decoded = decodeURIComponent(__encoded)
+        if (__allowed_return_paths.has(__decoded)) login_return_path = __decoded
+      } catch { /* malformed → fall back to /dashboard */ }
+    }
+  }
+
+  const res = NextResponse.redirect(new URL(login_return_path, __base_url))
   // - clear oauth state cookie - \\
   res.cookies.delete('__atmc__oauth_state__')
   cookies.set_auth_cookies(res, { access_token: jwt_access, refresh_token: jwt_refresh, device_id })

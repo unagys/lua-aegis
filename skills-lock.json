@@ -12,6 +12,12 @@
       "sourceType": "github",
       "computedHash": "1e03ce6307bb56bd32b5f2c30e7f01d266f39d88b3f320d58ff351018c67311d"
     },
+    "humanizer-zh": {
+      "source": "op7418/humanizer-zh",
+      "sourceType": "github",
+      "skillPath": "SKILL.md",
+      "computedHash": "7bd195e3bcdcc24f078dfd4e3b3e37e8ac321c36f410a41241fc4175eab1825a"
+    },
     "optimize": {
       "source": "pbakaus/impeccable",
       "sourceType": "github",

@@ -1,0 +1,61 @@
+export const metadata = {
+  title: 'MDX playground · Lua Aegis Docs',
+}
+
+# MDX playground
+
+A throwaway page to verify that authoring docs in plain Markdown lands on the right design.
+Every element below is **rendered by the docs primitives** (`DocsCode` for fenced code,
+themed chips for inline code, brand-accent links, etc.).
+
+---
+
+## Headings
+
+Use `##` for sections, `###` for sub-sections. Both pick up the right hierarchy automatically.
+
+### A subheading
+
+The borders, spacing, and section dividers come from `mdx-components.tsx`.
+
+## Inline elements
+
+Plain prose with **bold text**, [an internal link](/docs/api), and
+[an external link](https://luaegis.net). Inline `code chips` use the
+default token bg so they read in both light and dark modes.
+
+## Fenced code
+
+```ts
+import { codeToTokens } from 'shiki'
+
+const { tokens } = await codeToTokens('console.log("hi")', {
+  lang : 'ts',
+  theme: 'github-dark-default',
+})
+```
+
+```bash
+curl https://api.luaegis.net/api/v3/me/account \
+  -H "Authorization: Bearer YOUR_API_KEY"
+```
+
+## Lists
+
+- One
+- Two
+- Three with `inline code` and a [link](/docs)
+
+1. Ordered
+2. List
+3. Items
+
+## Blockquote / callout
+
+> Treat the key like a password. Anyone with the raw value can call your endpoints.
+> Keep it on a server you control.
+
+---
+
+That's the whole playground. Author any new doc page as `.mdx` in this folder and it
+inherits the same chrome.
