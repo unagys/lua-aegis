@@ -390,12 +390,66 @@ export async function handle_users_import(
   }
   const entries = __parsed.data.entries
 
-  // - per-plan active-keys cap — atomic reservation of entries.length slots inside row-level lock. - \\
+  // - INPUT DEDUPE — first occurrence wins. duplicates within the same batch would trip Postgres   - \\
+  // - with "command cannot affect row a second time" on the ON CONFLICT upsert (one conflict target  - \\
+  // - cannot match two rows in the same statement). also captures the discord_ids we'll skip so the   - \\
+  // - response reports what got dropped.                                                                - \\
+  const __dup_in_batch: Array<{ discord_id: string; reason: 'duplicate_in_batch' }> = []
+  const __by_did = new Map<string, typeof entries[number]>()
+  for (const __e of entries) {
+    if (__by_did.has(__e.discord_id)) {
+      __dup_in_batch.push({ discord_id: __e.discord_id, reason: 'duplicate_in_batch' })
+      continue
+    }
+    __by_did.set(__e.discord_id, __e)
+  }
+  const __unique_entries = Array.from(__by_did.values())
+
+  // - PRE-SKIP EXISTING — query users for ids already whitelisted in this project. these would hit   - \\
+  // - the `users_project_discord_legacy_uniq` partial index; the DAL's onConflict is set to drop them - \\
+  // - silently, but the partial-index inference can fail when an inserted row carries a non-null      - \\
+  // - reward_id (different partial scope), so pre-skipping avoids the whole upsert hazard.            - \\
+  let __existing_set: Set<string>
+  try {
+    __existing_set = await users_dal.users_existing_discord_ids(project.id, __unique_entries.map(e => e.discord_id))
+  } catch (e) {
+    console.log('[ - USERS_IMPORT - ] users_existing_discord_ids failed:', (e as Error).message)
+    return NextResponse.json(models.err_response('Failed to check existing whitelist', 'INTERNAL'), { status: 500, headers: hdrs })
+  }
+
+  const __already: Array<{ discord_id: string; reason: 'already_whitelisted' }> = []
+  const __to_insert: typeof __unique_entries = []
+  for (const __e of __unique_entries) {
+    if (__existing_set.has(__e.discord_id)) {
+      __already.push({ discord_id: __e.discord_id, reason: 'already_whitelisted' })
+      continue
+    }
+    __to_insert.push(__e)
+  }
+
+  // - early-out: every requested id was a duplicate or already whitelisted. nothing to reserve, no - \\
+  // - insert needed; respond with the skip breakdown so the caller still sees what happened.        - \\
+  if (__to_insert.length === 0) {
+    return NextResponse.json(
+      models.ok_response({
+        message        : 'Bulk whitelist complete',
+        total_requested: entries.length,
+        total_generated: 0,
+        total_skipped  : __dup_in_batch.length + __already.length,
+        generated      : [],
+        skipped        : [...__dup_in_batch, ...__already],
+      }),
+      { status: 200, headers: hdrs },
+    )
+  }
+
+  // - per-plan active-keys cap — atomic reservation of __to_insert.length slots (NOT the original  - \\
+  // - entries.length, which would over-reserve when input had dupes / existing rows).               - \\
   let __consumed = false
   try {
-    const __res = await plan_enforcement.try_consume_keys(owner_id, entries.length)
+    const __res = await plan_enforcement.try_consume_keys(owner_id, __to_insert.length)
     if (!__res.allowed) {
-      return plan_enforcement.plan_limit_response(`Reached your plan's ${__res.cap} active-key limit. Upgrade or remove keys before importing ${entries.length} more.`, hdrs)
+      return plan_enforcement.plan_limit_response(`Reached your plan's ${__res.cap} active-key limit. Upgrade or remove keys before importing ${__to_insert.length} more.`, hdrs)
     }
     __consumed = true
   } catch (e) {
@@ -405,7 +459,7 @@ export async function handle_users_import(
 
   // - generate a unique key for every entry. server-side only — clients can't supply keys. - \\
   const __seen = new Set<string>()
-  const __finalized = entries.map(e => {
+  const __finalized = __to_insert.map(e => {
     let __k = gen_key()
     while (__seen.has(__k)) __k = gen_key()
     __seen.add(__k)
@@ -420,9 +474,9 @@ export async function handle_users_import(
   // - details on first render, which both displays the profile AND triggers __reconcile_users_cache    - \\
   // - to persist the username + avatar back to users.* (see v3.discord_user.controller.ts). same end   - \\
   // - state, no rate-limit storm, instant 201.                                                          - \\
-  let inserted = 0
+  let __batch: Awaited<ReturnType<typeof users_dal.users_redeem_batch>> = []
   try {
-    const __batch = await users_dal.users_redeem_batch(__finalized.map(e => ({
+    __batch = await users_dal.users_redeem_batch(__finalized.map(e => ({
       project_id      : project.id,
       script_id,
       user_key        : e.key,
@@ -432,17 +486,31 @@ export async function handle_users_import(
       key_note        : e.note,
       key_expire      : e.key_expire,
     })))
-    inserted = __batch.length
   } catch (e) {
     console.log('[ - USERS_IMPORT - ] users_redeem_batch failed:', (e as Error).message)
-    // - refund the reserved slots so the counter stays accurate after a failed insert - \\
-    if (__consumed) await plan_enforcement.release_keys(owner_id, entries.length)
-    return NextResponse.json(models.err_response('Failed to whitelist users — check for collisions on (project_id, user_key) or (project_id, discord_id)', 'INTERNAL'), { status: 500, headers: hdrs })
+    // - refund every reserved slot — none of the rows persisted - \\
+    if (__consumed) await plan_enforcement.release_keys(owner_id, __to_insert.length)
+    return NextResponse.json(
+      models.err_response('Failed to whitelist users — database rejected the insert. Try again or contact support if it persists.', 'INTERNAL'),
+      { status: 500, headers: hdrs },
+    )
   }
 
-  // - partial insert: refund the diff so counter reflects actual rows persisted - \\
-  if (__consumed && inserted < entries.length) {
-    await plan_enforcement.release_keys(owner_id, entries.length - inserted)
+  const inserted = __batch.length
+
+  // - race-lost rows (won by a concurrent writer in the partial-index window) — onConflict's silent  - \\
+  // - drop means the returned array is shorter than __finalized. report those as race_already_whitelisted. - \\
+  const __inserted_ids = new Set(__batch.map(r => r.discord_id).filter((v): v is string => !!v))
+  const __raced: Array<{ discord_id: string; reason: 'race_already_whitelisted' }> = []
+  for (const __e of __finalized) {
+    if (!__inserted_ids.has(__e.discord_id)) {
+      __raced.push({ discord_id: __e.discord_id, reason: 'race_already_whitelisted' })
+    }
+  }
+
+  // - refund the diff between what we reserved and what actually persisted - \\
+  if (__consumed && inserted < __to_insert.length) {
+    await plan_enforcement.release_keys(owner_id, __to_insert.length - inserted)
   }
 
   audit.audit_log({
@@ -451,12 +519,27 @@ export async function handle_users_import(
       mode      : 'import',
       project_id: project.id,
       script_id,
+      requested : entries.length,
       imported  : inserted,
+      skipped   : __dup_in_batch.length + __already.length + __raced.length,
     },
   })
 
+  const __generated = __batch.map(r => ({
+    discord_id   : r.discord_id,
+    generated_key: r.user_key,
+    key_expire   : r.key_expire ?? null,
+  }))
+
   return NextResponse.json(
-    models.ok_response({ imported: inserted }),
+    models.ok_response({
+      message        : 'Bulk whitelist complete',
+      total_requested: entries.length,
+      total_generated: inserted,
+      total_skipped  : __dup_in_batch.length + __already.length + __raced.length,
+      generated      : __generated,
+      skipped        : [...__dup_in_batch, ...__already, ...__raced],
+    }),
     { status: 201, headers: hdrs },
   )
 

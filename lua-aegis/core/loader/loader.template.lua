@@ -73,7 +73,7 @@ lua_aegis.bsdata_hmac_key = '__AEGIS_BSDATA_HMAC_KEY__'
 
 lua_aegis.kick_message = {
 
-    -- - launch / startup integrity - \
+    -- - launch / startup integrity - \m
     bootstrap_missing    = { title = 'Launch Error',          desc = 'The script could not start because it was launched incorrectly. Please use the official loadstring provided by the script owner.' },
     bootstrap_expired    = { title = 'Session Expired',       desc = 'Your launch token has expired. Please re-execute the script to continue.' },
 
