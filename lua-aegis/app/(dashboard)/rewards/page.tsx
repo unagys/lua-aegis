@@ -1051,6 +1051,13 @@ export default function RewardsPage() {
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
+                    {/* - "X / Y" checkpoints used per the plan cap. compact display next to the   - */}
+                    {/* - add-checkpoint button. server enforces the same cap at POST in            - */}
+                    {/* - v3.rewards_crud.controller.ts so the disable below is a UX hint, not the - */}
+                    {/* - authoritative gate. ∞ for max plan.                                       - */}
+                    <span className="text-[11px] text-foreground/35 tabular-nums">
+                      {rw_checkpoints.length} / {__cp_cap === Infinity ? '∞' : __cp_cap}
+                    </span>
                     <Button
                       variant   ="primary"
                       size      ="sm"

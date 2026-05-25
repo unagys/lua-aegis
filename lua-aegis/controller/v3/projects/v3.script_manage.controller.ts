@@ -17,7 +17,6 @@ import { z }                          from 'zod'
 import { script_cache_invalidate }    from '@core/cache/script_cache'
 import { account_details_cache_invalidate } from '@core/cache/account_details_cache'
 import { wrap_script_static }        from '@core/loader/wrap_script'
-import { validate_wrapped }          from '@core/loader/validate_wrapped'
 import { obfuscate_and_store }        from '@core/loader/luraph'
 import type { project_script_item }  from '@/models'
 
@@ -288,18 +287,6 @@ export async function handle_patch_script(
       } catch (e) {
         console.log('[ - PATCH SCRIPT - ] wrap_script_static threw:', (e as Error).message)
         return NextResponse.json(models.err_response('Failed to wrap script', 'INTERNAL'), { status: 500, headers: hdrs })
-      }
-
-      const validation = validate_wrapped(wrapped_text, raw_text)
-      if (!validation.ok) {
-        return NextResponse.json(
-          models.err_response(validation.message, 'SCRIPT_SYNTAX', {
-            source_line: validation.user_source_line || undefined,  // - omit 0 (error inside wrap header, not user source) - \\
-            column     : validation.column,
-            context    : validation.context,
-          }),
-          { status: 422, headers: hdrs },
-        )
       }
 
       // - OBFUSCATED-ONLY: re-wrap → re-obfuscate synchronously and overwrite the obfuscated blob     - \\

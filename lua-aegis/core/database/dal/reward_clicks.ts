@@ -65,6 +65,32 @@ export async function click_count_completed_today(
 }
 
 /**
+ * @description count visitor entries (any reward_clicks row) within the current UTC month, scoped
+ *   to all rewards owned by `owner_id`. used by the registered_visitors plan cap gate at /start.
+ *   joins reward_clicks → rewards.owner_id via PostgREST inner join. uses `started_at` as the
+ *   timestamp source since /start is when a new click row gets inserted (matches dashboard's
+ *   `charts.stats.registered` aggregation window).
+ * @param {string} owner_id
+ * @returns {Promise<number>}
+ */
+export async function clicks_count_this_month_by_owner(owner_id: string): Promise<number> {
+
+  // - first day of current UTC month, ISO. Postgres compares timestamptz directly against this. - \\
+  const __now      = new Date()
+  const __month_start = new Date(Date.UTC(__now.getUTCFullYear(), __now.getUTCMonth(), 1)).toISOString()
+
+  const { count, error } = await get_supabase()
+    .from('reward_clicks')
+    .select('id, rewards!inner(owner_id)', { count: 'exact', head: true })
+    .eq('rewards.owner_id', owner_id)
+    .gte('started_at',     __month_start)
+
+  if (error) throw error
+  return count ?? 0
+
+}
+
+/**
  * @description check whether a visitor has a recent COMPLETED click within the cooldown window.
  *   only `status='completed'` counts — abandoned / blocked / in_progress attempts must not lock
  *   the visitor out, otherwise cancelling the flow once burns the cooldown for hours.

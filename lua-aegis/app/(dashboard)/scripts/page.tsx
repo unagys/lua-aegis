@@ -210,6 +210,10 @@ export default function ScriptsPage() {
   // - and shows the full cap until first consume of the new month.                                     - \\
   const [obf_count,        set_obf_count]          = useState<number>(0)
   const [obf_period,       set_obf_period]         = useState<string | null>(null)
+  // - live usage counters (cap-aware "X of Y" display). server populates these in /accounts/details. - \\
+  const [active_keys_used, set_active_keys_used]   = useState<number>(0)
+  const [scripts_used,     set_scripts_used]       = useState<number>(0)
+  const [projects_used,    set_projects_used]      = useState<number>(0)
 
   const router               = useRouter()
   const delete_script_state  = useOverlayState()
@@ -234,6 +238,9 @@ export default function ScriptsPage() {
           set_plan(env.data.account?.plan ?? 'free')
           set_obf_count(env.data.account?.obf_count  ?? 0)
           set_obf_period(env.data.account?.obf_period ?? null)
+          set_active_keys_used(env.data.account?.active_keys_count ?? 0)
+          set_scripts_used    (env.data.account?.scripts_count     ?? 0)
+          set_projects_used   (env.data.account?.projects_count    ?? 0)
         }
       })
       .catch(err => { if (err?.name !== 'AbortError') console.error(err) })
@@ -402,14 +409,18 @@ export default function ScriptsPage() {
   // - sisa monthly obfuscation. server tracks obf_count + obf_period (UTC-month 'YYYY-MM') per         - \\
   // - migration 078; reset happens on the first consume of a new month. UI mirrors that semantic so    - \\
   // - the counter doesn't lie during the month rollover boundary: if stored period != current UTC      - \\
-  // - month, treat consumed=0 and show full cap. max plan caps display at 9999 to keep card width      - \\
-  // - consistent (no UI handling for Infinity in the stat card).                                        - \\
+  // - month, treat consumed=0 and show full cap.                                                        - \\
   const obf_limit              = PLAN_LIMITS[plan].obfuscations_mo
   const __current_utc_period   = new Date().toISOString().slice(0, 7)
   const __effective_used       = obf_period === __current_utc_period ? obf_count : 0
-  const obf_remaining_display  = obf_limit === Infinity
-    ? '9999x'
-    : `${Math.max(obf_limit - __effective_used, 0)}x`
+  const obf_remaining          = obf_limit === Infinity ? Infinity : Math.max(obf_limit - __effective_used, 0)
+
+  // - format helpers for "X / Y" stat cards. Infinity rendered as ∞ (max plan); otherwise plain N.    - \\
+  const __cap_str = (n: number): string => n === Infinity ? '∞' : String(n)
+  const obf_remaining_display     = `${__cap_str(obf_remaining)}x`
+  const scripts_total_display     = `${scripts_used} / ${__cap_str(PLAN_LIMITS[plan].scripts)}`
+  const projects_total_display    = `${projects_used} / ${__cap_str(PLAN_LIMITS[plan].projects)}`
+  const active_keys_display       = `${active_keys_used} / ${__cap_str(PLAN_LIMITS[plan].active_keys)}`
 
   if (loading) return (
     <div className="space-y-5">
@@ -435,10 +446,10 @@ export default function ScriptsPage() {
       {/* - stat cards - */}
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
         {([
-          { label: 'Total Scripts',       value: total_scripts,             accent: false },
-          { label: 'Active Scripts',      value: active_scripts,            accent: true  },
+          { label: 'Scripts',             value: scripts_total_display,     accent: false },
+          { label: 'Active Keys',         value: active_keys_display,       accent: true  },
           { label: 'Obfuscations Left',   value: obf_remaining_display,     accent: false },
-          { label: 'Total Projects',      value: total_projects,            accent: false },
+          { label: 'Projects',            value: projects_total_display,    accent: false },
         ] as const).map(card => (
           <Card key={card.label} className={cn('relative overflow-hidden', card.accent && 'border-violet-500/20')}>
             {card.accent && (

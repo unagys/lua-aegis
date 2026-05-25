@@ -2,6 +2,9 @@ import { NextRequest, NextResponse }      from 'next/server'
 import { z }                              from 'zod'
 import { accept_either_auth }             from '@core/security/accept_either_auth'
 import * as projects                      from '@core/database/dal/projects'
+import * as account_registry              from '@core/database/dal/account_registry'
+import * as plan_enforcement              from '@core/security/plan_enforcement'
+import { is_at_least }                    from '@/lib/plan_limits'
 import * as models                        from '@/models'
 import { __default_settings }             from '@/models/db'
 
@@ -92,6 +95,23 @@ export async function handle_webhooks_patch(
   const parsed = __patch_schema.safeParse(body)
   if (!parsed.success) {
     return NextResponse.json(models.err_response(parsed.error.issues[0].message, 'VALIDATION'), { status: 422, headers: hdrs })
+  }
+
+  // - plan gate: webhook integrations require Starter or higher. only gate when the user is actually  - \\
+  // - SETTING a non-empty URL (clearing a slot with empty string stays allowed even on free, so a    - \\
+  // - downgraded user can still scrub stale URLs).                                                     - \\
+  const __setting_any_url =
+    (parsed.data.exec_logs_wh   !== undefined && parsed.data.exec_logs_wh   !== '') ||
+    (parsed.data.alert_logs_wh  !== undefined && parsed.data.alert_logs_wh  !== '') ||
+    (parsed.data.deploy_logs_wh !== undefined && parsed.data.deploy_logs_wh !== '')
+  if (__setting_any_url) {
+    const __plan = (await account_registry.registry_by_uuid(account_id))?.plan ?? 'free'
+    if (!is_at_least(__plan, 'starter')) {
+      return plan_enforcement.plan_limit_response(
+        'Webhook integrations require a Starter plan or higher. Upgrade to unlock log forwarding.',
+        hdrs,
+      )
+    }
   }
 
   const __current = { ...__default_settings, ...(project.settings ?? {}) }

@@ -19,9 +19,15 @@ export interface account_detail {
   // - both fields nullable so a pre-quota account row (before migration 078) won't crash type guards.    - \\
   obf_count      ?: number | null
   obf_period     ?: string | null
+  // - live usage counters for the other plan caps — fed from DAL on every /accounts/details fetch       - \\
+  // - (not stored on the account row, computed at read-time). dashboard cards render "X of Y" by        - \\
+  // - dividing these against PLAN_LIMITS[plan].{active_keys,scripts,projects}.                            - \\
+  active_keys_count ?: number | null
+  scripts_count     ?: number | null
+  projects_count    ?: number | null
   // - per-owner secret for the /ads/postback/<token> URL. surfaced only from the rewards GET - \\
   // - endpoint; other account endpoints leave this unset and the dashboard ignores it.       - \\
-  postback_token ?: string | null
+  postback_token    ?: string | null
 }
 
 export interface account_project_script {

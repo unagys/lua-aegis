@@ -6,6 +6,9 @@ import * as models                     from '@/models'
 import { __rl_api_public }            from '@/lib/constants'
 import * as env                        from '@/lib/env'
 import * as projects                   from '@core/database/dal/projects'
+import * as account_registry           from '@core/database/dal/account_registry'
+import * as plan_enforcement           from '@core/security/plan_enforcement'
+import { is_at_least }                 from '@/lib/plan_limits'
 import { make_endpoint_cache }         from '@core/cache/_simple_endpoint_cache'
 import { proj_users_cache_invalidate } from '@core/cache/projects_users_cache'
 import { rewards_overview_cache_invalidate } from '@core/cache/rewards_overview_cache'
@@ -167,6 +170,34 @@ export async function handle_create_project(req: NextRequest): Promise<NextRespo
       models.err_response('Project name is required and must be under 100 characters', 'VALIDATION'),
       { status: 400, headers: hdrs },
     )
+  }
+
+  // - per-plan project cap. PLAN_LIMITS[plan].projects = max active projects per account. reject - \\
+  // - BEFORE DB insert so we don't leave orphan rows on cap-rejection. non-atomic count check       - \\
+  // - (acceptable for human-paced clicks; see projects_capacity comment).                            - \\
+  const __projects_cap = await plan_enforcement.projects_capacity(owner_id, 1)
+  if (!__projects_cap.allowed) {
+    return plan_enforcement.plan_limit_response(
+      `Reached your plan's ${__projects_cap.cap}-project limit. Upgrade or delete an existing project before adding more.`,
+      hdrs,
+    )
+  }
+
+  // - plan gate: same webhook check as PATCH /api/v3/projects/{uuid}/webhooks. block free users      - \\
+  // - from sneaking webhook URLs in at project-creation time (would bypass the dedicated webhook     - \\
+  // - endpoint's gate otherwise).                                                                     - \\
+  const __setting_any_wh =
+    (typeof body.exec_logs_wh   === 'string' && body.exec_logs_wh   !== '') ||
+    (typeof body.alert_logs_wh  === 'string' && body.alert_logs_wh  !== '') ||
+    (typeof body.deploy_logs_wh === 'string' && body.deploy_logs_wh !== '')
+  if (__setting_any_wh) {
+    const __plan = (await account_registry.registry_by_uuid(owner_id))?.plan ?? 'free'
+    if (!is_at_least(__plan, 'starter')) {
+      return plan_enforcement.plan_limit_response(
+        'Webhook integrations require a Starter plan or higher. Upgrade to unlock log forwarding.',
+        hdrs,
+      )
+    }
   }
 
   // - create project + settings in DB - \\

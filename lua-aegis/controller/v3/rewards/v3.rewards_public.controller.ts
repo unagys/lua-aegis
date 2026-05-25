@@ -25,6 +25,7 @@ import * as postback_token_cache             from '@core/cache/postback_token_ca
 import { hmac_sign, sha256 }                  from '@core/crypto/hash'
 import * as projects                        from '@core/database/dal/projects'
 import * as users                           from '@core/database/dal/users'
+import * as plan_enforcement                from '@core/security/plan_enforcement'
 import { hash_ip }                          from '@core/crypto/hash'
 import { get_provider_adapter }             from '@core/integrations/rewards'
 import { check_vpn, vpn_verdict }            from '@core/integrations/rewards/vpn_custom'
@@ -635,6 +636,19 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
   const __ua_now       = req.headers.get('user-agent')          ?? ''
   const __platform_now = req.headers.get('sec-ch-ua-platform')  ?? ''
   const ua_hash        = await compute_ua_hash(__ua_now, __platform_now)
+
+  // - per-plan monthly visitor cap. PLAN_LIMITS[plan].registered_visitors caps the number of      - \\
+  // - reward_clicks rows credited to owner_id within the current UTC month. HARD reject when at   - \\
+  // - cap: new visitors see a generic "reward unavailable" error and the funnel won't proceed.    - \\
+  // - free plan = 0 visitors (reward funnel feature disabled). count is non-atomic but visitor    - \\
+  // - traffic is human-paced enough that the race window is irrelevant for monthly caps.           - \\
+  const __visitors_cap = await plan_enforcement.visitors_capacity(r.owner_id, 1)
+  if (!__visitors_cap.allowed) {
+    return enc(
+      models.err_response('Reward is temporarily unavailable. Please contact the script owner.', 'REWARD_UNAVAILABLE'),
+      { status: 503 },
+    )
+  }
 
   const click_token = generate_hex_token()
   await reward_clicks.click_insert({

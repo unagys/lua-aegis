@@ -2,10 +2,15 @@ import { NextResponse }                        from 'next/server'
 import * as models                            from '@/models'
 import type { account_plan }                  from '@/models'
 import { plan_active_keys_cap,
-         plan_obfuscations_cap }              from '@/lib/plan_limits'
+         plan_obfuscations_cap,
+         plan_registered_visitors_cap,
+         PLAN_LIMITS }                        from '@/lib/plan_limits'
 import * as account_registry                  from '@core/database/dal/account_registry'
 import { users_count_by_owner }               from '@core/database/dal/users'
 import { unused_count_by_owner }              from '@core/database/dal/unused_keys'
+import { projects_count_by_owner,
+         scripts_active_count_by_owner }      from '@core/database/dal/projects'
+import { clicks_count_this_month_by_owner }   from '@core/database/dal/reward_clicks'
 import { account_try_consume_obfuscation,
          account_refund_obfuscation,
          account_try_consume_keys,
@@ -139,5 +144,78 @@ export async function refund_obfuscation(owner_id: string): Promise<void> {
   await account_refund_obfuscation(owner_id).catch((e) => {
     console.log('[ - PLAN_ENFORCEMENT - ] obfuscation refund failed:', (e as Error).message, '| owner:', owner_id)
   })
+
+}
+
+export interface capacity_check {
+  allowed: boolean
+  current: number
+  cap    : number
+}
+
+/**
+ * @description NON-ATOMIC capacity check for active projects (per-account cap from
+ *   PLAN_LIMITS[plan].projects). counts existing projects and rejects if adding `adding` more
+ *   would exceed the cap. Unlike try_consume_keys (atomic via RPC), this is a count-and-check —
+ *   acceptable because project creation is a human-paced UI action (no bulk-create endpoint), and
+ *   the worst-case race window lets a user create cap+1 projects from concurrent tabs (~ms wide).
+ *   no DB column counter to maintain; the projects table itself is the source of truth.
+ * @param {string} owner_id
+ * @param {number} adding - how many projects this request would create (typically 1)
+ * @returns {Promise<capacity_check>}
+ */
+export async function projects_capacity(owner_id: string, adding: number = 1): Promise<capacity_check> {
+
+  const plan    = (await account_registry.registry_by_uuid(owner_id))?.plan ?? 'free'
+  const cap     = PLAN_LIMITS[plan].projects
+  if (cap === Infinity) return { allowed: true, current: 0, cap }
+
+  const current = await projects_count_by_owner(owner_id)
+  return { allowed: current + adding <= cap, current, cap }
+
+}
+
+/**
+ * @description NON-ATOMIC capacity check for active scripts (per-account cap from
+ *   PLAN_LIMITS[plan].scripts). counts active scripts ACROSS all owner's projects, rejects if
+ *   adding `adding` more would exceed cap. same race-tolerance reasoning as projects_capacity.
+ * @param {string} owner_id
+ * @param {number} adding - how many scripts this request would create
+ * @returns {Promise<capacity_check>}
+ */
+export async function scripts_capacity(owner_id: string, adding: number = 1): Promise<capacity_check> {
+
+  const plan    = (await account_registry.registry_by_uuid(owner_id))?.plan ?? 'free'
+  const cap     = PLAN_LIMITS[plan].scripts
+  if (cap === Infinity) return { allowed: true, current: 0, cap }
+
+  const current = await scripts_active_count_by_owner(owner_id)
+  return { allowed: current + adding <= cap, current, cap }
+
+}
+
+/**
+ * @description NON-ATOMIC capacity check for monthly registered visitors (per-account cap from
+ *   PLAN_LIMITS[plan].registered_visitors). counts reward_clicks rows tied to owner's rewards
+ *   started in the current UTC month, rejects if adding `adding` more would exceed cap.
+ *
+ *   trade-off: this is HARD-ENFORCED at the funnel intake (handle_start). when an owner hits
+ *   their monthly visitor budget, NEW visitors clicking their reward URL see a "reward
+ *   unavailable" error instead of being able to complete the funnel — strong upgrade incentive
+ *   for the owner but a UX cliff for visitors who happened to click after the cap. starter plan
+ *   = 125k visitors/mo, paid plans = 200k.
+ * @param {string} owner_id
+ * @param {number} adding
+ * @returns {Promise<capacity_check>}
+ */
+export async function visitors_capacity(owner_id: string, adding: number = 1): Promise<capacity_check> {
+
+  const plan    = (await account_registry.registry_by_uuid(owner_id))?.plan ?? 'free'
+  const cap     = plan_registered_visitors_cap(plan)
+  if (cap === Infinity) return { allowed: true, current: 0, cap }
+  if (cap === 0)        return { allowed: false, current: 0, cap }   // - free plan: reward funnel disabled entirely - \\
+
+  const current = await clicks_count_this_month_by_owner(owner_id)
+  return { allowed: current + adding <= cap, current, cap }
 
 }

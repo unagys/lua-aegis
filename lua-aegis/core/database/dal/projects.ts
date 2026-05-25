@@ -83,6 +83,48 @@ export async function project_settings_by_id(project_id: string): Promise<projec
 }
 
 /**
+ * @description count active (non-deleted) projects owned by the account. used by plan-limit gates
+ *   in /projects POST to enforce the per-plan cap (PLAN_LIMITS[plan].projects). count-only query —
+ *   PostgREST `head: true` + count: 'exact' fetches the row count without payload bytes.
+ * @param {string} owner_id
+ * @returns {Promise<number>}
+ */
+export async function projects_count_by_owner(owner_id: string): Promise<number> {
+
+  const { count, error } = await get_supabase()
+    .from('projects')
+    .select('id', { count: 'exact', head: true })
+    .eq('owner_id', owner_id)
+
+  if (error) throw error
+  return count ?? 0
+
+}
+
+/**
+ * @description count active scripts owned by the account (across all its projects). joins via
+ *   project_id → projects.owner_id. used by plan-limit gates in scripts POST to enforce
+ *   PLAN_LIMITS[plan].scripts. only `status='active'` rows count toward the cap so a soft-
+ *   deactivated script doesn't consume a slot.
+ * @param {string} owner_id
+ * @returns {Promise<number>}
+ */
+export async function scripts_active_count_by_owner(owner_id: string): Promise<number> {
+
+  // - inner-join filter: PostgREST `projects!inner(owner_id).eq.<owner_id>` keeps only scripts whose - \\
+  // - parent project's owner matches. cheaper than two round-trips (list project ids → IN-filter).    - \\
+  const { count, error } = await get_supabase()
+    .from('scripts')
+    .select('id, projects!inner(owner_id)', { count: 'exact', head: true })
+    .eq('status', 'active')
+    .eq('projects.owner_id', owner_id)
+
+  if (error) throw error
+  return count ?? 0
+
+}
+
+/**
  * @description create a new project with optional initial settings
  * @param {{ owner_id, name, description, settings? }} params
  * @returns {Promise<project_row>}
