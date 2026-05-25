@@ -7,7 +7,8 @@ import { account_update }             from '@core/database/dal/accounts'
 import { is_account_banned }          from '@core/security/account_access'
 import { mint_api_key_for,
          set_api_key_cookies }         from '@/controller/v3/developers/v3.developers_apikey.controller'
-import { user_discord_token_upsert }   from '@core/database/dal/user_discord_tokens'
+import { user_discord_token_get,
+         user_discord_token_upsert }   from '@core/database/dal/user_discord_tokens'
 import { encrypt_discord_token }       from '@core/security/discord_token_cipher'
 import * as env                        from '@/lib/env'
 
@@ -76,14 +77,82 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
   ])
   const safe_return_path = __allowed_return_paths.has(return_path) ? return_path : '/dashboard'
 
-  // - force_consent=1 overrides the default prompt=none. used by the regrant flow on /integrations/discord - \\
-  // - so existing users (only `identify email` scope) actually see the consent screen and grant the new   - \\
-  // - `guilds` scope. without this override, Discord silently re-grants only the old scope and the page    - \\
-  // - loops in a regrant_required state forever.                                                            - \\
-  const force_consent = searchParams.get('force_consent') === '1'
+  // - force_consent=1 is a HARD override that always forces prompt=consent. used as the auto-escalation - \\
+  // - target when Discord returns ?error=consent_required (silent re-auth failed). normal regrant clicks - \\
+  // - from /integrations/discord don't pass it — the server figures out the right prompt from the          - \\
+  // - existing token row's scope below.                                                                      - \\
+  const force_consent_hint = searchParams.get('force_consent') === '1'
+
+  // - Discord OAuth error response (no code, ?error= present). most common: prompt=none + user revoked  - \\
+  // - the app at Discord → 'consent_required' / 'interaction_required'. auto-escalate to prompt=consent  - \\
+  // - by re-initiating with force_consent=1 — that bypasses the "user has 'guilds' scope → prompt=none"   - \\
+  // - branch and forces the visible authorize screen so the user can re-grant. mode + return are          - \\
+  // - recovered from the state payload (Discord echoes it back unchanged) so the retry preserves the      - \\
+  // - original destination. other Discord errors surface back to /login with the error code.              - \\
+  const oauth_error = searchParams.get('error')
+  if (oauth_error && !code) {
+    if (oauth_error === 'consent_required' || oauth_error === 'interaction_required') {
+      let __retry_mode  : string | null = null
+      let __retry_return: string        = '/dashboard'
+      const __state_raw = searchParams.get('state')
+      if (__state_raw) {
+        const __first = __state_raw.indexOf(':')
+        if (__first > 0) {
+          const __payload = __state_raw.slice(__first + 1)
+          const __second  = __payload.indexOf(':')
+          if (__second > 0) {
+            const __m = __payload.slice(0, __second)
+            if (__m === 'link' || __m === 'login') __retry_mode = __m
+            try {
+              const __decoded = decodeURIComponent(__payload.slice(__second + 1))
+              if (__allowed_return_paths.has(__decoded)) __retry_return = __decoded
+            } catch { /* malformed — keep default */ }
+          }
+        }
+      }
+      const __retry = new URL(`${env.env.api_url.replace(/\/+$/, '')}/api/v3/auth/by-discord`)
+      if (__retry_mode) __retry.searchParams.set('mode', __retry_mode)
+      __retry.searchParams.set('return',        __retry_return)
+      __retry.searchParams.set('force_consent', '1')
+      const retry_res = NextResponse.redirect(__retry)
+      retry_res.cookies.delete('__atmc__oauth_state__')
+      return retry_res
+    }
+    const err_url = new URL('/login', __base_url)
+    err_url.searchParams.set('error', oauth_error)
+    const fail_res = NextResponse.redirect(err_url)
+    fail_res.cookies.delete('__atmc__oauth_state__')
+    return fail_res
+  }
 
   // - initiate: redirect to Discord consent screen - \\
   if (!code) {
+
+    // - decide prompt automatically. priority:                                                            - \\
+    // -   1. force_consent=1 in query → prompt=consent (hard override, used for auto-escalation)           - \\
+    // -   2. existing token row already has 'guilds' scope → prompt=none (silent re-auth works)            - \\
+    // -   3. existing row but old scope (no 'guilds') → prompt=consent (force re-grant for new scope)      - \\
+    // -   4. otherwise (no JWT / no row) → prompt=none (matches the historic /login default)               - \\
+    let __prompt_value: 'none' | 'consent' = 'none'
+    if (force_consent_hint) {
+      __prompt_value = 'consent'
+    } else {
+      const __sess = req.cookies.get('__atmc__sess__')?.value
+      if (__sess) {
+        try {
+          const __secret = new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
+          const { payload } = await jose.jwtVerify(__sess, __secret, { algorithms: ['HS256'] })
+          const __account_id = typeof payload.sub === 'string' ? payload.sub : null
+          if (__account_id) {
+            const __row = await user_discord_token_get(__account_id).catch(() => null)
+            if (__row) {
+              __prompt_value = /\bguilds\b/.test(__row.scope) ? 'none' : 'consent'
+            }
+          }
+        } catch { /* invalid JWT — leave __prompt_value at the default 'none' */ }
+      }
+    }
+
     // - generate cryptographically random state nonce (CSRF protection) - \\
     const state_nonce = crypto.randomUUID()
     // - encode mode+return_path as the state payload, prefixed with nonce. login mode now ALSO  - \\
@@ -99,7 +168,7 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
       response_type: 'code',
       scope        : __discord_scope,
       state        : state_value,
-      prompt       : force_consent ? 'consent' : 'none',    // - default silent; regrant forces consent so scope upgrades stick - \\
+      prompt       : __prompt_value,
     })
 
     // - store nonce in short-lived httpOnly cookie for verification on callback - \\
