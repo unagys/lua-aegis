@@ -39,10 +39,15 @@ fi
 # !!! ZERO-DOWNTIME WEBSITE BUILD !!! \\
 if [ "$HAS_WEB" -gt 0 ]; then
   echo "[ - DEPLOY - ] building lua-aegis (website) → .next.new (zero-downtime)"
+  # - Next.js auto-appends both .next/types/**/*.ts AND .next.new/types/**/*.ts to tsconfig.json     - \\
+  # - over time (one per dist dir it's seen). when a route is deleted between deploys, the previous  - \\
+  # - build's .next/types/validator.ts still references the now-removed page file → TS2307 during    - \\
+  # - this build's type check. clean the typed-route artifacts from BOTH dist dirs before build so    - \\
+  # - the new validator.ts (regenerated under .next.new/types/) is the only one tsc reads.            - \\
   ( cd lua-aegis \
       && npm ci \
       && NODE_ENV=production npm run build-loader \
-      && rm -rf .next.new \
+      && rm -rf .next.new .next/types .next/dev \
       && NEXT_DIST_DIR=.next.new NODE_ENV=production npm run build )
 
   echo "[ - DEPLOY - ] swapping .next.old ← .next ← .next.new"
