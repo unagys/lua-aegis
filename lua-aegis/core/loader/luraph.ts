@@ -48,47 +48,50 @@ async function __get_dal_mod(): Promise<DAL_module> {
 }
 
 // !!! DEFAULT OPTIONS !!! \\
-// - tuned for: Roblox executor target + dynamic-env wrapper compatibility + reasonable obfuscation strength. - \\
-// - exact DROPDOWN values verified against the dashboard. flip via LURAPH_OPTIONS env var (JSON) without code. - \\
+// - tuned for: Lua 5.1 baseline obfuscation + dynamic-env wrapper compatibility + reasonable strength. - \\
+// - exact DROPDOWN values verified against the dashboard. flip via LURAPH_OPTIONS env var (JSON).        - \\
+// -                                                                                                       - \\
+// - per-option reasoning:                                                                                   - \\
+// -                                                                                                          - \\
+// -   TARGET_VERSION = 'Lua 5.1' — output uses ONLY the Lua 5.1 baseline (no bit32 stdlib assumed,            - \\
+// -     no `task`/Roblox globals, no Luau-only syntax). this is the MOST PORTABLE target — output runs       - \\
+// -     unchanged on Lua 5.1, LuaJIT, Luau, AND every Roblox executor (Luau is backward-compatible with       - \\
+// -     Lua 5.1 syntax). previously 'Roblox' which baked Roblox global assumptions into the obfuscator;       - \\
+// -     switching to 'Lua 5.1' makes the obfuscation strategy independent of runtime. user code that          - \\
+// -     calls bit32.* / task.* / game:GetService(...) survives because Luraph emits those calls as-is —       - \\
+// -     it just doesn't pre-resolve them at obfuscation time.                                                  - \\
 // -                                                                                                              - \\
-// - per-option reasoning:                                                                                          - \\
-// -                                                                                                                  - \\
-// -   TARGET_VERSION = 'Roblox' — the dashboard distinguishes 'Roblox' (Luau + Roblox globals like game/task/        - \\
-// -     workspace) from generic 'Luau' (vanilla Luau without Roblox additions). pick 'Roblox' so the obfuscator       - \\
-// -     recognizes Roblox-specific globals during AST analysis (don't treat them as unknowns).                          - \\
-// -                                                                                                                       - \\
-// -   STATIC_ENVIRONMENT = false — CRITICAL. our wrapper does setfenv(1, ...) at runtime. setting this to true lets       - \\
-// -     Luraph assume env is fixed at obfuscation time and bake env-related lookups into bytecode → runtime setfenv      - \\
-// -     becomes a no-op or undefined behavior. previously suspected freeze cause.                                          - \\
+// -   STATIC_ENVIRONMENT = false — CRITICAL. our wrapper does setfenv(1, ...) at runtime. setting this to true   - \\
+// -     lets Luraph assume env is fixed at obfuscation time and bake env-related lookups into bytecode →         - \\
+// -     runtime setfenv becomes a no-op or undefined behavior. previously suspected freeze cause.                 - \\
+// -                                                                                                                 - \\
+// -   HARDCODE_GLOBALS = false — CRITICAL for the same reason. Luraph would inline _G.type / _G.print etc. at       - \\
+// -     obfuscation time. env injection would break for user code expecting access to cdn_key by name.               - \\
+// -                                                                                                                    - \\
+// -   ENABLE_FFI_LIBRARY = false — Roblox executors don't expose FFI. enabling adds dead code to the VM.               - \\
+// -                                                                                                                      - \\
+// -   ENABLE_COMPATIBILITY_MODE = true — broader executor compatibility (Synapse-style vs Krampus-style differences).    - \\
+// -                                                                                                                        - \\
+// -   ENABLE_GC_FIXES = true — safer GC behavior across executor variants.                                                  - \\
 // -                                                                                                                          - \\
-// -   HARDCODE_GLOBALS = false — CRITICAL for the same reason. Luraph would inline _G.type / _G.print etc. at obfuscation - \\
-// -     time. our snapshotted T_/PC/etc. work either way (we capture the reference once at startup), but env injection    - \\
-// -     would break for user code expecting access to cdn_key by name.                                                     - \\
-// -                                                                                                                          - \\
-// -   ENABLE_FFI_LIBRARY = false — Roblox executors don't expose FFI. enabling adds dead code to the VM.                    - \\
+// -   INTENSE_VM_STRUCTURE = true — more aggressive VM transformation. larger output but harder to devirtualize.             - \\
 // -                                                                                                                            - \\
-// -   ENABLE_COMPATIBILITY_MODE = true — broader executor compatibility (Synapse-style vs Krampus-style differences).        - \\
+// -   VM_COMPRESSION = true — compresses bytecode tables; smaller wire size.                                                   - \\
 // -                                                                                                                              - \\
-// -   ENABLE_GC_FIXES = true — safer GC behavior across executor variants.                                                       - \\
+// -   DISABLE_LINE_INFORMATION = true — strip line numbers from bytecode. anti-debug. small size win.                            - \\
 // -                                                                                                                                - \\
-// -   INTENSE_VM_STRUCTURE = true — more aggressive VM transformation. larger output but harder to devirtualize.                   - \\
+// -   USE_DEBUG_LIBRARY = true — KEEP. our wrapper does NOT use debug.*, but Roblox user scripts often do. disabling              - \\
+// -     would break a chunk of legitimate scripts (e.g. `debug.traceback` for stack dumps).                                        - \\
 // -                                                                                                                                  - \\
-// -   VM_COMPRESSION = true — compresses bytecode tables; smaller wire size.                                                          - \\
+// -   SMALL_INTEGERS = false — Roblox uses doubles for all numbers (no separate int type). enabling would cause                      - \\
+// -     mis-representation of large constants.                                                                                        - \\
 // -                                                                                                                                    - \\
-// -   DISABLE_LINE_INFORMATION = true — strip line numbers from bytecode. anti-debug. small size win.                                   - \\
-// -                                                                                                                                      - \\
-// -   USE_DEBUG_LIBRARY = true — KEEP. our wrapper does NOT use debug.*, but Roblox user scripts often do. disabling                    - \\
-// -     would break a chunk of legitimate scripts (e.g. `debug.traceback` for stack dumps).                                              - \\
-// -                                                                                                                                        - \\
-// -   SMALL_INTEGERS = false — Roblox uses doubles for all numbers (no separate int type). enabling would cause                            - \\
-// -     mis-representation of large constants.                                                                                              - \\
-// -                                                                                                                                          - \\
-// -   OPTIMIZATION_LEVEL = OMITTED — node-default applies because we pass enforceSettings=false. v14 nodes use a DROPDOWN with mixed         - \\
-// -     numeric/text labels that vary by revision; hardcoding any specific value risks API rejection. override via LURAPH_OPTIONS env if    - \\
-// -     a specific level is desired.                                                                                                          - \\
+// -   OPTIMIZATION_LEVEL = OMITTED — node-default applies because we pass enforceSettings=false. v14 nodes use a DROPDOWN with         - \\
+// -     mixed numeric/text labels that vary by revision; hardcoding any specific value risks API rejection. override via               - \\
+// -     LURAPH_OPTIONS env if a specific level is desired.                                                                              - \\
 const __default_options: LuraphOptionList = {
 
-  TARGET_VERSION           : 'Roblox',
+  TARGET_VERSION           : 'Lua 5.1',
 
   // - dynamic-env compatibility (CRITICAL for our wrapper) - \\
   STATIC_ENVIRONMENT       : false,
