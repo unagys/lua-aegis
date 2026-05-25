@@ -112,7 +112,13 @@ const __default_options: LuraphOptionList = {
 
   // - other - \\
   SMALL_INTEGERS           : false,
-  // - OPTIMIZATION_LEVEL omitted on purpose; see comment above - \\
+
+  // - explicit MAX optimization. previously omitted; node-default was applied. safe with our wrapper - \\
+  // - because STATIC_ENVIRONMENT=false + HARDCODE_GLOBALS=false above lock the optimizer out of      - \\
+  // - assumptions that would break setfenv(1,...) env injection and dynamic global resolution.       - \\
+  // - valid values per node revision (npx tsx scripts/inspect_luraph_node.ts): ["Level 1",            - \\
+  // - "Level 2", "Level 3"]. Level 3 = max. previously tried 'Maximum' (rejected as invalid).         - \\
+  OPTIMIZATION_LEVEL       : 'Level 3',
 
 }
 

@@ -74,6 +74,31 @@ if [ "$HAS_WEB" -gt 0 ]; then
       && rm -rf .next.old \
       && mv .next .next.old 2>/dev/null || true \
       && mv .next.new .next )
+
+  # - cloudflare cache purge: ONLY the loader bootstrap modules are edge-cached (s-maxage=3600 per - \\
+  # - middleware.ts). everything else on the site is no-store. without purge, executors keep       - \\
+  # - downloading the OLD obfuscated loader for up to 1 hour after a deploy — which made the         - \\
+  # - "still freezes after revert" bug stick around. Next.js static assets use hash-based file       - \\
+  # - names so they cache-bust naturally — no purge needed there.                                    - \\
+  # -                                                                                                  - \\
+  # - needs:                                                                                            - \\
+  # -   CF_API_TOKEN  → CF dashboard → My Profile → API Tokens → "Zone:Cache Purge" scoped to luaegis.net - \\
+  # -   CF_ZONE_ID    → CF dashboard → zone overview → API tab → Zone ID                                  - \\
+  # -                                                                                                      - \\
+  # - fail-soft: missing env or curl error logs a warning but doesn't fail the deploy. cache will         - \\
+  # - eventually expire on its own.                                                                       - \\
+  if [ -n "${CF_API_TOKEN:-}" ] && [ -n "${CF_ZONE_ID:-}" ]; then
+    echo "[ - DEPLOY - ] purging Cloudflare cache for loader bootstrap"
+    curl -fsS -X POST "https://api.cloudflare.com/client/v4/zones/${CF_ZONE_ID}/purge_cache" \
+      -H "Authorization: Bearer ${CF_API_TOKEN}" \
+      -H "Content-Type: application/json" \
+      -d '{"files":["https://loader.luaegis.net/scripts/v4/req/luaegisinit.luau","https://loader.luaegis.net/scripts/v4/req/_ui.message.luau"]}' \
+      > /dev/null 2>&1 \
+      && echo "[ - DEPLOY - ]   CF purge OK" \
+      || echo "[ - DEPLOY - ]   WARN: CF purge failed (non-blocking; cache will expire on its own)"
+  else
+    echo "[ - DEPLOY - ]   WARN: CF_API_TOKEN or CF_ZONE_ID not set — skipping CF cache purge"
+  fi
 else
   echo "[ - DEPLOY - ] skipping lua-aegis (website) — no changes"
 fi
