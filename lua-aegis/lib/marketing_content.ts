@@ -274,15 +274,20 @@ export interface MarketingFooterSocial {
   icon : MarketingFooterSocialIcon
 }
 
+// - vanity short-link served on redirect.luaegis.net. one place to change the destination if the - \\
+// -  invite ever rotates. used by footer Discord chip + Company → Contact + any other "Join our   - \\
+// -  Discord" CTA on the marketing surface.                                                       - \\
+const __discord_redirect = 'https://redirect.luaegis.net/discord'
+
 export const MARKETING_FOOTER = {
   brand      : 'Lua Aegis',
   tagline    : 'Roblox script protection and the dashboards that go with it.\n\nthank u becca.',
-  copyright  : `© ${new Date().getFullYear()} Synced Luar Pergi Corp. All rights reserved.`,
+  copyright  : `© ${new Date().getFullYear()} by.Synced Code Corp. All rights reserved.`,
 
   socials: [
-    { label: 'Discord', href: '/discord', icon: 'discord' },
-    { label: 'X',       href: '/x',       icon: 'x'       },
-    { label: 'GitHub',  href: '/github',  icon: 'github'  },
+    { label: 'Discord', href: __discord_redirect, icon: 'discord' },
+    { label: 'X',       href: '/x',               icon: 'x'       },
+    { label: 'GitHub',  href: '/github',          icon: 'github'  },
   ] satisfies MarketingFooterSocial[],
 
   columns: [
@@ -297,16 +302,14 @@ export const MARKETING_FOOTER = {
     {
       heading: 'Resources',
       links  : [
-        { label: 'API',     href: '/api'     },
-        { label: 'Discord', href: '/discord' },
-        { label: 'Sign in', href: '/login'   },
+        { label: 'API References', href: '/docs/api-reference' },
+        { label: 'User Manual',    href: '/docs/user-manual'   },
       ],
     },
     {
       heading: 'Company',
       links  : [
-        { label: 'About',   href: '/about'   },
-        { label: 'Contact', href: '/contact' },
+        { label: 'Contact', href: __discord_redirect },
       ],
     },
   ] satisfies MarketingFooterColumn[],

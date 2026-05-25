@@ -100,6 +100,11 @@ export async function GET(_req: NextRequest): Promise<NextResponse> {
     return new NextResponse('-- internal\n', { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
   }
 
+  // - __AEGIS_LOADER_VERSION__: dev uses 0 (accepts all loaders); prod obfuscated has it pre-baked. - \\
+  if (__luaegisinit_src.includes('__AEGIS_LOADER_VERSION__')) {
+    __luaegisinit_src = __luaegisinit_src.replace(/__AEGIS_LOADER_VERSION__/g, '0')
+  }
+
   // - Cache-Control left to middleware (apply_cf_cache_headers) — middleware overrides to              - \\
   // - public, max-age=600, s-maxage=3600 for this exact path so CF serves cache hits.                   - \\
   return new NextResponse(__luaegisinit_src, {

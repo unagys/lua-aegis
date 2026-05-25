@@ -78,14 +78,18 @@ lua_aegis.kick_message = {
     bootstrap_expired    = { title = 'Session Expired',       desc = 'Your launch token has expired. Please re-execute the script to continue.' },
 
     -- - key / authentication - \
-    invalid_key          = { title = 'Invalid Key',           desc = 'Your script key is missing or invalid. Please set the "script_key" variable before running the loadstring.' },
+    invalid_key          = { title = 'Invalid Key',           desc = 'Invalid key! Make sure your script key is set correctly. Contact the script owner on Discord for help.' },
+    key_invalid          = { title = 'Invalid Key',           desc = 'Invalid key! Make sure your script key is correct and that your plan is active. Contact the script owner on Discord for help.' },
+    key_banned           = { title = 'Access Denied',         desc = 'Your key has been blacklisted. Contact the script owner on Discord for more information.' },
+    key_expired          = { title = 'Key Expired',           desc = 'Your key has expired. Contact the script owner on Discord for a new key.' },
     auth_init_failed     = { title = 'Authentication Failed', desc = 'We could not verify your session. Please try again in a moment.' },
     auth_start_failed    = { title = 'Authentication Failed', desc = 'We could not start your session. Please try again in a moment.' },
     access_denied        = { title = 'Access Denied',         desc = 'You do not have permission to run this script.' },
+    outdated_loader      = { title = 'Loader Outdated',       desc = 'Your Lua Aegis loader is outdated. Re-execute the script to load the latest version.' },
 
     -- - script delivery / execution - \
     script_inactive      = { title = 'Script Disabled',       desc = 'This script has been disabled by its owner and is not currently available.' },
-    script_fetch_failed  = { title = 'Failed to Fetch',       desc = 'Failed to fetch the script.' },
+    script_fetch_failed  = { title = 'Invalid Key',           desc = 'Invalid key! Make sure your script key is correct and that your plan is active. Contact the script owner on Discord for help.' },
     script_load_failed   = { title = 'Load Failed',           desc = 'The script could not be loaded. Please re-execute it.' },
     script_exec_failed   = { title = 'Execution Failed',      desc = 'The script could not be executed. Please re-execute it.' },
 
@@ -119,6 +123,10 @@ lua_aegis.config = {
     -- - their own server (full MITM: fake init responses, capture user_key via wire AK1 with their - \\
     -- - chosen test plaintexts). hardcoded single-quoted string here is the patch placeholder.     - \\
     base_url           = '__AEGIS_BASE_URL__',
+    -- - loader_version: unix-seconds timestamp baked pre-Luraph by build_loader.ts. server compares - \\
+    -- - against .min_loader_version and kicks OUTDATED_LOADER if stale. anti-tamper: encoded by       - \\
+    -- - Luraph as alphabet-encoded constant, not a plain integer literal.                              - \\
+    loader_version     = __AEGIS_LOADER_VERSION__,
     -- - protocol_version: emitted by patch_loader.ts. v9 unlocks envelope HMAC + bsdata HMAC verify. - \\
     protocol_version   = 9,
     script_uuid        = lua_aegis_bsdata_snapshot[13] or '',
@@ -3095,13 +3103,14 @@ lua_aegis.bootstrapper.steps = {
         -- - j = game.JobId — Roblox server-instance UUID, sent for execution-log webhooks. empty in - \\
         -- - Studio testing (game.JobId=""), which the server maps to "unknown" in the Discord payload. - \\
         local __init_body = {
-            p = config.script_uuid .. '|' .. stdlib.tostring(game.PlaceId),
-            h = ctx.local_hwid,
-            d = __executor_label,
-            r = __player_region,
-            v = version_nodots,
-            u = __player_name,
-            j = stdlib.tostring(game.JobId or ''),
+            p  = config.script_uuid .. '|' .. stdlib.tostring(game.PlaceId),
+            h  = ctx.local_hwid,
+            d  = __executor_label,
+            r  = __player_region,
+            v  = version_nodots,
+            u  = __player_name,
+            j  = stdlib.tostring(game.JobId or ''),
+            lv = config.loader_version,
         }
 
         -- - v9: wrap body in envelope (HMAC + nonce + ts) using the sealed bsdata_hmac_key as the   - \
@@ -3123,6 +3132,12 @@ lua_aegis.bootstrapper.steps = {
         if not init_response then
             local __error_message = stdlib.tostring(init_error or '')
             lua_aegis.dev.log('init', 'FATAL: ' .. __error_message)
+            -- - OUTDATED_LOADER: wipe workspace cache so next execute re-downloads fresh loader - \\
+            if __error_message:find('OUTDATED_LOADER', 1, true) then
+                stdlib.pcall(function() delfile('aegis_' .. config.script_uuid .. '.luau') end)
+                __sealed_kick_by_key('outdated_loader')
+                return false
+            end
             -- - server sent a user-readable '! reason' message, show it directly - \\
             if __error_message:sub(1, 2) == '! ' then
                 __sealed_kick_by_key('access_denied', __error_message:sub(3))

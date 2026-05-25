@@ -113,14 +113,19 @@ async function main() {
   // -      loader echoes back at /init, eliminating the long-lived master HMAC entirely.                - \\
   const __bsdata_master = createHmac('sha256', __bs_secret).update('bsdata-master-v1').digest('hex')
 
-  const __loader_dir      = join(process.cwd(), 'core', 'loader')
-  const __template_path   = join(__loader_dir, 'loader.template.lua')
-  const __branding_path   = join(__loader_dir, 'loader_branding.lua')
-  const __obfuscated_path = join(__loader_dir, 'loader.obfuscated.luau')
+  const __loader_dir          = join(process.cwd(), 'core', 'loader')
+  const __template_path       = join(__loader_dir, 'loader.template.lua')
+  const __branding_path       = join(__loader_dir, 'loader_branding.lua')
+  const __obfuscated_path     = join(__loader_dir, 'loader.obfuscated.luau')
   // - persistent last-good cache. gitignored so `git reset --hard` on deploy can't wipe it. holds the - \\
   // - previous successful obfuscated build so a Luraph outage falls back to obfuscated bytes, never to - \\
   // - the plain template.                                                                              - \\
-  const __cache_path      = join(__loader_dir, '.loader_cache', 'loader.obfuscated.luau')
+  const __cache_path          = join(__loader_dir, '.loader_cache', 'loader.obfuscated.luau')
+  // - min_loader_version file. server reads this at startup. gitignored alongside .loader_cache. - \\
+  const __min_lv_path         = join(__loader_dir, '.min_loader_version')
+  // - loader version: unix-seconds timestamp. baked pre-Luraph so Luraph alphabet-encodes it as an  - \\
+  // - opaque constant. old loaders without a matching lv field get OUTDATED_LOADER kick.              - \\
+  const __loader_version      = Math.floor(Date.now() / 1000)
 
   // - SECURITY: the loader must NEVER ship un-obfuscated. when Luraph is unavailable we restore the    - \\
   // - last-good obfuscated payload from cache and exit 0 (deploy proceeds with a slightly stale but    - \\
@@ -171,8 +176,16 @@ async function main() {
   }
   __src = __src.replace(/__AEGIS_BSDATA_HMAC_KEY__/g, __bsdata_master)
 
+  const __lv_count = (__src.match(/__AEGIS_LOADER_VERSION__/g) || []).length
+  if (__lv_count === 0) {
+    console.error('[ - BUILD-LOADER - ] FATAL: loader.template.lua missing __AEGIS_LOADER_VERSION__ placeholder')
+    process.exit(1)
+  }
+  __src = __src.replace(/__AEGIS_LOADER_VERSION__/g, String(__loader_version))
+
   console.log(`[ - BUILD-LOADER - ]   __AEGIS_BASE_URL__       : ${__base_url_count} replacement(s) → ${__app_url}`)
   console.log(`[ - BUILD-LOADER - ]   __AEGIS_BSDATA_HMAC_KEY__: ${__bsdata_count} replacement(s) → ${__bsdata_master.slice(0, 12)}...`)
+  console.log(`[ - BUILD-LOADER - ]   __AEGIS_LOADER_VERSION__ : ${__lv_count} replacement(s) → ${__loader_version}`)
   console.log(`[ - BUILD-LOADER - ]   patched size: ${(__src.length / 1024).toFixed(1)} KB`)
 
   // - STEP 2: run Luraph on the patched template - \\
@@ -215,10 +228,15 @@ async function main() {
   mkdirSync(dirname(__cache_path), { recursive: true })
   writeFileSync(__cache_path, __final, 'utf-8')
 
+  // - STEP 5: write .min_loader_version so the server knows the minimum acceptable loader version.  - \\
+  // - gitignored alongside .loader_cache. server reads it at startup via lib/constants.ts.           - \\
+  writeFileSync(__min_lv_path, String(__loader_version), 'utf-8')
+
   console.log('')
   console.log(`[ - BUILD-LOADER - ] DONE → ${__obfuscated_path}`)
   console.log(`[ - BUILD-LOADER - ]   final size: ${(__final.length / 1024).toFixed(1)} KB`)
   console.log(`[ - BUILD-LOADER - ]   cached last-good → ${__cache_path}`)
+  console.log(`[ - BUILD-LOADER - ]   min_loader_version → ${__loader_version} (${__min_lv_path})`)
   console.log('[ - BUILD-LOADER - ]   commit + deploy. production will serve this file.')
 
 }
