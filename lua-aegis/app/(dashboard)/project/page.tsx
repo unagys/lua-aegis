@@ -5,7 +5,7 @@
 // - Webhooks / Halo Functions); active tab is driven by the `?tab=` query param so clicking a    - \\
 // - sidebar sub-item just pushes a new query and the page re-renders the right section without   - \\
 // - losing in-memory form state.                                                                  - \\
-import { useState }                          from 'react'
+import { useState, Suspense }                from 'react'
 import Link                                  from 'next/link'
 import { useRouter, useSearchParams }        from 'next/navigation'
 import { FolderOpen,
@@ -159,10 +159,20 @@ function FieldGroup({ label, hint, children }: { label: string; hint?: string; c
 // !!! CREATE PROJECT PAGE !!! \\
 
 /**
- * @description create project page — settings-style two-column layout
+ * @description create project page — settings-style two-column layout. wrapper exists so
+ *   useSearchParams (inside the inner component) sits under a Suspense boundary; Next 16
+ *   bails prerender otherwise.
  * @returns {JSX.Element}
  */
 export default function CreateProjectPage() {
+  return (
+    <Suspense fallback={null}>
+      <CreateProjectPageInner />
+    </Suspense>
+  )
+}
+
+function CreateProjectPageInner() {
   const router         = useRouter()
   const search_params  = useSearchParams()
 
