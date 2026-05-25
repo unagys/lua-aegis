@@ -123,25 +123,16 @@ export async function invite_code_check(code: string): Promise<string | null> {
  */
 export async function invite_code_use(row_uuid: string, used_by: string): Promise<boolean> {
 
-  const now = Math.floor(Date.now() / 1000)
-
-  // - try with used_at first (migration 003); fall back without if column missing - \\  
+  // - used_at write-trail removed: the column was never deployed (migration 003 dropped from prod) - \\
+  // - and supabase PostgREST returned a schema-cache 400 every call. audit trail still lives on    - \\
+  // - the account row's invite_history jsonb (sign-up + redeem both push there).                    - \\
   const { error } = await get_supabase()
-    .from('invite_codes')
-    .update({ used: true, used_by, used_at: now })
-    .eq('uuid', row_uuid)
-    .eq('used', false)
-
-  if (!error) return true
-
-  // - column likely missing — retry without used_at - \\
-  const { error: err2 } = await get_supabase()
     .from('invite_codes')
     .update({ used: true, used_by })
     .eq('uuid', row_uuid)
     .eq('used', false)
 
-  return !err2
+  return !error
 
 }
 
@@ -164,34 +155,19 @@ export async function invite_code_claim_atomic(code: string): Promise<{
   const normalized = code.trim().toUpperCase()
   const now        = Math.floor(Date.now() / 1000)
 
-  // - update-with-returning is atomic; row only flips to used=true once - \\
+  // - update-with-returning is atomic; row only flips to used=true once. used_at write removed - \\
+  // - because PostgREST 400'd every call ("column used_at does not exist in schema cache") and  - \\
+  // - the column was never deployed beyond migration 003. audit trail of WHEN a code was used   - \\
+  // - lives in the redeemer's accounts.invite_history (redeemed_at unix is pushed there).        - \\
   const { data, error } = await get_supabase()
     .from('invite_codes')
-    .update({ used: true, used_by: null, used_at: now })
+    .update({ used: true, used_by: null })
     .eq('invite_code', normalized)
     .eq('used', false)
     .select('uuid, plan_type, created_by, duration_days')
     .maybeSingle()
 
-  if (error || !data) {
-    // - retry without used_at column for older schemas - \\
-    const { data: d2, error: e2 } = await get_supabase()
-      .from('invite_codes')
-      .update({ used: true, used_by: null })
-      .eq('invite_code', normalized)
-      .eq('used', false)
-      .select('uuid, plan_type, created_by, duration_days')
-      .maybeSingle()
-    if (e2 || !d2) return null
-    const plan         = plan_type_to_str(d2.plan_type as 1 | 2 | 3 | 4)
-    const duration_sec = (((d2 as any).duration_days as number | undefined) ?? 30) * 24 * 60 * 60
-    return {
-      row_uuid        : d2.uuid       as string,
-      plan,
-      created_by      : d2.created_by as string,
-      expiry_date_unix: now + duration_sec,
-    }
-  }
+  if (error || !data) return null
 
   const plan         = plan_type_to_str(data.plan_type as 1 | 2 | 3 | 4)
   const duration_sec = (((data as any).duration_days as number | undefined) ?? 30) * 24 * 60 * 60
@@ -238,32 +214,19 @@ export async function invite_code_redeem(code: string, used_by: string): Promise
   // - returns no error on zero-row updates, so the function returned success for BOTH callers     - \\
   // - and a one-time invite redeemed twice. Postgres serialises the row update here, so the      - \\
   // - second caller's `.eq('used', false)` matches nothing and `.maybeSingle()` returns null.     - \\
+  // -                                                                                              - \\
+  // - used_at write removed (migration 003 not deployed; PostgREST 400'd the column reference     - \\
+  // - and every redeem fell through to the retry path). redeem_timestamp now lives only on the    - \\
+  // - account.invite_history jsonb entry pushed by the controller.                                  - \\
   const { data, error } = await get_supabase()
     .from('invite_codes')
-    .update({ used: true, used_by, used_at: now })
+    .update({ used: true, used_by })
     .eq('invite_code', normalized)
     .eq('used', false)
     .select('uuid, plan_type, created_by, duration_days')
     .maybeSingle()
 
-  if (error || !data) {
-    // - retry without used_at column for older schemas - \\
-    const { data: d2, error: e2 } = await get_supabase()
-      .from('invite_codes')
-      .update({ used: true, used_by })
-      .eq('invite_code', normalized)
-      .eq('used', false)
-      .select('uuid, plan_type, created_by, duration_days')
-      .maybeSingle()
-    if (e2 || !d2) return null
-    const plan         = plan_type_to_str(d2.plan_type as 1 | 2 | 3 | 4)
-    const duration_sec = (((d2 as any).duration_days as number | undefined) ?? 30) * 24 * 60 * 60
-    return {
-      plan,
-      created_by      : d2.created_by as string,
-      expiry_date_unix: now + duration_sec,
-    }
-  }
+  if (error || !data) return null
 
   const plan         = plan_type_to_str(data.plan_type as 1 | 2 | 3 | 4)
   const duration_sec = (((data as any).duration_days as number | undefined) ?? 30) * 24 * 60 * 60
