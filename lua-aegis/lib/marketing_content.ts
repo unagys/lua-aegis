@@ -284,6 +284,8 @@ export const MARKETING_FOOTER = {
   tagline    : 'Roblox script protection and the dashboards that go with it.\n\nthank u becca.',
   copyright  : `© ${new Date().getFullYear()} by.Synced Code Corp. All rights reserved.`,
 
+  // - Discord link routes through redirect.luaegis.net so the invite URL can be rotated server-side - \\
+  // - without touching any client code. middleware handles the 302 → discord.gg/getsades.            - \\
   socials: [
     { label: 'Discord', href: __discord_redirect, icon: 'discord' },
     { label: 'X',       href: '/x',               icon: 'x'       },
