@@ -53,13 +53,19 @@ async function __get_dal_mod(): Promise<DAL_module> {
 // -                                                                                                         - \\
 // - per-option reasoning:                                                                                    - \\
 // -                                                                                                           - \\
-// -   TARGET_VERSION = 'Roblox' — required for ENABLE_COMPATIBILITY_MODE to actually apply. Luraph emits       - \\
-// -     a runtime warning "ENABLE_COMPATIBILITY_MODE setting cannot be applied because of unmet setting        - \\
-// -     dependencies" if this is not set to a Roblox/Luau-based target, then silently drops compat mode →      - \\
-// -     output crashes on executor quirks compat mode normally smoothes over. previously tried 'Lua 5.1'       - \\
-// -     for "portability" (PR #29) — turned out to be the loader-crash regression because compat mode was      - \\
-// -     getting silent-dropped on every obfuscate job. 'Roblox' baseline lets Luraph recognize Roblox-          - \\
-// -     specific globals (game/workspace/task) during AST analysis AND honor compat mode.                       - \\
+// -   TARGET_VERSION = 'Luau' — confirmed working across the executors we support, including Delta        - \\
+// -     which crashed on the prior 'Roblox' target. Luraph emits this warning every build:                  - \\
+// -       "ENABLE_COMPATIBILITY_MODE setting cannot be applied because of unmet setting dependencies"       - \\
+// -     compat_mode silently drops because it depends on a 'Roblox' target. that's acceptable: empirical    - \\
+// -     testing shows Luau-target output runs on every executor we care about without the compat guards.    - \\
+// -     trade-off: output is smaller (~244 KB vs ~307 KB at Roblox+compat_mode) and Luraph no longer        - \\
+// -     pre-resolves Roblox globals (game/task/workspace) during AST — they get dynamic runtime lookup       - \\
+// -     instead. history: PR #29 tried 'Lua 5.1' and crashed every executor; PR #32 reverted to 'Roblox';   - \\
+// -     subsequent Delta reports led to 'Luau' as the working baseline.                                       - \\
+// -     valid TARGET_VERSION choices (from `npx tsx scripts/inspect_luraph_node.ts`):                          - \\
+// -       ['Roblox','FiveM','Luau','LuaJIT','Lua 5.4','Lua 5.3','Lua 5.2','Lua 5.1', ...other games]           - \\
+// -     if a future executor breaks, the diagnostic order is: (1) verify CF cache fresh, (2) drop              - \\
+// -     OPTIMIZATION_LEVEL one step, (3) only as last resort revisit TARGET_VERSION.                            - \\
 // -                                                                                                              - \\
 // -   STATIC_ENVIRONMENT = false — CRITICAL. our wrapper does setfenv(1, ...) at runtime. setting this to true   - \\
 // -     lets Luraph assume env is fixed at obfuscation time and bake env-related lookups into bytecode →         - \\
@@ -91,7 +97,7 @@ async function __get_dal_mod(): Promise<DAL_module> {
 // -     LURAPH_OPTIONS env if a specific level is desired.                                                                              - \\
 const __default_options: LuraphOptionList = {
 
-  TARGET_VERSION           : 'Roblox',
+  TARGET_VERSION           : 'Luau',
 
   // - dynamic-env compatibility (CRITICAL for our wrapper) - \\
   STATIC_ENVIRONMENT       : false,
@@ -113,12 +119,17 @@ const __default_options: LuraphOptionList = {
   // - other - \\
   SMALL_INTEGERS           : false,
 
-  // - explicit MAX optimization. previously omitted; node-default was applied. safe with our wrapper - \\
-  // - because STATIC_ENVIRONMENT=false + HARDCODE_GLOBALS=false above lock the optimizer out of      - \\
-  // - assumptions that would break setfenv(1,...) env injection and dynamic global resolution.       - \\
-  // - valid values per node revision (npx tsx scripts/inspect_luraph_node.ts): ["Level 1",            - \\
-  // - "Level 2", "Level 3"]. Level 3 = max. previously tried 'Maximum' (rejected as invalid).         - \\
-  OPTIMIZATION_LEVEL       : 'Level 3',
+  // - explicit BALANCED optimization. Level 2 hits the sweet spot of strong codegen without          - \\
+  // - the aggressive transforms in Level 3 that broke compatibility with some executors (Delta       - \\
+  // - executor reported "failed to authenticate" on Level 3 builds — symptom of loader failing to     - \\
+  // - parse/run before reaching /api/v9/auth/init, so executor showed its generic loader-failed       - \\
+  // - message). safe with our wrapper because STATIC_ENVIRONMENT=false + HARDCODE_GLOBALS=false       - \\
+  // - above lock the optimizer out of assumptions that would break setfenv(1,...).                     - \\
+  // - valid values per node revision (npx tsx scripts/inspect_luraph_node.ts):                          - \\
+  // -   ["Level 1", "Level 2", "Level 3"]                                                                - \\
+  // - override via LURAPH_OPTIONS env to bump or drop (e.g. drop back to Level 1 if other executors    - \\
+  // - report compat issues later).                                                                       - \\
+  OPTIMIZATION_LEVEL       : 'Level 2',
 
 }
 
