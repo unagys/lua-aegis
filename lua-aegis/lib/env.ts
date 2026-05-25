@@ -22,22 +22,54 @@ function optional_env(key: string, fallback: string): string {
 }
 
 /**
- * @description get a required public URL — throws in production if the env var is absent so a
- *   deploy never silently advertises a private/LAN fallback origin to clients. dev keeps the
- *   fallback for local work.
+ * @description true when `u` is a LAN / loopback / private-net URL. these MUST NOT leak into prod
+ *   build artifacts — a loader pinned to 192.168.x.x will try to call a customer's home router for
+ *   /server/sync and /api/v9/* (security report 2026-05-25 was exactly this).
+ * @param {string} u
+ * @returns {boolean}
+ */
+function __is_local_url(u: string): boolean {
+  try {
+    const __h = new URL(u).hostname.toLowerCase()
+    if (__h === 'localhost' || __h === '0.0.0.0' || __h === '[::1]' || __h === '::1') return true
+    if (__h.startsWith('127.'))                                                       return true
+    if (__h.startsWith('192.168.'))                                                   return true
+    if (__h.startsWith('10.'))                                                        return true
+    // - 172.16.0.0 – 172.31.255.255 - \\
+    const __m = __h.match(/^172\.(\d{1,3})\./)
+    if (__m && Number(__m[1]) >= 16 && Number(__m[1]) <= 31)                          return true
+    return false
+  } catch {
+    return false
+  }
+}
+
+/**
+ * @description get a required public URL — throws in production if the env var is absent OR resolves
+ *   to a LAN/loopback origin so a deploy can never silently advertise a private origin to clients
+ *   (or bake one into the Luraph-obfuscated loader). dev keeps the fallback for local work.
  * @param {string} name - env var name
  * @param {string} dev_fallback - value used only in development when the var is not set
  * @returns {string}
  */
 function require_url_in_prod(name: string, dev_fallback: string): string {
   const val = process.env[name]
-  if (val) return val
   // - Next.js 16 page-data-collection workers spawn without inheriting .env vars, so a hard throw at - \\
   // - module load fails the entire build even when the var IS set for runtime. accept the fallback   - \\
   // - during build (NEXT_PHASE=phase-production-build); the same code re-evaluates at request time    - \\
   // - in the running server where process.env IS populated, and throws there if genuinely missing.    - \\
-  if (process.env.NEXT_PHASE === 'phase-production-build') return dev_fallback
-  if (process.env.NODE_ENV === 'production') {
+  const __build_phase = process.env.NEXT_PHASE === 'phase-production-build'
+  const __is_prod     = process.env.NODE_ENV === 'production'
+  if (val) {
+    // - val set but pointing at a LAN/loopback host in prod = misconfigured deploy. fail fast at -\\
+    // - server-start instead of silently shipping a loader pinned to a private origin.            -\\
+    if (__is_prod && !__build_phase && __is_local_url(val)) {
+      throw new Error(`[ - ENV - ] ${name} resolves to a LAN/loopback origin (${val}) — refuse to ship in production. set a public https origin.`)
+    }
+    return val
+  }
+  if (__build_phase) return dev_fallback
+  if (__is_prod) {
     throw new Error(`[ - ENV - ] missing required url: ${name} — set the public https origin in production`)
   }
   return dev_fallback
