@@ -1221,7 +1221,8 @@ export default function DashboardPage() {
         </Card.Content>
       </Card>
 
-      {/* - server status load - */}
+      {/* - server status load — HIDDEN. flip the `false &&` below to true to restore. - */}
+      {false && (
       <Card>
         <Card.Header>
           <Card.Title style={{ letterSpacing: '-0.3px' }}>Server Status</Card.Title>
@@ -1333,6 +1334,7 @@ export default function DashboardPage() {
           </Table>
         </Card.Content>
       </Card>
+      )}
 
     </div>
   )

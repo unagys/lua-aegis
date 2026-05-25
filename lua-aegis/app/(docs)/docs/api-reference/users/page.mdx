@@ -24,15 +24,25 @@ Query parameters:
 | `limit` | `50` | Max `200`. |
 | `offset` | `0` | Zero-based row offset. |
 
-Response:
+### Response
 
-```json
-{
-  "users":  [ /* user row objects */ ],
-  "limit":  50,
-  "offset": 0
-}
-```
+<CodeGroup tabs={[
+  {
+    title: '200 OK',
+    lang : 'json',
+    code : '{\n  "success": true,\n  "data": {\n    "users":  [ /* user row objects */ ],\n    "limit":  50,\n    "offset": 0\n  },\n  "requestid": "uuid"\n}',
+  },
+  {
+    title: '404 Not Found',
+    lang : 'json',
+    code : '{\n  "success": false,\n  "error": "Project not found",\n  "code":  "NOT_FOUND",\n  "requestid": "uuid"\n}',
+  },
+  {
+    title: '500 Internal',
+    lang : 'json',
+    code : '{\n  "success": false,\n  "error": "Failed to list users",\n  "code":  "INTERNAL",\n  "requestid": "uuid"\n}',
+  },
+]} />
 
 ## Whitelist a user
 
@@ -55,17 +65,6 @@ Generates one or more keys and binds them to Discord IDs. The body shape selects
 
 `note` is optional and capped at 256 characters. `expire_time` accepts either a number of days (`30`) or an absolute date string (`"2026-12-31"`). Omit it for a permanent key.
 
-Response:
-
-```json
-{
-  "message":       "Whitelisted",
-  "generated_key": "<32-char key>",
-  "key_expire":    1761868800,
-  "discord_id":    "1118453649727823974"
-}
-```
-
 ### Bulk
 
 ```json
@@ -76,25 +75,34 @@ Response:
 }
 ```
 
-Up to 5000 Discord IDs per call. Larger imports must be split client-side. The plan's active-key cap is enforced on top — only the **new** ids (after deduping against existing claimed users) consume slots, so re-uploading an old list mostly skips. Response:
+Up to 5000 Discord IDs per call. Larger imports must be split client-side. The plan's active-key cap is enforced on top — only the **new** ids (after deduping against existing claimed users) consume slots, so re-uploading an old list mostly skips.
 
-```json
-{
-  "message":         "Bulk whitelist complete",
-  "total_requested": 3,
-  "total_generated": 1,
-  "total_skipped":   2,
-  "generated": [
-    { "discord_id": "111...", "generated_key": "...", "key_expire": null }
-  ],
-  "skipped": [
-    { "discord_id": "222...", "reason": "already_whitelisted" },
-    { "discord_id": "333...", "reason": "insert_failed" }
-  ]
-}
-```
+### Response
 
-Hitting the account's plan key cap returns the plan-limit error from the enforcement layer with the requested-vs-cap delta. `skipped[].reason` is one of `already_whitelisted` or `insert_failed`.
+<CodeGroup tabs={[
+  {
+    title: '200 OK · Single',
+    lang : 'json',
+    code : '{\n  "success": true,\n  "data": {\n    "message":       "Whitelisted",\n    "generated_key": "<32-char key>",\n    "key_expire":    1761868800,\n    "discord_id":    "1118453649727823974"\n  },\n  "requestid": "uuid"\n}',
+  },
+  {
+    title: '200 OK · Bulk',
+    lang : 'json',
+    code : '{\n  "success": true,\n  "data": {\n    "message":         "Bulk whitelist complete",\n    "total_requested": 3,\n    "total_generated": 1,\n    "total_skipped":   2,\n    "generated": [\n      { "discord_id": "111...", "generated_key": "...", "key_expire": null }\n    ],\n    "skipped": [\n      { "discord_id": "222...", "reason": "already_whitelisted" },\n      { "discord_id": "333...", "reason": "insert_failed" }\n    ]\n  },\n  "requestid": "uuid"\n}',
+  },
+  {
+    title: '402 Plan Limit',
+    lang : 'json',
+    code : '{\n  "success": false,\n  "error": "Reached your plan\'s 500 active-key limit. Upgrade or remove keys before whitelisting more.",\n  "code":  "PLAN_LIMIT",\n  "requestid": "uuid"\n}',
+  },
+  {
+    title: '422 Validation',
+    lang : 'json',
+    code : '{\n  "success": false,\n  "error": "Invalid discord_id format",\n  "code":  "VALIDATION",\n  "requestid": "uuid"\n}',
+  },
+]} />
+
+`skipped[].reason` is one of `already_whitelisted`, `race_already_whitelisted`, or `insert_failed`.
 
 ## Get a user
 
@@ -105,27 +113,20 @@ Hitting the account's plan key cap returns the plan-limit error from the enforce
 
 Full user row plus the user's currently active sessions. `:identifier` accepts a Discord ID, a 32-character script key, or the user UUID. See [Overview](/docs/api-reference#user-identifiers) for the formats.
 
-```json
-{
-  "identifier": { "kind": "discord_id", "raw": "1118..." },
-  "user_data": {
-    "id":               "uuid",
-    "project_id":       "uuid",
-    "discord_id":       "1118...",
-    "user_key":         "<32-char>",
-    "status":           "active",
-    "key_note":         "Premium",
-    "key_expire":       1761868800,
-    "fingerprint":      "<sha256-hex>",
-    "total_executions": 259,
-    "total_resets":     2,
-    "last_seen_at":     1748419200,
-    "ban_reason":       null,
-    "ban_until":        null
+### Response
+
+<CodeGroup tabs={[
+  {
+    title: '200 OK',
+    lang : 'json',
+    code : '{\n  "success": true,\n  "data": {\n    "identifier": { "kind": "discord_id", "raw": "1118..." },\n    "user_data": {\n      "id":               "uuid",\n      "project_id":       "uuid",\n      "discord_id":       "1118...",\n      "user_key":         "<32-char>",\n      "status":           "active",\n      "key_note":         "Premium",\n      "key_expire":       1761868800,\n      "fingerprint":      "<sha256-hex>",\n      "total_executions": 259,\n      "total_resets":     2,\n      "last_seen_at":     1748419200,\n      "ban_reason":       null,\n      "ban_until":        null\n    },\n    "sessions": [ /* active session rows */ ]\n  },\n  "requestid": "uuid"\n}',
   },
-  "sessions": [ /* active session rows */ ]
-}
-```
+  {
+    title: '404 Not Found',
+    lang : 'json',
+    code : '{\n  "success": false,\n  "error": "No user matches this identifier in this project",\n  "code":  "NOT_FOUND",\n  "requestid": "uuid"\n}',
+  },
+]} />
 
 `identifier.kind` echoes back which shape the server detected. `status` is one of `active`, `no_hwid`, `reset`, or `banned`.
 
@@ -150,16 +151,27 @@ Body:
 
 `script_key` is required. Both `note` and `expire_time` are optional and only the fields you include are touched.
 
-Response:
+### Response
 
-```json
-{
-  "message":   "User updated",
-  "user_data": { /* refreshed user row */ }
-}
-```
+<CodeGroup tabs={[
+  {
+    title: '200 OK',
+    lang : 'json',
+    code : '{\n  "success": true,\n  "data": {\n    "message":   "User updated",\n    "user_data": { /* refreshed user row */ }\n  },\n  "requestid": "uuid"\n}',
+  },
+  {
+    title: '404 Not Found',
+    lang : 'json',
+    code : '{\n  "success": false,\n  "error": "No claimed user matches this key in this project",\n  "code":  "NOT_FOUND",\n  "requestid": "uuid"\n}',
+  },
+  {
+    title: '422 Validation',
+    lang : 'json',
+    code : '{\n  "success": false,\n  "error": "Invalid script_key format",\n  "code":  "VALIDATION",\n  "requestid": "uuid"\n}',
+  },
+]} />
 
-A `404` with `code: "NOT_FOUND"` is returned if no claimed user matches the key in this project. To toggle ban state, use [Ban / Unban](/docs/api-reference/bans) instead.
+To toggle ban state, use [Ban / Unban](/docs/api-reference/bans) instead.
 
 ## Delete a user
 
@@ -178,4 +190,22 @@ Body:
 }
 ```
 
-If the key has been claimed, the user row is deleted and the response is `{ "message": "Deleted user and revoked key" }`. If the key is still in the unused pool, only that row is deleted and the response is `{ "message": "Deleted unclaimed key" }`. A `404` is returned if the key is in neither table on this project.
+### Response
+
+<CodeGroup tabs={[
+  {
+    title: '200 OK · Claimed',
+    lang : 'json',
+    code : '{\n  "success": true,\n  "data": {\n    "message": "Deleted user and revoked key"\n  },\n  "requestid": "uuid"\n}',
+  },
+  {
+    title: '200 OK · Unclaimed',
+    lang : 'json',
+    code : '{\n  "success": true,\n  "data": {\n    "message": "Deleted unclaimed key"\n  },\n  "requestid": "uuid"\n}',
+  },
+  {
+    title: '404 Not Found',
+    lang : 'json',
+    code : '{\n  "success": false,\n  "error": "Key not found in this project",\n  "code":  "NOT_FOUND",\n  "requestid": "uuid"\n}',
+  },
+]} />

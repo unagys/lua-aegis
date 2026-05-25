@@ -17,36 +17,23 @@ Returns the same summary the bot's panel **Get Stats** button shows to a custome
 
 ```bash
 curl https://api.luaegis.net/api/v3/projects/<project_uuid>/users/<identifier>/stats \
-  -H "Authorization: Bearer YOUR_API_KEY"
+  -H "Authorization: Bearer YOUR_API_TOKEN"
 ```
 
 ## Response
 
-```json
-{
-  "success": true,
-  "data": {
-    "stats": {
-      "user_id":          "uuid",
-      "status":           "active",
-      "total_executions": 259,
-      "total_resets":     2,
-      "last_seen_at":     1748419200,
-      "last_executor":    "Synapse X",
-      "last_place_id":    "606849621",
-      "key_expire":       1761868800,
-      "fingerprint_set":  true,
-      "key":              "<32-char>",
-      "last_reset_at":    1748332800,
-      "banned":           false,
-      "ban_reason":       null,
-      "user_note":        "Premium",
-      "active_sessions":  1
-    }
+<CodeGroup tabs={[
+  {
+    title: '200 OK',
+    lang : 'json',
+    code : '{\n  "success": true,\n  "data": {\n    "stats": {\n      "user_id":          "uuid",\n      "status":           "active",\n      "total_executions": 259,\n      "total_resets":     2,\n      "last_seen_at":     1748419200,\n      "last_executor":    "Synapse X",\n      "last_place_id":    "606849621",\n      "key_expire":       1761868800,\n      "fingerprint_set":  true,\n      "key":              "<32-char>",\n      "last_reset_at":    1748332800,\n      "banned":           false,\n      "ban_reason":       null,\n      "user_note":        "Premium",\n      "active_sessions":  1\n    }\n  },\n  "requestid": "uuid"\n}',
   },
-  "requestid": "uuid"
-}
-```
+  {
+    title: '404 Not Found',
+    lang : 'json',
+    code : '{\n  "success": false,\n  "error": "No user matches this identifier in this project",\n  "code":  "NOT_FOUND",\n  "requestid": "uuid"\n}',
+  },
+]} />
 
 ## Fields
 

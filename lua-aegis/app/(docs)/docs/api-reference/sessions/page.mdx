@@ -17,28 +17,20 @@ A session represents one running instance of your script. The bulk shutdown and 
 
 Active sessions for the resolved user.
 
-```json
-{
-  "user_id": "uuid",
-  "sessions": [
-    {
-      "session_id":      "uuid",
-      "place_id":        "606849621",
-      "place_name":      "Adopt Me!",
-      "executor":        "Synapse X",
-      "script_id":       "uuid",
-      "script_name":     "main",
-      "script_version":  "1.4.2",
-      "roblox_uid":      "12345",
-      "roblox_username": "PlayerName",
-      "started":         true,
-      "executions":      1,
-      "expires_at":      1748430000,
-      "created_at":      "2026-05-24T16:14:46.000Z"
-    }
-  ]
-}
-```
+### Response
+
+<CodeGroup tabs={[
+  {
+    title: '200 OK',
+    lang : 'json',
+    code : '{\n  "success": true,\n  "data": {\n    "user_id": "uuid",\n    "sessions": [\n      {\n        "session_id":      "uuid",\n        "place_id":        "606849621",\n        "place_name":      "Adopt Me!",\n        "executor":        "Synapse X",\n        "script_id":       "uuid",\n        "script_name":     "main",\n        "script_version":  "1.4.2",\n        "roblox_uid":      "12345",\n        "roblox_username": "PlayerName",\n        "started":         true,\n        "executions":      1,\n        "expires_at":      1748430000,\n        "created_at":      "2026-05-24T16:14:46.000Z"\n      }\n    ]\n  },\n  "requestid": "uuid"\n}',
+  },
+  {
+    title: '404 Not Found',
+    lang : 'json',
+    code : '{\n  "success": false,\n  "error": "No user matches this identifier in this project",\n  "code":  "NOT_FOUND",\n  "requestid": "uuid"\n}',
+  },
+]} />
 
 The same data is also reachable via a query-string alias:
 
@@ -58,19 +50,32 @@ The alias accepts either `?discord_id=` or `?identifier=` and resolves the same 
 
 Force-expire every active session for the resolved user. Optional `?message=...` query string enqueues an in-game toast before the disconnect so the user sees a reason. The call blocks for up to 25 seconds while the server waits for each session to acknowledge.
 
-```json
-{
-  "success":      true,
-  "message":      "All sessions terminated",
-  "terminated":   2,
-  "pending":      0,
-  "elapsed_time": 412
-}
-```
+### Response
+
+<CodeGroup tabs={[
+  {
+    title: '200 OK · Terminated',
+    lang : 'json',
+    code : '{\n  "success": true,\n  "data": {\n    "success":      true,\n    "message":      "All sessions terminated",\n    "terminated":   2,\n    "pending":      0,\n    "elapsed_time": 412\n  },\n  "requestid": "uuid"\n}',
+  },
+  {
+    title: '200 OK · Partial',
+    lang : 'json',
+    code : '{\n  "success": true,\n  "data": {\n    "success":      false,\n    "message":      "1 terminated, 1 still pending after timeout",\n    "terminated":   1,\n    "pending":      1,\n    "elapsed_time": 25000\n  },\n  "requestid": "uuid"\n}',
+  },
+  {
+    title: '200 OK · No sessions',
+    lang : 'json',
+    code : '{\n  "success": true,\n  "data": {\n    "success":      true,\n    "message":      "No active sessions",\n    "terminated":   0,\n    "pending":      0,\n    "elapsed_time": 0\n  },\n  "requestid": "uuid"\n}',
+  },
+  {
+    title: '404 Not Found',
+    lang : 'json',
+    code : '{\n  "success": false,\n  "error": "No user matches this identifier in this project",\n  "code":  "NOT_FOUND",\n  "requestid": "uuid"\n}',
+  },
+]} />
 
 `elapsed_time` is in milliseconds. When the 25-second window passes before every session acknowledges, `pending` is non-zero; those sessions will still terminate on their next heartbeat because the server has already marked them expired.
-
-If the user has no active sessions, the response is `{ "success": true, "message": "No active sessions", "terminated": 0, "pending": 0, "elapsed_time": 0 }`.
 
 ## Message every session for a user
 
@@ -88,17 +93,30 @@ Query parameters:
 | `message` | yes | Toast body. |
 | `title` | no | Optional title rendered as `"{title}\n{message}"`. Combined text is truncated to 256 characters. |
 
-```json
-{
-  "success":      true,
-  "message":      "All toasts delivered",
-  "delivered":    2,
-  "pending":      0,
-  "elapsed_time": 314
-}
-```
+### Response
 
-The same 25-second sync wait and `pending` semantics apply. With no active sessions, `delivered` is `0` and the response message is `"No active sessions to message"`.
+<CodeGroup tabs={[
+  {
+    title: '200 OK · Delivered',
+    lang : 'json',
+    code : '{\n  "success": true,\n  "data": {\n    "success":      true,\n    "message":      "All toasts delivered",\n    "delivered":    2,\n    "pending":      0,\n    "elapsed_time": 314\n  },\n  "requestid": "uuid"\n}',
+  },
+  {
+    title: '200 OK · No sessions',
+    lang : 'json',
+    code : '{\n  "success": true,\n  "data": {\n    "success":      true,\n    "message":      "No active sessions to message",\n    "delivered":    0,\n    "pending":      0,\n    "elapsed_time": 0\n  },\n  "requestid": "uuid"\n}',
+  },
+  {
+    title: '422 Validation',
+    lang : 'json',
+    code : '{\n  "success": false,\n  "error": "`message` query parameter is required",\n  "code":  "VALIDATION",\n  "requestid": "uuid"\n}',
+  },
+  {
+    title: '404 Not Found',
+    lang : 'json',
+    code : '{\n  "success": false,\n  "error": "No user matches this identifier in this project",\n  "code":  "NOT_FOUND",\n  "requestid": "uuid"\n}',
+  },
+]} />
 
 ## Shut down one specific session
 
@@ -107,7 +125,22 @@ The same 25-second sync wait and `pending` semantics apply. With no active sessi
   path  ="https://api.luaegis.net/api/v3/projects/:project_uuid/sessions/:session_id/shutdown"
 />
 
-Force-expire a single session by its ID. Use this when you already have a `session_id` from a `GET /sessions` call and want to kick exactly that one. No body required. The response mirrors the bulk shutdown, with `terminated` and `pending` set to `0` or `1`.
+Force-expire a single session by its ID. Use this when you already have a `session_id` from a `GET /sessions` call and want to kick exactly that one. No body required.
+
+### Response
+
+<CodeGroup tabs={[
+  {
+    title: '200 OK',
+    lang : 'json',
+    code : '{\n  "success": true,\n  "data": {\n    "shutdown":     true,\n    "transport":    "websocket",\n    "delivered":    true,\n    "elapsed_time": 87\n  },\n  "requestid": "uuid"\n}',
+  },
+  {
+    title: '404 Not Found',
+    lang : 'json',
+    code : '{\n  "success": false,\n  "error": "Session not found",\n  "code":  "NOT_FOUND",\n  "requestid": "uuid"\n}',
+  },
+]} />
 
 ## Message one specific session
 
@@ -117,3 +150,23 @@ Force-expire a single session by its ID. Use this when you already have a `sessi
 />
 
 Push a single in-game toast to one session. Same `?title=&message=` query parameters as the user-level message endpoint, scoped to one session.
+
+### Response
+
+<CodeGroup tabs={[
+  {
+    title: '200 OK',
+    lang : 'json',
+    code : '{\n  "success": true,\n  "data": {\n    "queued":       true,\n    "transport":    "websocket",\n    "delivered":    true,\n    "elapsed_time": 92\n  },\n  "requestid": "uuid"\n}',
+  },
+  {
+    title: '422 Validation',
+    lang : 'json',
+    code : '{\n  "success": false,\n  "error": "`message` query parameter is required",\n  "code":  "VALIDATION",\n  "requestid": "uuid"\n}',
+  },
+  {
+    title: '404 Not Found',
+    lang : 'json',
+    code : '{\n  "success": false,\n  "error": "Session not found",\n  "code":  "NOT_FOUND",\n  "requestid": "uuid"\n}',
+  },
+]} />

@@ -13,41 +13,51 @@ description: "Clear a user's hardware ID so the next execution rebinds to a new 
 
 Clears the fingerprint on the user row and flips status to `reset`. The next loader call from any device rebinds the new HWID and the row returns to `active`.
 
-The call respects the project's **HWID Reset Cooldown** setting. Calls inside the cooldown window return `429` with `code: "COOLDOWN"` and a message that includes the remaining wait in hours. See [HWID reset](/docs/user-manual/hwid-reset) for the operator-facing flow.
+The call respects the project's **HWID Reset Cooldown** setting. Calls inside the cooldown window return `429` with `code: "COOLDOWN"`. See [HWID reset](/docs/user-manual/hwid-reset) for the operator-facing flow.
 
 ## Request
 
 ```bash
 curl -X POST https://api.luaegis.net/api/v3/projects/<project_uuid>/users/<identifier>/reset-hwid \
-  -H "Authorization: Bearer YOUR_API_KEY"
+  -H "Authorization: Bearer YOUR_API_TOKEN"
 ```
 
 No body required.
 
 ## Response
 
-```json
-{
-  "success": true,
-  "data": {
-    "reset":       true,
-    "no_hwid_yet": false,
-    "user_id":     "uuid"
+<CodeGroup tabs={[
+  {
+    title: '200 OK · Reset',
+    lang : 'json',
+    code : '{\n  "success": true,\n  "data": {\n    "reset":       true,\n    "no_hwid_yet": false,\n    "user_id":     "uuid"\n  },\n  "requestid": "uuid"\n}',
   },
-  "requestid": "uuid"
-}
-```
+  {
+    title: '200 OK · No HWID',
+    lang : 'json',
+    code : '{\n  "success": true,\n  "data": {\n    "reset":       false,\n    "no_hwid_yet": true,\n    "user_id":     "uuid"\n  },\n  "requestid": "uuid"\n}',
+  },
+  {
+    title: '403 Forbidden',
+    lang : 'json',
+    code : '{\n  "success": false,\n  "error": "HWID reset is disabled for this project",\n  "code":  "FORBIDDEN",\n  "requestid": "uuid"\n}',
+  },
+  {
+    title: '404 Not Found',
+    lang : 'json',
+    code : '{\n  "success": false,\n  "error": "No user matches this identifier in this project",\n  "code":  "NOT_FOUND",\n  "requestid": "uuid"\n}',
+  },
+  {
+    title: '429 Cooldown',
+    lang : 'json',
+    code : '{\n  "success": false,\n  "error": "HWID reset is on cooldown. Try again in about 18h.",\n  "code":  "COOLDOWN",\n  "requestid": "uuid"\n}',
+  },
+]} />
+
+## Fields
 
 | Field | Meaning |
 |---|---|
 | `reset` | `true` when the fingerprint was cleared. `false` when there was nothing to clear. |
 | `no_hwid_yet` | `true` when the user has never bound an HWID. In that case `reset` is `false` and the call is effectively a no-op. |
 | `user_id` | The internal UUID of the user the reset applied to. |
-
-## Errors
-
-| Code | When |
-|---|---|
-| `NOT_FOUND` (404) | No user on the project matches the identifier. |
-| `FORBIDDEN` (403) | The project's **Allow HWID Reset** toggle is off. |
-| `COOLDOWN` (429) | The user's cooldown has not elapsed. The error message reports the wait in hours. |

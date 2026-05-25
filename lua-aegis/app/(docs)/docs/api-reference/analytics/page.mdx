@@ -19,38 +19,37 @@ Returns the counters and chart series the dashboard's Analytics tab is built fro
 |---|---|---|
 | `period` | `24h`, `7d`, `30d` | `7d` |
 
-Anything else returns `422` with `code: "VALIDATION"`.
-
 ## Request
 
 ```bash
 curl "https://api.luaegis.net/api/v3/projects/<project_uuid>/analytics?period=7d" \
-  -H "Authorization: Bearer YOUR_API_KEY"
+  -H "Authorization: Bearer YOUR_API_TOKEN"
 ```
 
 ## Response
 
-```json
-{
-  "success": true,
-  "data": {
-    "period":      "7d",
-    "project_id":  "uuid",
-    "summary": {
-      "total_exec":   12534,
-      "active_today": 287
-    },
-    "exec_chart":    [ /* points */ ],
-    "script_chart":  [ /* points */ ],
-    "daily_chart":   [ /* points */ ],
-    "top_games":     [ /* { place_id, name, exec_count } */ ],
-    "platform_pie":  [ /* { platform, count } */ ],
-    "executor_pie":  [ /* { executor, count } */ ],
-    "top_region":    [ /* { region, count } */ ]
+<CodeGroup tabs={[
+  {
+    title: '200 OK',
+    lang : 'json',
+    code : '{\n  "success": true,\n  "data": {\n    "period":     "7d",\n    "project_id": "uuid",\n    "summary": {\n      "total_exec":   12534,\n      "active_today": 287\n    },\n    "exec_chart":    [ /* points */ ],\n    "script_chart":  [ /* points */ ],\n    "daily_chart":   [ /* points */ ],\n    "top_games":     [ /* { place_id, name, exec_count } */ ],\n    "platform_pie":  [ /* { platform, count } */ ],\n    "executor_pie":  [ /* { executor, count } */ ],\n    "top_region":    [ /* { region, count } */ ]\n  },\n  "requestid": "uuid"\n}',
   },
-  "requestid": "uuid"
-}
-```
+  {
+    title: '404 Not Found',
+    lang : 'json',
+    code : '{\n  "success": false,\n  "error": "Project not found",\n  "code":  "NOT_FOUND",\n  "requestid": "uuid"\n}',
+  },
+  {
+    title: '422 Validation',
+    lang : 'json',
+    code : '{\n  "success": false,\n  "error": "period must be one of: 24h, 7d, 30d",\n  "code":  "VALIDATION",\n  "requestid": "uuid"\n}',
+  },
+  {
+    title: '500 Internal',
+    lang : 'json',
+    code : '{\n  "success": false,\n  "error": "Failed to load analytics",\n  "code":  "INTERNAL",\n  "requestid": "uuid"\n}',
+  },
+]} />
 
 ## Fields
 

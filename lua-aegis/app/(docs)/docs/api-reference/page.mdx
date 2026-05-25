@@ -6,21 +6,36 @@ description: "Authentication, base URL, response envelope, identifier kinds, and
 
 # Overview
 
-The Lua Aegis public API lets you script the same actions the dashboard and the Discord bot perform: look up your account, list projects, manage users, and act on live sessions. Every endpoint in this section accepts a Bearer API key and returns a uniform JSON envelope.
-
-The endpoints themselves are split across the pages in this section's sidebar. This page covers the pieces that are the same for all of them.
+The Lua Aegis API lets you script the same actions the dashboard performs: look up your account, list projects, manage users, and act on live sessions. Every endpoint in this section authenticates with an **API token** you generate on the dashboard and returns the same JSON envelope.
 
 ## Authentication
 
-Every request must carry your API key in the `Authorization` header:
+Every request must carry an API token in the `Authorization` header:
 
 ```text
-Authorization: Bearer YOUR_API_KEY
+Authorization: Bearer YOUR_API_TOKEN
 ```
 
-Your API key lives on the dashboard at **Settings → Profile → API Key**. The same key is what `/login` on the Discord bot uses, and it is distinct from the Bearer tokens on the **API Tokens** page (those are for the SDK key-check library, not for this API).
+Generate a token on the dashboard at **Settings → API Tokens**. The raw token is shown once at creation; after that the dashboard only displays the first few characters for identification, so save the full token somewhere safe.
 
-A missing or invalid key returns `401` with `code: "UNAUTHORIZED"`.
+<Warning title="The Discord bot login key is not an API token">
+  The 32-character key on **Settings → Profile** is the login key the Discord bot uses for `/login`. It is **not** valid as a Bearer token for this API. Sending it on the `Authorization` header returns `401` with `code: "LOGIN_KEY_AS_BEARER"` and a pointer to **Settings → API Tokens**. Generate a proper API token there instead.
+</Warning>
+
+## Token scopes
+
+When you create a token, you choose one or more **scopes**. A request is allowed if at least one of the token's scopes covers the method and path.
+
+| Scope | What it allows |
+|---|---|
+| `admin` | Every method on every path. The wildcard. |
+| `read_only` | `GET` and `HEAD` only, on any path. No side effects. |
+| `delete` | `DELETE` only, on any path. |
+| `update_script` | `PUT` and `PATCH` on `/api/v3/projects/:project_uuid/scripts/...` only. |
+
+A token whose scopes do not cover the request returns `403` with `code: "SCOPE_DENIED"` and a message naming the missing combination.
+
+Pick the narrowest set that covers your use case. A CI runner that only pushes script updates should hold a token with `update_script` and nothing else; a tool that watches activity should hold `read_only`.
 
 ## Base URL
 
@@ -28,16 +43,14 @@ A missing or invalid key returns `401` with `code: "UNAUTHORIZED"`.
 https://api.luaegis.net
 ```
 
-Every path documented in this section is appended to this base.
-
 ## Response envelope
 
 Every JSON response uses the same wrapper. On success:
 
 ```json
 {
-  "success": true,
-  "data": { },
+  "success":   true,
+  "data":      { },
   "requestid": "uuid"
 }
 ```
@@ -46,56 +59,58 @@ On error:
 
 ```json
 {
-  "success": false,
-  "error": "Human-readable message",
-  "code": "ERROR_CODE",
+  "success":   false,
+  "error":     "Human-readable message",
+  "code":      "ERROR_CODE",
   "requestid": "uuid"
 }
 ```
 
-The shapes shown on each endpoint page describe the contents of `data` on success. Errors carry `code` values such as `VALIDATION`, `NOT_FOUND`, `RATE_LIMIT`, `UNAUTHORIZED`, `ALREADY_HAS_KEY`, `EXPIRED`, or `INTERNAL`.
+Each endpoint page documents the shape of `data` on success. Common `code` values are `VALIDATION`, `NOT_FOUND`, `RATE_LIMIT`, `UNAUTHORIZED`, `LOGIN_KEY_AS_BEARER`, `SCOPE_DENIED`, `ALREADY_HAS_KEY`, `EXPIRED`, and `INTERNAL`.
 
 ## User identifiers
 
-Endpoints under `/projects/:project_uuid/users/:identifier` accept any of three identifier shapes in the `:identifier` slot, and the server figures out which one you sent:
+Endpoints under `/projects/:project_uuid/users/:identifier` accept any of three identifier shapes, and the server resolves whichever one you send:
 
 | Kind | Format |
 |---|---|
 | Discord ID | 17–20 digit snowflake |
-| Script key | 32-character alphanumeric (the value stored as `script_key` / `user_key`) |
+| Script key | 32 alphanumeric characters (the value stored as `script_key` / `user_key`) |
 | User UUID | Standard 36-character UUID with dashes |
 
-If no user on the project matches the identifier, the server returns `404` with `code: "NOT_FOUND"` regardless of which shape you sent.
+If no user on the project matches, the response is `404` with `code: "NOT_FOUND"` regardless of which shape you sent.
 
 ## Rate limits
 
-Every endpoint shares per-IP and per-credential buckets. The response headers report the current state:
+The default Bearer bucket is **60 requests per minute per IP**. Response headers report the current state:
 
 ```text
-X-RateLimit-Limit:     300
-X-RateLimit-Remaining: 287
+X-RateLimit-Limit:     60
+X-RateLimit-Remaining: 47
 X-RateLimit-Reset:     1748430000
 ```
 
-`X-RateLimit-Reset` is a Unix timestamp in seconds. A `429 Too Many Requests` response with `code: "RATE_LIMIT"` means the bucket is empty; wait until the reset time before retrying.
+`X-RateLimit-Reset` is a Unix timestamp in seconds. When the bucket is empty, the response is `429` with `code: "RATE_LIMIT"`. Wait until the reset time before retrying.
 
-## Example request
+Token minting itself is rate-limited separately: a single account can create at most **10 tokens per 15 minutes** through the dashboard.
 
-A minimal `curl` call to shut down every session for a Discord user:
+## Example
+
+Shut down every session for a Discord user, with a final in-game toast:
 
 ```bash
 curl -X POST "https://api.luaegis.net/api/v3/projects/<project_uuid>/users/<discord_id>/shutdown?message=Maintenance%20in%202%20minutes" \
-  -H "Authorization: Bearer YOUR_API_KEY"
+  -H "Authorization: Bearer YOUR_API_TOKEN"
 ```
 
-The same operation in TypeScript with `fetch`:
+The same call in TypeScript:
 
 ```ts
 const res = await fetch(
   `https://api.luaegis.net/api/v3/projects/${project_uuid}/users/${discord_id}/shutdown?message=Maintenance in 2 minutes`,
   {
     method : "POST",
-    headers: { Authorization: `Bearer ${process.env.LUAEGIS_API_KEY}` },
+    headers: { Authorization: `Bearer ${process.env.LUAEGIS_API_TOKEN}` },
   },
 )
 const json = await res.json()

@@ -1,7 +1,7 @@
 ---
 title: "Projects"
 icon : "api"
-description: "List every project owned by the account behind the API key."
+description: "List every project owned by the account behind the API token."
 ---
 
 # Projects
@@ -17,31 +17,28 @@ Returns the projects on the account, with the scripts attached to each one. The 
 
 ```bash
 curl https://api.luaegis.net/api/v3/me/projects \
-  -H "Authorization: Bearer YOUR_API_KEY"
+  -H "Authorization: Bearer YOUR_API_TOKEN"
 ```
 
 ## Response
 
-```json
-{
-  "success": true,
-  "data": {
-    "projects": [
-      {
-        "uuid":        "da36724e-029f-4b39-9391-6e94063d00e2",
-        "name":        "Atomic Hubs",
-        "description": "Hub script for X game",
-        "user_count":  312,
-        "scripts": [
-          { "uuid": "uuid", "name": "main", "version": "1.4.2" },
-          { "uuid": "uuid", "name": "beta", "version": "0.9.0" }
-        ]
-      }
-    ]
+<CodeGroup tabs={[
+  {
+    title: '200 OK',
+    lang : 'json',
+    code : '{\n  "success": true,\n  "data": {\n    "projects": [\n      {\n        "uuid":        "da36724e-029f-4b39-9391-6e94063d00e2",\n        "name":        "Atomic Hubs",\n        "description": "Hub script for X game",\n        "user_count":  312,\n        "scripts": [\n          { "uuid": "uuid", "name": "main", "version": "1.4.2" },\n          { "uuid": "uuid", "name": "beta", "version": "0.9.0" }\n        ]\n      }\n    ]\n  },\n  "requestid": "uuid"\n}',
   },
-  "requestid": "uuid"
-}
-```
+  {
+    title: '401 Unauthorized',
+    lang : 'json',
+    code : '{\n  "success": false,\n  "error": "Missing or invalid Bearer token",\n  "code":  "UNAUTHORIZED",\n  "requestid": "uuid"\n}',
+  },
+  {
+    title: '500 Internal',
+    lang : 'json',
+    code : '{\n  "success": false,\n  "error": "Failed to load projects",\n  "code":  "INTERNAL",\n  "requestid": "uuid"\n}',
+  },
+]} />
 
 ## Fields
 

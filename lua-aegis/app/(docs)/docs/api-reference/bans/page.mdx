@@ -29,17 +29,25 @@ Mark the user as banned. Optional body with a reason and an expiry.
 | `ban_reason` | string | Optional, capped at 256 characters. The text is shown to the user on their loader kick dialog. |
 | `ban_until` | number | Optional Unix timestamp in seconds. Omit or pass `null` for a permanent ban. Negative or non-finite values are silently treated as permanent. |
 
-Response:
+### Response
 
-```json
-{
-  "banned":  true,
-  "already": false,
-  "user_id": "uuid"
-}
-```
-
-If the user is already banned, the response sets `already: true` and the row is not touched.
+<CodeGroup tabs={[
+  {
+    title: '200 OK · Banned',
+    lang : 'json',
+    code : '{\n  "success": true,\n  "data": {\n    "banned":  true,\n    "already": false,\n    "user_id": "uuid"\n  },\n  "requestid": "uuid"\n}',
+  },
+  {
+    title: '200 OK · Already',
+    lang : 'json',
+    code : '{\n  "success": true,\n  "data": {\n    "banned":  true,\n    "already": true,\n    "user_id": "uuid"\n  },\n  "requestid": "uuid"\n}',
+  },
+  {
+    title: '404 Not Found',
+    lang : 'json',
+    code : '{\n  "success": false,\n  "error": "No user matches this identifier in this project",\n  "code":  "NOT_FOUND",\n  "requestid": "uuid"\n}',
+  },
+]} />
 
 ## Unban a user
 
@@ -50,16 +58,24 @@ If the user is already banned, the response sets `already: true` and the row is 
 
 Clear the ban and remove the HWID-level block the ban created. No body required.
 
-The call restores `status` to `active` (or `no_hwid` when the user has no bound fingerprint) and removes the orphaned HWID-level entry the original ban added, so the same machine can authenticate again on the next loader call.
+### Response
 
-Response:
+<CodeGroup tabs={[
+  {
+    title: '200 OK · Unbanned',
+    lang : 'json',
+    code : '{\n  "success": true,\n  "data": {\n    "unbanned": true,\n    "already":  false,\n    "user_id":  "uuid"\n  },\n  "requestid": "uuid"\n}',
+  },
+  {
+    title: '200 OK · Already',
+    lang : 'json',
+    code : '{\n  "success": true,\n  "data": {\n    "unbanned": true,\n    "already":  true,\n    "user_id":  "uuid"\n  },\n  "requestid": "uuid"\n}',
+  },
+  {
+    title: '404 Not Found',
+    lang : 'json',
+    code : '{\n  "success": false,\n  "error": "No user matches this identifier in this project",\n  "code":  "NOT_FOUND",\n  "requestid": "uuid"\n}',
+  },
+]} />
 
-```json
-{
-  "unbanned": true,
-  "already":  false,
-  "user_id":  "uuid"
-}
-```
-
-If the user is not currently banned, `already: true` is returned and no row is touched.
+Unbanning restores `status` to `active` (or `no_hwid` when the user has no bound fingerprint) and removes the orphaned HWID-level entry the original ban added, so the same machine can authenticate again on the next loader call.
