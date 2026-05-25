@@ -174,22 +174,32 @@ function BillingPageInner() {
                       headers: { 'Content-Type': 'application/json' },
                       body   : JSON.stringify({ invite_code: invite_code.trim().toUpperCase() }),
                     })
-                    const data = await res.json() as { success?: boolean; plan?: string; message?: string; invited_by?: string }
-                    if (res.ok && data.success && data.plan) {
-                      const new_plan = data.plan as account_detail['plan']
+                    // - server envelope is { success, data: { plan, invited_by }, requestid } on ok and    - \\
+                    // - { success: false, error, code, requestid } on err. previously this destructured a   - \\
+                    // - flat shape (`data.plan`, `data.message`) and fell into the error branch on every    - \\
+                    // - success — the redeem ACTUALLY worked server-side but the UI showed "Invalid invite" - \\
+                    // - because `data.plan` was undefined.                                                    - \\
+                    const body = await res.json() as {
+                      success?: boolean
+                      data   ?: { plan?: string; invited_by?: string }
+                      error  ?: string
+                    }
+                    const new_plan_raw = body.data?.plan
+                    if (res.ok && body.success && new_plan_raw) {
+                      const new_plan = new_plan_raw as account_detail['plan']
                       on_plan_update(new_plan)
                       set_invite_history(prev => [{
                         plan       : plan_label(new_plan),
                         invite_code: invite_code.trim().toUpperCase(),
                         invited_at : new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
-                        invited_by : data.invited_by ?? 'Unknown',
+                        invited_by : body.data?.invited_by ?? 'Unknown',
                       }, ...prev])
                       set_invite_code('')
                       set_invite_status('success')
                       set_invite_msg(`Plan upgraded to ${plan_label(new_plan)}.`)
                     } else {
                       set_invite_status('error')
-                      set_invite_msg(data.message ?? 'Invalid or expired invite code.')
+                      set_invite_msg(body.error ?? 'Invalid or expired invite code.')
                     }
                   } catch {
                     set_invite_status('error')
