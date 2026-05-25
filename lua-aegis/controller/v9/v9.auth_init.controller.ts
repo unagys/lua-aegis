@@ -19,8 +19,8 @@ import { send_hwid_reset_alert_webhook } from '@core/webhooks/discord_alert_webh
 import { __auth_key_len,
          __auth_uuid_re,
          __auth_pre_session_ttl_s,
-         __rl_auth_init,
-         __MIN_LOADER_VERSION }       from '@/lib/constants'
+         __rl_auth_init }             from '@/lib/constants'
+import { __MIN_LOADER_VERSION }       from '@core/loader/loader_version'
 import * as env                       from '@/lib/env'
 import * as blacklist                 from '@core/blacklist/blacklist_config'
 
