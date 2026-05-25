@@ -3,7 +3,7 @@
 // - all layout components — Navbar, Topbar, TrackerSidebar, TrackerMobileTrigger - \\
 import { useState, useEffect,
          useCallback, createContext,
-         useContext, useMemo, memo, useRef } from 'react'
+         useContext, useMemo, memo, useRef, Suspense } from 'react'
 import { createPortal }           from 'react-dom'
 import { motion }                 from 'motion/react'
 import Link                       from 'next/link'
@@ -469,7 +469,11 @@ function DashboardShell({
 
   return (
     <>
-      <DashboardMobileDrawer user={user} sign_out={sign_out} open={open} on_close={nav_state.close} />
+      {/* - DashboardMobileDrawer -> useResolvedNav -> useProjectSubNav reads useSearchParams; wrap in   - \\
+          - Suspense so Next 16 prerender doesn't bail the whole tree under TopbarProvider.               - */}
+      <Suspense fallback={null}>
+        <DashboardMobileDrawer user={user} sign_out={sign_out} open={open} on_close={nav_state.close} />
+      </Suspense>
 
       {/* - the page content card. on dashboard it's a fixed viewport scroller; opening just adds a  - */}
       {/* - transform (translate right + scale) so it peeks as a rounded card. inner wrapper goes     - */}
