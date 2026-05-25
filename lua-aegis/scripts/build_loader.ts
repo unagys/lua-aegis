@@ -76,6 +76,24 @@ async function main() {
     process.exit(1)
   }
 
+  // - SECURITY: never bake a LAN/loopback origin into the Luraph-obfuscated loader. once baked, the - \\
+  // - loader fetches /server/sync + /api/v9/* from 192.168.x.x — a customer's home router — until    - \\
+  // - the next rebuild + CF purge. this guard fails the build instead of silently shipping a         - \\
+  // - poisoned artifact. caught the 2026-05-25 incident in retro.                                     - \\
+  if (__is_prod) {
+    try {
+      const __h = new URL(__app_url).hostname.toLowerCase()
+      const __is_local = __h === 'localhost' || __h === '0.0.0.0' || __h.startsWith('127.') || __h.startsWith('192.168.') || __h.startsWith('10.') || /^172\.(1[6-9]|2\d|3[01])\./.test(__h)
+      if (__is_local || new URL(__app_url).protocol !== 'https:') {
+        console.error(`[ - BUILD-LOADER - ] FATAL: refusing to bake ${__app_url} into the obfuscated loader — must be a public https origin in production`)
+        process.exit(1)
+      }
+    } catch {
+      console.error(`[ - BUILD-LOADER - ] FATAL: NEXT_PUBLIC_APP_URL is not a valid URL: ${__app_url}`)
+      process.exit(1)
+    }
+  }
+
   const __bs_secret = process.env.BOOTSTRAP_SECRET ?? (!__is_prod ? 'lua-aegis-dev-bootstrap' : null)
   if (!__bs_secret) {
     console.error('[ - BUILD-LOADER - ] FATAL: BOOTSTRAP_SECRET not set in env (production)')
