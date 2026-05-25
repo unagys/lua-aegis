@@ -28,14 +28,58 @@ jobs:
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Deploy over SSH
+      # - retry pattern: occasional "dial tcp ***:22: i/o timeout" on a runner whose SYN packet got    - \\
+      # - dropped before the VPS responded. SSH itself works (other runners on the same workflow run    - \\
+      # - connect successfully), so retry is the right answer, not a route change. up to 3 attempts     - \\
+      # - with backoff; deploy.sh is idempotent (git reset --hard + atomic .next swap) so a partial      - \\
+      # - first attempt doesn't poison the next.                                                          - \\
+      - name: Deploy over SSH (attempt 1)
+        id: deploy_a1
         if: steps.guard.outputs.ready == 'true'
+        continue-on-error: true
         uses: appleboy/ssh-action@v1.2.0
         with:
           host:     ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USER }}
           key:      ${{ secrets.VPS_SSH_KEY }}
           port:     ${{ secrets.VPS_PORT || 22 }}
-          script_stop: true
+          timeout:  60s
           command_timeout: 20m
+          script_stop: true
+          script: bash /srv/lua-aegis/deploy/deploy.sh
+
+      - name: Wait before retry (a2)
+        if: steps.guard.outputs.ready == 'true' && steps.deploy_a1.outcome == 'failure'
+        run: sleep 30
+
+      - name: Deploy over SSH (attempt 2)
+        id: deploy_a2
+        if: steps.guard.outputs.ready == 'true' && steps.deploy_a1.outcome == 'failure'
+        continue-on-error: true
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host:     ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key:      ${{ secrets.VPS_SSH_KEY }}
+          port:     ${{ secrets.VPS_PORT || 22 }}
+          timeout:  60s
+          command_timeout: 20m
+          script_stop: true
+          script: bash /srv/lua-aegis/deploy/deploy.sh
+
+      - name: Wait before retry (a3)
+        if: steps.guard.outputs.ready == 'true' && steps.deploy_a1.outcome == 'failure' && steps.deploy_a2.outcome == 'failure'
+        run: sleep 60
+
+      - name: Deploy over SSH (attempt 3)
+        if: steps.guard.outputs.ready == 'true' && steps.deploy_a1.outcome == 'failure' && steps.deploy_a2.outcome == 'failure'
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host:     ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key:      ${{ secrets.VPS_SSH_KEY }}
+          port:     ${{ secrets.VPS_PORT || 22 }}
+          timeout:  60s
+          command_timeout: 20m
+          script_stop: true
           script: bash /srv/lua-aegis/deploy/deploy.sh
