@@ -76,6 +76,7 @@ export type auth_failure_reason =
   | 'rate_limit_key'      // - per-key bucket exhausted                                             - \\
   | 'rate_limit_script'   // - per-script bucket exhausted                                          - \\
   | 'schema'              // - request shape failed validation                                      - \\
+  | 'outdated_loader'     // - loader version < __MIN_LOADER_VERSION                                 - \\
   | 'unknown'
 
 /**

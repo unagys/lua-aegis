@@ -24,12 +24,13 @@ function __host_from(url: string): string {
   try { return new URL(url).host.toLowerCase() } catch { return '' }
 }
 
-const __HOST_API    = __host_from(env.api_url)        // - 'api.luaegis.net'    in prod, '192.168.1.5:3000' in dev - \\
-const __HOST_ADS    = __host_from(env.ads_url)
-const __HOST_LOADER = __host_from(env.loader_url)
-const __HOST_APP    = __host_from(env.app_url)
-const __HOST_DOCS   = __host_from(env.docs_url)
-const __HOST_SDK    = __host_from(env.sdk_url)
+const __HOST_API      = __host_from(env.api_url)        // - 'api.luaegis.net'    in prod, '192.168.1.5:3000' in dev - \\
+const __HOST_ADS      = __host_from(env.ads_url)
+const __HOST_LOADER   = __host_from(env.loader_url)
+const __HOST_APP      = __host_from(env.app_url)
+const __HOST_DOCS     = __host_from(env.docs_url)
+const __HOST_SDK      = __host_from(env.sdk_url)
+const __HOST_REDIRECT = __host_from(env.redirect_url)
 
 // - regex matchers per subdomain. dev path resolution is identical across hosts so these all run    - \\
 // - against the same routes. matchers err on the side of permissive: missing match = 404 in prod.   - \\
@@ -56,23 +57,30 @@ const __is_docs_path = (p: string): boolean =>
 const __is_sdk_path = (p: string): boolean =>
   p.startsWith('/sdk/')
 
+// - redirect subdomain owns short-link vanity routes. each entry is a top-level path that 302s    - \\
+// - to an external destination (e.g. /discord → discord.gg/getsades). add new paths here as the   - \\
+// - corresponding route handler under app/<path>/route.ts is created.                              - \\
+const __redirect_paths = new Set(['/discord'])
+const __is_redirect_path = (p: string): boolean => __redirect_paths.has(p)
+
 // - main subdomain (luaegis.net) gets everything not claimed by the others, plus a few system    - \\
 // - paths (cron, init_, health, schedule). dashboard + marketing pages live here.                - \\
 const __is_main_path = (p: string): boolean =>
-  !__is_api_path(p) && !__is_ads_path(p) && !__is_loader_path(p) && !__is_docs_path(p) && !__is_sdk_path(p)
+  !__is_api_path(p) && !__is_ads_path(p) && !__is_loader_path(p) && !__is_docs_path(p) && !__is_sdk_path(p) && !__is_redirect_path(p)
 
 // - is the request's Host one of the recognised subdomains? unknown hosts (e.g. preview deploys, - \\
 // - direct-IP probes) are passed through without filtering so we don't 404 on legitimate test traffic. - \\
-function __subdomain_for(host: string): 'api' | 'ads' | 'loader' | 'docs' | 'sdk' | 'main' | 'unknown' {
+function __subdomain_for(host: string): 'api' | 'ads' | 'loader' | 'docs' | 'sdk' | 'redirect' | 'main' | 'unknown' {
   const __h = host.toLowerCase().split(':')[0]
   const __strip = (s: string) => s.split(':')[0]
-  if (__h === __strip(__HOST_API))    return 'api'
-  if (__h === __strip(__HOST_ADS))    return 'ads'
-  if (__h === __strip(__HOST_LOADER)) return 'loader'
-  if (__h === __strip(__HOST_DOCS))   return 'docs'
-  if (__h === __strip(__HOST_SDK))    return 'sdk'
-  if (__h === __strip(__HOST_APP))    return 'main'
-  if (__h === 'www.luaegis.net')      return 'main'
+  if (__h === __strip(__HOST_API))      return 'api'
+  if (__h === __strip(__HOST_ADS))      return 'ads'
+  if (__h === __strip(__HOST_LOADER))   return 'loader'
+  if (__h === __strip(__HOST_DOCS))     return 'docs'
+  if (__h === __strip(__HOST_SDK))      return 'sdk'
+  if (__h === __strip(__HOST_REDIRECT)) return 'redirect'
+  if (__h === __strip(__HOST_APP))      return 'main'
+  if (__h === 'www.luaegis.net')        return 'main'
   return 'unknown'
 }
 
@@ -81,7 +89,7 @@ const __protected_prefixes = ['/scripts', '/dashboard', '/keys', '/analytics', '
 // - M-4 fix: /terms, /privacy-policy, /cookies added so middleware runs on them — earns the CSP +    - \\
 // - HSTS + X-Frame-Options headers (clickjacking shield) the rest of the site already has. matcher    - \\
 // - extended below in the same direction.                                                              - \\
-const __public_paths       = ['/login', '/terms', '/privacy-policy', '/cookies', '/docs', '/sdk/', '/api/v3/auth', '/api/v3/execute', '/api/v3/keys/validate', '/api/v3/keys/check', '/scripts/v4/loaders', '/scripts/v4/req', '/ad-reward/', '/api/v3/r/', '/ads/callback/', '/ads/postback/', '/api/cron/']
+const __public_paths       = ['/login', '/terms', '/privacy-policy', '/cookies', '/docs', '/sdk/', '/discord', '/api/v3/auth', '/api/v3/execute', '/api/v3/keys/validate', '/api/v3/keys/check', '/scripts/v4/loaders', '/scripts/v4/req', '/ad-reward/', '/api/v3/r/', '/ads/callback/', '/ads/postback/', '/api/cron/']
 
 // - bot-facing routes — auth via `Authorization: Bearer <api_key>` (apiKeyAuth middleware on the route).      - \\
 // - middleware lets these through (no cookie + no CSRF) ONLY when an Authorization header is present.        - \\
@@ -337,7 +345,7 @@ function apply_cf_cache_headers(res: NextResponse, pathname: string): NextRespon
  * @param {'api' | 'ads' | 'loader' | 'main' | 'unknown'} sub
  * @returns {void}
  */
-function __apply_cors_headers(res: NextResponse, req: NextRequest, sub: 'api' | 'ads' | 'loader' | 'docs' | 'sdk' | 'main' | 'unknown'): void {
+function __apply_cors_headers(res: NextResponse, req: NextRequest, sub: 'api' | 'ads' | 'loader' | 'docs' | 'sdk' | 'redirect' | 'main' | 'unknown'): void {
 
   if (sub !== 'api') return
   const __origin = req.headers.get('origin') ?? ''
@@ -389,7 +397,7 @@ function apply_security_headers(res: NextResponse, pathname: string, nonce: stri
   // - error, please try again" with ZERO requests in DevTools (the request never left the renderer). - \\
   // - widen connect-src to cover api / ads / loader explicitly via env. same widening for form-action - \\
   // - so cross-subdomain <form action="https://api.luaegis.net/...">-style submits aren't blocked.    - \\
-  const __subdomain_origins = [env.api_url, env.ads_url, env.loader_url, env.app_url, env.docs_url, env.sdk_url]
+  const __subdomain_origins = [env.api_url, env.ads_url, env.loader_url, env.app_url, env.docs_url, env.sdk_url, env.redirect_url]
     .map(u => { try { return new URL(u).origin } catch { return '' } })
     .filter(Boolean)
     .join(' ')
@@ -461,6 +469,13 @@ export async function middleware(req: NextRequest) {
       return NextResponse.redirect(`${env.sdk_url}${pathname}${req.nextUrl.search}`, 301)
     }
 
+    // - backward-compat: luaegis.net/discord (and other short links) → redirect.luaegis.net.    - \\
+    // - keeps any old pasted "luaegis.net/discord" link working with a single 301 hop into the    - \\
+    // - vanity redirector, where the actual external 302 lives.                                    - \\
+    if (__sub === 'main' && __is_redirect_path(pathname)) {
+      return NextResponse.redirect(`${env.redirect_url}${pathname}${req.nextUrl.search}`, 301)
+    }
+
     // - backward-compat: luaegis.net/ad-reward/<slug> → 301 to ads.luaegis.net.                  - \\
     // - reward links stored in DB (rewards.link) before the CRUD fix below baked app_url, so old  - \\
     // - rows still point at the main subdomain. follow the redirect once and the visitor lands on - \\
@@ -488,13 +503,20 @@ export async function middleware(req: NextRequest) {
       return NextResponse.redirect(`${env.docs_url}/docs`, 308)
     }
 
+    // - redirect subdomain root → bounce to the main marketing site. someone landing on              - \\
+    // - redirect.luaegis.net with no path has no useful destination; send them home.                 - \\
+    if (__sub === 'redirect' && pathname === '/') {
+      return NextResponse.redirect(env.app_url, 308)
+    }
+
     // - host-path mismatch → 404. dev / unknown hosts pass through.                                 - \\
-    if (__sub === 'api'    && !__is_api_path(pathname))    return new NextResponse('Not Found', { status: 404 })
-    if (__sub === 'ads'    && !__is_ads_path(pathname))    return new NextResponse('Not Found', { status: 404 })
-    if (__sub === 'loader' && !__is_loader_path(pathname)) return new NextResponse('Not Found', { status: 404 })
-    if (__sub === 'docs'   && !__is_docs_path(pathname))   return new NextResponse('Not Found', { status: 404 })
-    if (__sub === 'sdk'    && !__is_sdk_path(pathname))    return new NextResponse('Not Found', { status: 404 })
-    if (__sub === 'main'   && !__is_main_path(pathname))   return new NextResponse('Not Found', { status: 404 })
+    if (__sub === 'api'      && !__is_api_path(pathname))      return new NextResponse('Not Found', { status: 404 })
+    if (__sub === 'ads'      && !__is_ads_path(pathname))      return new NextResponse('Not Found', { status: 404 })
+    if (__sub === 'loader'   && !__is_loader_path(pathname))   return new NextResponse('Not Found', { status: 404 })
+    if (__sub === 'docs'     && !__is_docs_path(pathname))     return new NextResponse('Not Found', { status: 404 })
+    if (__sub === 'sdk'      && !__is_sdk_path(pathname))      return new NextResponse('Not Found', { status: 404 })
+    if (__sub === 'redirect' && !__is_redirect_path(pathname)) return new NextResponse('Not Found', { status: 404 })
+    if (__sub === 'main'     && !__is_main_path(pathname))     return new NextResponse('Not Found', { status: 404 })
 
     // - CORS preflight on the api subdomain. dashboard JS at luaegis.net does cross-origin fetch to - \\
     // - api.luaegis.net with credentials, so we must echo Access-Control-Allow-Origin (per-origin,    - \\
@@ -665,6 +687,7 @@ export const config = {
     '/terms',                             // - M-4 fix: marketing legal pages need CSP/HSTS/X-Frame-Options too - \\
     '/privacy-policy',
     '/cookies',
+    '/discord',                           // - vanity short-link (redirect.luaegis.net/discord → discord invite). main subdomain 301s here too - \\
     '/dashboard/:path*',
     '/scripts/:path*',
     '/keys/:path*',

@@ -151,6 +151,9 @@ export function build_loader(params: {
   const __bs_secret = env.req_secret('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
   const __master    = createHmac('sha256', __bs_secret).update('bsdata-master-v1').digest('hex')
   src = src.replace(/__AEGIS_BSDATA_HMAC_KEY__/g, __master)
+  // - v8 path: substitute loader_version with 0 so template renders without errors. v8 is deprecated - \\
+  // - (Sunset header injected in middleware.ts) and does not participate in the version gate.          - \\
+  src = src.replace(/__AEGIS_LOADER_VERSION__/g, '0')
   src = src.replace(
     /script_uuid\s*=\s*'[^']*'/,
     `script_uuid        = '${script_uuid}'`,

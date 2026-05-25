@@ -19,7 +19,8 @@ import { send_hwid_reset_alert_webhook } from '@core/webhooks/discord_alert_webh
 import { __auth_key_len,
          __auth_uuid_re,
          __auth_pre_session_ttl_s,
-         __rl_auth_init }             from '@/lib/constants'
+         __rl_auth_init,
+         __MIN_LOADER_VERSION }       from '@/lib/constants'
 import * as env                       from '@/lib/env'
 import * as blacklist                 from '@core/blacklist/blacklist_config'
 
@@ -38,7 +39,9 @@ interface v9_init_body {
   h      : string             // - client hwid (executor or backup)                                  - \\
   d     ?: string             // - executor label                                                    - \\
   r     ?: string             // - client region (ISO-2)                                             - \\
-  v      : string             // - loader version (numeric, no dots)                                  - \\
+  v      : string             // - script version (numeric, no dots)                                  - \\
+  lv    ?: number             // - loader version: unix-seconds timestamp baked pre-Luraph. absent   - \\
+                              // - on old loaders (treated as 0). compared against __MIN_LOADER_VERSION. - \\
   u     ?: string             // - DATA-ONLY: roblox username (player.Name). stashed on session       - \\
                               // - metadata + on any banned_hwid row written for this session — helps  - \\
                               // - admins identify WHO got banned without cross-referencing by hash.    - \\
@@ -191,6 +194,17 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
   // - body shape validation - \\
   if (!body.p || typeof body.p !== 'string' || !body.v || typeof body.v !== 'string' || !/^\d{1,16}$/.test(body.v)) {
     return v9.v9_unauthorized('schema', opts, ip_hash, { reason: 'body_shape' })
+  }
+
+  // - loader version gate. lv is a unix-seconds timestamp baked pre-Luraph (anti-tamper). old      - \\
+  // - loaders without lv or with a version older than the current minimum are immediately kicked.    - \\
+  // - __MIN_LOADER_VERSION = 0 (default) means all loaders are accepted until build-loader writes    - \\
+  // - core/loader/.min_loader_version. plain text body OUTDATED_LOADER so the loader can detect it. - \\
+  const __loader_ver = typeof body.lv === 'number' ? body.lv : 0
+  if (__loader_ver < __MIN_LOADER_VERSION) {
+    return v9.v9_user_kick('outdated_loader', opts, ip_hash,
+      'OUTDATED_LOADER',
+      { script_uuid: body.p.split('|')[0], lv: __loader_ver })
   }
 
   const __pipe_idx = body.p.indexOf('|')

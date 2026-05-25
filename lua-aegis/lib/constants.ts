@@ -1,6 +1,23 @@
 // - lua-aegis shared constants - \\
 
 import __allowed_executor_uas from '@/models/executor-useragent/allowed.json'
+import { existsSync, readFileSync } from 'node:fs'
+import { join }                     from 'node:path'
+
+// - minimum loader version the server will accept at /v9/auth/init. written by build_loader.ts as  - \\
+// - a unix-seconds timestamp. loaders baked before this value get OUTDATED_LOADER kick. fallback 0 - \\
+// - means all loaders are accepted until the first build-loader run.                                 - \\
+const __min_lv_path = join(process.cwd(), 'core', 'loader', '.min_loader_version')
+export const __MIN_LOADER_VERSION: number = (() => {
+  try {
+    if (!existsSync(__min_lv_path)) return 0
+    const raw = readFileSync(__min_lv_path, 'utf-8').trim()
+    const n   = parseInt(raw, 10)
+    return isNaN(n) ? 0 : n
+  } catch {
+    return 0
+  }
+})()
 
 export const __app_name    = 'Lua Aegis'
 export const __app_version = '0.1.0'

@@ -473,7 +473,7 @@ export default function ScriptsPage() {
                 <button
                   type     ="button"
                   aria-label={`${card.label} — show usage`}
-                  className="text-left rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-foreground/20"
+                  className="w-full text-left rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-foreground/20"
                 >
                   <Card className={cn('relative overflow-hidden transition-colors hover:bg-foreground/[0.012]', card.accent && 'border-violet-500/20')}>
                     {card.accent && (
