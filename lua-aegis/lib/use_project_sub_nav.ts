@@ -7,11 +7,13 @@
 import { useEffect, useState } from 'react'
 import { usePathname }         from 'next/navigation'
 
-export type project_tab = 'project_config' | 'script_config' | 'webhooks' | 'halo_functions'
+export type project_tab = 'project_config' | 'script_config' | 'webhooks' | 'halo_functions' | 'new'
 
 // - halo_functions stays in the type + labels map (page.tsx still handles its case, route still resolves) - \\
 // - but it's omitted from __valid_tabs so the sidebar doesn't render it. TODO: re-add once the feature   - \\
 // - is ready to ship.                                                                                     - \\
+// - 'new' is the synthetic tab surfaced on /project (the create page) — not a real URL section, just      - \\
+// - a sidebar marker so the Projects parent shows an active child while you're filling the form.           - \\
 const __valid_tabs: project_tab[] = ['project_config', 'script_config', 'webhooks']
 const __default_tab: project_tab  = 'project_config'
 
@@ -20,6 +22,7 @@ const __tab_labels: Record<project_tab, string> = {
   script_config : 'Project Config',
   webhooks      : 'Webhooks',
   halo_functions: 'Halo Functions',
+  new           : 'New project',
 }
 
 export interface project_sub_nav_tab {
@@ -76,6 +79,17 @@ export function useProjectSubNav(): project_sub_nav | null {
 
     return () => { cancelled = true }
   }, [uuid])
+
+  // - /project (no uuid) → create page. surface a single "New project" sub-item so the Projects parent  - \\
+  // - reads as expanded, mirroring the edit-mode parent-child layout.                                    - \\
+  if (pathname === '/project') {
+    return {
+      uuid      : '',
+      name      : null,
+      active_tab: 'new',
+      tabs      : [{ id: 'new', label: __tab_labels.new, href: '/project' }],
+    }
+  }
 
   if (!uuid) return null
 

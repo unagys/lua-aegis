@@ -11,6 +11,12 @@ import { get_supabase }             from '@core/database/supabase'
 // - replaces the previous in-memory Map. server restarts no longer silently wipe every user's      - \\
 // - tokens (CRITICAL audit finding). table layout in migration 044_developer_api_tokens.sql.        - \\
 
+// - hard cap on the number of ACTIVE (non-revoked) tokens an account can hold. enforced at mint    - \\
+// - time so a single account can't grow the developer_api_tokens table unbounded. revoked rows are  - \\
+// - kept for audit and do NOT count against the cap, so a user can always cycle (revoke → mint).    - \\
+// - paired with the per-account mint rate-limit below, this bounds the active table footprint.      - \\
+const __max_tokens_per_user = 15
+
 type token_access = 'admin' | 'update_script' | 'read_only' | 'delete'
 
 interface stored_token_row {
@@ -146,6 +152,35 @@ export async function handle_developers_apitoken_post(req: NextRequest): Promise
   }
 
   const { name, access, allowlist } = parsed.data
+
+  // - per-account hard cap. count only non-revoked rows so revoked tokens (kept for audit) don't  - \\
+  // - block legitimate cycling. head:true skips returning row data, so the query is a single COUNT  - \\
+  // - hitting the (user_id, revoked) index. small race window if two POSTs interleave — acceptable   - \\
+  // - because the rate-limit above caps mint frequency and the goal is anti-bloat, not exact 15.      - \\
+  const { count, error: __count_error } = await get_supabase()
+    .from('developer_api_tokens')
+    .select('*', { count: 'exact', head: true })
+    .eq('user_id', user_id)
+    .eq('revoked', false)
+
+  if (__count_error) {
+    console.log('[ - APITOKEN_POST - ] count query failed:', __count_error.message)
+    return NextResponse.json(models.err_response('Internal error', 'INTERNAL'), { status: 500 })
+  }
+
+  if ((count ?? 0) >= __max_tokens_per_user) {
+    audit.audit_log({
+      event   : 'auth.failure',
+      metadata: { reason: 'apitoken_per_user_limit', user_id, count, max: __max_tokens_per_user },
+    })
+    return NextResponse.json(
+      models.err_response(
+        `You have reached the ${__max_tokens_per_user}-token limit. Revoke an existing token before creating a new one.`,
+        'TOKEN_LIMIT',
+      ),
+      { status: 409 },
+    )
+  }
 
   // - token format: pure 64-char hex (no prefix). detection at the apiKeyAuth.ts gate is now      - \\
   // - length-based: 32 hex = login_key (accounts.api_key), 64 hex = developer_api_tokens. dropping - \\

@@ -19,7 +19,16 @@ import { Label, Description, FieldError } from '@heroui/react'
 import { WalletMoney, ClockCircle,
          Calendar, DangerCircle }        from '@solar-icons/react'
 
-import type { account_detail }           from '@/models'
+import type { account_detail, account_plan } from '@/models'
+
+// - asset filenames in /public/assets/plan/ don't have the underscore (`proplus.png`, not `pro_plus.png`); - \\
+// - `free` has no asset. central mapping keeps the row + future surfaces consistent.                       - \\
+const __plan_asset: Partial<Record<account_plan, string>> = {
+  starter : '/assets/plan/starter.png',
+  pro     : '/assets/plan/pro.png',
+  pro_plus: '/assets/plan/proplus.png',
+  max     : '/assets/plan/max.png',
+}
 
 // - extend membership window: 3 days before expiry. mirrors __EXTEND_WINDOW_DAYS in the redeem    - \\
 // - controller so the UI hint and the server gate stay in sync.                                    - \\
@@ -78,7 +87,7 @@ function BillingPageInner() {
   const [invite_code,    set_invite_code]    = useState(__url_invite)
   const [invite_status,  set_invite_status]  = useState<'idle' | 'loading' | 'success' | 'error'>('idle')
   const [invite_msg,     set_invite_msg]     = useState('')
-  const [invite_history, set_invite_history] = useState<{ plan: string; invited_at: string; invited_by: string; invite_code: string }[]>([])
+  const [invite_history, set_invite_history] = useState<{ plan: string; plan_raw: account_plan; invited_at: string; invited_by: string; invite_code: string }[]>([])
   const [history_loaded, set_history_loaded] = useState(false)
   const [downgrade_preview, set_downgrade_preview] = useState<__redeem_preview | null>(null)
   const downgrade_state = useOverlayState()
@@ -105,7 +114,8 @@ function BillingPageInner() {
         const rows = d?.data?.history
         if (!rows) return
         set_invite_history(rows.map(row => ({
-          plan       : plan_label(row.plan as account_detail['plan']),
+          plan       : plan_label(row.plan as account_plan),
+          plan_raw   : row.plan as account_plan,
           invite_code: row.invite_code,
           invited_by : row.invited_by,
           invited_at : row.redeemed_at
@@ -157,6 +167,7 @@ function BillingPageInner() {
         on_plan_update(new_plan)
         set_invite_history(prev => [{
           plan       : plan_label(new_plan),
+          plan_raw   : new_plan,
           invite_code: code,
           invited_at : new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
           invited_by : body.data && 'invited_by' in body.data ? body.data.invited_by : 'Unknown',
@@ -353,14 +364,17 @@ function BillingPageInner() {
         {!history_loaded ? (
           <Card.Content className="p-0 divide-y divide-border/50 overflow-hidden">
             {[0, 1, 2].map(i => (
-              <div key={i} className="px-5 py-3.5 flex flex-col gap-1.5">
-                <div className="flex items-center justify-between gap-4">
-                  <div className="h-3.5 w-20 rounded bg-foreground/10 animate-pulse" />
-                  <div className="h-3 w-24 rounded bg-foreground/10 animate-pulse" />
-                </div>
-                <div className="flex items-center justify-between gap-4">
-                  <div className="h-3 w-32 rounded bg-foreground/10 animate-pulse" />
-                  <div className="h-3 w-28 rounded bg-foreground/10 animate-pulse" />
+              <div key={i} className="px-5 py-3.5 flex items-center gap-3.5">
+                <div className="w-9 h-9 rounded-lg bg-foreground/10 animate-pulse shrink-0" />
+                <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="h-3.5 w-20 rounded bg-foreground/10 animate-pulse" />
+                    <div className="h-3 w-24 rounded bg-foreground/10 animate-pulse" />
+                  </div>
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="h-3 w-32 rounded bg-foreground/10 animate-pulse" />
+                    <div className="h-3 w-28 rounded bg-foreground/10 animate-pulse" />
+                  </div>
                 </div>
               </div>
             ))}
@@ -371,23 +385,39 @@ function BillingPageInner() {
           </Card.Content>
         ) : (
           <Card.Content className="p-0 divide-y divide-border/50 overflow-hidden">
-            {invite_history.map((row, i) => (
-              <div key={i} className="px-5 py-3.5 flex flex-col gap-1.5">
-                <div className="flex items-center justify-between gap-4">
-                  <span className="text-[13px] font-medium text-foreground/75">{row.plan}</span>
-                  <span className="text-[12px] text-foreground/30">{row.invited_at}</span>
+            {invite_history.map((row, i) => {
+              const asset = __plan_asset[row.plan_raw]
+              return (
+                <div key={i} className="px-5 py-3.5 flex items-center gap-3.5">
+                  {asset ? (
+                    <img
+                      src       ={asset}
+                      alt       ={row.plan}
+                      width     ={36}
+                      height    ={36}
+                      className ="w-9 h-9 rounded-lg object-contain shrink-0"
+                    />
+                  ) : (
+                    <div className="w-9 h-9 rounded-lg bg-foreground/5 shrink-0" aria-hidden />
+                  )}
+                  <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-[13px] font-medium text-foreground/75">{row.plan}</span>
+                      <span className="text-[12px] text-foreground/30">{row.invited_at}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-[12px] text-foreground/35 truncate">
+                        Invited by{' '}
+                        <span className="text-foreground/55 font-medium">{row.invited_by}</span>
+                      </span>
+                      <span className="text-[11px] text-foreground/20 font-mono truncate max-w-50 shrink-0">
+                        {row.invite_code}
+                      </span>
+                    </div>
+                  </div>
                 </div>
-                <div className="flex items-center justify-between gap-4">
-                  <span className="text-[12px] text-foreground/35">
-                    Invited by{' '}
-                    <span className="text-foreground/55 font-medium">{row.invited_by}</span>
-                  </span>
-                  <span className="text-[11px] text-foreground/20 font-mono truncate max-w-[200px]">
-                    {row.invite_code}
-                  </span>
-                </div>
-              </div>
-            ))}
+              )
+            })}
           </Card.Content>
         )}
       </Card>

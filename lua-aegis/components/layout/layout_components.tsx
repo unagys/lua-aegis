@@ -123,7 +123,7 @@ export interface session_user {
  * @param {session_user | null} user
  * @returns {string}
  */
-function get_plan(user: session_user | null): string {
+export function get_plan(user: session_user | null): string {
   if (!user)                       return 'Free'
   if (user.role === 'member')      return 'Free'
   const __raw  = user.role === 'enterprise' ? 'max' : user.role

@@ -1,12 +1,18 @@
-// - lua-aegis sidebar nav items shared across layout + mobile trigger - \\
+// - lua-aegis sidebar nav items + shared nav_item type. single source of truth for desktop sidebar, - \\
+// - mobile drawer, and any other surface that wants to render a parented nav (see useResolvedNav).   - \\
 import { Widget, FolderWithFiles,
          UserRounded, Gift,
-         LinkCircle,
+         LinkCircle, Settings,
          Notebook, PenNewSquare,
-         History, WalletMoney,
-         Key, UsersGroupRounded,
-         ShieldCheck }              from '@solar-icons/react'
-import type { nav_item }            from '@/components/layout/sidebar'
+         History }                  from '@solar-icons/react'
+
+export interface nav_item {
+  href          : string
+  label         : string
+  icon          : (active: boolean) => React.ReactNode
+  section_title?: string
+  exact        ?: boolean
+}
 
 export const __nav_items: nav_item[] = [
   {
@@ -40,6 +46,13 @@ export const __nav_items: nav_item[] = [
     exact        : false,
     icon         : (a) => <LinkCircle    size={16} color={a ? '#fff' : 'rgba(255,255,255,0.35)'} weight="Bold" />,
   },
+  {
+    href         : '/settings/profile',
+    label        : 'Settings',
+    section_title: 'Personal',
+    exact        : false,
+    icon         : (a) => <Settings      size={16} color={a ? '#fff' : 'rgba(255,255,255,0.35)'} weight="Bold" />,
+  },
 ]
 
 // - secondary "resources" group — shown in the dashboard mobile drawer below the main nav - \\
@@ -64,36 +77,3 @@ export const __resource_items: nav_item[] = [
   },
 ]
 
-// - /settings sidebar items — mirrors the desktop settings sidebar, surfaced in the mobile drawer - \\
-export const __settings_items: nav_item[] = [
-  {
-    href : '/settings/profile',
-    label: 'Profile',
-    exact: false,
-    icon : (a) => <UserRounded       size={16} color={a ? '#fff' : 'rgba(255,255,255,0.35)'} weight="Bold" />,
-  },
-  {
-    href : '/settings/billing',
-    label: 'Billing',
-    exact: false,
-    icon : (a) => <WalletMoney       size={16} color={a ? '#fff' : 'rgba(255,255,255,0.35)'} weight="Bold" />,
-  },
-  {
-    href : '/settings/api_tokens',
-    label: 'API tokens',
-    exact: false,
-    icon : (a) => <Key               size={16} color={a ? '#fff' : 'rgba(255,255,255,0.35)'} weight="Bold" />,
-  },
-  {
-    href : '/settings/referral',
-    label: 'Referral',
-    exact: false,
-    icon : (a) => <UsersGroupRounded size={16} color={a ? '#fff' : 'rgba(255,255,255,0.35)'} weight="Bold" />,
-  },
-  {
-    href : '/settings/data_privacy',
-    label: 'Data & Privacy',
-    exact: false,
-    icon : (a) => <ShieldCheck       size={16} color={a ? '#fff' : 'rgba(255,255,255,0.35)'} weight="Bold" />,
-  },
-]

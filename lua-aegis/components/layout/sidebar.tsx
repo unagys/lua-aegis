@@ -1,19 +1,33 @@
 'use client'
 
-// - lua-aegis sidebar nav — route-aware, uses Next.js pathname - \\
+// - lua-aegis dashboard sidebar — desktop. parented-nav logic lives in useResolvedNav (lib/use_resolved_nav) - \\
+// - so adding a new parented item is a single registry edit there, no row code to change here.                - \\
 import Link                           from 'next/link'
 import { usePathname }                from 'next/navigation'
 import { HamburgerMenu }              from '@solar-icons/react'
 import { cn }                         from '@/lib/utils'
-import { __nav_items }                from '@/lib/nav_items'
-import { useManageGuildLink }         from '@/lib/use_manage_guild_link'
-import { useProjectSubNav }           from '@/lib/use_project_sub_nav'
+import { __nav_items,
+         type nav_item }              from '@/lib/nav_items'
+import { useResolvedNav,
+         type resolved_sub_item }     from '@/lib/use_resolved_nav'
+import { useSession,
+         get_plan }                   from '@/components/layout/layout_components'
 
 import { Button }                     from '@hui-component/button'
+import { Chip }                       from '@hui-component/chip'
 import { Drawer, useOverlayState }    from '@hui-component/drawer'
 
-// - inline SVG: a corner-then-arrow connector (`└→`) — signals "child of the item above". small,    - \\
-// - currentColor so it inherits the active/dimmed tone of its row.                                   - \\
+// !!! TYPE RE-EXPORT !!! \\
+
+// - re-export so existing imports of `nav_item` from sidebar keep working. canonical home is nav_items.tsx. - \\
+export type { nav_item }
+
+// !!! SHARED PRIMITIVES !!! \\
+
+/**
+ * @description corner-then-arrow connector (`└→`) — signals "child of the item above". currentColor
+ *   so it inherits the active/dimmed tone of its row.
+ */
 function SubItemConnector({ className }: { className?: string }) {
   return (
     <svg
@@ -34,43 +48,101 @@ function SubItemConnector({ className }: { className?: string }) {
   )
 }
 
-// - TYPES - \\
-
-export interface nav_item {
-  href          : string
-  label         : string
-  icon          : (active: boolean) => React.ReactNode
-  section_title?: string
-  exact        ?: boolean
+/**
+ * @description single sub-item row rendered beneath a parented nav button. consumes the normalized
+ *   shape from useResolvedNav so callers don't reach into project / settings / manage_guild types.
+ */
+function SubLink({ item }: { item: resolved_sub_item }) {
+  return (
+    <Link
+      href     ={item.href}
+      className={cn(
+        'flex items-center gap-2 pl-5 pr-3 py-1.5 rounded-lg text-[12.5px] font-normal transition-colors',
+        item.active
+          ? 'text-white/85'
+          : 'text-white/45 hover:text-white/75',
+      )}
+    >
+      <SubItemConnector className={cn('shrink-0', item.active ? 'opacity-80' : 'opacity-60')} />
+      <span className="truncate">{item.label}</span>
+    </Link>
+  )
 }
 
 /**
- * @description sticky desktop sidebar — hidden on mobile, uses href routing
+ * @description profile widget at the top of the sidebar. avatar + name + plan chip, link to settings.
+ *   single source of identity across all (dashboard) routes.
+ */
+function ProfileHero() {
+
+  const { user }   = useSession()
+  const avatar_url = user?.avatar
+    ? `https://cdn.discordapp.com/avatars/${user.discord_id}/${user.avatar}.png?size=128`
+    : null
+
+  return (
+    <Link
+      href     ="/settings/profile"
+      className="flex items-center gap-4 pb-5 mb-1 group"
+      aria-label="Settings"
+    >
+      <div className="relative w-16 h-16 shrink-0">
+        {avatar_url && (
+          <img
+            src       ={avatar_url}
+            alt       =""
+            aria-hidden
+            className ="absolute inset-0 w-full h-full rounded-2xl object-cover scale-125 opacity-35 blur-[10px]"
+          />
+        )}
+        <div className="relative w-16 h-16 rounded-2xl overflow-hidden bg-white/6 flex items-center justify-center">
+          {avatar_url ? (
+            <img
+              src      ={avatar_url}
+              alt      ={user?.username ?? ''}
+              width    ={64}
+              height   ={64}
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <span className="text-xl text-white/35 font-medium">
+              {user?.username?.[0]?.toUpperCase() ?? '?'}
+            </span>
+          )}
+        </div>
+      </div>
+      <div className="min-w-0">
+        <p className="text-[20px] font-medium text-white/90 truncate group-hover:text-white transition-colors" style={{ letterSpacing: '-0.25px' }}>
+          {user?.username ?? '—'}
+        </p>
+        <div className="flex items-center gap-2 mt-1.5">
+          <Chip variant="soft" size="sm">{get_plan(user)}</Chip>
+        </div>
+      </div>
+    </Link>
+  )
+}
+
+// !!! SIDEBAR !!! \\
+
+/**
+ * @description sticky desktop sidebar — profile hero + parented nav. all "is this a parent?" logic
+ *   comes from useResolvedNav, so this component just walks __nav_items and asks the hook for
+ *   active state + sub-items. add new parented items in lib/use_resolved_nav.ts, not here.
  * @returns {JSX.Element}
  */
 export function Sidebar() {
-  const pathname     = usePathname()
-  const items        = __nav_items
-  const manage_guild = useManageGuildLink()    // - { guild_id, guild_name, href } when on a guild manage page - \\
-  const project_nav  = useProjectSubNav()      // - { uuid, name, active_tab, tabs } when on a project page    - \\
 
-  // - hide sidebar on the project list page only — the editor at /project/[uuid] now uses the - \\
-  // - dashboard sidebar with the section tabs surfaced as sub-items under "Scripts".            - \\
-  if (pathname === '/project') return null
+  const nav = useResolvedNav()
 
   return (
     <aside className="hidden sm:flex flex-col w-52 shrink-0 sticky top-24 gap-0.5">
-      {items.map((item, idx) => {
-        // - Discord Bot parent steps aside when a manage sub-page is open — the sub-item owns "active". - \\
-        // - Scripts parent does the same for /project/[uuid] (its sub-items are the project sections).   - \\
-        const is_manage_parent  = item.href === '/integrations/discord' && manage_guild !== null
-        const is_project_parent = item.href === '/scripts' && project_nav !== null
-        const is_active         = (is_manage_parent || is_project_parent)
-          ? false
-          : (item.exact ? pathname === item.href : pathname.startsWith(item.href))
-        const show_manage_sub   = is_manage_parent
-        const show_project_sub  = is_project_parent
-        const sub_active        = manage_guild !== null && pathname === manage_guild.href
+
+      <ProfileHero />
+
+      {__nav_items.map((item, idx) => {
+        const active = nav.is_active(item)
+        const subs   = nav.sub_items(item.href)
         return (
           <div key={item.href}>
             {item.section_title && (
@@ -82,73 +154,47 @@ export function Sidebar() {
             )}
             <Link href={item.href} className="block">
               <Button
-                variant={is_active ? 'secondary' : 'ghost'}
+                variant={active ? 'secondary' : 'ghost'}
                 size="sm"
                 className={cn(
                   'w-full justify-start font-normal',
-                  is_active ? 'text-white' : 'text-white/50',
+                  active ? 'text-white' : 'text-white/50',
                 )}
               >
-                {item.icon(is_active)}
+                {item.icon(active)}
                 <span>{item.label}</span>
-                {is_active && <span className="ml-auto w-1.5 h-1.5 rounded-full bg-success shrink-0" />}
+                {active && <span className="ml-auto w-1.5 h-1.5 rounded-full bg-success shrink-0" />}
               </Button>
             </Link>
-            {show_manage_sub && manage_guild && (
-              <Link
-                href     ={manage_guild.href}
-                className={cn(
-                  'mt-0.5 flex items-center gap-2 pl-5 pr-3 py-1.5 rounded-lg text-[12.5px] font-normal transition-colors',
-                  sub_active
-                    ? 'text-white/85'
-                    : 'text-white/45 hover:text-white/75',
-                )}
-              >
-                <SubItemConnector className={cn('shrink-0', sub_active ? 'opacity-80' : 'opacity-60')} />
-                <span className="truncate">Manage {manage_guild.guild_name ?? '…'}</span>
-              </Link>
-            )}
-            {show_project_sub && project_nav && (
+            {subs && (
               <div className="mt-0.5 space-y-px">
-                {project_nav.tabs.map(tab => {
-                  const tab_active = tab.id === project_nav.active_tab
-                  return (
-                    <Link
-                      key      ={tab.id}
-                      href     ={tab.href}
-                      className={cn(
-                        'flex items-center gap-2 pl-5 pr-3 py-1.5 rounded-lg text-[12.5px] font-normal transition-colors',
-                        tab_active
-                          ? 'text-white/85'
-                          : 'text-white/45 hover:text-white/75',
-                      )}
-                    >
-                      <SubItemConnector className={cn('shrink-0', tab_active ? 'opacity-80' : 'opacity-60')} />
-                      <span className="truncate">{tab.label}</span>
-                    </Link>
-                  )
-                })}
+                {subs.map(sub => <SubLink key={sub.id} item={sub} />)}
               </div>
             )}
           </div>
         )
       })}
+
     </aside>
   )
 }
 
-// - MOBILE TRIGGER - \\
+// !!! MOBILE TRIGGER (legacy non-dashboard bottom-sheet) !!! \\
 
 /**
- * @description mobile bottom sheet nav trigger — shown in navbar on small screens
- * @param {{ items: nav_item[] }} props
- * @returns {JSX.Element}
+ * @description mobile bottom-sheet nav trigger used by the legacy Navbar (non-dashboard routes). the
+ *   dashboard's mobile drawer is at components/layout/dashboard_mobile_drawer and uses useResolvedNav
+ *   directly — this trigger stays flat (no parented sub-items) because it sits on routes outside the
+ *   dashboard shell where the sub-nav hooks would all return null anyway.
+ * @param   {{ items: nav_item[] }} props
+ * @returns {JSX.Element | null}
  */
 export function MobileTrigger({ items }: { items: nav_item[] }) {
-  const pathname   = usePathname()
-  const nav_state  = useOverlayState()
 
-  // - hide mobile nav trigger on edit project pages - \\
+  const pathname  = usePathname()
+  const nav_state = useOverlayState()
+
+  // - hide on edit project pages - \\
   if (pathname.startsWith('/project/')) return null
 
   return (
@@ -194,8 +240,8 @@ export function MobileTrigger({ items }: { items: nav_item[] }) {
                           className={cn(
                             'flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-[14px] font-normal transition-colors',
                             is_active
-                              ? 'bg-white/[0.07] text-white'
-                              : 'text-white/50 hover:bg-white/[0.04] hover:text-white/70',
+                              ? 'bg-white/7 text-white'
+                              : 'text-white/50 hover:bg-white/4 hover:text-white/70',
                           )}
                         >
                           {item.icon(is_active)}
@@ -216,4 +262,3 @@ export function MobileTrigger({ items }: { items: nav_item[] }) {
     </div>
   )
 }
-

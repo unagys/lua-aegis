@@ -5,7 +5,6 @@
 // - without importing anything. 'use client' once for the whole module because @solar-icons/react,   - \\
 // - HeroUI, and React state touch createContext at module load.                                       - \\
 import Link              from 'next/link'
-import Image             from 'next/image'
 import { useState,
          useEffect,
          useRef,
@@ -16,6 +15,7 @@ import { useState,
 import { AltArrowDown }   from '@solar-icons/react'
 import { Camera }         from '@solar-icons/react'
 import { DocsMdxIcon }    from './docs_mdx_icon'
+import { DocsImage }      from './docs_image'
 import { cn }             from '@/lib/utils'
 
 // ━━━ STEPS ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -165,12 +165,11 @@ export function Step({ title, image, imageWidth = 1440, imageHeight = 900, image
 
       {image && (
         <figure className="mt-3 overflow-hidden rounded-lg border border-foreground/10 bg-[oklch(0.18_0_0)]">
-          <Image
+          <DocsImage
             src       ={image}
             alt       ={imageAlt ?? title}
             width     ={imageWidth}
             height    ={imageHeight}
-            className ="h-auto w-full"
           />
         </figure>
       )}

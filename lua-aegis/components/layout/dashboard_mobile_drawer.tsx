@@ -6,18 +6,16 @@
 import { Fragment }                  from 'react'
 import { motion, type Variants }     from 'motion/react'
 import Link                          from 'next/link'
-import { usePathname }               from 'next/navigation'
 import { Settings, AltArrowRight,
          SettingsMinimalistic,
          Logout }                    from '@solar-icons/react'
 import { AegisLogo }                 from '@/components/icons/aegis_logo'
 import { __nav_items,
          __resource_items,
-         __settings_items }          from '@/lib/nav_items'
+         type nav_item }             from '@/lib/nav_items'
+import { useResolvedNav,
+         type resolved_sub_item }    from '@/lib/use_resolved_nav'
 import { cn }                        from '@/lib/utils'
-import { useManageGuildLink }        from '@/lib/use_manage_guild_link'
-import { useProjectSubNav }          from '@/lib/use_project_sub_nav'
-import type { nav_item }             from '@/components/layout/sidebar'
 import type { session_user }         from '@/components/layout/topbar'
 import { DiscordAvatarImage }        from '@/components/discord_avatar'
 
@@ -60,55 +58,39 @@ export function DashboardMobileDrawer({
   on_close: () => void
 }) {
 
-  const pathname   = usePathname()
-  // - the drawer is contextual: on /settings it surfaces the settings sidebar items (no Resources - \\
-  // - group); everywhere else it shows the main dashboard nav + Resources.                          - \\
-  const is_settings  = pathname.startsWith('/settings')
-  const nav_items    = is_settings ? __settings_items : __nav_items
-  const manage_guild = useManageGuildLink()    // - sub-item below Discord Bot when on a guild manage page - \\
-  const project_nav  = useProjectSubNav()      // - sub-items below Scripts when on a /project/[uuid] page  - \\
-
+  const nav        = useResolvedNav()
   const avatar_url = user?.avatar
     ? `https://cdn.discordapp.com/avatars/${user.discord_id}/${user.avatar}.png?size=64`
     : null
 
-  // - active state matches the desktop sidebar: exact match or path prefix, with parents stepping  - \\
-  // - aside when a sub-page owns the active state (Discord Bot ↔ manage page, Scripts ↔ project).   - \\
-  const is_active = (item: nav_item) => {
-    if (item.href === '/integrations/discord' && manage_guild !== null) return false
-    if (item.href === '/scripts'              && project_nav  !== null) return false
-    return item.exact ? pathname === item.href : pathname.startsWith(item.href)
-  }
-
-  // - subitem link: indented row with connector, brighter text when active (no pill background). - \\
-  const sub_link = (key: string, href: string, label: string, active: boolean) => (
-    <motion.div key={key} variants={__panel_item}>
+  // - single sub-item row — indented with connector, brighter text when active. consumes the     - \\
+  // - normalized shape from useResolvedNav so we don't reach into per-hook types.                  - \\
+  const sub_link = (sub: resolved_sub_item) => (
+    <motion.div key={sub.id} variants={__panel_item}>
       <Link
-        href     ={href}
+        href     ={sub.href}
         onClick  ={on_close}
         className={cn(
           'flex items-center gap-2.5 w-full pl-9 pr-3 py-2 rounded-xl text-[13.5px] font-normal transition-colors',
-          active
+          sub.active
             ? 'text-white/85'
             : 'text-white/45 hover:text-white/75',
         )}
       >
-        {/* corner-then-arrow connector */}
-        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={cn('shrink-0', active ? 'opacity-80' : 'opacity-60')}>
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={cn('shrink-0', sub.active ? 'opacity-80' : 'opacity-60')}>
           <path d="M3 2v5.5a2 2 0 0 0 2 2h6.5" />
           <path d="m9 7 3 2.5-3 2.5" />
         </svg>
-        <span className="truncate">{label}</span>
+        <span className="truncate">{sub.label}</span>
       </Link>
     </motion.div>
   )
 
-  // - shared row markup for both the nav list + the resources list (each row is a stagger item) - \\
+  // - shared row markup — one parent button + (optional) expanded children. parented behaviour is - \\
+  // - declared once in lib/use_resolved_nav.ts; adding a new parent doesn't touch this file.       - \\
   const render_row = (item: nav_item) => {
-    const active                = is_active(item)
-    const show_manage_sub       = item.href === '/integrations/discord' && manage_guild !== null
-    const show_project_sub      = item.href === '/scripts'              && project_nav  !== null
-    const manage_sub_active     = manage_guild !== null && pathname === manage_guild.href
+    const active = nav.is_active(item)
+    const subs   = nav.sub_items(item.href)
     return (
       <Fragment key={item.href}>
         <motion.div variants={__panel_item}>
@@ -118,8 +100,8 @@ export function DashboardMobileDrawer({
             className={cn(
               'flex items-center gap-3.5 w-full px-3 py-3 rounded-2xl text-[15px] font-normal transition-colors',
               active
-                ? 'bg-white/[0.07] text-white'
-                : 'text-white/50 hover:bg-white/[0.04] hover:text-white/70',
+                ? 'bg-white/7 text-white'
+                : 'text-white/50 hover:bg-white/4 hover:text-white/70',
             )}
           >
             {item.icon(active)}
@@ -127,18 +109,7 @@ export function DashboardMobileDrawer({
             {active && <span className="ml-auto w-1.5 h-1.5 rounded-full bg-success shrink-0" />}
           </Link>
         </motion.div>
-        {show_manage_sub && manage_guild && sub_link(
-          'manage-guild',
-          manage_guild.href,
-          `Manage ${manage_guild.guild_name ?? '…'}`,
-          manage_sub_active,
-        )}
-        {show_project_sub && project_nav && project_nav.tabs.map(tab => sub_link(
-          `project-tab-${tab.id}`,
-          tab.href,
-          tab.label,
-          tab.id === project_nav.active_tab,
-        ))}
+        {subs && subs.map(sub_link)}
       </Fragment>
     )
   }
@@ -184,9 +155,10 @@ export function DashboardMobileDrawer({
         </Link>
       </motion.div>
 
-      {/* - BODY — scrollable nav (+ resources on non-settings routes), nested stagger - */}
+      {/* - BODY — scrollable nav + resources, nested stagger. Settings is now a regular nav row with - */}
+      {/* - its 5 sub-tabs expanded inline when active (mirrors the desktop sidebar's parented layout).  - */}
       <motion.div variants={__panel_group} className="flex-1 min-h-0 overflow-y-auto scrollbar-hide mt-7 flex flex-col gap-0.5">
-        {nav_items.map((item, idx) => (
+        {__nav_items.map((item, idx) => (
           <Fragment key={item.href}>
             {item.section_title && (
               <motion.p
@@ -203,14 +175,10 @@ export function DashboardMobileDrawer({
           </Fragment>
         ))}
 
-        {!is_settings && (
-          <>
-            <motion.p variants={__panel_item} className="px-3 pb-1 pt-5 text-[11px] font-medium text-white/40 tracking-wide">
-              Resources
-            </motion.p>
-            {__resource_items.map(render_row)}
-          </>
-        )}
+        <motion.p variants={__panel_item} className="px-3 pb-1 pt-5 text-[11px] font-medium text-white/40 tracking-wide">
+          Resources
+        </motion.p>
+        {__resource_items.map(render_row)}
       </motion.div>
 
       {/* - FOOTER — account pill opens a HeroUI popover (Settings + Sign out), or sign-in - */}

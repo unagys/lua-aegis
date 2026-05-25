@@ -9,6 +9,7 @@ import { useTopbarConfig,
          useSession }                   from '@/components/layout/topbar'
 import type { topbar_mobile_item }      from '@/components/layout/topbar'
 import type { account_detail }          from '@/models'
+import { Sidebar }                      from '@/components/layout/sidebar'
 import { SettingsContext }              from './_context'
 import { get_plan }                     from './_shared'
 
@@ -69,21 +70,9 @@ function SettingsSkeleton() {
 
         <div className="flex gap-7 items-start">
 
-          {/* - desktop: hero + sidebar - */}
-          <div className="hidden sm:flex shrink-0 flex-col gap-5">
-            <div className="flex items-center gap-4">
-              <Skeleton className="w-16 h-16 rounded-2xl shrink-0" />
-              <div className="space-y-2.5">
-                <Skeleton className="w-28 h-5 rounded-lg" />
-                <Skeleton className="w-16 h-5 rounded-full" />
-              </div>
-            </div>
-            <div className="flex flex-col w-52 shrink-0 gap-0.5">
-              {[...Array(5)].map((_, i) => (
-                <Skeleton key={i} className="w-full h-9 rounded-xl" />
-              ))}
-            </div>
-          </div>
+          {/* - render the real Sidebar during loading too — it gracefully handles a null user (falls back  - */}
+          {/* - to '—' name + 'Free' chip) so we skip a redundant skeleton rail and let nav appear instantly. - */}
+          <Sidebar />
 
           {/* - content - */}
           <div className="flex-1 min-w-0 space-y-5">
@@ -266,74 +255,12 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
             </div>
           </div>
 
-          {/* - two-column layout: (hero + sidebar) | content - */}
+          {/* - two-column layout: dashboard sidebar (Settings expanded into sub-tabs) | content. inner   - */}
+          {/* - settings sidebar + desktop hero were removed — the dashboard sidebar is now the single     - */}
+          {/* - source of identity + nav across (dashboard) routes.                                         - */}
           <div className="flex gap-7 items-start">
 
-            {/* - left: user hero + sidebar nav — desktop only - */}
-            <div className="hidden sm:flex shrink-0 flex-col gap-5">
-
-              {/* - user hero - */}
-              <div className="flex items-center gap-4">
-                <div className="relative w-[64px] h-[64px] shrink-0">
-                  {avatar_url && (
-                    <img
-                      src={avatar_url}
-                      alt=""
-                      aria-hidden
-                      className="absolute inset-0 w-full h-full rounded-2xl object-cover scale-[1.25] opacity-35 blur-[10px]"
-                    />
-                  )}
-                  <div className="relative w-[64px] h-[64px] rounded-2xl overflow-hidden bg-white/[0.06] flex items-center justify-center">
-                    {avatar_url ? (
-                      <img
-                        src={avatar_url}
-                        alt={user?.username ?? ''}
-                        width={64}
-                        height={64}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <span className="text-xl text-white/35 font-medium">
-                        {user?.username?.[0]?.toUpperCase() ?? '?'}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[20px] font-medium text-white/90 truncate" style={{ letterSpacing: '-0.25px' }}>
-                    {user?.username ?? '—'}
-                  </p>
-                  <div className="flex items-center gap-2 mt-1.5">
-                    <Chip variant="soft" size="sm">{get_plan(account)}</Chip>
-                  </div>
-                </div>
-              </div>
-
-              {/* - desktop sidebar nav - */}
-              <aside className="hidden sm:flex flex-col w-52 shrink-0 sticky top-24 gap-0.5">
-                {__sidebar_items.map(item => {
-                  const is_active = item.id === active_id
-                  return (
-                    <Button
-                      key={item.id}
-                      variant={is_active ? 'secondary' : 'ghost'}
-                      size="sm"
-                      className="w-full justify-start"
-                      onPress={() => router.push(item.href)}
-                    >
-                      <item.Icon
-                        size={15}
-                        color={is_active ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.28)'}
-                        weight="Bold"
-                      />
-                      <span>{item.label}</span>
-                      {is_active && <span className="ml-auto w-1.5 h-1.5 rounded-full bg-success shrink-0" />}
-                    </Button>
-                  )
-                })}
-              </aside>
-
-            </div>
+            <Sidebar />
 
             {/* - right: tab content - */}
             <main className="flex-1 min-w-0">
