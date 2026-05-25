@@ -4,6 +4,7 @@
 // - so adding a new parented item is a single registry edit there, no row code to change here.                - \\
 import Link                           from 'next/link'
 import { usePathname }                from 'next/navigation'
+import { Suspense }                   from 'react'
 import { HamburgerMenu }              from '@solar-icons/react'
 import { cn }                         from '@/lib/utils'
 import { __nav_items,
@@ -129,9 +130,14 @@ function ProfileHero() {
  * @description sticky desktop sidebar — profile hero + parented nav. all "is this a parent?" logic
  *   comes from useResolvedNav, so this component just walks __nav_items and asks the hook for
  *   active state + sub-items. add new parented items in lib/use_resolved_nav.ts, not here.
+ *
+ *   exported `Sidebar` below wraps this in a Suspense boundary because useResolvedNav transitively
+ *   calls useSearchParams (via useProjectSubNav's `?tab=` read), and Next 16 bails prerender on any
+ *   page that mounts a useSearchParams caller without one.
+ *
  * @returns {JSX.Element}
  */
-export function Sidebar() {
+function SidebarInner() {
 
   const nav = useResolvedNav()
 
@@ -176,6 +182,20 @@ export function Sidebar() {
       })}
 
     </aside>
+  )
+}
+
+/**
+ * @description public wrapper — adds the Suspense boundary required by Next 16 around any tree that
+ *   transitively calls useSearchParams (we do, via useResolvedNav → useProjectSubNav). fallback is
+ *   `null` so layouts don't get a layout-shift skeleton on the prerender → hydrate transition.
+ * @returns {JSX.Element}
+ */
+export function Sidebar() {
+  return (
+    <Suspense fallback={null}>
+      <SidebarInner />
+    </Suspense>
   )
 }
 

@@ -3,7 +3,7 @@
 // - dashboard mobile nav — left, full-height panel (whop-style push drawer). sits fixed BEHIND the - \\
 // - page content (DashboardShell, z-40); when open, the content card shifts right + scales, exposing - \\
 // - this panel. session is passed as props to avoid an import cycle with layout_components.           - \\
-import { Fragment }                  from 'react'
+import { Fragment, Suspense }        from 'react'
 import { motion, type Variants }     from 'motion/react'
 import Link                          from 'next/link'
 import { Settings, AltArrowRight,
@@ -46,17 +46,32 @@ const __panel_item: Variants = {
  * @param {() => void}              props.on_close  - closes the shared nav state
  * @returns {JSX.Element}
  */
-export function DashboardMobileDrawer({
-  user,
-  sign_out,
-  open,
-  on_close,
-}: {
+interface drawer_props {
   user    : session_user | null
   sign_out: () => Promise<void>
   open    : boolean
   on_close: () => void
-}) {
+}
+
+/**
+ * @description public wrapper — adds the Suspense boundary required by Next 16 around any tree that
+ *   transitively calls useSearchParams (we do, via useResolvedNav → useProjectSubNav). fallback is
+ *   `null` so the page card transition doesn't flash a placeholder during prerender → hydrate.
+ */
+export function DashboardMobileDrawer(props: drawer_props) {
+  return (
+    <Suspense fallback={null}>
+      <DashboardMobileDrawerInner {...props} />
+    </Suspense>
+  )
+}
+
+function DashboardMobileDrawerInner({
+  user,
+  sign_out,
+  open,
+  on_close,
+}: drawer_props) {
 
   const nav        = useResolvedNav()
   const avatar_url = user?.avatar
