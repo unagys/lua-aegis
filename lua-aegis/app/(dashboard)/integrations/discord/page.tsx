@@ -196,15 +196,14 @@ export default function DiscordBotPage() {
   }, [router])
 
   const start_regrant = useCallback(() => {
-    // - force_consent=1 forces prompt=consent (default is prompt=none) so Discord actually shows  - \\
-    // - the authorize screen for users upgrading from the old `identify email` scope to the new    - \\
-    // - `identify email guilds`. without this, Discord silently re-grants the OLD scope and the    - \\
-    // - page loops in regrant_required forever. return=/integrations/discord brings them back here  - \\
-    // - after auth (instead of /dashboard).                                                          - \\
-    // - api_url() prepends NEXT_PUBLIC_API_URL so top-level navigation (which bypasses the fetch     - \\
-    // - interceptor) lands on api.luaegis.net in prod — without it the relative path 404s on        - \\
-    // - luaegis.net under 4-subdomain routing.                                                       - \\
-    window.location.href = api_url('/api/v3/auth/by-discord?return=/integrations/discord&force_consent=1')
+    // - server-side auth_by_discord initiate now reads the stored token's scope and picks prompt=none - \\
+    // - automatically when the user already has 'guilds'. only the legacy old-scope upgrade flow gets - \\
+    // - prompt=consent, so we don't need to pass force_consent=1 from the client anymore — keeping   - \\
+    // - the URL clean and avoiding an unnecessary consent screen on every re-click.                    - \\
+    // - api_url() prepends NEXT_PUBLIC_API_URL so top-level navigation (which bypasses the fetch       - \\
+    // - interceptor) lands on api.luaegis.net in prod — without it the relative path 404s on          - \\
+    // - luaegis.net under 4-subdomain routing.                                                         - \\
+    window.location.href = api_url('/api/v3/auth/by-discord?return=/integrations/discord')
   }, [])
 
   return (
