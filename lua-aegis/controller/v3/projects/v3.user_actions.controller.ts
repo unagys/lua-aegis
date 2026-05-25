@@ -125,7 +125,7 @@ export async function handle_user_delete(
     return NextResponse.json(models.err_response('Failed to delete user', 'INTERNAL'), { status: 500, headers: hdrs })
   }
   await Promise.all([
-    proj_users_cache_invalidate(owner_id),
+    proj_users_cache_invalidate(owner_id, params.project_uuid),
     account_details_cache_invalidate(owner_id),
   ])
 
@@ -221,7 +221,7 @@ export async function handle_user_update(
     return NextResponse.json(models.err_response('Failed to update user', 'INTERNAL'), { status: 500, headers: hdrs })
   }
   await Promise.all([
-    proj_users_cache_invalidate(owner_id),
+    proj_users_cache_invalidate(owner_id, params.project_uuid),
     account_details_cache_invalidate(owner_id),
   ])
 
@@ -314,7 +314,7 @@ export async function handle_user_reset_hwid(
     void users_dal.user_set_pending_reset_log(user.id, __old_hwid)
   }
   await Promise.all([
-    proj_users_cache_invalidate(owner_id),
+    proj_users_cache_invalidate(owner_id, params.project_uuid),
     account_details_cache_invalidate(owner_id),
   ])
 

@@ -11,6 +11,8 @@ import * as audit                          from '@core/logger/audit'
 import * as models                         from '@/models'
 import type { project_with_scripts }       from '@core/database/dal/projects'
 import { __key_length, __key_alphabet }    from '@/lib/constants'
+import { proj_users_project_get_or_load,
+         proj_users_cache_invalidate }     from '@core/cache/projects_users_cache'
 
 // - top-level handlers for POST / PATCH / DELETE / GET on /api/v3/projects/{uuid}/users.            - \\
 // - implements the §1 spec from project_api_v3_redesign:                                             - \\
@@ -223,6 +225,9 @@ export async function handle_users_post(
 
     audit.audit_log({ event: 'key.generate', metadata: { mode: 'bot_bulk', project_id: project.id, count: __generated.length, owner_id: account_id } })
 
+    // - bust the per-project + owner caches so the next GET reflects the new rows immediately. - \\
+    if (__generated.length > 0) void proj_users_cache_invalidate(account_id, project.id)
+
     return NextResponse.json(
       models.ok_response({ message: 'Bulk whitelist complete', generated: __generated, skipped: __skipped }),
       { status: 200, headers: hdrs },
@@ -271,6 +276,9 @@ export async function handle_users_post(
   }
 
   audit.audit_log({ event: 'key.generate', metadata: { mode: 'bot_single', project_id: project.id, discord_id: parsed.data.discord_id, owner_id: account_id } })
+
+  // - bust the per-project + owner caches so the next GET reflects the new row immediately. - \\
+  void proj_users_cache_invalidate(account_id, project.id)
 
   return NextResponse.json(
     models.ok_response({
@@ -347,6 +355,9 @@ export async function handle_users_patch(
 
   audit.audit_log({ event: 'user.update', metadata: { project_id: project.id, user_id: __user.id, owner_id: account_id, fields: { note: parsed.data.note !== undefined, expire: __exp_provided } } })
 
+  // - PATCH mutated the row; bust per-project + owner caches before returning. - \\
+  void proj_users_cache_invalidate(account_id, project.id)
+
   const __refreshed = await users_dal.user_by_id(__user.id).catch(() => __user)
   return NextResponse.json(
     models.ok_response({
@@ -396,6 +407,8 @@ export async function handle_users_delete(
   if (__user) {
     await users_dal.user_delete(__user.id).catch(e => { console.log('[ - USERS_DELETE - ]', (e as Error).message) })
     audit.audit_log({ event: 'user.delete', metadata: { project_id: project.id, user_id: __user.id, owner_id: account_id, mode: 'claimed' } })
+    // - bust per-project + owner caches; the deleted row must not reappear from cache. - \\
+    void proj_users_cache_invalidate(account_id, project.id)
     return NextResponse.json(
       models.ok_response({ message: 'Deleted user and revoked key' }),
       { status: 200, headers: hdrs },
@@ -414,6 +427,9 @@ export async function handle_users_delete(
 
   audit.audit_log({ event: 'key.revoke', metadata: { project_id: project.id, key: parsed.data.script_key, owner_id: account_id, mode: 'unclaimed' } })
 
+  // - unclaimed keys are part of the cached merged list too — bust both. - \\
+  void proj_users_cache_invalidate(account_id, project.id)
+
   return NextResponse.json(
     models.ok_response({ message: 'Deleted unclaimed key' }),
     { status: 200, headers: hdrs },
@@ -421,11 +437,21 @@ export async function handle_users_delete(
 
 }
 
-// !!! GET — paginated list of users in this project !!! \\
+// !!! GET — user list for this project (cached, optionally paginated) !!! \\
 
 /**
- * @description GET /api/v3/projects/:project_uuid/users?limit=&offset= — paginated user list (bot-facing).
- *   default limit 50, max 200. offset-based to match users_dal.users_by_project.
+ * @description GET /api/v3/projects/:project_uuid/users — user list for a single project.
+ *
+ *   Pagination semantics (per user request):
+ *     - NO `?limit=` param  → return ALL users; envelope has NO `offset`/`next_offset` fields.
+ *     - `?limit=N` (1-500)  → slice with `?offset=` (default 0); envelope includes `limit`,
+ *                              `offset`, `next_offset` (or null when last page).
+ *
+ *   Caching: per-project Redis key `proj:users:project:{uuid}` with single_flight stampede
+ *   protection + 600s stale-on-error fallback. invalidated by every user mutation in this file
+ *   (POST/PATCH/DELETE) + the user_actions / bot_users / users_manage controllers. cache holds
+ *   the full unsliced row list so paginated calls slice post-cache (no extra DB hit).
+ *
  * @param {NextRequest} req
  * @param {{ project_uuid: string }} params
  * @returns {Promise<NextResponse>}
@@ -441,24 +467,44 @@ export async function handle_users_get_list(
   if (!ctx.ok) return ctx.response
   const { project, hdrs } = ctx
 
-  const __url    = new URL(req.url)
-  const __limit  = Math.min(Math.max(parseInt(__url.searchParams.get('limit')  ?? '50', 10) || 50, 1), 200)
-  const __offset = Math.max(parseInt(__url.searchParams.get('offset') ?? '0',  10) || 0, 0)
+  const __url       = req.nextUrl ?? new URL(req.url)
+  const __limit_raw = __url.searchParams.get('limit')
+  const __no_limit  = __limit_raw === null || __limit_raw === ''
 
-  let __rows: users_dal.user_row[] = []
+  // - get-or-load the full unsliced user list. cache holds claimed rows; pagination is post-slice. - \\
+  let __all: users_dal.user_row[] = []
   try {
-    __rows = await users_dal.users_by_project(project.id, __limit, __offset)
+    __all = await proj_users_project_get_or_load(
+      project.id,
+      () => users_dal.users_by_project(project.id, 100_000, 0),
+    )
   } catch (e) {
     console.log('[ - USERS_GET_LIST - ]', (e as Error).message)
     return NextResponse.json(models.err_response('Failed to list users', 'INTERNAL'), { status: 500, headers: hdrs })
   }
 
+  if (__no_limit) {
+    // - no limit param → return everything; minimal envelope, no pagination metadata. - \\
+    return NextResponse.json(
+      models.ok_response({ users: __all, total: __all.length }),
+      { status: 200, headers: hdrs },
+    )
+  }
+
+  // - explicit ?limit= → paginate post-cache. clamp [1, 500] (raised from 200 — caller has - \\
+  // - already opted in to bounded pages, larger windows are fine). offset defaults to 0.    - \\
+  const __limit  = Math.min(Math.max(parseInt(__limit_raw, 10) || 50, 1), 500)
+  const __offset = Math.max(parseInt(__url.searchParams.get('offset') ?? '0', 10) || 0, 0)
+  const __page   = __all.slice(__offset, __offset + __limit)
+  const __next   = (__offset + __limit) < __all.length ? __offset + __limit : null
+
   return NextResponse.json(
     models.ok_response({
-      users      : __rows,
+      users      : __page,
+      total      : __all.length,
       limit      : __limit,
       offset     : __offset,
-      next_offset: __rows.length === __limit ? __offset + __limit : null,
+      next_offset: __next,
     }),
     { status: 200, headers: hdrs },
   )
