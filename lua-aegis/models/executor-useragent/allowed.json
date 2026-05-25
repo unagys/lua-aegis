@@ -3,6 +3,8 @@
   "patterns": [
     { "name": "Roblox WinInet", "match": "(^|\\s)Roblox/WinInet\\b",                "flags": ""  },
     { "name": "Roblox",         "match": "(^|\\s)Roblox/[\\w.-]+",                  "flags": "i" },
+    { "name": "Roblox App",     "match": "(^|\\s)Roblox(?:App)?/[\\w.-]+",           "flags": "i" },
+    { "name": "RobloxApp",      "match": "(^|\\s)RobloxApp/[\\w.-]+",       "flags": "i" },
     { "name": "Arceus",         "match": "(^|\\s)Arceus(?:X)?/[\\w.-]+",            "flags": "i" },
     { "name": "Codex",          "match": "(^|\\s)Codex/[\\w.-]+",                   "flags": "i" },
     { "name": "Delta",          "match": "(^|\\s)Delta/[\\w.-]+",                   "flags": "i" },
