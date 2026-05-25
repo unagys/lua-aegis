@@ -5,6 +5,19 @@ import {
   users_active_cache_seed,
   users_active_cache_invalidate,
 } from '@core/cache/reward_cache'
+import {
+  proj_users_cache_invalidate_project,
+  proj_users_cache_invalidate_user,
+} from '@core/cache/projects_users_cache'
+
+// - PATTERN A — DAL-side cache invalidation. every write fn below calls one of these helpers   - \\
+// - before returning, so the per-project user-list cache is ALWAYS busted on mutation. mirrors  - \\
+// - the script_cache pattern in dal/projects.ts. controllers MUST NOT call these — duplicate    - \\
+// - invalidation = wasted Redis round-trips. exempt: high-frequency counters (exec, last_exec)  - \\
+// - skip invalidation entirely — they'd thrash the cache for sub-second updates that nobody     - \\
+// - looks at in the list view.                                                                   - \\
+const __invalidate_project = (project_id: string)        => void proj_users_cache_invalidate_project(project_id).catch(() => {})
+const __invalidate_user    = (user_id   : string)        => void proj_users_cache_invalidate_user   (user_id   ).catch(() => {})
 
 // - users DAL — durable claimed-key registry (one row per project_id + user_key) - \\
 // - lifecycle: row enters here via user_claim_key when a key is first executed - \\
@@ -320,6 +333,7 @@ export async function user_redeem_key(input: {
     .single()
 
   if (error) throw error
+  __invalidate_project(input.project_id)
   return data as user_row
 
 }
@@ -369,6 +383,9 @@ export async function users_redeem_batch(inputs: {
     .select()
 
   if (error) throw error
+  // - batch can span multiple projects; invalidate each unique project_id once. - \\
+  const __project_ids = new Set(inputs.map(i => i.project_id))
+  for (const pid of __project_ids) __invalidate_project(pid)
   return (data as user_row[] | null) ?? []
 
 }
@@ -441,6 +458,7 @@ export async function user_create_from_reward(input: {
     discord_id: input.discord_id ?? null,
     visitor_id: input.visitor_id ?? null,
   })
+  __invalidate_project(input.project_id)
   return data as user_row
 
 }
@@ -567,6 +585,7 @@ export async function user_renew_for_reward(
   if (row?.reward_id) {
     await users_active_cache_invalidate(row.reward_id, { discord_id: row.discord_id ?? null })
   }
+  if (row?.project_id) __invalidate_project(row.project_id)
   return row
 
 }
@@ -627,6 +646,7 @@ export async function user_extend_expire(
       visitor_id: visitor_id        ?? null,
     })
   }
+  if (updated?.project_id) __invalidate_project(updated.project_id)
   return updated
 
 }
@@ -681,6 +701,7 @@ export async function user_claim_key(input: {
     .single()
 
   if (error) throw error
+  __invalidate_project(input.project_id)
   return data as user_row
 
 }
@@ -831,6 +852,11 @@ export async function user_set_fingerprint(
     if (__inc_err) console.log('[ - USERS DAL - ] user_increment_total_resets failed:', __inc_err.message, '| uid:', user_id)
   }
 
+  // - fingerprint + status changed (no_hwid → active OR active → reset). HUGE for the list view, - \\
+  // - which shows the badge derived from status. invalidate per-project so /v9/init's first-time  - \\
+  // - HWID bind shows up immediately in the dashboard.                                              - \\
+  __invalidate_user(user_id)
+
 }
 
 /**
@@ -852,6 +878,7 @@ export async function user_set_status(
     .eq('id', user_id)
 
   if (error) throw error
+  __invalidate_user(user_id)
 
 }
 
@@ -882,6 +909,7 @@ export async function user_ban(input: {
     .eq('id', input.user_id)
 
   if (error) throw error
+  __invalidate_user(input.user_id)
 
 }
 
@@ -912,6 +940,7 @@ export async function user_unban(user_id: string): Promise<void> {
     .eq('id', user_id)
 
   if (error) throw error
+  __invalidate_user(user_id)
 
 }
 
@@ -923,12 +952,20 @@ export async function user_unban(user_id: string): Promise<void> {
  */
 export async function user_delete(user_id: string): Promise<void> {
 
-  const { error } = await get_supabase()
-    .from('users')
-    .delete()
-    .eq('id', user_id)
+  const sb = get_supabase()
 
+  // - fetch project_id BEFORE delete so we can invalidate the per-project list cache after the - \\
+  // - row is gone. cheap indexed lookup. swallow lookup errors — the delete still happens.     - \\
+  let __project_id: string | null = null
+  try {
+    const { data } = await sb.from('users').select('project_id').eq('id', user_id).maybeSingle<{ project_id: string }>()
+    __project_id = data?.project_id ?? null
+  } catch { /* fall through; cache will TTL out */ }
+
+  const { error } = await sb.from('users').delete().eq('id', user_id)
   if (error) throw error
+
+  if (__project_id) __invalidate_project(__project_id)
 
 }
 
@@ -1053,6 +1090,7 @@ export async function user_update_note(
     .eq('id', user_id)
 
   if (error) throw error
+  __invalidate_user(user_id)
 
 }
 
@@ -1076,6 +1114,7 @@ export async function user_update_expire(
     .eq('id', user_id)
 
   if (error) throw error
+  __invalidate_user(user_id)
 
 }
 
@@ -1115,6 +1154,8 @@ export async function users_extend_expiry_by_project(
     if (!error) __ok++
   }
 
+  // - bulk mutation → invalidate ONCE per project, not per row. - \\
+  if (__ok > 0) __invalidate_project(project_id)
   return __ok
 
 }

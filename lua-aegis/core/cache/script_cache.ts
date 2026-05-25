@@ -11,8 +11,11 @@ import type { script_row } from '@/models/db'
 // - Supabase egress.                                                                                  - \\
 
 const __KEY    = (id: string) => `script:id:${id}`
-const __TTL_S  = 60 * 60       // - 1 hour. owner edits invalidate explicitly so cache staleness     - \\
-                               // - window is bounded by mutation rate, not TTL.                       - \\
+const __TTL_S  = 5 * 60        // - 5 min. dropped from 1h: even though explicit invalidation runs on  - \\
+                               // - every script_* mutation (script_cache_invalidate in dal/projects.ts), - \\
+                               // - 1h was the worst-case staleness if invalidation EVER failed (bug,     - \\
+                               // - PG hiccup, raw SQL admin edit). 5min keeps the safety-net ceiling     - \\
+                               // - tight without meaningfully hurting hit rate on the loader hot path.    - \\
 
 /**
  * @description try to fetch a cached script row by id. returns null on miss / Redis down.

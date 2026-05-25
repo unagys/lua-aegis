@@ -154,7 +154,7 @@ export async function handle_bot_redeem(
     void unused_keys.unused_delete(unclaimed.key).catch(() => {})
 
     await Promise.all([
-      proj_users_cache_invalidate(account.id),
+      proj_users_cache_invalidate(account.id, project.id),
       account_details_cache_invalidate(account.id),
     ])
 
@@ -224,7 +224,7 @@ export async function handle_bot_redeem(
   }
 
   await Promise.all([
-    proj_users_cache_invalidate(account.id),
+    proj_users_cache_invalidate(account.id, project.id),
     account_details_cache_invalidate(account.id),
   ])
 
