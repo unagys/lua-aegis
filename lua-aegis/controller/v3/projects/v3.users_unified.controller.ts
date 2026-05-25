@@ -26,7 +26,20 @@ import { proj_users_project_get_or_load,
 
 const __discord_id_re = /^\d{17,20}$/
 const __key_re        = /^[A-Za-z0-9]{32}$/
-const __max_mass      = 100
+
+// - hard per-request ceiling for bulk whitelist. defensive against memory/timeout vectors INDEPENDENT - \\
+// - of the per-plan key cap (plan cap is checked atomically via try_consume_keys). reasoning:          - \\
+// -   - request body parse: 5000 × 20-byte snowflakes ≈ 100KB raw → ~3MB heap parsed; N concurrent     - \\
+// -     calls would not OOM Node (rate-limit at __bot_gate bounds RPS).                                - \\
+// -   - DB cost: chunked SELECT (500/IN) + INSERT (1000/batch) → ~5-7s realistic at 5000 rows, well    - \\
+// -     under Cloudflare's 100s edge cutoff.                                                            - \\
+// -   - response payload: 5000 × ~80 bytes ≈ 400KB — fine.                                              - \\
+// - users importing more than 5000 split the call client-side. plan caps go up to 150k (max tier)     - \\
+// - so larger imports are 30 sequential requests, not 1 monolith.                                       - \\
+const __max_mass            = 5_000
+const __insert_chunk_size   = 1_000   // - 12 cols × 1000 rows = 12k bind params, well under PG's 65,535 cap   - \\
+const __discord_warmup_skip = 200     // - skip parallel Discord lookup above this; CF ban shield + rate limit  - \\
+                                       // - protect Discord, lazy fill via loader auth_init covers the gap.       - \\
 
 interface __ctx_ok {
   ok        : true
@@ -131,23 +144,40 @@ async function __issue_key_for_discord(
 
 // !!! POST — whitelist (single or bulk depending on body shape) !!! \\
 
+// - whitelist for discord_avatar URLs. discord serves user avatars from cdn.discordapp.com (legacy   - \\
+// - cdn.discord.com also valid). rejecting non-discord hosts blocks the dashboard from rendering     - \\
+// - attacker-controlled URLs (tracking pixels, ssrf via Next.js image optimizer, data: URI privacy   - \\
+// - leak). callers that don't have an avatar should pass null/undefined, not a placeholder URL.       - \\
+const __discord_avatar_re = /^https:\/\/(?:cdn\.discordapp\.com|cdn\.discord\.com)\//
+
 const __post_single_schema = z.object({
   discord_id      : z.string().regex(__discord_id_re),
   discord_username: z.string().max(64).optional(),
-  discord_avatar  : z.string().max(256).nullable().optional(),
+  discord_avatar  : z.string().max(256).regex(__discord_avatar_re, 'discord_avatar must be a discordapp.com CDN URL').nullable().optional(),
   note            : z.string().max(256).optional(),
   expire_time     : z.union([z.string(), z.number()]).optional(),
 })
 
 const __post_bulk_schema = z.object({
-  discord_ids: z.array(z.string().regex(__discord_id_re)).min(1).max(__max_mass),
+  discord_ids: z.array(z.string().regex(__discord_id_re))
+                .min(1, 'discord_ids must contain at least 1 entry')
+                .max(__max_mass, `discord_ids exceeds the ${__max_mass} per-request limit — split into multiple calls`),
   note       : z.string().max(256).optional(),
   expire_time: z.union([z.string(), z.number()]).optional(),
 })
 
 /**
  * @description POST /api/v3/projects/:project_uuid/users — body-shape-dispatched whitelist.
- *   `{ discord_id }` → single key. `{ discord_ids: [...] }` → bulk (max 100).
+ *   `{ discord_id }` → single key. `{ discord_ids: [...] }` → bulk (max 5000/request).
+ *
+ *   Bulk path optimizations (vs the legacy 100-cap sequential loop):
+ *     - 1 chunked SELECT for dedupe (500 per IN clause) instead of N round trips
+ *     - chunked INSERT via users_redeem_batch (1000 / chunk) instead of per-row insert
+ *     - Discord username/avatar warmup skipped above 200 ids (lazy fill at loader auth_init)
+ *
+ *   Plan cap is enforced atomically via try_consume_keys AFTER dedupe — so already-whitelisted
+ *   rows in the request never consume new slots. Failed insert chunks refund the unused reservation.
+ *
  * @param {NextRequest} req
  * @param {{ project_uuid: string }} params
  * @returns {Promise<NextResponse>}
@@ -179,57 +209,134 @@ export async function handle_users_post(
       return NextResponse.json(models.err_response(__exp.message, 'VALIDATION'), { status: 422, headers: hdrs })
     }
 
-    // - per-plan active-keys cap. dedupe the batch (loop skips already-whitelisted + repeat ids),  - \\
-    // - then atomically reserve __unique_count slots inside a row-level lock. unused slots are     - \\
-    // - refunded after the loop so the counter reflects actual rows persisted.                     - \\
-    const __unique_count = new Set(parsed.data.discord_ids).size
-    let __consumed = false
+    const __script_id = project.scripts?.[0]?.id
+    if (!__script_id) {
+      return NextResponse.json(
+        models.err_response('Project has no scripts to bind keys to', 'NO_SCRIPT'),
+        { status: 422, headers: hdrs },
+      )
+    }
+
+    // - 1. dedupe within the batch + against existing claimed users in ONE chunked SELECT (500/IN). - \\
+    const __unique = Array.from(new Set(parsed.data.discord_ids))
+    let __existing: Set<string>
     try {
-      const __res = await plan_enforcement.try_consume_keys(account_id, __unique_count)
-      if (!__res.allowed) {
-        return plan_enforcement.plan_limit_response(`Reached your plan's ${__res.cap} active-key limit. Upgrade or remove keys before whitelisting more.`, hdrs)
-      }
-      __consumed = true
+      __existing = await users_dal.users_existing_discord_ids(project.id, __unique)
     } catch (e) {
-      console.log('[ - USERS_UNIFIED - ] try_consume_keys (bulk) failed:', (e as Error).message)
-      return NextResponse.json(models.err_response('Failed to validate plan limit', 'INTERNAL'), { status: 500, headers: hdrs })
+      console.log('[ - USERS_UNIFIED - ] bulk dedupe lookup failed:', (e as Error).message)
+      return NextResponse.json(models.err_response('Failed to check existing users', 'INTERNAL'), { status: 500, headers: hdrs })
     }
 
+    const __to_issue = __unique.filter(__did => !__existing.has(__did))
+    const __skipped: Array<{ discord_id: string; reason: string }> = []
+    for (const __did of __unique) {
+      if (__existing.has(__did)) __skipped.push({ discord_id: __did, reason: 'already_whitelisted' })
+    }
+
+    // - 2. atomically reserve plan slots ONLY for the to-issue count (already-whitelisted rows don't  - \\
+    // -    consume new slots). Unused slots refunded after the insert phase if any chunk fails.        - \\
+    let __consumed_slots = 0
+    if (__to_issue.length > 0) {
+      try {
+        const __res = await plan_enforcement.try_consume_keys(account_id, __to_issue.length)
+        if (!__res.allowed) {
+          const __cap_str = Number.isFinite(__res.cap) ? __res.cap.toString() : 'unlimited'
+          return plan_enforcement.plan_limit_response(
+            `Reached your plan's ${__cap_str} active-key limit. ${__to_issue.length} new keys requested. Upgrade or remove keys.`,
+            hdrs,
+          )
+        }
+        __consumed_slots = __to_issue.length
+      } catch (e) {
+        console.log('[ - USERS_UNIFIED - ] try_consume_keys (bulk) failed:', (e as Error).message)
+        return NextResponse.json(models.err_response('Failed to validate plan limit', 'INTERNAL'), { status: 500, headers: hdrs })
+      }
+    }
+
+    // - 3. Discord username/avatar warmup is parallel — skip for batches above __discord_warmup_skip - \\
+    // -    so we don't trip Discord's rate limit + the CF ban shield at 5k 4xx/10min. for larger     - \\
+    // -    batches the loader's auth_init fills these lazily via resolve_or_fetch_discord_profile.    - \\
+    const __discord_meta = new Map<string, { username: string | null; avatar: string | null }>()
+    if (__to_issue.length > 0 && __to_issue.length <= __discord_warmup_skip) {
+      const __res = await Promise.allSettled(__to_issue.map(__did => discord_user_lookup(__did)))
+      __to_issue.forEach((__did, __i) => {
+        const __r = __res[__i]
+        if (__r.status === 'fulfilled' && __r.value) {
+          __discord_meta.set(__did, { username: __r.value.username ?? null, avatar: __r.value.avatar_url ?? null })
+        }
+      })
+    }
+
+    // - 4. chunked upsert via users_redeem_batch (1000 rows / chunk). dal uses                       - \\
+    // -    .upsert(..., { ignoreDuplicates: true, onConflict: 'project_id,discord_id' }) so a race    - \\
+    // -    with a concurrent bulk request silently drops the duplicate instead of rolling the whole   - \\
+    // -    chunk back. ids missing from the returned set get reported as race-lost so the caller     - \\
+    // -    knows which to retry / skip — distinct from 'insert_failed' (the chunk literally threw).   - \\
     const __generated: Array<{ discord_id: string; generated_key: string; key_expire: number | null }> = []
-    const __skipped  : Array<{ discord_id: string; reason: string }> = []
-
-    // - warm the discord lookup cache in parallel for every id in the batch BEFORE the sequential   -\\
-    // -  per-id insert loop. without this each __issue_key_for_discord call would hit the Discord    -\\
-    // -  API serially (100 ids × ~300ms ≈ 30s, blowing the request budget). Promise.allSettled means -\\
-    // -  individual failures don't abort the warmup.                                                  -\\
-    await Promise.allSettled(parsed.data.discord_ids.map(__did => discord_user_lookup(__did)))
-
-    for (const __did of parsed.data.discord_ids) {
-      const __existing = await users_dal.user_by_discord(project.id, __did).catch(() => null)
-      if (__existing) {
-        __skipped.push({ discord_id: __did, reason: 'already_whitelisted' })
-        continue
-      }
-      const __r = await __issue_key_for_discord(project, __did, parsed.data.note ?? null, __exp.expire)
-      if (__r.ok) {
-        __generated.push({ discord_id: __did, generated_key: __r.user.user_key, key_expire: __r.user.key_expire ?? null })
-      } else {
-        __skipped.push({ discord_id: __did, reason: __r.reason })
+    for (let __i = 0; __i < __to_issue.length; __i += __insert_chunk_size) {
+      const __slice = __to_issue.slice(__i, __i + __insert_chunk_size)
+      const __rows  = __slice.map(__did => {
+        const __meta = __discord_meta.get(__did)
+        return {
+          project_id      : project.id,
+          script_id       : __script_id,
+          user_key        : __gen_key(),
+          discord_id      : __did,
+          discord_username: __meta?.username ?? null,
+          discord_avatar  : __meta?.avatar   ?? null,
+          key_note        : parsed.data.note ?? null,
+          key_expire      : __exp.expire,
+        }
+      })
+      try {
+        const __inserted = await users_dal.users_redeem_batch(__rows)
+        const __seen     = new Set<string>()
+        for (const __r of __inserted) {
+          if (__r.discord_id) __seen.add(__r.discord_id)
+          __generated.push({
+            discord_id   : __r.discord_id ?? '',
+            generated_key: __r.user_key,
+            key_expire   : __r.key_expire ?? null,
+          })
+        }
+        // - race-lost: id was in the slice but isn't in the returned set → a concurrent request    - \\
+        // -            already wrote the (project_id, discord_id) row before our upsert ran.        - \\
+        for (const __did of __slice) {
+          if (!__seen.has(__did)) __skipped.push({ discord_id: __did, reason: 'race_already_whitelisted' })
+        }
+      } catch (e) {
+        console.log('[ - USERS_UNIFIED - ] bulk insert chunk failed:', (e as Error).message, '| chunk:', __slice.length)
+        for (const __did of __slice) __skipped.push({ discord_id: __did, reason: 'insert_failed' })
       }
     }
 
-    // - refund any reserved-but-unused slots (skipped + failed-issue ids) so the counter is accurate - \\
-    if (__consumed && __generated.length < __unique_count) {
-      await plan_enforcement.release_keys(account_id, __unique_count - __generated.length)
-    }
+    // - 5. refund slots reserved but never inserted (chunk failures). - \\
+    const __unused = __consumed_slots - __generated.length
+    if (__unused > 0) await plan_enforcement.release_keys(account_id, __unused)
 
-    audit.audit_log({ event: 'key.generate', metadata: { mode: 'bot_bulk', project_id: project.id, count: __generated.length, owner_id: account_id } })
+    audit.audit_log({
+      event   : 'key.generate',
+      metadata: {
+        mode        : 'bot_bulk',
+        project_id  : project.id,
+        owner_id    : account_id,
+        requested   : __unique.length,
+        generated   : __generated.length,
+        skipped     : __skipped.length,
+      },
+    })
 
-    // - bust the per-project + owner caches so the next GET reflects the new rows immediately. - \\
     if (__generated.length > 0) void proj_users_cache_invalidate(account_id, project.id)
 
     return NextResponse.json(
-      models.ok_response({ message: 'Bulk whitelist complete', generated: __generated, skipped: __skipped }),
+      models.ok_response({
+        message        : 'Bulk whitelist complete',
+        total_requested: __unique.length,
+        total_generated: __generated.length,
+        total_skipped  : __skipped.length,
+        generated      : __generated,
+        skipped        : __skipped,
+      }),
       { status: 200, headers: hdrs },
     )
   }

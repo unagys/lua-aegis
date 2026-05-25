@@ -64,8 +64,13 @@ register_button('pb:role:', async (interaction: ButtonInteraction) => {
     return
   }
 
+  // - refresh member.roles.cache from REST. interaction.member is a snapshot from the interaction   -\\
+  // -  payload; for buttons on long-lived panel messages it may not reflect a role the user just     -\\
+  // -  lost or gained, leading to an inaccurate "already have role" branch.                          -\\
+  const __fresh = await __member.fetch().catch(() => __member)
+
   // - already-has-role branch: surface the "Unequip Role" affordance so users can self-toggle. -\\
-  if (__member.roles.cache.has(ctx.panel.buyer_role_id)) {
+  if (__fresh.roles.cache.has(ctx.panel.buyer_role_id)) {
     await interaction.editReply({
       ...component.build_message({
         components: [
@@ -88,7 +93,7 @@ register_button('pb:role:', async (interaction: ButtonInteraction) => {
 
   try {
 
-    await __member.roles.add(ctx.panel.buyer_role_id, 'lua-aegis panel: Get Role click after key redemption')
+    await __fresh.roles.add(ctx.panel.buyer_role_id, 'lua-aegis panel: Get Role click after key redemption')
 
     await interaction.editReply({
       ...component.build_message({

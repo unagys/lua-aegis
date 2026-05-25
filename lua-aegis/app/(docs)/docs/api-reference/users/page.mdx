@@ -76,21 +76,25 @@ Response:
 }
 ```
 
-Up to 100 Discord IDs per call. Response:
+Up to 5000 Discord IDs per call. Larger imports must be split client-side. The plan's active-key cap is enforced on top — only the **new** ids (after deduping against existing claimed users) consume slots, so re-uploading an old list mostly skips. Response:
 
 ```json
 {
-  "message":   "Bulk whitelist complete",
+  "message":         "Bulk whitelist complete",
+  "total_requested": 3,
+  "total_generated": 1,
+  "total_skipped":   2,
   "generated": [
     { "discord_id": "111...", "generated_key": "...", "key_expire": null }
   ],
   "skipped": [
-    { "discord_id": "222...", "reason": "already_whitelisted" }
+    { "discord_id": "222...", "reason": "already_whitelisted" },
+    { "discord_id": "333...", "reason": "insert_failed" }
   ]
 }
 ```
 
-Hitting the account's plan key cap returns the plan-limit error from the enforcement layer.
+Hitting the account's plan key cap returns the plan-limit error from the enforcement layer with the requested-vs-cap delta. `skipped[].reason` is one of `already_whitelisted` or `insert_failed`.
 
 ## Get a user
 

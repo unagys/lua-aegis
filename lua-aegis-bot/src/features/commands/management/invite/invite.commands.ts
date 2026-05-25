@@ -1,6 +1,7 @@
 import { SlashCommandBuilder,
          PermissionFlagsBits } from 'discord.js'
 import { Command }             from '@type/command'
+import { require_admin }       from '@utils'
 import { handle_generate }     from '@commands/management/invite/handlers/generate.handler'
 
 // - /invite command — invite code management. subcommand logic lives in handlers/<name>.handler.ts. - \\
@@ -47,6 +48,9 @@ export const command: Command = {
   execute: async (interaction) => {
 
     const sub = interaction.options.getSubcommand()
+
+    if (!await require_admin(interaction, `/invite ${sub}`)) return
+
     if (sub === 'generate') return handle_generate(interaction)
 
   },

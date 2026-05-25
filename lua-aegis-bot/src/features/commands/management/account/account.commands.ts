@@ -1,6 +1,7 @@
 import { SlashCommandBuilder,
          PermissionFlagsBits }  from 'discord.js'
 import { Command }              from '@type/command'
+import { require_admin }        from '@utils'
 import { __plan_choices }       from '@commands/management/account/_shared'
 import { handle_info }          from '@commands/management/account/handlers/info.handler'
 import { handle_list }          from '@commands/management/account/handlers/list.handler'
@@ -58,6 +59,9 @@ export const command: Command = {
   execute: async (interaction) => {
 
     const sub = interaction.options.getSubcommand()
+
+    if (!await require_admin(interaction, `/account ${sub}`)) return
+
     if (sub === 'info')    return handle_info(interaction)
     if (sub === 'list')    return handle_list(interaction)
     if (sub === 'setplan') return handle_setplan(interaction)

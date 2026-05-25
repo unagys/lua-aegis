@@ -1,6 +1,7 @@
 import { SlashCommandBuilder,
          PermissionFlagsBits } from 'discord.js'
 import { Command }             from '@type/command'
+import { require_admin }       from '@utils'
 import { handle_generate }     from '@commands/management/key/handlers/generate.handler'
 import { handle_revoke }       from '@commands/management/key/handlers/revoke.handler'
 
@@ -69,6 +70,8 @@ export const command: Command = {
   execute: async (interaction) => {
 
     const sub = interaction.options.getSubcommand()
+
+    if (!await require_admin(interaction, `/key ${sub}`)) return
 
     if (sub === 'generate') return handle_generate(interaction)
     if (sub === 'revoke')   return handle_revoke(interaction)

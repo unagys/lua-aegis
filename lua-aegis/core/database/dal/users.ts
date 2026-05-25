@@ -171,6 +171,51 @@ export async function user_by_discord(
 }
 
 /**
+ * @description bulk-presence check: given a discord_id list, return the subset already present as a
+ *   claimed `users` row for this project. used by /users POST bulk to dedupe in ONE query (chunked
+ *   internally) instead of N per-id SELECTs.
+ *
+ *   Chunked at 250 per IN clause: Supabase encodes `.in()` as a URL query param (`in.(v1,v2,...)`),
+ *   and 250 × ~20-char snowflakes ≈ 5KB stays well under nginx's default per-buffer cap of 8KB
+ *   (large_client_header_buffers). 500 was the original target but lab tests on a stock nginx
+ *   default-config returned 414 silently before the request reached Node.
+ *
+ * @param {string}   project_id
+ * @param {string[]} discord_ids
+ * @returns {Promise<Set<string>>} - set of discord_ids that already have a claimed row
+ */
+export async function users_existing_discord_ids(
+
+  project_id : string,
+  discord_ids: string[],
+
+): Promise<Set<string>> {
+
+  if (discord_ids.length === 0) return new Set()
+
+  const __chunk = 250
+  const __found = new Set<string>()
+  const sb      = get_supabase()
+
+  for (let i = 0; i < discord_ids.length; i += __chunk) {
+    const __slice = discord_ids.slice(i, i + __chunk)
+    const { data, error } = await sb
+      .from('users')
+      .select('discord_id')
+      .eq('project_id', project_id)
+      .in('discord_id', __slice)
+    if (error) throw error
+    for (const r of (data ?? [])) {
+      const __did = (r as { discord_id: string | null }).discord_id
+      if (__did) __found.add(__did)
+    }
+  }
+
+  return __found
+
+}
+
+/**
  * @description list users for a project (paginated, ordered by recency)
  * @param {string} project_id
  * @param {number} limit
@@ -342,8 +387,14 @@ export async function user_redeem_key(input: {
  * @description redeem in bulk — pre-whitelist many (user_key, discord_id) pairs in a single insert.
  *   used by the project Import tab when an uploaded JSON contains entries with a `discord_id`.
  *   every row lands as `status='no_hwid'` with a null fingerprint; HWID binds on first execution
- *   exactly like the single-redeem path. caller is responsible for skipping rows that would
- *   collide with existing users keys.
+ *   exactly like the single-redeem path.
+ *
+ *   Uses `.upsert(..., { ignoreDuplicates: true, onConflict: 'project_id,discord_id' })` so that
+ *   a concurrent insert that wins the race (and creates a duplicate key violation in the partial
+ *   unique index `users_project_discord_legacy_uniq`, migration 053) silently drops the dup
+ *   instead of rolling the whole chunk back. caller compares the returned rows against the input
+ *   list to detect which ids lost the race and report them in the API response.
+ *
  * @param {object[]} inputs
  * @returns {Promise<user_row[]>}
  */
@@ -379,7 +430,7 @@ export async function users_redeem_batch(inputs: {
 
   const { data, error } = await get_supabase()
     .from('users')
-    .insert(__rows)
+    .upsert(__rows, { onConflict: 'project_id,discord_id', ignoreDuplicates: true })
     .select()
 
   if (error) throw error
