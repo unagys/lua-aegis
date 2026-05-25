@@ -6,18 +6,17 @@ import * as rate_limit                     from '@core/security/rateLimit'
 import * as middleware                     from '@core/security/requestGuard'
 import * as projects_dal                   from '@core/database/dal/projects'
 import { build_bootstrap }                from '@core/loader/build_bootstrap'
-import { __rl_api_public,
-         __loader_allowed_ua_patterns }   from '@/lib/constants'
+import { __rl_api_public }                from '@/lib/constants'
 import { env }                            from '@/lib/env'
 
 // - standard UUID format: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx - \\
 const __uuid_re = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-// - reject body for both gates (UA + fingerprint). returned as 200 + valid lua so that game:HttpGet  - \\
-// - + loadstring will execute it — the executor's player gets kicked with a clear, actionable      - \\
-// - message instead of the request silently failing or returning an unhandled non-2xx status.      - \\
-// - using GetService("Players") (not game.Players) keeps it resilient if Players hasn't replicated  - \\
-// - to the legacy property path yet on early-join scripts.                                          - \\
+// - reject body for the fingerprint gate. returned as 200 + valid lua so that game:HttpGet         - \\
+// - + loadstring will execute it — the executor's player gets kicked with a clear, actionable     - \\
+// - message instead of the request silently failing or returning an unhandled non-2xx status.     - \\
+// - using GetService("Players") (not game.Players) keeps it resilient if Players hasn't replicated - \\
+// - to the legacy property path yet on early-join scripts.                                         - \\
 const __KICK_MESSAGE = 'Your executor might not be supported, join discord.gg/getsades for more information'
 const __KICK_LUA     = `game:GetService("Players").LocalPlayer:Kick(${JSON.stringify(__KICK_MESSAGE)})\n`
 
@@ -67,27 +66,22 @@ export async function handle_loader_serve(
     return new NextResponse('-- rate_limit\n', { status: 429, headers: hdrs })
   }
 
-  // - user-agent gate — only roblox client + whitelisted executors allowed.                          - \\
-  // -   browsers (Accept: text/html) never reach this handler — middleware rewrites them to          - \\
-  // -   /forbidden so the same URL bar renders the styled page from /app/forbidden.                  - \\
-  // -   executors / curl / non-browser callers fall through here and get the plain 403 lua-comment.  - \\
-  // - executor gate — pass if EITHER the UA matches the allowlist OR the request carries a known    - \\
-  // - `<name>-fingerprint` header. fingerprint is the fallback so legit executors with quirky / new   - \\
-  // - UAs still get through as long as they inject their canonical fingerprint header (which is what  - \\
-  // - the auth flow validates against anyway).                                                         - \\
+  // - fingerprint-only executor gate. UA is too easy to spoof and varies too much across versions —  - \\
+  // - the executor-injected `<name>-fingerprint` header is the canonical signal (and the same value  - \\
+  // - the v9 auth flow re-validates against). allowlist sourced from                                  - \\
+  // - models/executor-fingerprint/allowed.json via requestGuard.                                       - \\
   // -                                                                                                   - \\
-  // - kick payload returned at status 200 so game:HttpGet resolves and the executor actually runs the   - \\
-  // - kick line — status 403 would make many executors throw on HttpGet before the kick evaluates.      - \\
-  const ua    = req.headers.get('user-agent') ?? ''
-  const ua_ok = __loader_allowed_ua_patterns.some(re => re.test(ua))
-  if (!ua_ok) {
-    // - UA failed → fall back to fingerprint. get_executor_fingerprint returns null when zero known   - \\
-    // - fingerprint headers are present OR when two+ are present (multi-header injection attempt).     - \\
-    // - either case = kick. a single valid fingerprint = let the executor through.                     - \\
-    const __fp = middleware.get_executor_fingerprint(req)
-    if (!__fp) {
-      return new NextResponse(__KICK_LUA, { status: 200, headers: { ...hdrs, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } })
-    }
+  // -   get_executor_fingerprint returns null when zero known fingerprint headers are present OR when   - \\
+  // -   two+ are present (multi-header injection attempt). both cases = kick.                           - \\
+  // -                                                                                                     - \\
+  // - browsers never reach this handler — middleware rewrites them to /forbidden first based on Accept   - \\
+  // - + UA shape. vanilla Roblox HttpService (no executor) has no fingerprint header → kicks here.        - \\
+  // -                                                                                                       - \\
+  // - kick payload returned at status 200 so game:HttpGet resolves and the executor actually runs the      - \\
+  // - kick line — status 403 would make many executors throw on HttpGet before the kick evaluates.         - \\
+  const __fp = middleware.get_executor_fingerprint(req)
+  if (!__fp) {
+    return new NextResponse(__KICK_LUA, { status: 200, headers: { ...hdrs, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } })
   }
 
   // - strip .lua extension if present - \\

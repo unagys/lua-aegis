@@ -25,10 +25,22 @@ HAS_UBOT=$(echo "$CHANGED" | grep -c '^lua-aegis-user-bot/' || true)
 HAS_DEPLOY=$(echo "$CHANGED" | grep -c '^deploy/' || true)
 HAS_ROOT=$(echo "$CHANGED" | grep -cE '^(package\.json|\.env|ecosystem\.config)' || true)
 
+# - granular loader-rebuild gate. luraph round-trip is slow + costs API quota — skip it when the   - \\
+# - source template hasn't moved. committed loader.obfuscated.luau is reused on skip.               - \\
+# - FORCE_LOADER_REBUILD=1 (env) bypasses the check, e.g. after rotating BOOTSTRAP_SECRET / APP_URL. - \\
+HAS_LOADER_TPL=$(echo "$CHANGED" | grep -c '^lua-aegis/core/loader/loader\.template\.lua$' || true)
+
 # - deploy/ or root config changed → rebuild all to be safe.                                       - \\
 if [ "$HAS_DEPLOY" -gt 0 ] || [ "$HAS_ROOT" -gt 0 ]; then
   echo "[ - DEPLOY - ] deploy/ or root config changed → rebuilding ALL packages"
   HAS_WEB=1; HAS_BOT=1; HAS_UBOT=1
+  HAS_LOADER_TPL=1
+fi
+
+# - explicit override wins. - \\
+if [ "${FORCE_LOADER_REBUILD:-0}" = "1" ]; then
+  echo "[ - DEPLOY - ] FORCE_LOADER_REBUILD=1 — re-obfuscating loader regardless of diff"
+  HAS_LOADER_TPL=1
 fi
 
 # - fallback: if nothing matched (e.g. CLAUDE.md only), skip all builds.                           - \\
@@ -44,11 +56,18 @@ if [ "$HAS_WEB" -gt 0 ]; then
   # - build's .next/types/validator.ts still references the now-removed page file → TS2307 during    - \\
   # - this build's type check. clean the typed-route artifacts from BOTH dist dirs before build so    - \\
   # - the new validator.ts (regenerated under .next.new/types/) is the only one tsc reads.            - \\
-  ( cd lua-aegis \
-      && npm ci \
-      && NODE_ENV=production npm run build-loader \
-      && rm -rf .next.new .next/types .next/dev \
-      && NEXT_DIST_DIR=.next.new NODE_ENV=production npm run build )
+  (
+    cd lua-aegis
+    npm ci
+    rm -rf .next.new .next/types .next/dev
+    if [ "$HAS_LOADER_TPL" -gt 0 ]; then
+      echo "[ - DEPLOY - ] loader.template.lua changed → re-obfuscating loader"
+      NODE_ENV=production npm run build-loader
+    else
+      echo "[ - DEPLOY - ] loader.template.lua unchanged → reusing committed loader.obfuscated.luau"
+    fi
+    NEXT_DIST_DIR=.next.new NODE_ENV=production npm run build
+  )
 
   echo "[ - DEPLOY - ] swapping .next.old ← .next ← .next.new"
   ( cd lua-aegis \
