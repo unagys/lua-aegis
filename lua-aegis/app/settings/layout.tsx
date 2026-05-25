@@ -20,8 +20,7 @@ import { Skeleton }                     from '@hui-component/skeleton'
 import { AlertDialog, useOverlayState } from '@hui-component/alert-dialog'
 
 import { UserRounded, WalletMoney,
-         Key, UsersGroupRounded,
-         ShieldCheck, Logout }          from '@solar-icons/react'
+         Key, Logout }                  from '@solar-icons/react'
 
 // - sidebar items - \\
 type solar_icon = React.ComponentType<{
@@ -38,11 +37,9 @@ interface sidebar_item {
 }
 
 const __sidebar_items: sidebar_item[] = [
-  { id: 'profile',      label: 'Profile',        href: '/settings/profile',      Icon: UserRounded       },
-  { id: 'billing',      label: 'Billing',        href: '/settings/billing',      Icon: WalletMoney       },
-  { id: 'api_tokens',   label: 'API tokens',     href: '/settings/api_tokens',   Icon: Key               },
-  { id: 'referral',     label: 'Referral',       href: '/settings/referral',     Icon: UsersGroupRounded },
-  { id: 'data_privacy', label: 'Data & Privacy', href: '/settings/data_privacy', Icon: ShieldCheck       },
+  { id: 'profile',    label: 'Profile',    href: '/settings/profile',    Icon: UserRounded },
+  { id: 'billing',    label: 'Billing',    href: '/settings/billing',    Icon: WalletMoney },
+  { id: 'api_tokens', label: 'API tokens', href: '/settings/api_tokens', Icon: Key         },
 ]
 
 // - SETTINGS SKELETON - \\
