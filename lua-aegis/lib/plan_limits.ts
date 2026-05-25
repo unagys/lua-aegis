@@ -69,6 +69,19 @@ const __PLAN_RANK: Record<account_plan, number> = {
   max     : 4,
 }
 
+// - relative "value" of each plan, used by the downgrade carryover calc in /redeem.        - \\
+// - currently mirrors the rank but lives as its own constant so pricing-driven tweaks      - \\
+// - (e.g. starter=1, pro=2.5, pro_plus=4, max=7) don't require touching the rank logic.    - \\
+// - free=0 keeps the ratio well-defined when downgrading from a paid plan to free          - \\
+// - (Math.max(0, ...) clamp in the controller covers div-by-zero).                          - \\
+const __PLAN_VALUE: Record<account_plan, number> = {
+  free    : 0,
+  starter : 1,
+  pro     : 2,
+  pro_plus: 3,
+  max     : 4,
+}
+
 /**
  * @description true when `have` is at the same tier or higher than `need`
  * @param {account_plan} have - the user's current plan
@@ -78,6 +91,30 @@ const __PLAN_RANK: Record<account_plan, number> = {
 export function is_at_least(have: account_plan, need: account_plan): boolean {
 
   return __PLAN_RANK[have] >= __PLAN_RANK[need]
+
+}
+
+/**
+ * @description numeric rank of a plan. free=0, max=4. used to detect downgrades on /redeem.
+ * @param {account_plan} plan
+ * @returns {number}
+ */
+export function plan_rank(plan: account_plan): number {
+
+  return __PLAN_RANK[plan] ?? 0
+
+}
+
+/**
+ * @description relative value of a plan, used to scale carryover days when a user downgrades.
+ *   ratio = plan_value(new) / plan_value(current). e.g. max→pro = 2/4 = 0.5 → user keeps 50%
+ *   of the remaining days on the lower tier.
+ * @param {account_plan} plan
+ * @returns {number}
+ */
+export function plan_value(plan: account_plan): number {
+
+  return __PLAN_VALUE[plan] ?? 0
 
 }
 

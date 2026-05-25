@@ -13,12 +13,38 @@ import { Card }                          from '@hui-component/card'
 import { Separator }                     from '@hui-component/separator'
 import { Skeleton }                      from '@hui-component/skeleton'
 import { Input, TextField }              from '@hui-component/input'
-import { Label, Form, Description, FieldError } from '@heroui/react'
+import { AlertDialog, useOverlayState }  from '@hui-component/alert-dialog'
+import { Label, Description, FieldError } from '@heroui/react'
 
 import { WalletMoney, ClockCircle,
-         Calendar }                      from '@solar-icons/react'
+         Calendar, DangerCircle }        from '@solar-icons/react'
 
 import type { account_detail }           from '@/models'
+
+// - extend membership window: 3 days before expiry. mirrors __EXTEND_WINDOW_DAYS in the redeem    - \\
+// - controller so the UI hint and the server gate stay in sync.                                    - \\
+const __EXTEND_WINDOW_DAYS = 3
+const __SECONDS_PER_DAY    = 86_400
+
+// - server response shape for /api/v3/accounts/:id/redeem. preview surfaces when the redeem would  - \\
+// - lower the user's tier; client re-POSTs with confirm_downgrade=true to commit.                   - \\
+interface __redeem_preview {
+  requires_confirmation: 'downgrade'
+  current_plan         : account_detail['plan']
+  new_plan             : account_detail['plan']
+  current_expiry_unix  : number
+  base_duration_days   : number
+  extra_days_carried   : number
+  projected_expiry_unix: number
+}
+
+interface __redeem_success {
+  plan              : account_detail['plan']
+  invited_by        : string
+  expiry_date_unix  : number
+  downgraded        : boolean
+  extra_days_carried: number
+}
 
 // - BILLING PAGE - \\
 
@@ -54,16 +80,31 @@ function BillingPageInner() {
   const [invite_msg,     set_invite_msg]     = useState('')
   const [invite_history, set_invite_history] = useState<{ plan: string; invited_at: string; invited_by: string; invite_code: string }[]>([])
   const [history_loaded, set_history_loaded] = useState(false)
+  const [downgrade_preview, set_downgrade_preview] = useState<__redeem_preview | null>(null)
+  const downgrade_state = useOverlayState()
 
-  // - load invite history once — AbortController prevents double-fetch in StrictMode - \\
+  // - 3-day extend window. server gates this authoritatively (EXTEND_TOO_EARLY 403); UI just         - \\
+  // - disables the button + shows a hint so the user knows when it'll open. paid + still-valid only; - \\
+  // - free + expired accounts can redeem at any time (recovery path).                                 - \\
+  const __now_s              = Math.floor(Date.now() / 1000)
+  const __expiry_s           = account?.expiry_date_unix ?? 0
+  const __is_paid_plan       = !!account && account.plan !== 'free'
+  const __days_to_exp        = __is_paid_plan && __expiry_s > __now_s ? (__expiry_s - __now_s) / __SECONDS_PER_DAY : 0
+  const __extend_locked      = __is_paid_plan && __expiry_s > __now_s && __days_to_exp > __EXTEND_WINDOW_DAYS
+  const __extend_opens_at    = __extend_locked ? __expiry_s - (__EXTEND_WINDOW_DAYS * __SECONDS_PER_DAY) : 0
+
+  // - load invite history once — AbortController prevents double-fetch in StrictMode. server response - \\
+  // - envelope is { success, data: { history }, requestid }; reading d.history flat (the old shape)   - \\
+  // - silently returned no rows even when the account had a populated invite_history jsonb column.    - \\
   useEffect(() => {
     if (!user?.sub) return
     const controller = new AbortController()
     fetch(`/api/v3/accounts/${user.sub}/invite-history`, { signal: controller.signal })
       .then(r => r.ok ? r.json() : null)
-      .then((d: { success?: boolean; history?: { invite_code: string; plan: string; invited_by: string; redeemed_at: number }[] } | null) => {
-        if (!d?.history) return
-        set_invite_history(d.history.map(row => ({
+      .then((d: { success?: boolean; data?: { history?: { invite_code: string; plan: string; invited_by: string; redeemed_at: number }[] } } | null) => {
+        const rows = d?.data?.history
+        if (!rows) return
+        set_invite_history(rows.map(row => ({
           plan       : plan_label(row.plan as account_detail['plan']),
           invite_code: row.invite_code,
           invited_by : row.invited_by,
@@ -76,6 +117,72 @@ function BillingPageInner() {
       .finally(() => set_history_loaded(true))
     return () => controller.abort()
   }, [user?.sub])
+
+  /**
+   * @description core redeem POST. shared by initial Redeem click and the modal's Confirm Downgrade
+   *   click so the two-phase flow doesn't fork. on a preview response (server detected a downgrade
+   *   without confirm_downgrade=true) the modal opens; otherwise success/error gets surfaced inline.
+   * @param {string} code - sanitised invite code
+   * @param {boolean} confirm_downgrade - true on the second POST after the user accepts the preview
+   * @returns {Promise<void>}
+   */
+  async function __submit_redeem(code: string, confirm_downgrade: boolean): Promise<void> {
+
+    if (!user?.sub) return
+
+    set_invite_status('loading')
+    try {
+      const res = await csrf_fetch(`/api/v3/accounts/${user.sub}/redeem`, {
+        method : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body   : JSON.stringify({ invite_code: code, ...(confirm_downgrade ? { confirm_downgrade: true } : {}) }),
+      })
+      const body = await res.json() as {
+        success?: boolean
+        data   ?: __redeem_preview | __redeem_success
+        error  ?: string
+      }
+
+      // - preview branch (downgrade without confirm) — open modal, leave button enabled to retry - \\
+      if (res.ok && body.success && body.data && 'requires_confirmation' in body.data && body.data.requires_confirmation === 'downgrade') {
+        set_downgrade_preview(body.data)
+        downgrade_state.open()
+        set_invite_status('idle')
+        return
+      }
+
+      // - success branch - \\
+      if (res.ok && body.success && body.data && 'plan' in body.data && body.data.plan) {
+        const new_plan = body.data.plan as account_detail['plan']
+        on_plan_update(new_plan)
+        set_invite_history(prev => [{
+          plan       : plan_label(new_plan),
+          invite_code: code,
+          invited_at : new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
+          invited_by : body.data && 'invited_by' in body.data ? body.data.invited_by : 'Unknown',
+        }, ...prev])
+        set_invite_code('')
+        set_invite_status('success')
+        const extra = body.data.extra_days_carried > 0 ? ` (${body.data.extra_days_carried} bonus days carried over)` : ''
+        set_invite_msg(`Plan changed to ${plan_label(new_plan)}${extra}.`)
+        set_downgrade_preview(null)
+        downgrade_state.close()
+        return
+      }
+
+      // - error branch - \\
+      set_invite_status('error')
+      set_invite_msg(body.error ?? 'Invalid or expired invite code.')
+      set_downgrade_preview(null)
+      downgrade_state.close()
+    } catch {
+      set_invite_status('error')
+      set_invite_msg('Something went wrong. Please try again.')
+      set_downgrade_preview(null)
+      downgrade_state.close()
+    }
+
+  }
 
   const registered_at = fmt_date(account?.reg_date_unix)
   const ends_at       = fmt_date(account?.expiry_date_unix)
@@ -144,7 +251,11 @@ function BillingPageInner() {
       <Card>
         <Card.Header>
           <p className="text-[13px] font-medium text-foreground/50">Extend Membership</p>
-          <p className="text-[12px] text-foreground/30 mt-0.5">Enter an invite code below to redeem</p>
+          <p className="text-[12px] text-foreground/30 mt-0.5">
+            {__extend_locked
+              ? `Extend opens 3 days before your plan ends — available from ${new Date(__extend_opens_at * 1000).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}.`
+              : 'Enter an invite code below to redeem'}
+          </p>
         </Card.Header>
         <Separator />
         <Card.Content>
@@ -159,53 +270,14 @@ function BillingPageInner() {
                 }}
                 placeholder="vo7PA5f7TIhawpjI"
                 className="flex-1"
+                disabled={__extend_locked}
               />
               <LoadingButton
                 variant="secondary"
                 size="sm"
                 is_pending={invite_status === 'loading'}
-                isDisabled={invite_status === 'loading' || !invite_code.trim()}
-                onPress={async () => {
-                  if (invite_status === 'loading' || !invite_code.trim() || !user?.sub) return
-                  set_invite_status('loading')
-                  try {
-                    const res  = await csrf_fetch(`/api/v3/accounts/${user.sub}/redeem`, {
-                      method : 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body   : JSON.stringify({ invite_code: invite_code.trim().toUpperCase() }),
-                    })
-                    // - server envelope is { success, data: { plan, invited_by }, requestid } on ok and    - \\
-                    // - { success: false, error, code, requestid } on err. previously this destructured a   - \\
-                    // - flat shape (`data.plan`, `data.message`) and fell into the error branch on every    - \\
-                    // - success — the redeem ACTUALLY worked server-side but the UI showed "Invalid invite" - \\
-                    // - because `data.plan` was undefined.                                                    - \\
-                    const body = await res.json() as {
-                      success?: boolean
-                      data   ?: { plan?: string; invited_by?: string }
-                      error  ?: string
-                    }
-                    const new_plan_raw = body.data?.plan
-                    if (res.ok && body.success && new_plan_raw) {
-                      const new_plan = new_plan_raw as account_detail['plan']
-                      on_plan_update(new_plan)
-                      set_invite_history(prev => [{
-                        plan       : plan_label(new_plan),
-                        invite_code: invite_code.trim().toUpperCase(),
-                        invited_at : new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
-                        invited_by : body.data?.invited_by ?? 'Unknown',
-                      }, ...prev])
-                      set_invite_code('')
-                      set_invite_status('success')
-                      set_invite_msg(`Plan upgraded to ${plan_label(new_plan)}.`)
-                    } else {
-                      set_invite_status('error')
-                      set_invite_msg(body.error ?? 'Invalid or expired invite code.')
-                    }
-                  } catch {
-                    set_invite_status('error')
-                    set_invite_msg('Something went wrong. Please try again.')
-                  }
-                }}
+                isDisabled={invite_status === 'loading' || !invite_code.trim() || __extend_locked}
+                onPress={() => __submit_redeem(invite_code.trim().toUpperCase(), false)}
               >
                 Redeem
               </LoadingButton>
@@ -215,6 +287,62 @@ function BillingPageInner() {
           </TextField>
         </Card.Content>
       </Card>
+
+      {/* - downgrade confirmation modal - */}
+      <AlertDialog isOpen={downgrade_state.isOpen} onOpenChange={downgrade_state.setOpen}>
+        <AlertDialog.Backdrop>
+          <AlertDialog.Container size="xs">
+            <AlertDialog.Dialog>
+              <AlertDialog.CloseTrigger />
+              <AlertDialog.Header>
+                <AlertDialog.Icon className="bg-warning/10 text-warning">
+                  <DangerCircle size={20} weight="Bold" />
+                </AlertDialog.Icon>
+                <AlertDialog.Heading>Confirm Downgrade</AlertDialog.Heading>
+              </AlertDialog.Header>
+              <AlertDialog.Body>
+                {downgrade_preview && (
+                  <div className="space-y-2 text-[13px] text-foreground/70 leading-relaxed">
+                    <p>
+                      You&apos;re currently on <span className="font-medium text-foreground">{plan_label(downgrade_preview.current_plan)}</span>
+                      {' '}with{' '}
+                      <span className="font-medium text-foreground">
+                        {Math.max(0, Math.round((downgrade_preview.current_expiry_unix - Math.floor(Date.now() / 1000)) / __SECONDS_PER_DAY))} days
+                      </span>
+                      {' '}left. This code will switch you to <span className="font-medium text-foreground">{plan_label(downgrade_preview.new_plan)}</span>.
+                    </p>
+                    <div className="text-[12px] text-foreground/45 bg-foreground/5 rounded-md px-3 py-2 space-y-0.5">
+                      <div className="flex justify-between"><span>Base from code</span><span className="text-foreground/70">{downgrade_preview.base_duration_days} days</span></div>
+                      <div className="flex justify-between"><span>Carryover from current plan</span><span className="text-foreground/70">+{downgrade_preview.extra_days_carried} days</span></div>
+                      <div className="flex justify-between pt-1 border-t border-foreground/10"><span className="text-foreground/60">New expiry</span><span className="font-medium text-foreground">{new Date(downgrade_preview.projected_expiry_unix * 1000).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}</span></div>
+                    </div>
+                    <p className="text-[11px] text-foreground/35">
+                      Carryover is proportional to the value gap between tiers — you keep less than a full day for each remaining day on the higher plan.
+                    </p>
+                  </div>
+                )}
+              </AlertDialog.Body>
+              <AlertDialog.Footer>
+                <Button
+                  slot     ="close"
+                  variant  ="secondary"
+                  onPress  ={() => { set_downgrade_preview(null); downgrade_state.close() }}
+                >
+                  Cancel
+                </Button>
+                <LoadingButton
+                  variant   ="primary"
+                  is_pending={invite_status === 'loading'}
+                  isDisabled={invite_status === 'loading'}
+                  onPress   ={() => downgrade_preview && __submit_redeem(invite_code.trim().toUpperCase(), true)}
+                >
+                  Confirm Downgrade
+                </LoadingButton>
+              </AlertDialog.Footer>
+            </AlertDialog.Dialog>
+          </AlertDialog.Container>
+        </AlertDialog.Backdrop>
+      </AlertDialog>
 
       {/* - invite history - */}
       <Card>
