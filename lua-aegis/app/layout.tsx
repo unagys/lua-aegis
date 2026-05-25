@@ -21,26 +21,26 @@ const __font = localFont({
   display : 'swap',
 })
 
-const __og_image = '/assets/synccodeuploadedcontent/comingsoonby7yuw.png'
+const __og_image = '/assets/content/imgbysyntiah.png'
 const __icon     = '/assets/synccodeuploadedcontent/imgb.png'
-const __desc     = "Keep your Roblox scripts from getting leaked. Device-locked keys, a whitelist, and a loader that's a pain to rip apart."
+const __desc     = "Your #1 Roblox Script Whitelister. Keep your script protected from crackers, leaks, and unauthorized users."
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://luaegis.net'),
-  title       : 'Lua Aegis — anti-leak script delivery for Roblox',
+  title       : 'Lua Aegis - Your #1 Script Whitelister',
   description : __desc,
   icons       : { icon: __icon, shortcut: __icon, apple: __icon },
   openGraph   : {
     type    : 'website',
     siteName: 'Lua Aegis by Synced',
     url     : 'https://luaegis.net',
-    title   : 'Lua Aegis — anti-leak script delivery for Roblox',
+    title   : 'Lua Aegis - Your #1 Script Whitelister',
     description: __desc,
-    images  : [{ url: __og_image, width: 870, height: 549, alt: 'Lua Aegis' }],
+    images  : [{ url: __og_image, width: 870, height: 406, alt: 'Lua Aegis' }],
   },
   twitter     : {
     card       : 'summary_large_image',
-    title      : 'Lua Aegis — anti-leak script delivery for Roblox',
+    title      : 'Lua Aegis - Your #1 Script Whitelister',
     description: __desc,
     images     : [__og_image],
   },

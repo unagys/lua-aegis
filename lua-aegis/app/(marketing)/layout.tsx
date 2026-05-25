@@ -9,7 +9,7 @@ import { MarketingNavbar }          from '@/components/marketing/navbar'
 // -   1. scope a marketing-specific font and a black background.                                    - \\
 // -   2. mount Lenis-based smooth scroll so the analytics → pricing parallax reads as fluid.          - \\
 
-const __og_image = '/assets/synccodeuploadedcontent/comingsoonby7yuw.png'
+const __og_image = '/assets/content/imgbysyntiah.png'
 const __icon     = '/assets/synccodeuploadedcontent/imgb.png'
 const __desc     = "Keep your Roblox scripts from getting leaked. Device-locked keys, a whitelist, and a loader that's a pain to rip apart."
 
@@ -24,7 +24,7 @@ export const metadata: Metadata = {
     url     : 'https://luaegis.net',
     title   : 'Lua Aegis — anti-leak script delivery for Roblox',
     description: __desc,
-    images  : [{ url: __og_image, width: 870, height: 549, alt: 'Lua Aegis' }],
+    images  : [{ url: __og_image, width: 870, height: 406, alt: 'Lua Aegis' }],
   },
   twitter     : {
     card       : 'summary_large_image',
