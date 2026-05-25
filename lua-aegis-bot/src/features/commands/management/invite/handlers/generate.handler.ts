@@ -11,11 +11,12 @@ import * as aegis                                           from '@integrations/
  * @param {User} invited_by
  * @returns {component.message_payload}
  */
-function build_invite_dm(code: string, plan_type: string, expires_at: string | null, invited_by: User): component.message_payload {
+function build_invite_dm(code: string, plan_type: string, duration_days: number, invited_by: User): component.message_payload {
 
-  const expire_str = expires_at
-    ? `<t:${Math.floor(new Date(expires_at).getTime() / 1000)}:F>`
-    : 'never'
+  // - invite_codes table has no per-code expiry; duration_days is how long the PLAN GRANT lasts  - \\
+  // - after the code is redeemed. previous copy showed "Expired at: never" which conflated the   - \\
+  // - two and confused users. clarify both with the explicit "after redemption" suffix.            - \\
+  const duration_str = `${duration_days} day${duration_days === 1 ? '' : 's'} (after redemption)`
 
   return component.build_message({
     components: [
@@ -34,7 +35,7 @@ function build_invite_dm(code: string, plan_type: string, expires_at: string | n
           '- Click here to reveal:',
           `||\`\`\`\n${code}\n\`\`\`||`,
           `- Plan Type: \`${plan_label(plan_type)}\``,
-          `- Expired at: ${expire_str}`,
+          `- Plan Duration: \`${duration_str}\``,
           `- Invited by: <@${invited_by.id}>`,
         ]),
       ]),
@@ -88,7 +89,7 @@ export async function handle_generate(interaction: ChatInputCommandInteraction):
     let dm_sent = false
     try {
       const dm_channel = await target.createDM()
-      await dm_channel.send(build_invite_dm(result.invite_code, plan_type, null, interaction.user))
+      await dm_channel.send(build_invite_dm(result.invite_code, plan_type, result.duration_days, interaction.user))
       dm_sent = true
     } catch {
       // - dm may be closed — silently catch - \\
