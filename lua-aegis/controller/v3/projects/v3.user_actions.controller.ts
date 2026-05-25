@@ -7,6 +7,8 @@ import * as models                      from '@/models'
 import * as audit                       from '@core/logger/audit'
 import * as projects                    from '@core/database/dal/projects'
 import * as users_dal                   from '@core/database/dal/users'
+import * as account_registry            from '@core/database/dal/account_registry'
+import { is_at_least }                  from '@/lib/plan_limits'
 import { banned_hwid_remove }           from '@core/database/dal/banned_hwids'
 import * as sessions_dal                from '@core/database/dal/sessions'
 import * as outbound                    from '@core/database/dal/outbound_messages'
@@ -618,6 +620,19 @@ export async function handle_user_session_actions(
 
   // !!! SHUTDOWN !!! \\
   if (parsed.data.actions === 'shutdown') {
+
+    // - "Custom shutdown messages" is a Pro+ pricing feature. Free/Starter still shutdown sessions, - \\
+    // - but custom title/desc are stripped to the defaults. matches the pricing tier "Pro: Custom    - \\
+    // - shutdown messages" line — they're the ones paying for the override capability.                - \\
+    if (parsed.data.title !== undefined || parsed.data.desc !== undefined) {
+      const __acct_plan = (await account_registry.registry_by_uuid(owner_id))?.plan ?? 'free'
+      if (!is_at_least(__acct_plan, 'pro')) {
+        return NextResponse.json(
+          models.err_response('Custom shutdown messages require a Pro plan or higher', 'UPGRADE_REQUIRED'),
+          { status: 402, headers: hdrs },
+        )
+      }
+    }
 
     const __title = parsed.data.title ?? __shutdown_default_title
     const __desc  = parsed.data.desc  ?? __shutdown_default_desc

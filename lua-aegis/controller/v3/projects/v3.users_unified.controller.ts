@@ -13,6 +13,7 @@ import type { project_with_scripts }       from '@core/database/dal/projects'
 import { __key_length, __key_alphabet }    from '@/lib/constants'
 import { proj_users_project_get_or_load,
          proj_users_cache_invalidate }     from '@core/cache/projects_users_cache'
+import { account_details_cache_invalidate } from '@core/cache/account_details_cache'
 
 // - top-level handlers for POST / PATCH / DELETE / GET on /api/v3/projects/{uuid}/users.            - \\
 // - implements the §1 spec from project_api_v3_redesign:                                             - \\
@@ -326,7 +327,13 @@ export async function handle_users_post(
       },
     })
 
-    if (__generated.length > 0) void proj_users_cache_invalidate(account_id, project.id)
+    if (__generated.length > 0) {
+      void proj_users_cache_invalidate(account_id, project.id)
+  void account_details_cache_invalidate(account_id)
+      // - bust /accounts/details cache so the dashboard /scripts page's "Active Keys X of Y" card  - \\
+      // - reflects the newly-consumed slots on next fetch. matches the obfuscations + script paths. - \\
+      void account_details_cache_invalidate(account_id)
+    }
 
     return NextResponse.json(
       models.ok_response({
@@ -386,6 +393,7 @@ export async function handle_users_post(
 
   // - bust the per-project + owner caches so the next GET reflects the new row immediately. - \\
   void proj_users_cache_invalidate(account_id, project.id)
+  void account_details_cache_invalidate(account_id)
 
   return NextResponse.json(
     models.ok_response({
@@ -464,6 +472,7 @@ export async function handle_users_patch(
 
   // - PATCH mutated the row; bust per-project + owner caches before returning. - \\
   void proj_users_cache_invalidate(account_id, project.id)
+  void account_details_cache_invalidate(account_id)
 
   const __refreshed = await users_dal.user_by_id(__user.id).catch(() => __user)
   return NextResponse.json(
@@ -516,6 +525,7 @@ export async function handle_users_delete(
     audit.audit_log({ event: 'user.delete', metadata: { project_id: project.id, user_id: __user.id, owner_id: account_id, mode: 'claimed' } })
     // - bust per-project + owner caches; the deleted row must not reappear from cache. - \\
     void proj_users_cache_invalidate(account_id, project.id)
+  void account_details_cache_invalidate(account_id)
     return NextResponse.json(
       models.ok_response({ message: 'Deleted user and revoked key' }),
       { status: 200, headers: hdrs },
@@ -536,6 +546,7 @@ export async function handle_users_delete(
 
   // - unclaimed keys are part of the cached merged list too — bust both. - \\
   void proj_users_cache_invalidate(account_id, project.id)
+  void account_details_cache_invalidate(account_id)
 
   return NextResponse.json(
     models.ok_response({ message: 'Deleted unclaimed key' }),

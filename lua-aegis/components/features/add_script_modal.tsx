@@ -11,17 +11,8 @@ import { UploadMinimalistic }     from '@solar-icons/react'
 import { toast }                  from '@hui-component/toast'
 import { csrf_fetch }             from '@/lib/utils'
 import { plan_allows_ffa }        from '@/lib/plan_limits'
-import { ScriptSyntaxError }      from '@/components/features/script_syntax_error'
 import type { useOverlayState }   from '@hui-component/modal'
 import type { account_plan }      from '@/models'
-
-// - shape of the v3 SCRIPT_SYNTAX details payload (see err_response in models/idx/response.models.ts). - \\
-interface syntax_err_state {
-  message      : string
-  source_line ?: number
-  column      ?: number
-  context     ?: string
-}
 
 // !!! TYPES !!! \\
 
@@ -90,17 +81,15 @@ export function AddScriptModal({ plan, project_uuid, state, on_created }: add_sc
     heartbeat  : true,
     fast_mode  : false,
   })
-  const [file,       set_file]       = useState<File | null>(null)
-  const [saving,     set_saving]     = useState(false)
-  const [syntax_err, set_syntax_err] = useState<syntax_err_state | null>(null)
-  const file_ref                     = useRef<HTMLInputElement>(null)
+  const [file,   set_file]   = useState<File | null>(null)
+  const [saving, set_saving] = useState(false)
+  const file_ref             = useRef<HTMLInputElement>(null)
 
   // - reset form on modal close - \\
   const handle_close = () => {
     set_name('')
     set_settings({ ffa_mode: false, silent_mode: false, heartbeat: true, fast_mode: false })
     set_file(null)
-    set_syntax_err(null)
     state.close()
   }
 
@@ -117,7 +106,6 @@ export function AddScriptModal({ plan, project_uuid, state, on_created }: add_sc
     }
 
     set_saving(true)
-    set_syntax_err(null)
 
     try {
       const form = new FormData()
@@ -133,20 +121,6 @@ export function AddScriptModal({ plan, project_uuid, state, on_created }: add_sc
         body  : form,
       })
       const json = await res.json()
-
-      // - 422 SCRIPT_SYNTAX → render inline diagnostics in the modal instead of a toast. server     - \\
-      // - rejected the source before any obfuscation or DB insert ran, so the user can fix the file - \\
-      // - and resubmit without losing any quota.                                                     - \\
-      if (res.status === 422 && json?.code === 'SCRIPT_SYNTAX') {
-        const d = (json.details ?? {}) as Partial<syntax_err_state>
-        set_syntax_err({
-          message    : json.error ?? 'Syntax error',
-          source_line: d.source_line,
-          column     : d.column,
-          context    : d.context,
-        })
-        return
-      }
 
       if (!json.success) {
         toast.danger(json.error ?? 'Failed to create script')
@@ -253,7 +227,7 @@ export function AddScriptModal({ plan, project_uuid, state, on_created }: add_sc
             type    ="file"
             accept  =".lua,.luau"
             className="hidden"
-            onChange={e => { set_syntax_err(null); set_file(e.target.files?.[0] ?? null) }}
+            onChange={e => set_file(e.target.files?.[0] ?? null)}
           />
           <button
             type     ="button"
@@ -264,16 +238,6 @@ export function AddScriptModal({ plan, project_uuid, state, on_created }: add_sc
             <span className="text-[13px] truncate">{file_label}</span>
           </button>
         </div>
-
-        {syntax_err && (
-          <ScriptSyntaxError
-            message     ={syntax_err.message}
-            source_line ={syntax_err.source_line}
-            column      ={syntax_err.column}
-            context     ={syntax_err.context}
-            on_dismiss  ={() => set_syntax_err(null)}
-          />
-        )}
 
       </div>
     </AppModal>

@@ -19,6 +19,12 @@ export interface account_record {
   reg_date_unix   : number
   expiry_date_unix: number
   server_region   : string
+  // - migration 078: monthly obfuscation quota counter. obf_count = consumed this UTC month;       - \\
+  // - obf_period = stored 'YYYY-MM' (null until first consume). dashboard /scripts page reads      - \\
+  // - both to derive remaining quota; the period field lets the UI handle UTC-month rollover the   - \\
+  // - same way the server-side RPC does (reset to 0 when stored period != current).                 - \\
+  obf_count      ?: number | null
+  obf_period     ?: string | null
 }
 
 // - migration 072 left the legacy 'enterprise' value in the postgres enum (additive-only — pg can't  - \\
@@ -30,6 +36,9 @@ function _normalize_plan(raw: string): account_plan {
 
 function _row_to_record(row: Awaited<ReturnType<typeof account_by_id>>): account_record | undefined {
   if (!row) return undefined
+  // - obf_count/obf_period defaulted at this layer so callers can treat them as always-present       - \\
+  // - even on rows predating migration 078. dashboard /scripts page reads them via /accounts/details. - \\
+  const __r = row as typeof row & { obf_count?: number | null; obf_period?: string | null }
   return {
     uuid            : row.id,
     discord_id      : row.discord_id,
@@ -40,6 +49,8 @@ function _row_to_record(row: Awaited<ReturnType<typeof account_by_id>>): account
     reg_date_unix   : row.reg_date_unix,
     expiry_date_unix: row.expiry_date_unix,
     server_region   : row.server_region,
+    obf_count       : __r.obf_count  ?? 0,
+    obf_period      : __r.obf_period ?? null,
   }
 }
 

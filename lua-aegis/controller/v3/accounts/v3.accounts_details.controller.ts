@@ -9,6 +9,7 @@ import * as env                           from '@/lib/env'
 import * as projects                      from '@core/database/dal/projects'
 import * as analytics_dal                 from '@core/database/dal/analytics'
 import * as users_dal                     from '@core/database/dal/users'
+import { unused_count_by_owner }         from '@core/database/dal/unused_keys'
 import { account_details_cache_get,
          account_details_cache_seed }    from '@core/cache/account_details_cache'
 import { __default_settings }            from '@/models/db'
@@ -143,6 +144,26 @@ export async function handle_accounts_details(req: NextRequest, params: { accoun
     }
   }
 
+  // - usage counters for the dashboard "X of Y" cards. compute once here so the UI doesn't need     - \\
+  // - separate roundtrips per stat. active_keys = claimed users + unused keys (same definition the  - \\
+  // - try_consume_keys gate uses); scripts/projects counted via projects DAL helpers. all fail-soft   - \\
+  // - to 0 so a count outage doesn't break the page.                                                  - \\
+  let active_keys_count = 0
+  let scripts_count     = 0
+  let projects_count    = rows.length
+  try {
+    const [__users_n, __unused_n] = await Promise.all([
+      users_dal.users_count_by_owner(account_uuid),
+      unused_count_by_owner(account_uuid),
+    ])
+    active_keys_count = __users_n + __unused_n
+  } catch (err) {
+    console.error('[ - ACCOUNTS DETAILS - ] active_keys count failed:', err)
+  }
+  try {
+    scripts_count = (rows ?? []).reduce((n, r) => n + (r.scripts ?? []).filter(s => s.status === 'active').length, 0)
+  } catch { /* fail-soft */ }
+
   const project_list = rows.map(row => {
     const s = row.settings ?? __default_settings
     return {
@@ -189,6 +210,17 @@ export async function handle_accounts_details(req: NextRequest, params: { accoun
       expiry_date_unix: account.expiry_date_unix,
       server_region   : account.server_region,
       account_id      : '',                              // - intentionally empty in cache · injected per-request - \\
+      // - monthly obfuscation quota (migration 078). dashboard /scripts page computes remaining as     - \\
+      // - cap - obf_count when obf_period matches current UTC month; otherwise displays full cap        - \\
+      // - (period rolls over on the first consume of the new month). nullable for pre-quota account     - \\
+      // - rows (legacy data, won't ever be observed in prod after migration 078 backfill).               - \\
+      obf_count        : account.obf_count  ?? 0,
+      obf_period       : account.obf_period ?? null,
+      // - live counters for the dashboard "X of Y" cards on /scripts (active_keys + scripts +         - \\
+      // - projects). visitor count stays in analytics.stats.registered (already wired in rewards UI).  - \\
+      active_keys_count: active_keys_count,
+      scripts_count    : scripts_count,
+      projects_count   : projects_count,
     },
     projects : project_list as unknown as account_details_response['projects'],
     // - analytics is omitted entirely when ?ignore=analytics; the type cast preserves the response   - \\

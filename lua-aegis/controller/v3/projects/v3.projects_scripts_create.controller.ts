@@ -11,8 +11,8 @@ import * as account_registry              from '@core/database/dal/account_regis
 import { plan_allows_ffa }                from '@/lib/plan_limits'
 import * as plan_enforcement              from '@core/security/plan_enforcement'
 import { wrap_script_static }            from '@core/loader/wrap_script'
-import { validate_wrapped }              from '@core/loader/validate_wrapped'
 import { obfuscate_and_store }           from '@core/loader/luraph'
+import { account_details_cache_invalidate } from '@core/cache/account_details_cache'
 import type { project_script_item }      from '@/models'
 
 // - max upload size: 5 MB - \\
@@ -94,6 +94,17 @@ export async function handle_create_script(
     }
   }
 
+  // - per-plan active-scripts cap. PLAN_LIMITS[plan].scripts is the total ACTIVE script count across - \\
+  // - all owner's projects; reject before DB insert so we don't leave orphan rows on cap-rejection.   - \\
+  // - non-atomic count check (acceptable for human-paced clicks; see scripts_capacity comment).        - \\
+  const __scripts_cap = await plan_enforcement.scripts_capacity(owner_id, 1)
+  if (!__scripts_cap.allowed) {
+    return plan_enforcement.plan_limit_response(
+      `Reached your plan's ${__scripts_cap.cap}-script limit. Upgrade or delete an existing script before adding more.`,
+      hdrs,
+    )
+  }
+
   if (!name) {
     return NextResponse.json(models.err_response('Script name is required', 'BAD_REQUEST'), { status: 400, headers: hdrs })
   }
@@ -152,18 +163,6 @@ export async function handle_create_script(
     } catch (e) {
       console.log('[ - CREATE SCRIPT - ] wrap_script_static threw:', (e as Error).message)
       return NextResponse.json(models.err_response('Failed to wrap script', 'INTERNAL'), { status: 500, headers: hdrs })
-    }
-
-    const validation = validate_wrapped(wrapped_text, raw_text)
-    if (!validation.ok) {
-      return NextResponse.json(
-        models.err_response(validation.message, 'SCRIPT_SYNTAX', {
-          source_line: validation.user_source_line || undefined,    // - omit 0 (error physically inside the wrap header, not user source) - \\
-          column     : validation.column,
-          context    : validation.context,
-        }),
-        { status: 422, headers: hdrs },
-      )
     }
 
     const wrapped_buf = Buffer.from(wrapped_text, 'utf-8')
@@ -229,6 +228,10 @@ export async function handle_create_script(
         { status: 503, headers: hdrs },
       )
     }
+    // - bust /accounts/details cache so the /scripts page "Obfuscations Left" counter reflects     - \\
+    // - the freshly-consumed quota slot on next fetch. parallel patch in v3.script_manage already   - \\
+    // - busts the same cache after PATCH-driven re-obfuscations.                                     - \\
+    await account_details_cache_invalidate(owner_id)
   }
 
   const script: project_script_item = {
