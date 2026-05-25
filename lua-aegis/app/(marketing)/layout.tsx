@@ -22,8 +22,8 @@ import { MarketingNavbar }          from '@/components/marketing/navbar'
 
 const __og_image = '/assets/content/imgbysyntiah.png'
 const __icon     = '/assets/synccodeuploadedcontent/imgb.png'
-const __title    = 'Lua Aegis — anti-leak script delivery for Roblox'
-const __desc     = "Keep your Roblox scripts from getting leaked. Device-locked keys, a whitelist, and a loader that's a pain to rip apart."
+const __title    = 'Lua Aegis - Your #1 Script Whitelister'
+const __desc     = "Your #1 Roblox Script Whitelister. Keep your script protected from crackers, leaks, and unauthorized users."
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://luaegis.net'),
