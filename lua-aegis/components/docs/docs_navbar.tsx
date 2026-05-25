@@ -11,6 +11,13 @@ import { AegisLogo }       from '@/components/icons/aegis_logo'
 import { DocsThemeToggle } from './docs_theme'
 import { DocsSearch }      from './docs_search'
 
+// - links that target the main site (Home / Pricing / Resources / Dashboard) MUST cross-host when    - \\
+// - the navbar renders on docs.luaegis.net — otherwise the browser stays on docs.* and middleware    - \\
+// - 404s the request (host-path mismatch). NEXT_PUBLIC_APP_URL is inlined at build time so this is   - \\
+// - client-safe; empty in dev = relative link = same-host behaviour we already want there.            - \\
+const __app_url = process.env.NEXT_PUBLIC_APP_URL ?? ''
+const __app     = (path: string) => `${__app_url}${path}`
+
 interface nav_item {
   label    : string
   href    ?: string
@@ -25,9 +32,9 @@ interface nav_item {
 }
 
 const __nav: nav_item[] = [
-  { label: 'Home',      href: '/',                                       match: '/', exact: true },
-  { label: 'Pricing',   href: '/pricing',                                match: '/pricing'        },
-  { label: 'Resources', href: '/resources',                              match: '/resources'      },
+  { label: 'Home',      href: __app('/'),                                match: '/', exact: true },
+  { label: 'Pricing',   href: __app('/pricing'),                         match: '/pricing'        },
+  { label: 'Resources', href: __app('/resources'),                       match: '/resources'      },
   { label: 'Discord',   href: 'https://redirect.luaegis.net/discord',    external: true           },
 ]
 
@@ -112,7 +119,7 @@ export function DocsNavbar(_props: { onOpenMobileNav: () => void }) {
         <div className="flex items-center gap-2">
           <DocsSearch />
           <DocsThemeToggle />
-          <Link href="/dashboard" className="!no-underline shrink-0">
+          <Link href={__app('/dashboard')} className="!no-underline shrink-0">
             <Button variant="primary" size="sm">
               Dashboard
             </Button>
