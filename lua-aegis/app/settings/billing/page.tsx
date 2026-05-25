@@ -1,7 +1,8 @@
 'use client'
 
 // - billing settings tab — current plan + extend membership + invite history - \\
-import { useState, useEffect }          from 'react'
+import { useState, useEffect, Suspense } from 'react'
+import { useSearchParams }              from 'next/navigation'
 import { cn, csrf_fetch }               from '@/lib/utils'
 import { useSettingsContext }            from '../_context'
 import { fmt_date, get_plan_chip_color } from '../_shared'
@@ -22,17 +23,33 @@ import type { account_detail }           from '@/models'
 // - BILLING PAGE - \\
 
 /**
- * @description billing settings page — current plan card + extend membership + invite history
+ * @description billing settings page — current plan card + extend membership + invite history.
+ *   uses `useSearchParams` for the ?invite= handoff so the export is wrapped in Suspense (Next 15
+ *   requires a Suspense boundary around any client component that reads search params).
  * @returns {JSX.Element}
  */
 export default function BillingPage() {
+  return (
+    <Suspense fallback={null}>
+      <BillingPageInner />
+    </Suspense>
+  )
+}
+
+function BillingPageInner() {
 
   const { user, account, account_loading, on_plan_update } = useSettingsContext()
 
   const plan    = account ? plan_label(account.plan) : '—'
   const is_paid = !!account && account.plan !== 'free'
 
-  const [invite_code,    set_invite_code]    = useState('')
+  // - ?invite=CODE handoff from the management bot's /invite generate DM (Extend Membership button). - \\
+  // - sanitised to the same alphanumeric+16-char shape the form's onChange enforces so a tampered     - \\
+  // - link can't bypass input validation.                                                              - \\
+  const __search_params  = useSearchParams()
+  const __url_invite     = (__search_params.get('invite') ?? '').replace(/[^A-Za-z0-9]/g, '').slice(0, 16)
+
+  const [invite_code,    set_invite_code]    = useState(__url_invite)
   const [invite_status,  set_invite_status]  = useState<'idle' | 'loading' | 'success' | 'error'>('idle')
   const [invite_msg,     set_invite_msg]     = useState('')
   const [invite_history, set_invite_history] = useState<{ plan: string; invited_at: string; invited_by: string; invite_code: string }[]>([])
