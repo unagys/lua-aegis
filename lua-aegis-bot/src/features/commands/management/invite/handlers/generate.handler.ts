@@ -39,11 +39,15 @@ function build_invite_dm(code: string, plan_type: string, expires_at: string | n
         ]),
       ]),
 
-      // - action container - \\
+      // - action container. action buttons are link-based: previously they were callback buttons     - \\
+      // - (custom_id 'invite_create_account' / 'invite_extend_membership') but the admin bot has no   - \\
+      // - button router, so every click 3s-timed-out into "This interaction failed". the dashboard    - \\
+      // - reads ?invite=<code> on both pages and prefills the form, so a single link delivers the     - \\
+      // - same UX without needing a click-handler round-trip.                                          - \\
       component.container([
         component.action_row(
-          component.success_button('Create Account',      'invite_create_account'),
-          component.secondary_button('Extend Membership', 'invite_extend_membership'),
+          component.link_button('Create Account',    `${cfg.url_dashboard}/login?tab=signup&invite=${encodeURIComponent(code)}`),
+          component.link_button('Extend Membership', `${cfg.url_dashboard}/settings/billing?invite=${encodeURIComponent(code)}`),
         ),
         component.divider(),
         component.action_row(

@@ -80,6 +80,7 @@ export const cfg = {
   is_dev              : process.env.NODE_ENV === 'development',
 
   // - link button urls - \\
+  url_dashboard       : optional_env('URL_DASHBOARD', 'https://luaegis.net'),
   url_faq             : optional_env('URL_FAQ',       'https://luaaegis.com/faq'),
   url_bot_invite      : optional_env('URL_BOT_INVITE', 'https://luaaegis.com/bot'),
   url_api_docs        : optional_env('URL_API_DOCS',  'https://luaaegis.com/docs'),

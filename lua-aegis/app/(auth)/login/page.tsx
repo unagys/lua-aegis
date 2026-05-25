@@ -29,14 +29,18 @@ function LoginPageInner() {
   const __url_dc_id      = search_params.get('discord_id')
   const __url_dc_user    = search_params.get('discord_username')
   const __url_error      = search_params.get('error')
+  // - ?invite=CODE handoff from the management bot's /invite generate DM (Create Account button). - \\
+  // - strips to the same alphanumeric+16-char shape the form's onChange enforces, so a tampered    - \\
+  // - link can't bypass input validation. forces tab=signup so the user lands on the right form.   - \\
+  const __url_invite     = (search_params.get('invite') ?? '').replace(/[^A-Za-z0-9]/g, '').slice(0, 16)
 
-  const [tab,          set_tab]          = useState<'login' | 'signup'>(__url_tab === 'signup' ? 'signup' : 'login')
+  const [tab,          set_tab]          = useState<'login' | 'signup'>(__url_invite || __url_tab === 'signup' ? 'signup' : 'login')
   const [api_key,      set_api_key]      = useState('')
   const [show_key,     set_show_key]     = useState(false)
   const [discord_id,       set_discord_id]       = useState(__url_dc_id   ?? '')
   const [discord_username, set_discord_username] = useState(__url_dc_user ?? '')
   const [discord_connected, set_discord_connected] = useState(!!__url_dc_id)
-  const [invite_code,  set_invite_code]  = useState('')
+  const [invite_code,  set_invite_code]  = useState(__url_invite)
   const [loading,      set_loading]      = useState(false)
   const [signup_loading, set_signup_loading] = useState(false)
   const [error,        set_error]        = useState<string | null>(
