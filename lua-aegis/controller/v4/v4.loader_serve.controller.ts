@@ -6,7 +6,8 @@ import * as rate_limit                     from '@core/security/rateLimit'
 import * as middleware                     from '@core/security/requestGuard'
 import * as projects_dal                   from '@core/database/dal/projects'
 import { build_bootstrap }                from '@core/loader/build_bootstrap'
-import { __rl_api_public }                from '@/lib/constants'
+import { __rl_api_public,
+         __loader_allowed_ua_patterns }   from '@/lib/constants'
 import { env }                            from '@/lib/env'
 
 // - standard UUID format: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx - \\
@@ -66,22 +67,26 @@ export async function handle_loader_serve(
     return new NextResponse('-- rate_limit\n', { status: 429, headers: hdrs })
   }
 
-  // - fingerprint-only executor gate. UA is too easy to spoof and varies too much across versions —  - \\
-  // - the executor-injected `<name>-fingerprint` header is the canonical signal (and the same value  - \\
-  // - the v9 auth flow re-validates against). allowlist sourced from                                  - \\
-  // - models/executor-fingerprint/allowed.json via requestGuard.                                       - \\
-  // -                                                                                                   - \\
+  // - executor gate — pass if EITHER the UA matches the allowlist OR the request carries a known    - \\
+  // - `<name>-fingerprint` header. UA list = models/executor-useragent/allowed.json; fingerprint     - \\
+  // - allowlist = models/executor-fingerprint/allowed.json (both compiled at module load).            - \\
+  // -                                                                                                  - \\
+  // -   UA primary, fingerprint fallback — most legit executors send a recognizable UA so the         - \\
+  // -   common path skips the header scan entirely. fingerprint catches executors with quirky or new   - \\
+  // -   UAs that aren't in the list yet, as long as their auth-flow fingerprint header is present.     - \\
+  // -                                                                                                    - \\
   // -   get_executor_fingerprint returns null when zero known fingerprint headers are present OR when   - \\
-  // -   two+ are present (multi-header injection attempt). both cases = kick.                           - \\
+  // -   two+ are present (multi-header injection attempt). both cases = kick when UA also missed.       - \\
   // -                                                                                                     - \\
-  // - browsers never reach this handler — middleware rewrites them to /forbidden first based on Accept   - \\
-  // - + UA shape. vanilla Roblox HttpService (no executor) has no fingerprint header → kicks here.        - \\
-  // -                                                                                                       - \\
-  // - kick payload returned at status 200 so game:HttpGet resolves and the executor actually runs the      - \\
-  // - kick line — status 403 would make many executors throw on HttpGet before the kick evaluates.         - \\
-  const __fp = middleware.get_executor_fingerprint(req)
-  if (!__fp) {
-    return new NextResponse(__KICK_LUA, { status: 200, headers: { ...hdrs, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } })
+  // - kick payload returned at status 200 so game:HttpGet resolves and the executor actually runs the    - \\
+  // - kick line — status 403 would make many executors throw on HttpGet before the kick evaluates.       - \\
+  const ua    = req.headers.get('user-agent') ?? ''
+  const ua_ok = __loader_allowed_ua_patterns.some(re => re.test(ua))
+  if (!ua_ok) {
+    const __fp = middleware.get_executor_fingerprint(req)
+    if (!__fp) {
+      return new NextResponse(__KICK_LUA, { status: 200, headers: { ...hdrs, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } })
+    }
   }
 
   // - strip .lua extension if present - \\

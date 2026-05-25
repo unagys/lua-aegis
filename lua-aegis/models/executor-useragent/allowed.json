@@ -1,25 +1,27 @@
 {
-  "description": "Allowed executor User-Agent patterns for the lua-aegis loader. SINGLE SOURCE OF TRUTH — consumed by lib/constants.ts (compiled to RegExp[] at module load) and by app/api/executor-compability.lua/route.ts (compatibility check). Update this file to add or remove supported executors.",
+  "description": "Allowed executor User-Agent patterns for the lua-aegis loader. SINGLE SOURCE OF TRUTH — consumed by lib/constants.ts (compiled to RegExp[] at module load), used by middleware.ts (browser → /forbidden rewrite) AND the v4 loader-serve handler (UA primary gate, fingerprint fallback). Patterns use the `(^|\\s)Name/version` anchor to defeat substring spoofing like `curl -A 'Delta'` — every entry must keep the leading word-boundary + `/version` shape.",
   "patterns": [
-    {
-      "name" : "Roblox WinInet",
-      "match": "(^|\\s)Roblox/WinInet\\b",
-      "flags": ""
-    },
-    {
-      "name" : "Seliware",
-      "match": "(^|\\s)Seliware/[\\w.-]+",
-      "flags": "i"
-    },
-    {
-      "name" : "Volt",
-      "match": "(^|\\s)Volt/[\\w.-]+",
-      "flags": "i"
-    },
-    {
-      "name" : "Delta",
-      "match": "(^|\\s)Delta/[\\w.-]+",
-      "flags": "i"
-    }
+    { "name": "Roblox WinInet", "match": "(^|\\s)Roblox/WinInet\\b",                "flags": ""  },
+    { "name": "Roblox",         "match": "(^|\\s)Roblox/[\\w.-]+",                  "flags": "i" },
+    { "name": "Arceus",         "match": "(^|\\s)Arceus(?:X)?/[\\w.-]+",            "flags": "i" },
+    { "name": "Codex",          "match": "(^|\\s)Codex/[\\w.-]+",                   "flags": "i" },
+    { "name": "Delta",          "match": "(^|\\s)Delta/[\\w.-]+",                   "flags": "i" },
+    { "name": "MacSploit",      "match": "(^|\\s)MacSploit/[\\w.-]+",               "flags": "i" },
+    { "name": "Opiumware",      "match": "(^|\\s)Opiumware/[\\w.-]+",               "flags": "i" },
+    { "name": "Potassium",      "match": "(^|\\s)Potassium/[\\w.-]+",               "flags": "i" },
+    { "name": "Real",           "match": "(^|\\s)Real/[\\w.-]+",                    "flags": "i" },
+    { "name": "Ronix Exploit",  "match": "(^|\\s)Ronix(?:Exploit)?/[\\w.-]+",       "flags": "i" },
+    { "name": "Seliware",       "match": "(^|\\s)Seliware/[\\w.-]+",                "flags": "i" },
+    { "name": "SirHurt",        "match": "(^|\\s)SirHurt/[\\w.-]+",                 "flags": "i" },
+    { "name": "Solara",         "match": "(^|\\s)Solara/[\\w.-]+",                  "flags": "i" },
+    { "name": "Synapse Z",      "match": "(^|\\s)Synapse(?:Z)?/[\\w.-]+",           "flags": "i" },
+    { "name": "Trigon",         "match": "(^|\\s)Trigon/[\\w.-]+",                  "flags": "i" },
+    { "name": "Vega",           "match": "(^|\\s)Vega/[\\w.-]+",                    "flags": "i" },
+    { "name": "Velocity",       "match": "(^|\\s)Velocity/[\\w.-]+",                "flags": "i" },
+    { "name": "Void Client",    "match": "(^|\\s)Void(?:Client)?/[\\w.-]+",         "flags": "i" },
+    { "name": "Volt",           "match": "(^|\\s)Volt/[\\w.-]+",                    "flags": "i" },
+    { "name": "Wave",           "match": "(^|\\s)Wave(?: Windows)?/[\\w.-]+",       "flags": "i" },
+    { "name": "Xeno",           "match": "(^|\\s)Xeno/[\\w.-]+",                    "flags": "i" },
+    { "name": "YuBX",           "match": "(^|\\s)YuBX/[\\w.-]+",                    "flags": "i" }
   ]
 }
