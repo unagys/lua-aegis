@@ -79,9 +79,13 @@ export const cfg = {
   // - dev mode - \\
   is_dev              : process.env.NODE_ENV === 'development',
 
-  // - link button urls - \\
-  url_dashboard       : optional_env('URL_DASHBOARD', 'https://luaegis.net'),
-  url_faq             : optional_env('URL_FAQ',       'https://luaaegis.com/faq'),
-  url_bot_invite      : optional_env('URL_BOT_INVITE', 'https://luaaegis.com/bot'),
-  url_api_docs        : optional_env('URL_API_DOCS',  'https://luaaegis.com/docs'),
+  // - link button urls used in the /invite generate DM panel. defaults point at the canonical    - \\
+  // - luaegis.net subdomains; override per-deploy via env if a staging instance needs different   - \\
+  // - targets. previous defaults used a luaaegis.com typo + landed on pages that didn't exist.    - \\
+  // - bot invite URL builds the user-bot's OAuth authorize link (permissions=8 = Administrator,   - \\
+  // - matching the user-bot's runtime gate; see has_administrator in lua-aegis-user-bot).          - \\
+  url_dashboard       : optional_env('URL_DASHBOARD',  'https://luaegis.net'),
+  url_faq             : optional_env('URL_FAQ',        'https://docs.luaegis.net/docs/user-manual/faq'),
+  url_bot_invite      : optional_env('URL_BOT_INVITE', 'https://discord.com/oauth2/authorize?client_id=1500834291129651200&permissions=8&scope=bot+applications.commands'),
+  url_api_docs        : optional_env('URL_API_DOCS',   'https://docs.luaegis.net/docs/api-reference'),
 }
