@@ -299,7 +299,10 @@ export const env = {
   // -                  one place to change the destination if an invite rotates.                       - \\
   docs_url         : require_url_in_prod('NEXT_PUBLIC_DOCS_URL',     'http://192.168.1.5:3000'),
   sdk_url          : require_url_in_prod('NEXT_PUBLIC_SDK_URL',      'http://192.168.1.5:3000'),
-  redirect_url     : require_url_in_prod('NEXT_PUBLIC_REDIRECT_URL', 'http://192.168.1.5:3000'),
+  // -   redirect_url — optional: subdomain not required to be live before this app boots. falls back  - \\
+  // -                 to direct discord invite so footer links still work until redirect.luaegis.net   - \\
+  // -                 has DNS + nginx wired up.                                                         - \\
+  redirect_url     : optional_env('NEXT_PUBLIC_REDIRECT_URL', 'https://discord.gg/getsades'),
   // - CORS allowlist for api subdomain. comma-separated origins (e.g. https://luaegis.net,https://www.luaegis.net). - \\
   // - falls back to [app_url] when unset.                                                                  - \\
   cors_allowed_origins: parse_origins('CORS_ALLOWED_ORIGINS', require_url_in_prod('NEXT_PUBLIC_APP_URL', 'http://192.168.1.5:3000')),
