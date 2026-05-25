@@ -3132,9 +3132,17 @@ lua_aegis.bootstrapper.steps = {
         if not init_response then
             local __error_message = stdlib.tostring(init_error or '')
             lua_aegis.dev.log('init', 'FATAL: ' .. __error_message)
-            -- - OUTDATED_LOADER: wipe workspace cache so next execute re-downloads fresh loader - \\
+            -- - OUTDATED_LOADER: wipe workspace cache, re-fetch fresh luaegisinit and re-run - \\
             if __error_message:find('OUTDATED_LOADER', 1, true) then
                 stdlib.pcall(function() delfile('aegis_' .. config.script_uuid .. '.luau') end)
+                local __fresh_src = lua_aegis.http.get_raw(__resolved_base_url .. '/scripts/v4/req/luaegisinit.luau')
+                if __fresh_src then
+                    local __fresh_fn = loadstring(__fresh_src)
+                    if type(__fresh_fn) == 'function' then
+                        __fresh_fn()
+                        return false
+                    end
+                end
                 __sealed_kick_by_key('outdated_loader')
                 return false
             end
