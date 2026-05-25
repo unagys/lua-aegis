@@ -1,4 +1,5 @@
-import { NextRequest } from 'next/server'
+import { NextRequest }                  from 'next/server'
+import __allowed_executor_fingerprints from '@/models/executor-fingerprint/allowed.json'
 
 // !!! REPLAY PROTECTION !!! \\
 // - DEPRECATED: this in-memory nonce map is per-process (per-Lambda on serverless) — replaying  - \\
@@ -124,23 +125,14 @@ export function get_client_ip(req: NextRequest): string {
 // - ending in `-fingerprint`, which let an attacker prepend e.g. `aaaa-fingerprint:<chosen>` and  - \\
 // - have iteration return that value first → fully attacker-controlled HWID at /init. now only   - \\
 // - this curated set is honoured AND if more than one is present we refuse (no legitimate         - \\
-// - executor injects two). add new executors here as they ship — never widen the regex.            - \\
-const __known_fingerprint_headers: ReadonlySet<string> = new Set([
-  'executor-fingerprint',                // - generic fallback used by some clients - \\
-  'macsploit-fingerprint',
-  'synapse-fingerprint',
-  'krampus-fingerprint',
-  'wave-fingerprint',
-  'delta-fingerprint',
-  'argon-fingerprint',
-  'potassium-fingerprint',
-  'solara-fingerprint',
-  'xeno-fingerprint',
-  'seliware-fingerprint',
-  'awp-fingerprint',
-  'fluxus-fingerprint',
-  'velocity-fingerprint',
-])
+// - executor injects two).                                                                          - \\
+// -                                                                                                  - \\
+// - SOURCE OF TRUTH = models/executor-fingerprint/allowed.json (imported at the top of this file). - \\
+// - compile the JSON entries to a Set here so the JSON and this guard never drift. add or remove    - \\
+// - executors by editing the JSON only — this file should not have to change again.                  - \\
+const __known_fingerprint_headers: ReadonlySet<string> = new Set(
+  __allowed_executor_fingerprints.executors.map(e => e.header.toLowerCase()),
+)
 
 /**
  * @description find executor fingerprint header auto-injected by the executor.

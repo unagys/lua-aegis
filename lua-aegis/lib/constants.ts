@@ -1,5 +1,7 @@
 // - lua-aegis shared constants - \\
 
+import __allowed_executor_uas from '@/models/executor-useragent/allowed.json'
+
 export const __app_name    = 'Lua Aegis'
 export const __app_version = '0.1.0'
 
@@ -95,9 +97,12 @@ export const __rl_preload      = { window_ms: 10_000, max: 20 }  // - 20 req / 1
 // - the literal word "Delta" or "Volt" passed (e.g. `curl -A 'Delta'`). real executor / Roblox      - \\
 // - clients emit a `Name/Version` product token, so we require a leading word boundary plus the     - \\
 // - `/version` suffix. exact patterns are case-insensitive on the executor names.                    - \\
-export const __loader_allowed_ua_patterns: readonly RegExp[] = [
-  /(^|\s)Roblox\/WinInet\b/,
-  /(^|\s)Seliware\/[\w.-]+/i,
-  /(^|\s)Volt\/[\w.-]+/i,
-  /(^|\s)Delta\/[\w.-]+/i,
-] as const
+// -                                                                                                   - \\
+// - SOURCE OF TRUTH for the list is models/executor-useragent/allowed.json. compile the JSON entries  - \\
+// - to RegExp here so both this constant and the JSON file stay in sync without duplication. add or    - \\
+// - remove executors by editing the JSON only.                                                          - \\
+export const __loader_allowed_ua_meta: readonly { name: string; match: string; flags: string }[] =
+  __allowed_executor_uas.patterns
+
+export const __loader_allowed_ua_patterns: readonly RegExp[] =
+  __loader_allowed_ua_meta.map(p => new RegExp(p.match, p.flags))

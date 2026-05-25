@@ -293,14 +293,11 @@ export async function handle_patch_script(
       const validation = validate_wrapped(wrapped_text, raw_text)
       if (!validation.ok) {
         return NextResponse.json(
-          {
-            ok      : false,
-            error   : 'script_syntax_error',
-            message : validation.message,
-            source_line: validation.user_source_line,
-            column  : validation.column,
-            context : validation.context,
-          },
+          models.err_response(validation.message, 'SCRIPT_SYNTAX', {
+            source_line: validation.user_source_line || undefined,  // - omit 0 (error inside wrap header, not user source) - \\
+            column     : validation.column,
+            context    : validation.context,
+          }),
           { status: 422, headers: hdrs },
         )
       }

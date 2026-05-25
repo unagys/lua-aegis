@@ -1,0 +1,25 @@
+{
+  "description": "Allowed executor User-Agent patterns for the lua-aegis loader. SINGLE SOURCE OF TRUTH — consumed by lib/constants.ts (compiled to RegExp[] at module load) and by app/api/executor-compability.lua/route.ts (compatibility check). Update this file to add or remove supported executors.",
+  "patterns": [
+    {
+      "name" : "Roblox WinInet",
+      "match": "(^|\\s)Roblox/WinInet\\b",
+      "flags": ""
+    },
+    {
+      "name" : "Seliware",
+      "match": "(^|\\s)Seliware/[\\w.-]+",
+      "flags": "i"
+    },
+    {
+      "name" : "Volt",
+      "match": "(^|\\s)Volt/[\\w.-]+",
+      "flags": "i"
+    },
+    {
+      "name" : "Delta",
+      "match": "(^|\\s)Delta/[\\w.-]+",
+      "flags": "i"
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "description": "Allowed executor fingerprint HTTP headers. SINGLE SOURCE OF TRUTH — consumed by core/security/requestGuard.ts (the get_executor_fingerprint() gate that drives every auth_init / auth_start / heartbeat HWID lookup). Executors whose `<name>-fingerprint` header is NOT in this list are refused at the auth gate. To add a new supported executor, append one entry here — never widen the matching loop in requestGuard.",
+  "executors": [
+    { "name": "Arceus",        "header": "arceus-fingerprint"        },
+    { "name": "Codex",         "header": "codex-fingerprint"         },
+    { "name": "Delta",         "header": "delta-fingerprint"         },
+    { "name": "MacSploit",     "header": "macsploit-fingerprint"     },
+    { "name": "Opiumware",     "header": "opiumware-fingerprint"     },
+    { "name": "Potassium",     "header": "potassium-fingerprint"     },
+    { "name": "Real",          "header": "real-fingerprint"          },
+    { "name": "Ronix Exploit", "header": "ronixexploit-fingerprint"  },
+    { "name": "Seliware",      "header": "seliware-fingerprint"      },
+    { "name": "SirHurt",       "header": "sirhurt-fingerprint"       },
+    { "name": "Solara",        "header": "solara-fingerprint"        },
+    { "name": "Synapse Z",     "header": "syn-fingerprint"           },
+    { "name": "Trigon",        "header": "trigon-fingerprint"        },
+    { "name": "Vega",          "header": "vega-fingerprint"          },
+    { "name": "Velocity",      "header": "velocity-fingerprint"      },
+    { "name": "Void Client",   "header": "voidclient-fingerprint"    },
+    { "name": "Volt",          "header": "volt-fingerprint"          },
+    { "name": "Wave",          "header": "wave-fingerprint"          },
+    { "name": "Xeno",          "header": "xeno-fingerprint"          },
+    { "name": "YuBX",          "header": "yubx-fingerprint"          },
+    { "name": "Generic",       "header": "executor-fingerprint"      }
+  ]
+}
