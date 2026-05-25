@@ -336,11 +336,22 @@ export function ManageUsersModal({ state, project }: manage_users_modal_props) {
       const json = await res.json()
       if (!json.success) { toast.danger(json.error ?? 'Import failed'); return }
 
-      const { imported = 0 } = (json.data ?? {}) as { imported?: number }
+      // - controller response (post-refactor): { total_requested, total_generated, total_skipped,    - \\
+      // - generated[], skipped[{ discord_id, reason }] }. previously read .imported which doesn't     - \\
+      // - exist on this shape and always fell back to 0 — toast said "0 entries" even on success.     - \\
+      // - merge two skip sources: __skipped = frontend CSV filter (rows without a valid Discord ID    - \\
+      // - so we never even POSTed them), server total_skipped = dedupes / already-whitelisted /        - \\
+      // - race-lost. user sees one consolidated count.                                                  - \\
+      const { total_generated = 0, total_skipped = 0 } = (json.data ?? {}) as {
+        total_generated?: number
+        total_skipped  ?: number
+      }
+      const __all_skipped = __skipped + total_skipped
+      const __total_rows  = __skipped + __entries.length
       toast.success(
-        __skipped > 0
-          ? `Imported ${imported} entries · ${__skipped} skipped (no Discord ID)`
-          : `Imported ${imported} entries`,
+        __all_skipped > 0
+          ? `Imported ${total_generated} of ${__total_rows} entries · ${__all_skipped} skipped`
+          : `Imported ${total_generated} entries`,
       )
       // - reset wizard so a follow-up import starts fresh - \\
       void __handle_file_pick(null)

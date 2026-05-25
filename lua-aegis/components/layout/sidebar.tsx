@@ -16,6 +16,7 @@ import { useSession,
 
 import { Button }                     from '@hui-component/button'
 import { Chip }                       from '@hui-component/chip'
+import { Skeleton }                   from '@hui-component/skeleton'
 import { Drawer, useOverlayState }    from '@hui-component/drawer'
 
 // !!! TYPE RE-EXPORT !!! \\
@@ -76,8 +77,24 @@ function SubLink({ item }: { item: resolved_sub_item }) {
  */
 function ProfileHero() {
 
-  const { user }   = useSession()
-  const avatar_url = user?.avatar
+  const { user } = useSession()
+
+  // - the dashboard layout is auth-gated by middleware, so reaching here with user === null means - \\
+  // - the session JWT cookie is still hydrating (TopbarProvider populates it on mount). render     - \\
+  // - skeletons in the same dimensions as the real hero so the row doesn't shift on populate.     - \\
+  if (!user) {
+    return (
+      <div className="flex items-center gap-4 pb-5 mb-1" aria-label="Loading account">
+        <Skeleton className="w-16 h-16 rounded-2xl shrink-0" />
+        <div className="min-w-0 flex-1 space-y-2">
+          <Skeleton className="w-28 h-5 rounded-md" />
+          <Skeleton className="w-12 h-5 rounded-full" />
+        </div>
+      </div>
+    )
+  }
+
+  const avatar_url = user.avatar
     ? `https://cdn.discordapp.com/avatars/${user.discord_id}/${user.avatar}.png?size=128`
     : null
 
@@ -100,21 +117,21 @@ function ProfileHero() {
           {avatar_url ? (
             <img
               src      ={avatar_url}
-              alt      ={user?.username ?? ''}
+              alt      ={user.username}
               width    ={64}
               height   ={64}
               className="w-full h-full object-cover"
             />
           ) : (
             <span className="text-xl text-white/35 font-medium">
-              {user?.username?.[0]?.toUpperCase() ?? '?'}
+              {user.username[0]?.toUpperCase() ?? '?'}
             </span>
           )}
         </div>
       </div>
       <div className="min-w-0">
         <p className="text-[20px] font-medium text-white/90 truncate group-hover:text-white transition-colors" style={{ letterSpacing: '-0.25px' }}>
-          {user?.username ?? '—'}
+          {user.username}
         </p>
         <div className="flex items-center gap-2 mt-1.5">
           <Chip variant="soft" size="sm">{get_plan(user)}</Chip>

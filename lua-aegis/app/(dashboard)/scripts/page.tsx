@@ -25,7 +25,8 @@ import { Dropdown, Label }                 from '@hui-component/dropdown'
 import { Table }                           from '@hui-component/table'
 import { Skeleton }                        from '@hui-component/skeleton'
 import { Switch }                          from '@hui-component/switch'
-import { ProgressBar }                     from '@hui-component/progress'
+import { ProgressBar, ProgressCircle }     from '@hui-component/progress'
+import { Popover }                         from '@hui-component/popover'
 import type { project_list_item,
               project_script_item,
               account_project,
@@ -415,12 +416,21 @@ export default function ScriptsPage() {
   const __effective_used       = obf_period === __current_utc_period ? obf_count : 0
   const obf_remaining          = obf_limit === Infinity ? Infinity : Math.max(obf_limit - __effective_used, 0)
 
-  // - format helpers for "X / Y" stat cards. Infinity rendered as ∞ (max plan); otherwise plain N.    - \\
-  const __cap_str = (n: number): string => n === Infinity ? '∞' : String(n)
-  const obf_remaining_display     = `${__cap_str(obf_remaining)}x`
-  const scripts_total_display     = `${scripts_used} / ${__cap_str(PLAN_LIMITS[plan].scripts)}`
-  const projects_total_display    = `${projects_used} / ${__cap_str(PLAN_LIMITS[plan].projects)}`
-  const active_keys_display       = `${active_keys_used} / ${__cap_str(PLAN_LIMITS[plan].active_keys)}`
+  // - stat-card descriptor: used count is the primary value; cap drives the ring + popover copy. - \\
+  // - unlimited plans (Infinity cap) skip the ring and the popover swaps to an "unlimited" line.   - \\
+  const __scripts_cap     = PLAN_LIMITS[plan].scripts
+  const __projects_cap    = PLAN_LIMITS[plan].projects
+  const __active_keys_cap = PLAN_LIMITS[plan].active_keys
+
+  // - obfuscations stat is special: we already know REMAINING (limit - used), so derive used back.  - \\
+  const __obf_used = obf_limit === Infinity ? 0 : Math.max(obf_limit - obf_remaining, 0)
+
+  // - percentage helper. Infinity caps render at 0% (no ring shown anyway). - \\
+  const __pct = (used: number, cap: number) =>
+    cap === Infinity ? 0 : Math.min(100, Math.round((used / cap) * 100))
+
+  // - human-readable formatter for big numbers in card values + popover copy. - \\
+  const __fmt = (n: number) => n.toLocaleString()
 
   if (loading) return (
     <div className="space-y-5">
@@ -443,32 +453,99 @@ export default function ScriptsPage() {
         </span>
       </div>
 
-      {/* - stat cards - */}
+      {/* - stat cards — click any card → popover with remaining + cap copy. ProgressCircle on the - */}
+      {/* - right of the value shows usage %; hidden on unlimited plans (Infinity cap).             - */}
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
         {([
-          { label: 'Scripts',             value: scripts_total_display,     accent: false },
-          { label: 'Active Keys',         value: active_keys_display,       accent: true  },
-          { label: 'Obfuscations Left',   value: obf_remaining_display,     accent: false },
-          { label: 'Projects',            value: projects_total_display,    accent: false },
-        ] as const).map(card => (
-          <Card key={card.label} className={cn('relative overflow-hidden', card.accent && 'border-violet-500/20')}>
-            {card.accent && (
-              <div
-                className="absolute -top-8 -right-8 w-24 h-24 rounded-full pointer-events-none"
-                style={{ background: 'radial-gradient(circle, rgba(139,92,246,0.15) 0%, transparent 70%)' }}
-              />
-            )}
-            <Card.Content className="flex flex-col gap-2 px-3 py-3 items-start justify-start">
-              <span className="text-sm text-foreground/40">{card.label}</span>
-              <span className={cn(
-                'text-[2rem] font-medium tracking-tight leading-none',
-                card.accent ? 'text-violet-300' : 'text-foreground',
-              )}>
-                {card.value}
-              </span>
-            </Card.Content>
-          </Card>
-        ))}
+          { id: 'scripts',     label: 'Scripts',           unit: 'scripts',           used: scripts_used,     cap: __scripts_cap,     accent: false },
+          { id: 'active_keys', label: 'Active Keys',       unit: 'active keys',       used: active_keys_used, cap: __active_keys_cap, accent: true  },
+          { id: 'obfuscation', label: 'Obfuscations Used', unit: 'obfuscations',      used: __obf_used,       cap: obf_limit,         accent: false },
+          { id: 'projects',    label: 'Projects',          unit: 'projects',          used: projects_used,    cap: __projects_cap,    accent: false },
+        ] as const).map(card => {
+
+          const __unlimited = card.cap === Infinity
+          const __remaining = __unlimited ? Infinity : Math.max(card.cap - card.used, 0)
+          const __pct_value = __pct(card.used, card.cap)
+
+          return (
+            <Popover key={card.id}>
+              <Popover.Trigger>
+                <button
+                  type     ="button"
+                  aria-label={`${card.label} — show usage`}
+                  className="text-left rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-foreground/20"
+                >
+                  <Card className={cn('relative overflow-hidden transition-colors hover:bg-foreground/[0.012]', card.accent && 'border-violet-500/20')}>
+                    {card.accent && (
+                      <div
+                        className="absolute -top-8 -right-8 w-24 h-24 rounded-full pointer-events-none"
+                        style={{ background: 'radial-gradient(circle, rgba(139,92,246,0.15) 0%, transparent 70%)' }}
+                      />
+                    )}
+                    <Card.Content className="flex flex-col gap-2 px-3 py-3 items-start justify-start">
+                      <span className="text-sm text-foreground/40">{card.label}</span>
+                      <div className="flex items-center gap-3 w-full">
+                        <span className={cn(
+                          'text-[2rem] font-medium tracking-tight leading-none',
+                          card.accent ? 'text-violet-300' : 'text-foreground',
+                        )}>
+                          {__fmt(card.used)}
+                        </span>
+
+                        {/* - right-side indicator. always present so all 4 cards balance: limited cards    - */}
+                        {/* - show the ring with a clearly visible track (default theme one is too faint at  - */}
+                        {/* - low percentages), unlimited cards show an ∞ glyph instead — communicates "no    - */}
+                        {/* - cap" without faking a 0%-ring that misreads as "almost maxed".                  - */}
+                        <div className="ml-auto flex items-center justify-center w-8 h-8 shrink-0">
+                          {__unlimited ? (
+                            <span
+                              aria-label={`${card.label} — unlimited on your plan`}
+                              className ={cn(
+                                'text-[22px] leading-none font-light',
+                                card.accent ? 'text-violet-300/70' : 'text-foreground/30',
+                              )}
+                            >
+                              &infin;
+                            </span>
+                          ) : (
+                            <ProgressCircle
+                              aria-label={`${card.label} usage`}
+                              color    ={card.accent ? 'accent' : 'success'}
+                              value    ={__pct_value}
+                              className="translate-y-px [&_circle:first-child]:stroke-foreground/15"
+                            >
+                              <ProgressCircle.Track>
+                                <ProgressCircle.TrackCircle />
+                                <ProgressCircle.FillCircle />
+                              </ProgressCircle.Track>
+                            </ProgressCircle>
+                          )}
+                        </div>
+                      </div>
+                    </Card.Content>
+                  </Card>
+                </button>
+              </Popover.Trigger>
+              <Popover.Content placement="bottom start" className="max-w-72">
+                <Popover.Dialog>
+                  <Popover.Heading className="text-[13px] font-medium text-foreground/85">
+                    {__unlimited ? 'Unlimited' : 'Remaining'}
+                  </Popover.Heading>
+                  <p className="mt-1.5 text-[12.5px] text-foreground/55 leading-relaxed">
+                    {__unlimited
+                      ? `Your plan includes unlimited ${card.unit}. Use as many as you need.`
+                      : <>
+                          You have <span className="font-medium text-foreground/85">{__fmt(__remaining)}</span> {card.unit} remaining out of <span className="font-medium text-foreground/85">{__fmt(card.cap)}</span> on your plan
+                          {__pct_value >= 90 && <span className="text-amber-300/90"> &middot; cap nearly reached</span>}
+                          .
+                        </>
+                    }
+                  </p>
+                </Popover.Dialog>
+              </Popover.Content>
+            </Popover>
+          )
+        })}
       </div>
 
       {/* - empty state - */}
