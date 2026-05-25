@@ -4,16 +4,14 @@
 // - /project/[uuid]. parallels useManageGuildLink: lazy name lookup with a module-level cache so the   - \\
 // - sidebar and the page itself don't refetch.                                                          - \\
 
-import { useEffect, useState } from 'react'
-import { usePathname }         from 'next/navigation'
+import { useEffect, useState }              from 'react'
+import { usePathname, useSearchParams }     from 'next/navigation'
 
-export type project_tab = 'project_config' | 'script_config' | 'webhooks' | 'halo_functions' | 'new'
+export type project_tab = 'project_config' | 'script_config' | 'webhooks' | 'halo_functions'
 
 // - halo_functions stays in the type + labels map (page.tsx still handles its case, route still resolves) - \\
 // - but it's omitted from __valid_tabs so the sidebar doesn't render it. TODO: re-add once the feature   - \\
 // - is ready to ship.                                                                                     - \\
-// - 'new' is the synthetic tab surfaced on /project (the create page) — not a real URL section, just      - \\
-// - a sidebar marker so the Projects parent shows an active child while you're filling the form.           - \\
 const __valid_tabs: project_tab[] = ['project_config', 'script_config', 'webhooks']
 const __default_tab: project_tab  = 'project_config'
 
@@ -22,7 +20,6 @@ const __tab_labels: Record<project_tab, string> = {
   script_config : 'Project Config',
   webhooks      : 'Webhooks',
   halo_functions: 'Halo Functions',
-  new           : 'New project',
 }
 
 export interface project_sub_nav_tab {
@@ -48,7 +45,8 @@ const __project_name_cache = new Map<string, string>()
  */
 export function useProjectSubNav(): project_sub_nav | null {
 
-  const pathname = usePathname()
+  const pathname     = usePathname()
+  const search_params = useSearchParams()
   // - extract uuid + optional section segment from /project/[uuid](/[section])? - \\
   const match    = pathname.match(/^\/project\/([^/]+)(?:\/([^/?]+))?/)
   const uuid     = match ? match[1] : null
@@ -80,14 +78,24 @@ export function useProjectSubNav(): project_sub_nav | null {
     return () => { cancelled = true }
   }, [uuid])
 
-  // - /project (no uuid) → create page. surface a single "New project" sub-item so the Projects parent  - \\
-  // - reads as expanded, mirroring the edit-mode parent-child layout.                                    - \\
+  // - /project (no uuid) → create page. surface the SAME tab set as the edit-mode flow so the inner   - \\
+  // - sidebar in the create page can be removed entirely. tab state lives in the `?tab=` query param,  - \\
+  // - which is what the page reads via useSearchParams — clicking a sub-item in the dashboard sidebar   - \\
+  // - just pushes a new query and the page re-renders the right section.                                - \\
   if (pathname === '/project') {
+    const __qs_tab     = search_params?.get('tab')
+    const __active_tab = (__qs_tab && (__valid_tabs as string[]).includes(__qs_tab))
+      ? (__qs_tab as project_tab)
+      : __default_tab
     return {
       uuid      : '',
       name      : null,
-      active_tab: 'new',
-      tabs      : [{ id: 'new', label: __tab_labels.new, href: '/project' }],
+      active_tab: __active_tab,
+      tabs      : __valid_tabs.map(id => ({
+        id,
+        label: __tab_labels[id],
+        href : id === __default_tab ? '/project' : `/project?tab=${id}`,
+      })),
     }
   }
 

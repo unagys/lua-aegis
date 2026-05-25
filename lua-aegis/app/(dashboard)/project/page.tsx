@@ -1,10 +1,13 @@
 'use client'
 
-// - create project page — settings-style layout, same structure as edit - \\
-import { useState, useMemo }        from 'react'
-import Link                        from 'next/link'
-import { useRouter }               from 'next/navigation'
-import { useTopbarConfig }         from '@/components/layout/topbar'
+// - create project page — single-column layout. nav tabs live in the dashboard sidebar via   - \\
+// - useProjectSubNav (the Projects parent expands into Project Config / Script Configuration / - \\
+// - Webhooks / Halo Functions); active tab is driven by the `?tab=` query param so clicking a    - \\
+// - sidebar sub-item just pushes a new query and the page re-renders the right section without   - \\
+// - losing in-memory form state.                                                                  - \\
+import { useState }                          from 'react'
+import Link                                  from 'next/link'
+import { useRouter, useSearchParams }        from 'next/navigation'
 import { FolderOpen,
          Settings,
          Link as LinkIcon,
@@ -12,29 +15,17 @@ import { FolderOpen,
          AddCircle,
          Programming,
          Eye,
-         EyeClosed }              from '@solar-icons/react'
-import { cn, csrf_fetch }          from '@/lib/utils'
-import { Button }                  from '@hui-component/button'
-import { toast }                   from '@hui-component/toast'
-import { Input, TextArea }         from '@hui-component/input'
-import { Switch }                  from '@hui-component/switch'
-import { Card }                    from '@hui-component/card'
+         EyeClosed }                          from '@solar-icons/react'
+import { cn, csrf_fetch }                    from '@/lib/utils'
+import { Button }                             from '@hui-component/button'
+import { toast }                              from '@hui-component/toast'
+import { Input, TextArea }                    from '@hui-component/input'
+import { Switch }                             from '@hui-component/switch'
+import { Card }                               from '@hui-component/card'
 
 // !!! TYPES !!! \\
 
 type nav_section = 'project_config' | 'script_config' | 'webhooks' | 'halo_functions'
-
-type solar_icon = React.ComponentType<{
-  size   ?: number
-  color  ?: string
-  weight ?: 'Bold' | 'Linear' | 'Outline' | 'BoldDuotone'
-}>
-
-interface sidebar_item {
-  id   : nav_section
-  label: string
-  Icon : solar_icon
-}
 
 interface project_config {
   name       : string
@@ -55,15 +46,6 @@ interface webhook_config {
   alert_logs    : string
   script_deploy : string
 }
-
-// !!! SIDEBAR ITEMS !!! \\
-
-const __sidebar_items: sidebar_item[] = [
-  { id: 'project_config', label: 'Project Config',       Icon: FolderOpen  as solar_icon },
-  { id: 'script_config',  label: 'Script Configuration', Icon: Settings    as solar_icon },
-  { id: 'webhooks',       label: 'Webhooks',             Icon: LinkIcon    as solar_icon },
-  { id: 'halo_functions', label: 'Halo Functions',       Icon: Programming as solar_icon },
-]
 
 // !!! TOGGLE ROW !!! \\
 
@@ -181,9 +163,19 @@ function FieldGroup({ label, hint, children }: { label: string; hint?: string; c
  * @returns {JSX.Element}
  */
 export default function CreateProjectPage() {
-  const router = useRouter()
+  const router         = useRouter()
+  const search_params  = useSearchParams()
 
-  const [tab,      set_tab]      = useState<nav_section>('project_config')
+  // - tab is URL-driven via `?tab=`. dashboard sidebar (useProjectSubNav) writes the same query so a - \\
+  // - sub-item click navigates here without remounting the page — useState below survives the         - \\
+  // - navigation, so partially-filled form fields are preserved when switching tabs.                  - \\
+  const __qs_tab = search_params?.get('tab')
+  const tab: nav_section =
+    __qs_tab === 'script_config'  ? 'script_config'  :
+    __qs_tab === 'webhooks'       ? 'webhooks'       :
+    __qs_tab === 'halo_functions' ? 'halo_functions' :
+                                    'project_config'
+
   const [creating, set_creating] = useState(false)
 
   const [proj_config, set_proj_config] = useState<project_config>({
@@ -207,17 +199,6 @@ export default function CreateProjectPage() {
   })
 
   const [halo_enabled, set_halo_enabled] = useState(false)
-
-  // - configure topbar mobile drawer with project tabs - \\
-  const topbar_items = useMemo(() => __sidebar_items.map(item => ({
-    id       : item.id,
-    label    : item.label,
-    icon     : <item.Icon size={15} color="currentColor" />,
-    is_active: tab === item.id,
-    on_click : () => set_tab(item.id),
-  })), [tab])
-
-  useTopbarConfig(topbar_items, 'New Project', [tab])
 
   const handle_create = async () => {
     if (!proj_config.name.trim()) return
@@ -453,38 +434,12 @@ export default function CreateProjectPage() {
         </Button>
       </div>
 
-      {/* - two-column: sidebar + content - */}
-      <div className="flex gap-7 items-start">
+      {/* - single-column form — the section tabs live in the dashboard sidebar (parented under     - */}
+      {/* - "Projects") so this page renders only the currently-selected section's content.          - */}
+      <main className="min-w-0">
+        {render_content()}
+      </main>
 
-        {/* - sidebar nav - */}
-        <aside className="hidden sm:flex flex-col w-52 shrink-0 sticky top-24 gap-0.5">
-          {__sidebar_items.map(item => {
-            const is_active = item.id === tab
-            return (
-              <Button
-                key      ={item.id}
-                variant  ={is_active ? 'secondary' : 'ghost'}
-                size     ="sm"
-                className="w-full justify-start"
-                onPress  ={() => set_tab(item.id)}
-              >
-                <item.Icon
-                  size ={15}
-                  color={is_active ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.28)'}
-                />
-                <span>{item.label}</span>
-                {is_active && <span className="ml-auto w-1.5 h-1.5 rounded-full bg-success shrink-0" />}
-              </Button>
-            )
-          })}
-        </aside>
-
-        {/* - tab content - */}
-        <main className="flex-1 min-w-0">
-          {render_content()}
-        </main>
-
-      </div>
     </div>
   )
 }
