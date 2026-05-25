@@ -32,6 +32,11 @@ export interface account_record {
   // - per-owner opaque token for the /ads/postback/<token> URL pasted into providers - \\
   // - that use server-to-server postback (Lootlabs). lazy-created via ensure_postback_token. - \\
   postback_token  ?: string | null
+  // - monthly obfuscation quota counter (migration 078). obf_count = consumed this UTC-month, - \\
+  // - obf_period = stored period in 'YYYY-MM' format (null until first consume). atomically       - \\
+  // - mutated via account_try_consume_obfuscation / account_refund_obfuscation RPCs.               - \\
+  obf_count      ?: number | null
+  obf_period     ?: string | null
   created_at      : string
   updated_at      : string
 }

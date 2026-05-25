@@ -189,6 +189,12 @@ export async function handle_accounts_details(req: NextRequest, params: { accoun
       expiry_date_unix: account.expiry_date_unix,
       server_region   : account.server_region,
       account_id      : '',                              // - intentionally empty in cache · injected per-request - \\
+      // - monthly obfuscation quota (migration 078). dashboard /scripts page computes remaining as     - \\
+      // - cap - obf_count when obf_period matches current UTC month; otherwise displays full cap        - \\
+      // - (period rolls over on the first consume of the new month). nullable for pre-quota account     - \\
+      // - rows (legacy data, won't ever be observed in prod after migration 078 backfill).               - \\
+      obf_count       : account.obf_count  ?? 0,
+      obf_period      : account.obf_period ?? null,
     },
     projects : project_list as unknown as account_details_response['projects'],
     // - analytics is omitted entirely when ?ignore=analytics; the type cast preserves the response   - \\

@@ -13,6 +13,7 @@ import * as plan_enforcement              from '@core/security/plan_enforcement'
 import { wrap_script_static }            from '@core/loader/wrap_script'
 import { validate_wrapped }              from '@core/loader/validate_wrapped'
 import { obfuscate_and_store }           from '@core/loader/luraph'
+import { account_details_cache_invalidate } from '@core/cache/account_details_cache'
 import type { project_script_item }      from '@/models'
 
 // - max upload size: 5 MB - \\
@@ -229,6 +230,10 @@ export async function handle_create_script(
         { status: 503, headers: hdrs },
       )
     }
+    // - bust /accounts/details cache so the /scripts page "Obfuscations Left" counter reflects     - \\
+    // - the freshly-consumed quota slot on next fetch. parallel patch in v3.script_manage already   - \\
+    // - busts the same cache after PATCH-driven re-obfuscations.                                     - \\
+    await account_details_cache_invalidate(owner_id)
   }
 
   const script: project_script_item = {

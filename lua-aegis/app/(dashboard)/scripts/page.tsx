@@ -205,6 +205,11 @@ export default function ScriptsPage() {
   const [downloading,      set_downloading]        = useState<string | null>(null)
   const [dl_progress,      set_dl_progress]         = useState(0)
   const [plan,             set_plan]               = useState<account_plan>('free')
+  // - obfuscation quota state. obf_count = consumed this UTC month; obf_period = stored 'YYYY-MM'.   - \\
+  // - if stored period != current UTC month, server resets count on next consume — UI mirrors that    - \\
+  // - and shows the full cap until first consume of the new month.                                     - \\
+  const [obf_count,        set_obf_count]          = useState<number>(0)
+  const [obf_period,       set_obf_period]         = useState<string | null>(null)
 
   const router               = useRouter()
   const delete_script_state  = useOverlayState()
@@ -227,6 +232,8 @@ export default function ScriptsPage() {
         if (env.success && env.data) {
           set_projects(env.data.projects.map(map_to_project))
           set_plan(env.data.account?.plan ?? 'free')
+          set_obf_count(env.data.account?.obf_count  ?? 0)
+          set_obf_period(env.data.account?.obf_period ?? null)
         }
       })
       .catch(err => { if (err?.name !== 'AbortError') console.error(err) })
@@ -392,11 +399,17 @@ export default function ScriptsPage() {
   const active_scripts = all_scripts.filter(s => s.status === 'active').length
   const total_projects = projects.length
 
-  // - sisa monthly obfuscation — derive from current plan limit. backend usage tracking isn't  - \\
-  // - wired yet so remaining == full plan cap until obf_used is added to the accounts table.    - \\
-  // - max plan caps display at 9999 so the card width stays consistent with other stats.        - \\
+  // - sisa monthly obfuscation. server tracks obf_count + obf_period (UTC-month 'YYYY-MM') per         - \\
+  // - migration 078; reset happens on the first consume of a new month. UI mirrors that semantic so    - \\
+  // - the counter doesn't lie during the month rollover boundary: if stored period != current UTC      - \\
+  // - month, treat consumed=0 and show full cap. max plan caps display at 9999 to keep card width      - \\
+  // - consistent (no UI handling for Infinity in the stat card).                                        - \\
   const obf_limit              = PLAN_LIMITS[plan].obfuscations_mo
-  const obf_remaining_display  = obf_limit === Infinity ? '9999x' : `${obf_limit}x`
+  const __current_utc_period   = new Date().toISOString().slice(0, 7)
+  const __effective_used       = obf_period === __current_utc_period ? obf_count : 0
+  const obf_remaining_display  = obf_limit === Infinity
+    ? '9999x'
+    : `${Math.max(obf_limit - __effective_used, 0)}x`
 
   if (loading) return (
     <div className="space-y-5">
