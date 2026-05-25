@@ -11,8 +11,10 @@ type extended_client = Client & {
   commands: Collection<string, Command>
 }
 
+// - intents intentionally minimal. Guilds covers slash-command interactionCreate; this bot has no   - \\
+// - message listeners, so GuildMessages is dropped to shrink the gateway event surface.              - \\
 const client = new Client({
-  intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMessages],
+  intents: [GatewayIntentBits.Guilds],
 }) as extended_client
 
 client.once('ready', async () => {

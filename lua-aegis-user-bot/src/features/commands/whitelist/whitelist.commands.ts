@@ -5,7 +5,7 @@ import {
   SlashCommandBuilder,
 }                                                            from 'discord.js'
 import { Command }                                            from '@type/command'
-import { component, error }                                   from '@utils'
+import { component, error, rate_limit }                       from '@utils'
 import { resolve_project_or_pick }                            from '@utils/permissions'
 import { panels_for_project }                                 from '@managers/guild_panels.manager'
 import { panel_link }                                         from '@utils/panel_message_render'
@@ -173,6 +173,28 @@ export const command: Command = {
     ),
 
   execute: async (interaction: ChatInputCommandInteraction): Promise<void> => {
+
+    // - per-user rate-limit: 5 calls / 60s. blocks command spam that would otherwise burn through    - \\
+    // - plan key quota or hammer the dashboard /api/v3/projects/.../users endpoint. dashboard has    - \\
+    // - its own server-side limiter as the authoritative ceiling — this is a bot-side guard so       - \\
+    // - users get a friendly retry message instead of seeing the dashboard's 429.                     - \\
+    const __rl = rate_limit.check(`whitelist:${interaction.user.id}`, 60_000, 5)
+    if (!__rl.allowed) {
+      await interaction.reply({
+        ...component.build_message({
+          components: [
+            component.container({
+              accent_color: component.accent.warning,
+              components  : [
+                component.text(`## Slow down\nYou've used \`/whitelist\` too many times in a row. Try again in ${__rl.retry_after_s}s.`),
+              ],
+            }),
+          ],
+        }),
+        flags: MessageFlags.Ephemeral,
+      })
+      return
+    }
 
     await interaction.deferReply({ flags: MessageFlags.Ephemeral })
 

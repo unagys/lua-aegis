@@ -8,6 +8,7 @@ import {
 }                                          from 'discord.js'
 import { Command }                          from '@type/command'
 import { component, error }                from '@utils'
+import { has_administrator }               from '@utils/permissions'
 import * as modlog                         from '@managers/modlog.manager'
 
 // - /set_modlogs — configure the moderation log webhook for audit trail.                            - \\
@@ -43,6 +44,17 @@ export default {
     if (!guild) {
       await interaction.editReply({ ...component.build_message({ components: [
         component.container({ accent_color: component.accent.danger, components: [component.text('This command can only be used in a server.')] }),
+      ] }) })
+      return
+    }
+
+    // - server-side gate. setDefaultMemberPermissions(Administrator) above is only a Discord UI hint - \\
+    // - and guild admins can override it per-command, so the real check happens here.                 - \\
+    if (!has_administrator(interaction)) {
+      await interaction.editReply({ ...component.build_message({ components: [
+        component.container({ accent_color: component.accent.danger, components: [
+          component.text('You need the **Administrator** permission to run /set_modlogs.'),
+        ] }),
       ] }) })
       return
     }

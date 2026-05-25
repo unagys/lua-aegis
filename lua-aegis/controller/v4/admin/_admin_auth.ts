@@ -1,9 +1,23 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { timingSafeEqual }           from 'node:crypto'
 import * as rate_limit               from '@core/security/rateLimit'
 import * as middleware               from '@core/security/requestGuard'
 import * as models                   from '@/models'
 import * as env                      from '@/lib/env'
 import { __rl_admin_account }        from '@/lib/constants'
+
+// - constant-time string compare. mirrors the pattern in apiKeyAuth.ts but uses node's timingSafeEqual - \\
+// - (this file is node-side, not edge). avoids the timing oracle on INTERNAL_API_KEY.                  - \\
+function __ct_equal(a: string, b: string): boolean {
+
+  if (a.length !== b.length) return false
+  try {
+    return timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'))
+  } catch {
+    return false
+  }
+
+}
 
 // - shared gate for /api/v4/admin/accounts/* — IP rate-limit + x-internal-key check. mirrors the   - \\
 // - invite-code admin endpoint's auth and the api_key_gate ok|response shape. these routes are NOT  - \\
@@ -31,9 +45,9 @@ export function admin_gate(req: NextRequest, bucket: string): admin_gate_ok | ad
     return { ok: false, response: NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs }) }
   }
 
-  const internal_key = req.headers.get('x-internal-key')
+  const internal_key = req.headers.get('x-internal-key') ?? ''
   const expected_key = env.req_secret('INTERNAL_API_KEY', '')
-  if (!expected_key || internal_key !== expected_key) {
+  if (!expected_key || !__ct_equal(internal_key, expected_key)) {
     return { ok: false, response: NextResponse.json(models.err_response('Forbidden', 'FORBIDDEN'), { status: 403, headers: hdrs }) }
   }
 

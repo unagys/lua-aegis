@@ -1,7 +1,13 @@
-import { get_supabase } from '@core/database/supabase'
+import { get_supabase }            from '@core/database/supabase'
+import { encrypt_discord_token,
+         decrypt_discord_token }   from '@core/security/discord_token_cipher'
 
 // - bot_guild_configs DAL — per-Discord-guild config for the lua-aegis-user-bot - \\
 // - one row per guild that has run /login. created on /login, updated on /set_panel, removed on /logout. - \\
+// -                                                                                                       - \\
+// - modlog_webhook_url is now encrypted at rest (migration 087, modlog_webhook_url_ciphertext column).    - \\
+// - the DAL hides the column split: reads decrypt ciphertext (auto-migrating legacy plaintext rows on     - \\
+// - the side), writes always encrypt + null the plaintext column. callers see plaintext on both sides.    - \\
 
 export interface bot_guild_config_row {
   guild_id           : string
@@ -16,10 +22,52 @@ export interface bot_guild_config_row {
   panel_title        : string | null
   panel_description  : string | null
   loader_script_text : string | null
-  modlog_webhook_url : string | null                 // - migration `add_modlog_webhook_url` - \\
+  modlog_webhook_url : string | null                 // - DAL-decrypted plaintext; on-disk lives in modlog_webhook_url_ciphertext (migration 087) - \\
   mod_log_channel_id : string | null                 // - migration 085 - \\
   created_at         : string
   updated_at         : string
+}
+
+// - shape of the raw row coming back from supabase, BEFORE the DAL collapses the two webhook columns - \\
+// - into a single decrypted plaintext field on bot_guild_config_row.                                  - \\
+interface __raw_row extends Omit<bot_guild_config_row, 'modlog_webhook_url'> {
+  modlog_webhook_url             : string | null   // - legacy plaintext, written by pre-087 code; nulled on next write - \\
+  modlog_webhook_url_ciphertext  : string | null   // - canonical encrypted form post-migration 087 - \\
+}
+
+/**
+ * @description collapse the two webhook columns into a single plaintext value. prefers the encrypted
+ *   column; falls back to legacy plaintext when ciphertext is absent. fires a one-shot re-encrypt on
+ *   legacy rows so subsequent reads hit the ciphertext path.
+ * @param {__raw_row} raw
+ * @returns {bot_guild_config_row}
+ */
+function __collapse_row(raw: __raw_row): bot_guild_config_row {
+
+  let resolved: string | null = null
+
+  if (raw.modlog_webhook_url_ciphertext) {
+    resolved = decrypt_discord_token(raw.modlog_webhook_url_ciphertext)
+  }
+
+  if (resolved === null && raw.modlog_webhook_url) {
+    resolved = raw.modlog_webhook_url
+    // - legacy row: auto-migrate. fire-and-forget so reads stay fast. - \\
+    try {
+      const __ct = encrypt_discord_token(raw.modlog_webhook_url)
+      void get_supabase()
+        .from('bot_guild_configs')
+        .update({ modlog_webhook_url_ciphertext: __ct, modlog_webhook_url: null })
+        .eq('guild_id', raw.guild_id)
+        .then(() => undefined)
+    } catch {
+      // - secret missing → leave the legacy plaintext alone; caller still gets the URL. - \\
+    }
+  }
+
+  const { modlog_webhook_url_ciphertext, modlog_webhook_url, ...rest } = raw
+  return { ...rest, modlog_webhook_url: resolved }
+
 }
 
 /**
@@ -36,13 +84,15 @@ export async function bot_guild_config_get(guild_id: string): Promise<bot_guild_
     .maybeSingle()
 
   if (error) throw error
-  return (data as bot_guild_config_row | null) ?? null
+  return data ? __collapse_row(data as __raw_row) : null
 
 }
 
 /**
  * @description upsert the config row for a Discord guild — used by /login (account_id + api_key_hash)
  *   and by /set_panel (panel + role + project + loader fields). caller passes only the fields it owns.
+ *   when patch.modlog_webhook_url is supplied (including null), the DAL encrypts into the ciphertext
+ *   column and nulls the legacy plaintext column to keep the on-disk shape consistent.
  * @param {string} guild_id
  * @param {Partial<Omit<bot_guild_config_row, 'guild_id' | 'created_at' | 'updated_at'>>} patch
  * @returns {Promise<bot_guild_config_row>}
@@ -54,14 +104,27 @@ export async function bot_guild_config_upsert(
 
 ): Promise<bot_guild_config_row> {
 
+  const { modlog_webhook_url, ...rest_patch } = patch
+  const __write: Record<string, unknown> = { guild_id, ...rest_patch }
+
+  if ('modlog_webhook_url' in patch) {
+    if (modlog_webhook_url && modlog_webhook_url.length > 0) {
+      __write.modlog_webhook_url_ciphertext = encrypt_discord_token(modlog_webhook_url)
+      __write.modlog_webhook_url             = null
+    } else {
+      __write.modlog_webhook_url_ciphertext = null
+      __write.modlog_webhook_url             = null
+    }
+  }
+
   const { data, error } = await get_supabase()
     .from('bot_guild_configs')
-    .upsert({ guild_id, ...patch }, { onConflict: 'guild_id' })
+    .upsert(__write, { onConflict: 'guild_id' })
     .select()
     .single()
 
   if (error) throw error
-  return data as bot_guild_config_row
+  return __collapse_row(data as __raw_row)
 
 }
 
@@ -115,6 +178,6 @@ export async function bot_guild_configs_by_account(account_id: string): Promise<
     .order('created_at', { ascending: false })
 
   if (error) throw error
-  return (data as bot_guild_config_row[] | null) ?? []
+  return ((data as __raw_row[] | null) ?? []).map(__collapse_row)
 
 }

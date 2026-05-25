@@ -25,11 +25,14 @@ type any_interaction =
 // !!! GENERIC PERMISSION CHECKS !!! \\
 
 /**
- * @description require Discord ManageGuild permission. used by /login, /logout, /set_panel, /delete_panel.
+ * @description require Discord Administrator permission. used by /login, /logout, /set_panel,
+ *   /set_modlogs, /delete_panel. higher bar than ManageGuild because these commands change the
+ *   guild's binding to the lua-aegis account (login key handling, modlog routing, panel install)
+ *   — moderator-tier (ManageGuild alone) is intentionally insufficient.
  * @param {any_interaction} interaction
  * @returns {boolean}
  */
-export function has_manage_guild(interaction: any_interaction): boolean {
+export function has_administrator(interaction: any_interaction): boolean {
 
   const member = interaction.member as GuildMember | null
   const perms  = member?.permissions as { has?: (p: bigint) => boolean } | undefined
@@ -38,7 +41,7 @@ export function has_manage_guild(interaction: any_interaction): boolean {
 }
 
 /**
- * @description allow if user has ManageGuild OR holds the configured manager_role_id. retained for
+ * @description allow if user has Administrator OR holds the configured manager_role_id. retained for
  *   panel-management commands (/set_panel et al) that still gate on a per-panel role.
  * @param {any_interaction} interaction
  * @param {string | null}   manager_role_id
@@ -51,7 +54,7 @@ export function is_manager(
 
 ): boolean {
 
-  if (has_manage_guild(interaction)) return true
+  if (has_administrator(interaction)) return true
   if (!manager_role_id) return false
   const member = interaction.member as GuildMember | null
   return member?.roles?.cache?.has(manager_role_id) ?? false
@@ -59,7 +62,7 @@ export function is_manager(
 }
 
 /**
- * @description allow if user has ManageGuild OR holds the manager_role_id from at least one panel
+ * @description allow if user has Administrator OR holds the manager_role_id from at least one panel
  *   in this guild bound to the given project. project-centric gate used by every management slash
  *   command (/whitelist, /view_session, etc.) — multiple panels can target the same project, and
  *   ANY of those panels' manager_role_ids is sufficient.
@@ -76,7 +79,7 @@ export async function is_manager_for_project(
 
 ): Promise<boolean> {
 
-  if (has_manage_guild(interaction)) return true
+  if (has_administrator(interaction)) return true
 
   const __panels = await panels_for_project(guild_id, project_uuid).catch(() => [])
   if (__panels.length === 0) return false

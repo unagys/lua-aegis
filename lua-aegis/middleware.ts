@@ -154,6 +154,42 @@ function plan_expired_json(): NextResponse {
 }
 
 /**
+ * @description Edge-runtime ban gate. middleware can't import `is_account_banned_cached` directly
+ *   (ioredis + supabase are node-only), so we delegate to the node-side internal endpoint via fetch.
+ *   fail-open on network error / non-200 — a transient infra blip should not lock everyone out, and
+ *   the next mutating call still goes through `accept_either_auth` which re-checks ban DB-side.
+ *   banned:true is the only response that blocks the refresh.
+ * @param {string} account_id
+ * @returns {Promise<boolean>} true when the account is definitively banned
+ */
+async function __is_banned_via_internal(account_id: string): Promise<boolean> {
+
+  const internal_key = process.env.INTERNAL_API_KEY ?? ''
+  if (!internal_key) return false   // - misconfig → fail-open, log once at boot via env.ts strong-secret check - \\
+
+  const __ctl = new AbortController()
+  const __timer = setTimeout(() => __ctl.abort(), 1500)
+
+  try {
+    const __res = await fetch(`${env.app_url}/api/internal/ban-check/${encodeURIComponent(account_id)}`, {
+      method : 'GET',
+      headers: { 'x-internal-key': internal_key },
+      signal : __ctl.signal,
+      cache  : 'no-store',
+    })
+    if (!__res.ok) return false
+    const __body = await __res.json().catch(() => null) as { banned?: boolean } | null
+    return __body?.banned === true
+  } catch (e) {
+    console.log('[ - MW_BAN_CHECK - ] internal fetch failed:', (e as Error).message)
+    return false
+  } finally {
+    clearTimeout(__timer)
+  }
+
+}
+
+/**
  * @description silently refresh access token using a valid refresh token.
  *   Re-mints access + refresh tokens and attaches them to the response.
  * @param {string} refresh_token
@@ -176,6 +212,13 @@ async function try_silent_refresh(refresh_token: string, res: NextResponse): Pro
 
     // - refresh token must have token_type = 'refresh' - \\
     if ((payload as any).token_type !== 'refresh') return null
+
+    // - F1 fix: bail before re-minting if the account is banned. ban-status read goes through the    - \\
+    // - node-side internal endpoint (edge can't talk to ioredis/supabase directly). returning null    - \\
+    // - here drops into the caller's `clear_auth_cookies + 401/redirect` branch, ending the session   - \\
+    // - instead of silently keeping it alive for the full 30d refresh-token TTL.                       - \\
+    const __sub = (payload as any).sub as string | undefined
+    if (__sub && await __is_banned_via_internal(__sub)) return null
 
     const access_secret = new TextEncoder().encode(req_secret('JWT_SECRET', 'dev-secret-change-me'))
 

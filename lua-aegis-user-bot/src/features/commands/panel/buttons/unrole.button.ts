@@ -44,8 +44,12 @@ register_button('pb:unrole:', async (interaction: ButtonInteraction) => {
 
   try {
 
-    if (__member.roles.cache.has(ctx.panel.buyer_role_id)) {
-      await __member.roles.remove(ctx.panel.buyer_role_id, 'lua-aegis panel: Unequip Role click')
+    // - refresh member.roles.cache from REST before the check. interaction.member is a snapshot from   - \\
+    // - the interaction payload; for buttons on long-lived panel messages it may not reflect a role    - \\
+    // - the user just lost/gained, leading to a no-op remove. .fetch() repopulates roles.cache.        - \\
+    const __fresh = await __member.fetch().catch(() => __member)
+    if (__fresh.roles.cache.has(ctx.panel.buyer_role_id)) {
+      await __fresh.roles.remove(ctx.panel.buyer_role_id, 'lua-aegis panel: Unequip Role click')
     }
 
     await interaction.editReply({

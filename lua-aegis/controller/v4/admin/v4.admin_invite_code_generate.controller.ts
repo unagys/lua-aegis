@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { timingSafeEqual }          from 'node:crypto'
 import { z }                        from 'zod'
 import * as rate_limit              from '@core/security/rateLimit'
 import * as middleware              from '@core/security/requestGuard'
@@ -6,6 +7,18 @@ import * as models                  from '@/models'
 import * as invite_codes            from '@core/database/dal/invite_codes'
 import * as env                     from '@/lib/env'
 import { __rl_admin_invite }        from '@/lib/constants'
+
+// - constant-time string compare for the INTERNAL_API_KEY header. avoids the !== timing oracle. - \\
+function __ct_equal(a: string, b: string): boolean {
+
+  if (a.length !== b.length) return false
+  try {
+    return timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'))
+  } catch {
+    return false
+  }
+
+}
 
 // - plan_type: 1 = starter, 2 = pro, 3 = pro_plus, 4 = max - \\
 // - accepts numeric (1|2|3|4) or string ('starter'|'pro'|'pro_plus'|'pro-plus'|'max'|'business'|'enterprise') - \\
@@ -47,11 +60,11 @@ export async function handle_admin_invite_code_generate(req: NextRequest): Promi
     return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })
   }
 
-  // - internal-only: verify X-Internal-Key header - \\
-  const internal_key = req.headers.get('x-internal-key')
+  // - internal-only: verify X-Internal-Key header via constant-time compare - \\
+  const internal_key = req.headers.get('x-internal-key') ?? ''
   const expected_key = env.req_secret('INTERNAL_API_KEY', '')
 
-  if (!expected_key || internal_key !== expected_key) {
+  if (!expected_key || !__ct_equal(internal_key, expected_key)) {
     return NextResponse.json(models.err_response('Forbidden', 'FORBIDDEN'), { status: 403, headers: hdrs })
   }
 

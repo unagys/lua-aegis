@@ -1,7 +1,7 @@
 import { ChatInputCommandInteraction, MessageFlags, SlashCommandBuilder } from 'discord.js'
 import { Command }                                                          from '@type/command'
 import { component, error }                                                 from '@utils'
-import { has_manage_guild }                                                 from '@utils/permissions'
+import { has_administrator }                                                 from '@utils/permissions'
 import * as guild_config                                                    from '@managers/guild_config.manager'
 
 // - /logout — clears the guild's bot_guild_configs row + in-process api_key cache. - \\
@@ -18,7 +18,7 @@ export const command: Command = {
     if (!interaction.guildId) return
     await interaction.deferReply({ flags: MessageFlags.Ephemeral })
 
-    if (!has_manage_guild(interaction)) {
+    if (!has_administrator(interaction)) {
       await interaction.editReply({
         ...component.build_message({
           components: [

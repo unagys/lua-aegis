@@ -8,3 +8,5 @@ export { logger }       from './logger'
 export { plan_label }   from './plans'
 export { edit_panel,
          reply_error }  from './reply'
+export { has_administrator,
+         require_admin } from './permissions'

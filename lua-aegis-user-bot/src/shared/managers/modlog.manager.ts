@@ -1,15 +1,97 @@
-import axios from 'axios'
+import axios                            from 'axios'
+import { createCipheriv,
+         createDecipheriv,
+         createHash,
+         randomBytes }                  from 'node:crypto'
 import { get_supabase }                from '@integrations/db/supabase'
 import { container, section, text,
          build_message, thumbnail }    from '@utils/components'
 import type { container_component }    from '@utils/components'
 
 // - modlog manager — fire-and-forget webhook messages for audit events.                             - \\
-// - guild owners configure a webhook via /set modlogs (channel ID or webhook URL).                  - \\
+// - guild owners configure a webhook via /set_modlogs (channel ID or webhook URL).                   - \\
 // - every action (whitelist, blacklist, redeem, etc.) calls modlog.send() after success;            - \\
 // - the manager silently drops if no webhook is configured or if the POST fails.                     - \\
+// -                                                                                                    - \\
+// - webhook URL is encrypted at rest (AES-256-GCM, same BOT_API_KEY_SECRET as api_key_ciphertext).    - \\
+// - DB compromise no longer leaks webhook tokens that an attacker could use to post false mod-log    - \\
+// - entries or delete the webhook outright. legacy plaintext rows are auto-migrated on next read.     - \\
 
 const __collection = 'bot_guild_configs'
+
+// !!! ENCRYPTION (AES-256-GCM, master key from BOT_API_KEY_SECRET) !!! \\
+// - duplicated from guild_config.manager.ts. inlining keeps the file self-contained; if a third       - \\
+// - manager ever needs the same crypto we'll extract to a shared util.                                 - \\
+
+/**
+ * @description derive the 32-byte master key from BOT_API_KEY_SECRET. accepts hex(64), base64(44/48),
+ *   or any string (sha256'd).
+ * @returns {Buffer | null}
+ */
+function __resolve_master_key(): Buffer | null {
+
+  const secret = process.env.BOT_API_KEY_SECRET
+  if (!secret) return null
+
+  if (/^[0-9a-fA-F]{64}$/.test(secret)) return Buffer.from(secret, 'hex')
+
+  try {
+    const buf = Buffer.from(secret, 'base64')
+    if (buf.length === 32) return buf
+  } catch {
+    // - fallthrough to sha256 of the raw string - \\
+  }
+
+  return createHash('sha256').update(secret).digest()
+
+}
+
+const __master_key = __resolve_master_key()
+
+/**
+ * @description AES-256-GCM encrypt the plaintext URL. output: base64(iv[12]|tag[16]|ciphertext).
+ *   throws when BOT_API_KEY_SECRET is missing so /set_modlogs surfaces a config error instead of
+ *   silently writing plaintext.
+ * @param {string} plaintext
+ * @returns {string}
+ */
+function __encrypt(plaintext: string): string {
+
+  if (!__master_key) {
+    throw new Error('BOT_API_KEY_SECRET is not set — cannot persist modlog webhooks securely.')
+  }
+
+  const iv     = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', __master_key, iv)
+  const ct     = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()])
+  const tag    = cipher.getAuthTag()
+
+  return Buffer.concat([iv, tag, ct]).toString('base64')
+
+}
+
+/**
+ * @description AES-256-GCM decrypt; returns null on tamper / wrong key / missing master key.
+ * @param {string} blob - base64(iv[12]|tag[16]|ciphertext)
+ * @returns {string | null}
+ */
+function __decrypt(blob: string): string | null {
+
+  if (!__master_key) return null
+
+  try {
+    const buf      = Buffer.from(blob, 'base64')
+    const iv       = buf.subarray(0,  12)
+    const tag      = buf.subarray(12, 28)
+    const ct       = buf.subarray(28)
+    const decipher = createDecipheriv('aes-256-gcm', __master_key, iv)
+    decipher.setAuthTag(tag)
+    return Buffer.concat([decipher.update(ct), decipher.final()]).toString('utf8')
+  } catch {
+    return null
+  }
+
+}
 
 // !!! ACCENT COLORS !!! \\
 
@@ -57,7 +139,10 @@ export interface modlog_payload {
 // !!! WEBHOOK URL MANAGEMENT !!! \\
 
 /**
- * @description get the modlog webhook URL for a guild, or null if not configured.
+ * @description get the modlog webhook URL for a guild, or null if not configured. prefers the
+ *   encrypted column. legacy plaintext rows (pre-migration 087) are auto-migrated in place: the
+ *   plaintext is re-encrypted into the ciphertext column and the plaintext column is nulled out,
+ *   so the next call hits the ciphertext path without an extra round-trip.
  * @param {string} guild_id
  * @returns {Promise<string | null>}
  */
@@ -65,26 +150,55 @@ export async function get_webhook_url(guild_id: string): Promise<string | null> 
 
   const { data, error } = await get_supabase()
     .from(__collection)
-    .select('modlog_webhook_url')
+    .select('modlog_webhook_url, modlog_webhook_url_ciphertext')
     .eq('guild_id', guild_id)
     .maybeSingle()
 
   if (error || !data) return null
-  return (data as { modlog_webhook_url: string | null }).modlog_webhook_url ?? null
+
+  const __row = data as { modlog_webhook_url: string | null; modlog_webhook_url_ciphertext: string | null }
+
+  if (__row.modlog_webhook_url_ciphertext) {
+    const __plain = __decrypt(__row.modlog_webhook_url_ciphertext)
+    if (__plain) return __plain
+    // - ciphertext present but failed to decrypt (master key changed) → fall through to plaintext - \\
+  }
+
+  if (__row.modlog_webhook_url) {
+    // - auto-migrate legacy plaintext: re-encrypt and null the plaintext column. fire-and-forget   - \\
+    // - so a read never blocks on the write; worst case is one extra plaintext read on the next    - \\
+    // - call before the update lands.                                                                - \\
+    try {
+      const __ct = __encrypt(__row.modlog_webhook_url)
+      void get_supabase()
+        .from(__collection)
+        .update({ modlog_webhook_url_ciphertext: __ct, modlog_webhook_url: null })
+        .eq('guild_id', guild_id)
+        .then(() => undefined)
+    } catch {
+      // - secret missing → log nothing, fail silently; the caller still gets the plaintext URL. - \\
+    }
+    return __row.modlog_webhook_url
+  }
+
+  return null
 
 }
 
 /**
- * @description set the modlog webhook URL for a guild.
+ * @description set the modlog webhook URL for a guild. always writes to the encrypted column and
+ *   nulls the legacy plaintext column in the same UPDATE so a row never carries both shapes.
  * @param {string} guild_id
  * @param {string} webhook_url
  * @returns {Promise<void>}
  */
 export async function set_webhook_url(guild_id: string, webhook_url: string): Promise<void> {
 
+  const __ct = __encrypt(webhook_url)
+
   const { error } = await get_supabase()
     .from(__collection)
-    .update({ modlog_webhook_url: webhook_url })
+    .update({ modlog_webhook_url_ciphertext: __ct, modlog_webhook_url: null })
     .eq('guild_id', guild_id)
 
   if (error) throw error
