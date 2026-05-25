@@ -71,26 +71,23 @@ export async function handle_loader_serve(
   // -   browsers (Accept: text/html) never reach this handler — middleware rewrites them to          - \\
   // -   /forbidden so the same URL bar renders the styled page from /app/forbidden.                  - \\
   // -   executors / curl / non-browser callers fall through here and get the plain 403 lua-comment.  - \\
-  // - both gates (UA + fingerprint) return the same kick payload at status 200 so game:HttpGet      - \\
-  // - resolves successfully and the executor actually runs the kick line. status 403 would make many - \\
-  // - executors throw on HttpGet before our kick code ever evaluates.                                 - \\
+  // - executor gate — pass if EITHER the UA matches the allowlist OR the request carries a known    - \\
+  // - `<name>-fingerprint` header. fingerprint is the fallback so legit executors with quirky / new   - \\
+  // - UAs still get through as long as they inject their canonical fingerprint header (which is what  - \\
+  // - the auth flow validates against anyway).                                                         - \\
+  // -                                                                                                   - \\
+  // - kick payload returned at status 200 so game:HttpGet resolves and the executor actually runs the   - \\
+  // - kick line — status 403 would make many executors throw on HttpGet before the kick evaluates.      - \\
   const ua    = req.headers.get('user-agent') ?? ''
   const ua_ok = __loader_allowed_ua_patterns.some(re => re.test(ua))
   if (!ua_ok) {
-    return new NextResponse(__KICK_LUA, { status: 200, headers: { ...hdrs, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } })
-  }
-
-  // - fingerprint gate — every supported executor auto-injects exactly one `<name>-fingerprint`     - \\
-  // - HTTP header. allowlist source = models/executor-fingerprint/allowed.json (compiled into        - \\
-  // - get_executor_fingerprint via requestGuard). curl / fake clients can spoof a UA but won't have   - \\
-  // - a real fingerprint header, so this raises the bar for unattended scrapers.                      - \\
-  // -   get_executor_fingerprint returns null when zero matching headers are present OR when two+     - \\
-  // -   are present (latter = injection attempt). both cases fail the gate the same way.              - \\
-  // - runs AFTER the UA check so a UA failure takes priority — but the kick message + status code     - \\
-  // - are identical, so the player just sees "executor not supported, join discord".                  - \\
-  const __fp = middleware.get_executor_fingerprint(req)
-  if (!__fp) {
-    return new NextResponse(__KICK_LUA, { status: 200, headers: { ...hdrs, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } })
+    // - UA failed → fall back to fingerprint. get_executor_fingerprint returns null when zero known   - \\
+    // - fingerprint headers are present OR when two+ are present (multi-header injection attempt).     - \\
+    // - either case = kick. a single valid fingerprint = let the executor through.                     - \\
+    const __fp = middleware.get_executor_fingerprint(req)
+    if (!__fp) {
+      return new NextResponse(__KICK_LUA, { status: 200, headers: { ...hdrs, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } })
+    }
   }
 
   // - strip .lua extension if present - \\
