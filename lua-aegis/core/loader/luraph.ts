@@ -48,18 +48,18 @@ async function __get_dal_mod(): Promise<DAL_module> {
 }
 
 // !!! DEFAULT OPTIONS !!! \\
-// - tuned for: Lua 5.1 baseline obfuscation + dynamic-env wrapper compatibility + reasonable strength. - \\
-// - exact DROPDOWN values verified against the dashboard. flip via LURAPH_OPTIONS env var (JSON).        - \\
-// -                                                                                                       - \\
-// - per-option reasoning:                                                                                   - \\
-// -                                                                                                          - \\
-// -   TARGET_VERSION = 'Lua 5.1' — output uses ONLY the Lua 5.1 baseline (no bit32 stdlib assumed,            - \\
-// -     no `task`/Roblox globals, no Luau-only syntax). this is the MOST PORTABLE target — output runs       - \\
-// -     unchanged on Lua 5.1, LuaJIT, Luau, AND every Roblox executor (Luau is backward-compatible with       - \\
-// -     Lua 5.1 syntax). previously 'Roblox' which baked Roblox global assumptions into the obfuscator;       - \\
-// -     switching to 'Lua 5.1' makes the obfuscation strategy independent of runtime. user code that          - \\
-// -     calls bit32.* / task.* / game:GetService(...) survives because Luraph emits those calls as-is —       - \\
-// -     it just doesn't pre-resolve them at obfuscation time.                                                  - \\
+// - tuned for: Roblox executor target + dynamic-env wrapper compatibility + reasonable strength.          - \\
+// - exact DROPDOWN values verified against the dashboard. flip via LURAPH_OPTIONS env var (JSON).          - \\
+// -                                                                                                         - \\
+// - per-option reasoning:                                                                                    - \\
+// -                                                                                                           - \\
+// -   TARGET_VERSION = 'Roblox' — required for ENABLE_COMPATIBILITY_MODE to actually apply. Luraph emits       - \\
+// -     a runtime warning "ENABLE_COMPATIBILITY_MODE setting cannot be applied because of unmet setting        - \\
+// -     dependencies" if this is not set to a Roblox/Luau-based target, then silently drops compat mode →      - \\
+// -     output crashes on executor quirks compat mode normally smoothes over. previously tried 'Lua 5.1'       - \\
+// -     for "portability" (PR #29) — turned out to be the loader-crash regression because compat mode was      - \\
+// -     getting silent-dropped on every obfuscate job. 'Roblox' baseline lets Luraph recognize Roblox-          - \\
+// -     specific globals (game/workspace/task) during AST analysis AND honor compat mode.                       - \\
 // -                                                                                                              - \\
 // -   STATIC_ENVIRONMENT = false — CRITICAL. our wrapper does setfenv(1, ...) at runtime. setting this to true   - \\
 // -     lets Luraph assume env is fixed at obfuscation time and bake env-related lookups into bytecode →         - \\
@@ -91,7 +91,7 @@ async function __get_dal_mod(): Promise<DAL_module> {
 // -     LURAPH_OPTIONS env if a specific level is desired.                                                                              - \\
 const __default_options: LuraphOptionList = {
 
-  TARGET_VERSION           : 'Lua 5.1',
+  TARGET_VERSION           : 'Roblox',
 
   // - dynamic-env compatibility (CRITICAL for our wrapper) - \\
   STATIC_ENVIRONMENT       : false,
