@@ -389,11 +389,16 @@ export async function user_redeem_key(input: {
  *   every row lands as `status='no_hwid'` with a null fingerprint; HWID binds on first execution
  *   exactly like the single-redeem path.
  *
- *   Uses `.upsert(..., { ignoreDuplicates: true, onConflict: 'project_id,discord_id' })` so that
- *   a concurrent insert that wins the race (and creates a duplicate key violation in the partial
- *   unique index `users_project_discord_legacy_uniq`, migration 053) silently drops the dup
- *   instead of rolling the whole chunk back. caller compares the returned rows against the input
- *   list to detect which ids lost the race and report them in the API response.
+ *   IMPLEMENTATION NOTE: previously used `.upsert({ onConflict: 'project_id,discord_id' })`, but
+ *   PostgREST translates that to `ON CONFLICT (project_id, discord_id) DO NOTHING` with no WHERE
+ *   predicate. Postgres rejects this with 42P10 because BOTH unique indexes covering those columns
+ *   are PARTIAL (migration 053: legacy_uniq has `WHERE reward_id IS NULL`, reward_uniq has
+ *   `WHERE reward_id IS NOT NULL`) — partial-index inference requires the conflict_target to spell
+ *   out the predicate. supabase-js can't supply one, so every bulk import threw a generic error.
+ *   the fix is migration 089's `users_redeem_batch_safe(jsonb)` RPC, which writes
+ *   `ON CONFLICT (project_id, discord_id) WHERE discord_id IS NOT NULL AND reward_id IS NULL`
+ *   directly. concurrent dupes still drop silently → returned set is shorter than input → callers
+ *   compare and report race-lost rows.
  *
  * @param {object[]} inputs
  * @returns {Promise<user_row[]>}
@@ -413,25 +418,21 @@ export async function users_redeem_batch(inputs: {
 
   if (inputs.length === 0) return []
 
+  // - shape matches the function's jsonb_array_elements destructuring in migration 089. - \\
   const __rows = inputs.map(i => ({
     project_id      : i.project_id,
     script_id       : i.script_id,
     user_key        : i.user_key,
-    fingerprint     : null,
     discord_id      : i.discord_id,
     discord_username: i.discord_username ?? null,
     discord_avatar  : i.discord_avatar   ?? null,
     status          : 'no_hwid' satisfies user_status,
-    total_executions: 0,
-    total_resets    : 0,
     key_note        : i.key_note   ?? null,
     key_expire      : i.key_expire ?? null,
   }))
 
   const { data, error } = await get_supabase()
-    .from('users')
-    .upsert(__rows, { onConflict: 'project_id,discord_id', ignoreDuplicates: true })
-    .select()
+    .rpc('users_redeem_batch_safe', { rows: __rows })
 
   if (error) throw error
   // - batch can span multiple projects; invalidate each unique project_id once. - \\
