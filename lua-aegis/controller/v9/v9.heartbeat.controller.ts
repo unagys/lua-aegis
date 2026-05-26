@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server'
-import * as rate_limit               from '@core/security/rateLimit'
 import * as middleware               from '@core/security/requestGuard'
 import * as hash                     from '@core/crypto/hash'
 import * as audit                    from '@core/logger/audit'
@@ -10,8 +9,7 @@ import * as ws_registry              from '@core/realtime/ws_registry'
 import { derive_envelope_key }       from '@core/crypto/envelope'
 import * as v9                       from './_v9_envelope'
 import { __auth_uuid_re,
-         __hb_extend_s,
-         __rl_heartbeat }            from '@/lib/constants'
+         __hb_extend_s }              from '@/lib/constants'
 import * as env                      from '@/lib/env'
 
 // - v9 nonce TTL for /heartbeat. tighter than init/start because heartbeat fires every ~20s — we    - \\
@@ -38,11 +36,12 @@ interface v9_heartbeat_body {
  */
 export async function handle_v9_heartbeat(req: NextRequest): Promise<NextResponse> {
 
-  const ip   = middleware.get_client_ip(req)
-  const rl   = rate_limit.check_rate_limit(rate_limit.rl_key_ip('v9_heartbeat', ip), __rl_heartbeat.window_ms, __rl_heartbeat.max)
-  const hdrs = rate_limit.rate_limit_headers(__rl_heartbeat.max, rl.remaining, rl.reset_ms)
-
-  if (!rl.allowed) return v9.v9_rate_limited(hdrs)
+  // - no per-IP rate limit: heartbeat is fully authenticated (AK1 + envelope HMAC + session binding).  - \\
+  // - legit traffic = 3/min per session but shared NAT (Roblox datacenter egress) means a single IP    - \\
+  // - hosts many concurrent sessions, and a cap here just kicks real players. credential brute force    - \\
+  // - is impossible — heartbeat needs a valid server-issued session_id that came out of /v9/start.       - \\
+  const ip      = middleware.get_client_ip(req)
+  const hdrs    = {}
 
   const __qs        = req.nextUrl.searchParams
   const session_id  = __qs.get('session_id') ?? ''
