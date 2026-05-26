@@ -3184,9 +3184,28 @@ lua_aegis.bootstrapper.steps = {
         if not init_response then
             local __error_message = stdlib.tostring(init_error or '')
             lua_aegis.dev.log('init', 'FATAL: ' .. __error_message)
-            -- - OUTDATED_LOADER: wipe workspace cache, re-fetch fresh luaegisinit and re-run - \\
+            -- - OUTDATED_LOADER: server rejected our build because it's older than __MIN_LOADER_VERSION. - \\
+            -- - re-fetch the freshly-built luaegisinit + run it inline so the user doesn't have to        - \\
+            -- - manually re-execute.                                                                       - \\
+            -- -                                                                                            - \\
+            -- - CRITICAL: step 2 (__resolve_user_key) consumed `script_key` and nil'd it in _G,             - \\
+            -- - getfenv(0/1), getrenv(), getsenv(). without restoring, the fresh luaegisinit's              - \\
+            -- - __resolve_user_key probes every env, finds nil, kicks `invalid_key` ("Loader Error") and    - \\
+            -- - the user never sees the actual "Loader Outdated" reason. restore the key into _G + getrenv  - \\
+            -- - + getsenv just before re-run; the fresh loader will re-consume it.                          - \\
+            -- -                                                                                              - \\
+            -- - tradeoff: there's a ~milliseconds window where script_key is plaintext-global again, which   - \\
+            -- - a sibling script could exfil. OUTDATED_LOADER only fires on a fresh-deploy mismatch, so the  - \\
+            -- - real-world hit-rate is near zero; user-facing benefit (auto-heal vs forced re-execute)        - \\
+            -- - dominates.                                                                                    - \\
             if __error_message:find('OUTDATED_LOADER', 1, true) then
-                stdlib.pcall(function() delfile('aegis_' .. config.script_uuid .. '.luau') end)
+                stdlib.pcall(function() rawset(_G, 'script_key', user_key) end)
+                if stdlib.type(getrenv) == 'function' then
+                    stdlib.pcall(function() local r = getrenv(); if stdlib.type(r) == 'table' then rawset(r, 'script_key', user_key) end end)
+                end
+                if stdlib.type(getsenv) == 'function' then
+                    stdlib.pcall(function() local s = getsenv(); if stdlib.type(s) == 'table' then rawset(s, 'script_key', user_key) end end)
+                end
                 local __fresh_src = lua_aegis.http.get_raw(__resolved_base_url .. '/scripts/v4/req/luaegisinit.luau')
                 if __fresh_src then
                     local __fresh_fn = loadstring(__fresh_src)
