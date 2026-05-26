@@ -3944,7 +3944,13 @@ lua_aegis.bootstrapper.steps = {
             -- - kick immediately — those are definitive, not transient.                                 - \
             local __hb_consec_fail     = 0
             local __hb_max_attempts    = 2
-            local __hb_retry_cooloff_s = 200
+            -- - cool-off MUST stay shorter than the server session TTL window (extended +__hb_extend_s   - \
+            -- - = 60s per successful heartbeat). if cool-off > TTL, the retry hits expired-session 401   - \
+            -- - and the user gets a misleading kick when the actual issue was a transient network blip. - \
+            -- - 30s fits inside the 60s window with headroom for the heartbeat_interval (~20s) + RTT.    - \
+            -- - matches deploy gap (~3-5s) and short WiFi sneezes; longer outages still kick after the   - \
+            -- - 2nd attempt.                                                                              - \
+            local __hb_retry_cooloff_s = 30
 
             while task.wait(config.heartbeat_interval) do
 
