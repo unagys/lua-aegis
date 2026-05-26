@@ -220,6 +220,11 @@ export function UserDetailModal({ state, user, set_user, set_users }: UserDetail
   const [view_sessions_loading, set_view_sessions_loading] = useState(false)
   const [view_sessions_acting,  set_view_sessions_acting]  = useState<Record<string, 'shutdown' | 'message' | null>>({})
 
+  // - fresh user row dari /users/{id} (parallel ke /sessions). nyediain `roblox_uids` array buat       - \\
+  // - field "Roblox Accounts" yang sebelumnya stuck di 0 karena baca dari stale page-list cache.       - \\
+  // - cuma field yang DASHBOARD butuh — bukan mirror full user_row.                                    - \\
+  const [view_user_data, set_view_user_data] = useState<{ roblox_uids?: string[] } | null>(null)
+
   // - which session a child modal is targeting; cleared when neither modal is open - \\
   const [target_session_id, set_target_session_id] = useState<string | null>(null)
   const shutdown_state = useOverlayState()
@@ -246,6 +251,7 @@ export function UserDetailModal({ state, user, set_user, set_users }: UserDetail
 
     set_view_dc_profile(null)
     set_view_sessions([])
+    set_view_user_data(null)
     set_view_rbx_profiles({})
     set_target_session_id(null)
     set_view_tab('overview')
@@ -274,6 +280,18 @@ export function UserDetailModal({ state, user, set_user, set_users }: UserDetail
           })
           .catch(() => {})
       : Promise.resolve()
+
+    // - parallel: fetch fresh user row (no cache layer) to get roblox_uids buat field "Roblox Accounts" - \\
+    // - di Activity tab. handle_user_get_by_identifier return user_data dengan kolom DB-nya as-is.      - \\
+    void csrf_fetch(`/api/v3/projects/${user.project_uuid}/users/${user.id}`)
+      .then(async res => {
+        if (!res.ok) return
+        const json = await res.json() as { success: boolean; data?: { user_data?: { roblox_uids?: string[] | null } } }
+        if (json.success && json.data?.user_data) {
+          set_view_user_data({ roblox_uids: json.data.user_data.roblox_uids ?? [] })
+        }
+      })
+      .catch(() => { /* silent — fallback ke user.total_roblox_accounts di render */ })
 
     const __sess_promise = csrf_fetch(`/api/v3/projects/${user.project_uuid}/users/${user.id}/sessions`)
       .then(async res => {
@@ -713,10 +731,12 @@ export function UserDetailModal({ state, user, set_user, set_users }: UserDetail
                       <span className="text-[13px] text-foreground/40">Active Instances</span>
                     </div>
                     <div className="flex items-center gap-2">
-                      {user.active_instances > 0 && (
+                      {/* - source: live view_sessions (fetched per-modal-open, no 60s page-cache lag). - \\ */}
+                      {/* - matches the Active Sessions tab badge above — single source of truth.       - \\ */}
+                      {view_sessions.length > 0 && (
                         <span className="size-2 rounded-full bg-success shrink-0" />
                       )}
-                      <span className="text-[13px] text-foreground/75">{user.active_instances}</span>
+                      <span className="text-[13px] text-foreground/75">{view_sessions.length}</span>
                     </div>
                   </div>
 
@@ -725,7 +745,10 @@ export function UserDetailModal({ state, user, set_user, set_users }: UserDetail
                       <UserRounded size={13} color="currentColor" weight="Bold" className="text-foreground/35" />
                       <span className="text-[13px] text-foreground/40">Roblox Accounts</span>
                     </div>
-                    <span className="text-[13px] text-foreground/75">{user.total_roblox_accounts}</span>
+                    {/* - source: fresh user_get response (view_user_data.roblox_uids.length) — fallback   - \\ */}
+                    {/* - ke page-list value kalau fresh fetch belum landed. backend writes via v9 auth_   - \\ */}
+                    {/* - start (user_track_roblox_uid).                                                    - \\ */}
+                    <span className="text-[13px] text-foreground/75">{view_user_data?.roblox_uids?.length ?? user.total_roblox_accounts}</span>
                   </div>
 
                 </div>
