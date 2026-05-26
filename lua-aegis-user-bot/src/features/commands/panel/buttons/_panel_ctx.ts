@@ -143,6 +143,65 @@ export function blacklisted_reply(
 }
 
 /**
+ * @description "Nothing to reset" reply — user redeemed a key but hasn't executed the loader yet,
+ *   so there's no HWID bound to clear. distinct from not_whitelisted_reply (which means no row at
+ *   all). points the user back to Get Script so they can run the loader and bind their first HWID.
+ * @param {string} panel_id
+ * @returns {ReturnType<typeof component.build_message>}
+ */
+export function no_hwid_yet_reply(
+
+  panel_id: string,
+
+): ReturnType<typeof component.build_message> {
+
+  return component.build_message({
+    components: [
+      component.container({
+        components: [
+          component.section({
+            content: [
+              '## Nothing to Reset',
+              "You haven't executed the script yet, so there's no device to reset. Run the script first — your device will be remembered after that.",
+            ],
+            accessory: component.success_button('Get Script', `pb:script:${panel_id}`),
+          }),
+        ],
+      }),
+    ],
+  })
+
+}
+
+/**
+ * @description generic server-side failure reply used when the dashboard API call throws something
+ *   other than a known business-logic code (axios timeout / 5xx / network error). distinct from
+ *   not_whitelisted_reply so a transient outage doesn't tell whitelisted users to redeem again.
+ *   caller picks the action label so the heading reads naturally ("Couldn't Get Script", etc.).
+ * @param {string} action_label - "Get Script" | "Reset HWID" | "Get Stats" | "Add Role"
+ * @returns {ReturnType<typeof component.build_message>}
+ */
+export function server_error_reply(
+
+  action_label: string,
+
+): ReturnType<typeof component.build_message> {
+
+  return component.build_message({
+    components: [
+      component.container({
+        accent_color: component.accent.danger,
+        components  : [
+          component.text(`## Couldn't ${action_label}`),
+          component.text("Something went wrong on our side. Try again in a moment — if it keeps happening, contact support."),
+        ],
+      }),
+    ],
+  })
+
+}
+
+/**
  * @description "HWID reset is on cooldown" reply. server sends back the remaining hours in the
  *   `error` field of the response envelope (e.g. "HWID reset is on cooldown. Try again in about
  *   12h."). caller passes that string in verbatim so the user sees the actual wait time.

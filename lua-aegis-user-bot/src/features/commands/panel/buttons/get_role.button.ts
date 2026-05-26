@@ -1,10 +1,11 @@
 import { ButtonInteraction, GuildMember }                     from 'discord.js'
 import { register_button }                                    from '@discord/registry'
-import { component, error }                                   from '@utils'
+import { component, error, log_error }                        from '@utils'
 import {
   resolve_panel_ctx,
   not_whitelisted_reply,
   blacklisted_reply,
+  server_error_reply,
 }                                                            from '@commands/panel/buttons/_panel_ctx'
 import * as aegis                                             from '@integrations/api/lua_aegis.api'
 
@@ -12,9 +13,11 @@ import * as aegis                                             from '@integration
 // -  panel's project, then assigns the panel's buyer_role.                                            - \\
 // - layout:                                                                                            - \\
 // -    success                  → plain "## Role Added!" container                                     - \\
-// -    no key                   → not_whitelisted_reply (Redeem Key accessory)                          - \\
-// -    already has role         → section "Failed to Add Role!" + "Unequip Role" danger accessory       - \\
-// -    role-add API error       → "Could Not Assign Role" with the underlying error                     - \\
+// -    NOT_FOUND                → not_whitelisted_reply (no row → user genuinely needs to redeem)       - \\
+// -    other user_get error     → server_error_reply (don't blame the user for transient server fail)    - \\
+// -    banned                   → blacklisted_reply                                                       - \\
+// -    already has role         → section "Failed to Add Role!" + "Unequip Role" danger accessory          - \\
+// -    role-add API error       → "Could Not Assign Role" with the underlying error                        - \\
 
 register_button('pb:role:', async (interaction: ButtonInteraction) => {
 
@@ -35,9 +38,28 @@ register_button('pb:role:', async (interaction: ButtonInteraction) => {
     return
   }
 
-  // - eligibility: must have a redeemed key for this project. user_get 404 → not whitelisted. -\\
-  const r = await aegis.user_get(ctx.api_key, ctx.panel.project_uuid!, interaction.user.id).catch(() => null)
-  if (!r || !r.user_data) {
+  // - eligibility: must have a redeemed key for this project. NOT_FOUND → not whitelisted; other errors -\\
+  // -  go to server_error_reply so a transient 5xx doesn't tell a whitelisted user to redeem again.      -\\
+  let r: Awaited<ReturnType<typeof aegis.user_get>>
+  try {
+    r = await aegis.user_get(ctx.api_key, ctx.panel.project_uuid!, interaction.user.id)
+  } catch (err) {
+    const __code = error.extract_err_code(err)
+    error.debug_err('PB_ROLE', err)
+    if (__code === 'NOT_FOUND') {
+      await interaction.editReply(not_whitelisted_reply(ctx.panel.id, 'Add Role'))
+      return
+    }
+    await log_error(interaction.client, err as Error, 'PB_ROLE_USER_GET', {
+      user : interaction.user.tag,
+      guild: interaction.guild?.name ?? 'DM',
+      code : __code,
+    }).catch(() => {})
+    await interaction.editReply(server_error_reply('Add Role'))
+    return
+  }
+
+  if (!r.user_data?.user_key) {
     await interaction.editReply(not_whitelisted_reply(ctx.panel.id, 'Add Role'))
     return
   }

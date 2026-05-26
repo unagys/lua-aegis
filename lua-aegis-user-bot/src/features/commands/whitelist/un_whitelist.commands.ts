@@ -101,7 +101,7 @@ export async function action_unwhitelist(
 export const command: Command = {
 
   data: new SlashCommandBuilder()
-    .setName('un_whitelist')
+    .setName('unwhitelist')
     .setDescription('Remove a Discord user from a project (delete row — NOT a ban; use /blacklist for that)')
     .setDMPermission(false)
     .addUserOption(opt =>
