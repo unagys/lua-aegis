@@ -9,6 +9,7 @@ import * as env                           from '@/lib/env'
 import * as projects                      from '@core/database/dal/projects'
 import * as analytics_dal                 from '@core/database/dal/analytics'
 import * as users_dal                     from '@core/database/dal/users'
+import { sessions_active_counts_by_project_ids } from '@core/database/dal/sessions'
 import { unused_count_by_owner }         from '@core/database/dal/unused_keys'
 import { account_details_cache_get,
          account_details_cache_seed }    from '@core/cache/account_details_cache'
@@ -164,13 +165,23 @@ export async function handle_accounts_details(req: NextRequest, params: { accoun
     scripts_count = (rows ?? []).reduce((n, r) => n + (r.scripts ?? []).filter(s => s.status === 'active').length, 0)
   } catch { /* fail-soft */ }
 
+  // - per-project live session counts. one bulk query → JS group so we don't N+1 the DB. fail-soft to    - \\
+  // - empty map (chip falls back to 0) so a session-table hiccup never breaks the projects render path.  - \\
+  let __active_session_counts: Map<string, number> = new Map()
+  try {
+    __active_session_counts = await sessions_active_counts_by_project_ids(rows.map(r => r.id))
+  } catch (err) {
+    console.error('[ - ACCOUNTS DETAILS - ] active session counts failed:', err)
+  }
+
   const project_list = rows.map(row => {
     const s = row.settings ?? __default_settings
     return {
-      uuid          : row.id,
-      name          : row.name,
-      desc          : row.description ?? '',
-      created_at_unx: Math.floor(new Date(row.created_at).getTime() / 1000),
+      uuid           : row.id,
+      name           : row.name,
+      desc           : row.description ?? '',
+      created_at_unx : Math.floor(new Date(row.created_at).getTime() / 1000),
+      active_sessions: __active_session_counts.get(row.id) ?? 0,
       // - webhook URLs intentionally OMITTED from this aggregate per the API v3 redesign spec —    -\\
       // -  fetch via GET /api/v3/projects/{uuid}/webhooks. carving them out of /accounts/details     -\\
       // -  prevents bot tokens / sensitive callback URLs from leaking through dashboard snapshots.    -\\
