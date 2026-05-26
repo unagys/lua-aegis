@@ -2,19 +2,16 @@
 // - Roblox/WinInet UA check removed: game:HttpGet UA varies across executor versions/proxies                    - \\
 
 import { NextRequest, NextResponse } from 'next/server'
-import { readFileSync }              from 'fs'
 import { createHmac }                from 'node:crypto'
-import { join }                      from 'path'
+import { join }                      from 'node:path'
 import { env, req_secret }           from '@/lib/env'
+import { load_loader_src }           from '@core/cache/loader_src_cache'
 
-// - NO rate-limit on this route. response is designed to be CF-cached (middleware overrides     - \\
-// - Cache-Control to s-maxage=3600 for this path). CF caches the WHOLE response including       - \\
-// - X-RateLimit-* / Retry-After headers, so a rate-limit gate here would (a) attach stale       - \\
-// - rate-limit numbers to every cache hit and (b) poison the cache with the "kick" payload if   - \\
-// - one IP trips the limit. abuse model: browsers get rewritten to /forbidden by middleware     - \\
-// - before they reach this handler. only executors + curl-style scrapers reach here, and the    - \\
-// - work is cheap (file read + regex replace) so origin can absorb pre-CF traffic; post-CF the   - \\
-// - cache absorbs it entirely.                                                                    - \\
+// - NO rate-limit on this route. cache lives in Redis now (see core/cache/loader_src_cache.ts) —    - \\
+// - keyed by file mtime so a build_loader.ts rewrite auto-invalidates without a CF purge round-trip. - \\
+// - middleware sets `no-store` so CF passes through every request; Redis absorbs the hot path.        - \\
+// - abuse model: browsers get rewritten to /forbidden by middleware before they reach this handler;   - \\
+// - only executors + curl-style scrapers reach here, and a Redis-cached hit is ~1ms.                   - \\
 
 // - source file selection by NODE_ENV:                                                                  - \\
 // -   production  → core/loader/loader.obfuscated.luau (Luraph-obfuscated, rebuilt on deploy)             - \\
@@ -23,91 +20,94 @@ import { env, req_secret }           from '@/lib/env'
 // - block below is a no-op in prod; in dev it fills the template placeholders.                            - \\
 // - SECURITY: production NEVER serves the plain template — that would open-source the loader. if the      - \\
 // - obfuscated file is briefly unreadable (mid-deploy file swap) we serve the in-memory cache of the last - \\
-// - good obfuscated payload; if no obfuscated payload is available at all we fail closed (503), never     - \\
-// - falling through to plain source.                                                                       - \\
+// - good payload; if no payload is available at all we fail closed (503), never falling through to plain. - \\
 const __template_path   = join(process.cwd(), 'core', 'loader', 'loader.template.lua')
 const __obfuscated_path = join(process.cwd(), 'core', 'loader', 'loader.obfuscated.luau')
 
-// - in-memory cache of the last successfully-read obfuscated payload (process-lifetime). lets us keep    - \\
-// - serving obfuscated bytes through a transient file-read miss without ever exposing plain source.       - \\
-let __obfuscated_cache: string | null = null
+// - in-memory fallback for when statSync / readFileSync briefly fails (mid-deploy file swap). holds  - \\
+// - the LAST successfully rendered payload, so we keep serving valid bytes through transient disk     - \\
+// - errors. Redis cache covers the hot path; this is the defensive last line BEFORE 503.              - \\
+let __rendered_fallback: string | null = null
 
 /**
- * @description GET /scripts/v4/req/luaegisinit.luau
- *   serves the shared luaegisinit loader.
- *   always returns the full template — UA check removed because game:HttpGet
- *   UA string is inconsistent across executor versions and reverse proxies.
- *
- * @param {NextRequest} req
- * @returns {NextResponse} 200 lua source | 429 | 500
+ * @description run the 3 placeholder substitutions on a raw loader source. throws on missing
+ *   placeholder in DEV builds (template is the source of truth); silently skips in PROD because
+ *   the obfuscated file may have either pre-substituted them or had Luraph encrypt the literal.
+ * @param {string}  raw     - file bytes
+ * @param {boolean} is_prod - whether NODE_ENV === 'production'
+ * @returns {string}
  */
-export async function GET(_req: NextRequest): Promise<NextResponse> {
+function __substitute(raw: string, is_prod: boolean): string {
 
-  const __is_prod = process.env.NODE_ENV === 'production'
-  let   __luaegisinit_src: string
+  let __src = raw
 
-  if (__is_prod) {
-    // - production: obfuscated ONLY. read the file (refreshing the in-memory cache); on a read miss   - \\
-    // - serve the last cached obfuscated payload; if neither exists fail closed. NEVER the template.   - \\
-    try {
-      __luaegisinit_src  = readFileSync(__obfuscated_path, 'utf-8')
-      __obfuscated_cache = __luaegisinit_src
-    } catch (e) {
-      if (__obfuscated_cache !== null) {
-        console.log(`[ - LUAEGISINIT - ] WARN: obfuscated file unreadable (${(e as Error).message}), serving in-memory cache`)
-        __luaegisinit_src = __obfuscated_cache
-      } else {
-        console.log(`[ - LUAEGISINIT - ] FATAL: no obfuscated loader available (${(e as Error).message}) — refusing to serve plain source`)
-        return new NextResponse('-- unavailable\n', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
-      }
-    }
-  } else {
-    // - dev: plain template for easy local debugging - \\
-    try {
-      __luaegisinit_src = readFileSync(__template_path, 'utf-8')
-    } catch (e) {
-      console.log(`[ - LUAEGISINIT - ] FATAL: cannot read ${__template_path}: ${(e as Error).message}`)
-      return new NextResponse('-- internal\n', { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
-    }
-  }
-
-  // - bake server URL into the template — the loader's lua_aegis.config.base_url declaration uses    - \\
-  // - the literal placeholder '__AEGIS_BASE_URL__' so the template can never accidentally fall back   - \\
-  // - to the attacker-controllable _bsdata0[14] (see V1 hardening in patch_loader.ts). this serving   - \\
-  // - path bypasses build_loader so we replicate the substitution here. dev: throw if placeholder     - \\
-  // - missing (template is the source of truth). prod: silent if missing (obfuscated file may have     - \\
-  // - already substituted before Luraph processing or Luraph encrypted the placeholder string).        - \\
-  if (__luaegisinit_src.includes('__AEGIS_BASE_URL__')) {
-    __luaegisinit_src = __luaegisinit_src.replace(/__AEGIS_BASE_URL__/g, env.app_url.replace(/'/g, "\\'"))
-  } else if (!__is_prod) {
-    console.log('[ - LUAEGISINIT - ] FATAL: dev template missing __AEGIS_BASE_URL__ placeholder')
-    return new NextResponse('-- internal\n', { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
+  // - bake server URL into the template — the loader's lua_aegis.config.base_url declaration uses   - \\
+  // - the literal placeholder '__AEGIS_BASE_URL__' so the template can never accidentally fall back  - \\
+  // - to the attacker-controllable _bsdata0[14] (see V1 hardening in patch_loader.ts).                - \\
+  if (__src.includes('__AEGIS_BASE_URL__')) {
+    __src = __src.replace(/__AEGIS_BASE_URL__/g, env.app_url.replace(/'/g, "\\'"))
+  } else if (!is_prod) {
+    throw new Error('dev template missing __AEGIS_BASE_URL__ placeholder')
   }
 
   // - bsdata HMAC master key: shared across all loaders served by this route. derived deterministically - \\
   // - from BOOTSTRAP_SECRET so build_bootstrap.ts (server-side bsdata signing) can derive the same key  - \\
   // - without a per-loader handoff. tampering of bsdata still invalidates the HMAC (script_uuid is in    - \\
-  // - slot 13, included in the signed canonical) — the master-key tradeoff is that one loader's extracted - \\
-  // - key lets an attacker forge bsdata for any script. defense-in-depth: preload tokens are signed with   - \\
-  // - BOOTSTRAP_SECRET directly (not derivable from the master) so a forged bsdata alone doesn't unlock.   - \\
-  // - same dev-vs-prod policy as __AEGIS_BASE_URL__ above.                                                  - \\
-  if (__luaegisinit_src.includes('__AEGIS_BSDATA_HMAC_KEY__')) {
+  // - slot 13, included in the signed canonical).                                                        - \\
+  if (__src.includes('__AEGIS_BSDATA_HMAC_KEY__')) {
     const __bs_secret = req_secret('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
     const __master    = createHmac('sha256', __bs_secret).update('bsdata-master-v1').digest('hex')
-    __luaegisinit_src = __luaegisinit_src.replace(/__AEGIS_BSDATA_HMAC_KEY__/g, __master)
-  } else if (!__is_prod) {
-    console.log('[ - LUAEGISINIT - ] FATAL: dev template missing __AEGIS_BSDATA_HMAC_KEY__ placeholder')
-    return new NextResponse('-- internal\n', { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
+    __src = __src.replace(/__AEGIS_BSDATA_HMAC_KEY__/g, __master)
+  } else if (!is_prod) {
+    throw new Error('dev template missing __AEGIS_BSDATA_HMAC_KEY__ placeholder')
   }
 
   // - __AEGIS_LOADER_VERSION__: dev uses 0 (accepts all loaders); prod obfuscated has it pre-baked. - \\
-  if (__luaegisinit_src.includes('__AEGIS_LOADER_VERSION__')) {
-    __luaegisinit_src = __luaegisinit_src.replace(/__AEGIS_LOADER_VERSION__/g, '0')
+  if (__src.includes('__AEGIS_LOADER_VERSION__')) {
+    __src = __src.replace(/__AEGIS_LOADER_VERSION__/g, '0')
   }
 
-  // - Cache-Control left to middleware (apply_cf_cache_headers) — middleware overrides to              - \\
-  // - public, max-age=600, s-maxage=3600 for this exact path so CF serves cache hits.                   - \\
-  return new NextResponse(__luaegisinit_src, {
+  return __src
+
+}
+
+/**
+ * @description GET /scripts/v4/req/luaegisinit.luau
+ *   serves the shared luaegisinit loader. Redis-cached by file mtime, with an in-memory fallback for
+ *   transient disk errors. UA check removed because game:HttpGet UA varies across executor versions.
+ * @param {NextRequest} _req
+ * @returns {NextResponse} 200 lua source | 500 | 503
+ */
+export async function GET(_req: NextRequest): Promise<NextResponse> {
+
+  const __is_prod = process.env.NODE_ENV === 'production'
+  const __path    = __is_prod ? __obfuscated_path : __template_path
+  const __prefix  = __is_prod ? 'luaegisinit_prod' : 'luaegisinit_dev'
+
+  let __src: string
+  try {
+    __src = await load_loader_src({
+      file_path: __path,
+      prefix   : __prefix,
+      render   : (raw) => __substitute(raw, __is_prod),
+    })
+    __rendered_fallback = __src
+  } catch (e) {
+    // - disk read / stat / substitute failed. fall back to the last good rendered payload.       - \\
+    // - prod with no fallback → 503. dev with no fallback → 500. NEVER serve plain template in prod. - \\
+    if (__rendered_fallback !== null) {
+      console.log(`[ - LUAEGISINIT - ] WARN: source unreadable (${(e as Error).message}), serving in-memory fallback`)
+      __src = __rendered_fallback
+    } else if (__is_prod) {
+      console.log(`[ - LUAEGISINIT - ] FATAL: no payload available (${(e as Error).message}) — refusing to serve plain source`)
+      return new NextResponse('-- unavailable\n', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
+    } else {
+      console.log(`[ - LUAEGISINIT - ] FATAL: cannot render template: ${(e as Error).message}`)
+      return new NextResponse('-- internal\n', { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
+    }
+  }
+
+  return new NextResponse(__src, {
     status : 200,
     headers: { 'Content-Type': 'text/plain; charset=utf-8' },
   })
