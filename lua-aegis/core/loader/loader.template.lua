@@ -3864,6 +3864,17 @@ lua_aegis.bootstrapper.steps = {
             __ws_active and 'ws' or 'http_get'))
         local hardware_id = __hwid_string
         if __heartbeat_enabled then task.spawn(__ncl_wrap(function()
+
+            -- - retry policy: tolerate up to __hb_max_attempts consecutive TRANSPORT-LEVEL failures   - \
+            -- - (response==nil — server unreachable). between attempts, sleep __hb_retry_cooloff_s on  - \
+            -- - top of the normal heartbeat_interval so a single Roblox WiFi blip or short server      - \
+            -- - outage doesn't yeet the player out mid-session. counter resets on the next successful  - \
+            -- - tick. server-supplied non-'ok' statuses (expired / terminated / toast-override) STILL  - \
+            -- - kick immediately — those are definitive, not transient.                                 - \
+            local __hb_consec_fail     = 0
+            local __hb_max_attempts    = 2
+            local __hb_retry_cooloff_s = 200
+
             while task.wait(config.heartbeat_interval) do
 
                 -- - session was terminated externally (player kicked from game) — exit cleanly so the - \
@@ -3942,7 +3953,39 @@ lua_aegis.bootstrapper.steps = {
                             __sealed_kick(__k_title, __k_desc) ; break
                         end
 
-                        __sealed_kick_by_key('client_error') ; break
+                        -- - distinguish transport failure (response==nil, server unreachable) from a   - \
+                        -- - server-side non-'ok' status. transport is transient → count + cool-off +    - \
+                        -- - retry. server status is definitive → kick now.                              - \
+                        if heartbeat_response == nil then
+                            __hb_consec_fail = __hb_consec_fail + 1
+                            lua_aegis.dev.log('heartbeat', string.format('transport failure %d/%d (%s)',
+                                __hb_consec_fail, __hb_max_attempts, stdlib.tostring(__code)))
+                            if __hb_consec_fail >= __hb_max_attempts then
+                                lua_aegis.dev.log('heartbeat', 'max consecutive transport failures — kicking client_error')
+                                __sealed_kick_by_key('client_error') ; break
+                            end
+                            -- - cool-off chunked into 5s slices so __session_terminated stops the wait    - \
+                            -- - promptly instead of dragging out the kick by up to 3 minutes.              - \
+                            local __waited = 0
+                            while __waited < __hb_retry_cooloff_s do
+                                task.wait(5)
+                                if __session_terminated then
+                                    lua_aegis.dev.log('heartbeat', 'session terminated during retry cool-off — exiting loop')
+                                    return
+                                end
+                                __waited = __waited + 5
+                            end
+                            -- - fall through; outer while iterates, hits task.wait(heartbeat_interval), retries. - \
+                        else
+                            __sealed_kick_by_key('client_error') ; break
+                        end
+                    else
+                        -- - success: clear the transient-failure counter so a previous blip doesn't    - \
+                        -- - count toward a future one.                                                  - \
+                        if __hb_consec_fail > 0 then
+                            lua_aegis.dev.log('heartbeat', string.format('recovered after %d transient failure(s)', __hb_consec_fail))
+                            __hb_consec_fail = 0
+                        end
                     end
 
                 end
