@@ -78,7 +78,8 @@ lua_aegis.kick_message = {
     bootstrap_expired    = { title = 'Session Expired',       desc = 'Your launch token has expired. Please re-execute the script to continue.' },
 
     -- - key / authentication - \
-    invalid_key          = { title = 'Invalid Key',           desc = 'Invalid key! Make sure your script key is set correctly. Contact the script owner on Discord for help.' },
+    invalid_key          = { title = 'Loader Error',          desc = 'The loader couldn\'t read your script_key. Re-execute the script — if it persists, paste your key into the executor again before running the loader. Your executor may also be incompatible.' },
+    invalid_key_format   = { title = 'Invalid Key',           desc = 'Your script key is the wrong length or has extra characters. Expected 32 alphanumeric chars — check for trailing spaces or quotes. Contact the script owner if it persists.' },
     key_invalid          = { title = 'Invalid Key',           desc = 'Invalid key! Make sure your script key is correct and that your plan is active. Contact the script owner on Discord for help.' },
     key_banned           = { title = 'Access Denied',         desc = 'Your key has been blacklisted. Contact the script owner on Discord for more information.' },
     key_expired          = { title = 'Key Expired',           desc = 'Your key has expired. Contact the script owner on Discord for a new key.' },
@@ -2952,11 +2953,52 @@ lua_aegis.bootstrapper.steps = {
         -- - the user's plaintext key. defeats simple sibling-script credential exfiltration.             - \
         -- - we use rawset on the script's environment to bypass any metatables an attacker might have    - \
         -- - installed on _G that would silently no-op the assignment.                                     - \
-        local __consumed_script_key = script_key
+        -- -                                                                                                - \
+        -- - DEFENSIVE MULTI-ENV SCAN: some executors run loadstring'd chunks in a sandboxed env where      - \
+        -- - the chunk's _G does NOT inherit the user's top-level globals (Synapse-style sandboxing).        - \
+        -- - the user's `script_key="..."` paste lives in their main script env; our chunk lives in a        - \
+        -- - child env. probe _G first (the common case — works in standard executors), then fall back to    - \
+        -- - getfenv(0)/getfenv(1) for chunk-local + caller envs, then to getrenv()/getsenv() which most     - \
+        -- - executors expose for cross-env reads. previously we read the global once with a bare `script_   - \
+        -- - key` access and bailed with "Invalid Key" — that blamed the user for an executor compatibility  - \
+        -- - issue they couldn't see. NOW: surface the actual failure (Loader Error) instead.                 - \
+        local __consumed_script_key
+        local function __try_env(__env_tbl)
+            if stdlib.type(__env_tbl) ~= 'table' then return nil end
+            local __ok, __v = stdlib.pcall(function() return rawget(__env_tbl, 'script_key') end)
+            if __ok and stdlib.type(__v) == 'string' and #__v > 0 then return __v end
+            return nil
+        end
+        -- - probe priority order: _G first (covers ~99% of executors), then chunk-local env, then exec-     - \
+        -- - exposed real/script envs. stop at the first non-empty string hit.                                - \
+        __consumed_script_key = __try_env(_G)
+        if not __consumed_script_key and stdlib.type(getfenv) == 'function' then
+            __consumed_script_key = __try_env(stdlib.pcall(getfenv, 0) and getfenv(0))
+            if not __consumed_script_key then __consumed_script_key = __try_env(stdlib.pcall(getfenv, 1) and getfenv(1)) end
+        end
+        if not __consumed_script_key and stdlib.type(getrenv) == 'function' then
+            local __renv_ok, __renv = stdlib.pcall(getrenv)
+            if __renv_ok then __consumed_script_key = __try_env(__renv) end
+        end
+        if not __consumed_script_key and stdlib.type(getsenv) == 'function' then
+            local __senv_ok, __senv = stdlib.pcall(getsenv)
+            if __senv_ok then __consumed_script_key = __try_env(__senv) end
+        end
+        -- - bare global read as the absolute last resort. in some sandboxes the lexical `script_key`         - \
+        -- - resolution succeeds even when none of the explicit env lookups above do.                          - \
+        if not __consumed_script_key and stdlib.type(script_key) == 'string' and #script_key > 0 then
+            __consumed_script_key = script_key
+        end
+
+        -- - nil out the global in every env we just read so a sibling script can't exfil the plaintext       - \
+        -- - key after we resolved it. pcall everything — readonly metatables / locked envs shouldn't crash    - \
+        -- - the loader.                                                                                       - \
         pcall(function()
             local env = (stdlib.type(getfenv) == 'function') and getfenv(0) or _G
             rawset(env, 'script_key', nil)
             if env ~= _G then pcall(function() rawset(_G, 'script_key', nil) end) end
+            if stdlib.type(getrenv) == 'function' then pcall(function() local r = getrenv(); if stdlib.type(r) == 'table' then rawset(r, 'script_key', nil) end end) end
+            if stdlib.type(getsenv) == 'function' then pcall(function() local s = getsenv(); if stdlib.type(s) == 'table' then rawset(s, 'script_key', nil) end end) end
         end)
 
         -- - resolve user key: FFA skips script_key requirement - \
@@ -2980,8 +3022,10 @@ lua_aegis.bootstrapper.steps = {
                 user_key = __consumed_script_key
                 lua_aegis.dev.log('key', 'mode=ffa, using script_key (whitelisted execution under ffa script)')
             elseif stdlib.type(__consumed_script_key) ~= 'nil' then
+                -- - present but malformed (wrong length / not a string) — this IS user-correctable (typo, - \
+                -- - extra char, etc.). use invalid_key_format which tells them exactly what to fix.        - \
                 lua_aegis.dev.log('key', 'FATAL: ffa mode but provided script_key is invalid (type=' .. stdlib.type(__consumed_script_key) .. ', len=' .. stdlib.tostring(stdlib.type(__consumed_script_key) == 'string' and #__consumed_script_key or 'n/a') .. ')')
-                __sealed_kick_by_key('invalid_key')
+                __sealed_kick_by_key('invalid_key_format')
                 return false
             else
                 local hex_charset      = '0123456789abcdef'
@@ -2996,9 +3040,17 @@ lua_aegis.bootstrapper.steps = {
         else
             -- - whitelist: require script_key global (consumed above) - \
             user_key = __consumed_script_key
-            if stdlib.type(user_key) ~= 'string' or #user_key ~= config.key_length then
-                lua_aegis.dev.log('key', 'FATAL: script_key invalid or missing')
+            if stdlib.type(user_key) ~= 'string' or #user_key == 0 then
+                -- - nil / no string at all → the loader couldn't find script_key in any env. NOT necessarily - \
+                -- - the user's fault — could be an executor that sandboxes globals. show the loader-error    - \
+                -- - wording ("Loader Error — couldn't read your script_key") instead of blaming the key.      - \
+                lua_aegis.dev.log('key', 'FATAL: script_key missing across all probed envs (_G, getfenv, getrenv, getsenv)')
                 __sealed_kick_by_key('invalid_key')
+                return false
+            elseif #user_key ~= config.key_length then
+                -- - present but wrong length → user typo'd or pasted with extra chars. blame the key shape. - \
+                lua_aegis.dev.log('key', 'FATAL: script_key wrong length (got=' .. stdlib.tostring(#user_key) .. ', expected=' .. stdlib.tostring(config.key_length) .. ')')
+                __sealed_kick_by_key('invalid_key_format')
                 return false
             end
             lua_aegis.dev.log('key', 'mode=whitelist, script_key resolved')
