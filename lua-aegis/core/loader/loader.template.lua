@@ -4024,10 +4024,23 @@ lua_aegis.bootstrapper.steps = {
                             __sealed_kick(__k_title, __k_desc) ; break
                         end
 
-                        -- - distinguish transport failure (response==nil, server unreachable) from a   - \
-                        -- - server-side non-'ok' status. transport is transient → count + cool-off +    - \
-                        -- - retry. server status is definitive → kick now.                              - \
-                        if heartbeat_response == nil then
+                        -- - distinguish three failure classes:                                            - \
+                        -- -   1. SERVER-REJECTION ('! <reason>' prefix in heartbeat_error). get_v9 puts    - \
+                        -- -      the raw response body in `error` when the server returns non-2xx with a    - \
+                        -- -      '! ' prefix. that's the server's explicit "kick the user with this reason" - \
+                        -- -      signal. matches the same pattern auth_init uses (line ~3201). NO retry —   - \
+                        -- -      session is gone, retry just delays the inevitable kick AND lets the cool-  - \
+                        -- -      off window expire the session further (root cause of "retry → 401" bug      - \
+                        -- -      reported on 2026-05-26).                                                     - \
+                        -- -   2. SERVER non-'ok' STATUS (heartbeat_response non-nil but __status != 'ok').    - \
+                        -- -      definitive, kick now.                                                         - \
+                        -- -   3. TRANSPORT FAILURE (heartbeat_response==nil AND error doesn't start with '!').  - \
+                        -- -      genuine network blip — count + cool-off + retry.                               - \
+                        if heartbeat_response == nil and stdlib.type(__code) == 'string' and __code:sub(1, 2) == '! ' then
+                            lua_aegis.dev.log('heartbeat', 'server-side rejection (! prefix) — kicking access_denied')
+                            __sealed_kick_by_key('access_denied', __code:sub(3))
+                            break
+                        elseif heartbeat_response == nil then
                             __hb_consec_fail = __hb_consec_fail + 1
                             lua_aegis.dev.log('heartbeat', string.format('transport failure %d/%d (%s)',
                                 __hb_consec_fail, __hb_max_attempts, stdlib.tostring(__code)))

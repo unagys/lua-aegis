@@ -6,7 +6,7 @@ import * as rate_limit                     from '@core/security/rateLimit'
 import * as middleware                     from '@core/security/requestGuard'
 import * as projects_dal                   from '@core/database/dal/projects'
 import { build_bootstrap }                from '@core/loader/build_bootstrap'
-import { __rl_api_public,
+import { __rl_loader,
          __loader_allowed_ua_patterns }   from '@/lib/constants'
 import { env }                            from '@/lib/env'
 
@@ -60,8 +60,8 @@ export async function handle_loader_serve(
 ): Promise<NextResponse> {
 
   const ip   = middleware.get_client_ip(req)
-  const rl   = rate_limit.check_rate_limit(`loader_serve:${ip}`, __rl_api_public.window_ms, __rl_api_public.max)
-  const hdrs = rate_limit.rate_limit_headers(__rl_api_public.max, rl.remaining, rl.reset_ms)
+  const rl   = rate_limit.check_rate_limit(`loader_serve:${ip}`, __rl_loader.window_ms, __rl_loader.max)
+  const hdrs = rate_limit.rate_limit_headers(__rl_loader.max, rl.remaining, rl.reset_ms)
 
   if (!rl.allowed) {
     return new NextResponse('-- rate_limit\n', { status: 429, headers: hdrs })

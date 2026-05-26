@@ -14,7 +14,7 @@ import { get_script_file_cached }    from '@core/storage/r2'
 import { derive_envelope_key }       from '@core/crypto/envelope'
 import * as v9                       from './_v9_envelope'
 import { __auth_uuid_re,
-         __rl_execute,
+         __rl_loader,
          __rl_script_serve }         from '@/lib/constants'
 import * as env                      from '@/lib/env'
 
@@ -38,8 +38,8 @@ export async function handle_v9_script_serve(
 ): Promise<NextResponse> {
 
   const ip   = middleware.get_client_ip(req)
-  const rl   = rate_limit.check_rate_limit(rate_limit.rl_key_ip('v9_serve', ip), __rl_execute.window_ms, __rl_execute.max)
-  const hdrs = rate_limit.rate_limit_headers(__rl_execute.max, rl.remaining, rl.reset_ms)
+  const rl   = rate_limit.check_rate_limit(rate_limit.rl_key_ip('v9_serve', ip), __rl_loader.window_ms, __rl_loader.max)
+  const hdrs = rate_limit.rate_limit_headers(__rl_loader.max, rl.remaining, rl.reset_ms)
 
   if (!rl.allowed) return v9.v9_rate_limited(hdrs)
 

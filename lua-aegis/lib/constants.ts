@@ -74,10 +74,18 @@ export const __auth_active_session_ttl_s = 90    // - 90s — heartbeat fires ev
 // - clock-skew across legitimate executor clients is well under 10s.                              - \\
 export const __auth_ts_tolerance_s       = 10    // - timestamp freshness ±tolerance - \\
 
-// - rate limit buckets (auth endpoints) - \\
-export const __rl_auth_init  = { window_ms: 30_000, max: 10 }  // - 10 req / 30s - \\
-export const __rl_auth_start = { window_ms: 30_000, max: 20 }  // - 20 req / 30s - \\
-export const __rl_heartbeat  = { window_ms: 15_000, max: 5  }  // - 5 req / 15s - \\
+// - unified per-IP rate limit for every loader-facing endpoint: bootstrap fetch, luaegisinit /        - \\
+// - _ui.message fetch, /server/sync, /api/v9/{init,start,heartbeat,pl,script_serve/*}. one number     - \\
+// - across the board so client tuning is predictable. 120/min = 2/s headroom — heartbeat ticks at      - \\
+// - 20s (3/min) so we still have ~40× slack for retries/recovery, init/start fire once per session,    - \\
+// - preload/script_serve fire a few times. defensive per-key + per-script buckets STAY (separate        - \\
+// - layer protecting against credential brute-force vs throughput throttle).                            - \\
+export const __rl_loader = { window_ms: 60_000, max: 120 }
+// - DEPRECATED: per-endpoint per-IP limits replaced by __rl_loader. kept as exports for backward      - \\
+// - compatibility with anything that still imports them; remove once all callers migrate.              - \\
+export const __rl_auth_init  = __rl_loader
+export const __rl_auth_start = __rl_loader
+export const __rl_heartbeat  = __rl_loader
 
 // - per-user execution rate limit. fires at /v9/start once the session has been auth'd and we know  - \\
 // - which (user, script) is launching. 60 successful starts/min is generous for normal play (server  - \\
@@ -87,9 +95,9 @@ export const __rl_script_exec = { window_ms: 60_000, max: 60 }  // - 60 execs / 
 // - heartbeat session extension on each valid keepalive - \\
 export const __hb_extend_s = 60
 
-// - cdn preload — bootstrap TTL (3 hours) and rate limit - \\
+// - cdn preload — bootstrap TTL (3 hours). per-IP rate limit uses __rl_loader (120/min unified) - \\
 export const __bootstrap_ttl_s = 3 * 60 * 60
-export const __rl_preload      = { window_ms: 10_000, max: 20 }  // - 20 req / 10s - \\
+export const __rl_preload      = __rl_loader
 
 // - loader-serve user-agent allowlist — anchored product-token regex. shared by the v4 loader-     - \\
 // - serve controller (for non-browser callers) AND middleware (browser → /forbidden rewrite).      - \\
