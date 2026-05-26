@@ -17,9 +17,13 @@ export async function handle_auth_sign_out(): Promise<NextResponse> {
 
   const res = NextResponse.json(models.msg_response('Signed out'), { status: 200 })
   cookies.clear_auth_cookies(res)
-  // - quoted token list per spec. "executionContexts" forces the browser to drop the bfcache entry - \\
-  // - for this origin so Back / Forward navigation can't restore the pre-logout in-memory state.   - \\
-  res.headers.set('Clear-Site-Data', '"cache", "cookies", "storage", "executionContexts"')
+  // - quoted token list per spec. "executionContexts" sengaja DI-DROP — some browsers interpret it - \\
+  // - aggressively + cross-subdomain (clear contexts pada luaegis.net juga, bukan cuma api.*), atau - \\
+  // - stuck processing the directive before releasing the response to JS. itu bikin sign-out fetch  - \\
+  // - hang tanpa batas. cache + cookies + storage cukup untuk membersihkan client state — Back/Fwd   - \\
+  // - bfcache scenario yang dulunya ditangkap executionContexts sekarang ditangani dengan refresh    - \\
+  // - manual atau /login page re-mounting (acceptable trade-off vs UI freeze).                       - \\
+  res.headers.set('Clear-Site-Data', '"cache", "cookies", "storage"')
   return res
 
 }

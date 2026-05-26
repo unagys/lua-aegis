@@ -363,7 +363,16 @@ export function TopbarProvider({
   const sign_out = useCallback(async () => {
     __user_cache = undefined
     write_user_ls(null)
-    await csrf_fetch('/api/v3/auth/sign-out', { method: 'POST' }).catch(() => {})
+    // - timeout safety: kalau POST /sign-out hang (CORS preflight stuck, network blip, browser stuck   - \\
+    // - processing Clear-Site-Data), redirect ke /login tetap jalan dalam max 2s. server udah kirim    - \\
+    // - Set-Cookie header — browser apply itu pas receive headers, bahkan kalau JS ga sempat process    - \\
+    // - response body. worst case: user redirected dengan cookie masih ada → middleware loop-guard      - \\
+    // - tetep idempotent ke /login. previously: await tanpa timeout → UI freeze tanpa batas waktu        - \\
+    // - sampai user manual refresh.                                                                      - \\
+    await Promise.race([
+      csrf_fetch('/api/v3/auth/sign-out', { method: 'POST' }).catch(() => {}),
+      new Promise(resolve => setTimeout(resolve, 2000)),
+    ])
     window.location.href = '/login'
   }, [])
 
