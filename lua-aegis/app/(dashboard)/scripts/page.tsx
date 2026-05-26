@@ -1,7 +1,7 @@
 'use client'
 
 // - lua-aegis scripts page — project + script management - \\
-import { useState, useEffect }              from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useRouter }                        from 'next/navigation'
 import { FolderOpen,
          DocumentText,
@@ -224,31 +224,39 @@ export default function ScriptsPage() {
   const detail_modal_state   = useOverlayState()
   const { user }             = useSession()
 
+  // - refetch /accounts/details and re-hydrate ALL counter state. called on initial mount AND after - \\
+  // - any action that mutates obf_count / scripts_count / projects_count / active_keys_count (script   - \\
+  // - create / edit-with-file / delete, project delete). without this the stat cards (esp. "Obfuscations - \\
+  // - Used") stay frozen at their initial values until full page reload, even though the DB increments.  - \\
+  const refresh_account_details = useCallback(async (signal?: AbortSignal) => {
+    if (!user?.sub) return
+    try {
+      const res = await fetch(`/api/v3/accounts/${user.sub}/details?ignore=analytics`, signal ? { signal } : undefined)
+      const env = await res.json() as { success: boolean; data: account_details_response }
+      if (signal?.aborted) return
+      if (env.success && env.data) {
+        set_projects(env.data.projects.map(map_to_project))
+        set_plan(env.data.account?.plan ?? 'free')
+        set_obf_count(env.data.account?.obf_count  ?? 0)
+        set_obf_period(env.data.account?.obf_period ?? null)
+        set_active_keys_used(env.data.account?.active_keys_count ?? 0)
+        set_scripts_used    (env.data.account?.scripts_count     ?? 0)
+        set_projects_used   (env.data.account?.projects_count    ?? 0)
+      }
+    } catch (err) {
+      if ((err as Error)?.name !== 'AbortError') console.error(err)
+    }
+  }, [user?.sub])
+
   // - AbortController dedupes /details when StrictMode reruns the effect in dev - \\
   useEffect(() => {
     if (!user?.sub) return
-
     const controller = new AbortController()
-
-    fetch(`/api/v3/accounts/${user.sub}/details?ignore=analytics`, { signal: controller.signal })
-      .then(r => r.json())
-      .then((env: { success: boolean; data: account_details_response }) => {
-        if (controller.signal.aborted) return
-        if (env.success && env.data) {
-          set_projects(env.data.projects.map(map_to_project))
-          set_plan(env.data.account?.plan ?? 'free')
-          set_obf_count(env.data.account?.obf_count  ?? 0)
-          set_obf_period(env.data.account?.obf_period ?? null)
-          set_active_keys_used(env.data.account?.active_keys_count ?? 0)
-          set_scripts_used    (env.data.account?.scripts_count     ?? 0)
-          set_projects_used   (env.data.account?.projects_count    ?? 0)
-        }
-      })
-      .catch(err => { if (err?.name !== 'AbortError') console.error(err) })
-      .finally(() => { if (!controller.signal.aborted) set_loading(false) })
-
+    refresh_account_details(controller.signal).finally(() => {
+      if (!controller.signal.aborted) set_loading(false)
+    })
     return () => controller.abort()
-  }, [user?.sub])
+  }, [user?.sub, refresh_account_details])
 
   // - toggle script active / inactive (optimistic) - \\
   const handle_toggle = async (project_uuid: string, script: project_script_item) => {
@@ -363,6 +371,8 @@ export default function ScriptsPage() {
           scripts: p.scripts.filter(s => s.uuid !== script.uuid),
         }
       ))
+      // - scripts_used drops by one — refresh so the stat card mirrors the optimistic list update. - \\
+      void refresh_account_details()
       toast.success('Script deleted')
       delete_script_state.close()
       set_delete_script(null)
@@ -390,6 +400,8 @@ export default function ScriptsPage() {
       }
 
       set_projects(prev => prev.filter(p => p.uuid !== delete_project.uuid))
+      // - project + its scripts gone — refresh so projects_used + scripts_used stat cards stay correct. - \\
+      void refresh_account_details()
       toast.success('Project deleted')
       delete_project_state.close()
       set_delete_project(null)
@@ -818,6 +830,8 @@ export default function ScriptsPage() {
             }
           ))
           set_edit_script(null)
+          // - edit with a file change re-obfuscates → bumps obf_count. refresh counters so the UI stays in sync. - \\
+          void refresh_account_details()
         }}
       />
 
@@ -833,16 +847,11 @@ export default function ScriptsPage() {
         plan        ={plan}
         project_uuid={add_project_uuid}
         state       ={add_script_state}
-        on_created  ={uuid => {
+        on_created  ={() => {
           set_add_project_uuid(null)
-          // - re-fetch projects to show new script immediately - \\
-          if (!user?.sub) return
-          fetch(`/api/v3/accounts/${user.sub}/details?ignore=analytics`)
-            .then(r => r.json())
-            .then((env: { success: boolean; data: account_details_response }) => {
-              if (env.success && env.data) set_projects(env.data.projects.map(map_to_project))
-            })
-            .catch(() => {})
+          // - script create consumes one obfuscation slot + bumps scripts_count; refresh ALL counter   - \\
+          // - state, not just projects, so the stat cards stay in sync without a full page reload.      - \\
+          void refresh_account_details()
         }}
       />
 
