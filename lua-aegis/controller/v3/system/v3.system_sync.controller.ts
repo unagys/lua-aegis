@@ -1,8 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server'
-import * as rate_limit               from '@core/security/rateLimit'
-import * as middleware               from '@core/security/requestGuard'
-import * as models                   from '@/models'
-import { __rl_loader }               from '@/lib/constants'
 import { env }                       from '@/lib/env'
 
 // - sync (Luarmor-style). a public pre-flight the SDK library calls BEFORE check_key, to:             - \\
@@ -25,14 +21,6 @@ interface sync_status {
  */
 export async function handle_system_sync(req: NextRequest): Promise<NextResponse> {
 
-  const ip   = middleware.get_client_ip(req)
-  const rl   = rate_limit.check_rate_limit(`sync:${ip}`, __rl_loader.window_ms, __rl_loader.max)
-  const hdrs = rate_limit.rate_limit_headers(__rl_loader.max, rl.remaining, rl.reset_ms)
-
-  if (!rl.allowed) {
-    return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })
-  }
-
   // - cloudflare adds `cf-ray: <hex>-SIN` to every origin request; the suffix is the 3-letter colo.  - \\
   // - fall back to the 2-char country header, then 'XX' when not behind cloudflare (e.g. local dev).  - \\
   const __cf_ray = req.headers.get('cf-ray') ?? ''
@@ -44,10 +32,8 @@ export async function handle_system_sync(req: NextRequest): Promise<NextResponse
     nodes: [...env.auth_nodes],
   }
 
-  // - no-store: `st` must be fresh per request, never served from a CDN/edge cache. - \\
-  hdrs['Cache-Control'] = 'no-store'
-
   // - pure payload, no envelope. the SDK reads `st`/`cf`/`nodes` flat, before it has any auth context. - \\
-  return NextResponse.json(__status, { status: 200, headers: hdrs })
+  // - no-store: `st` must be fresh per request, never served from a CDN/edge cache.                     - \\
+  return NextResponse.json(__status, { status: 200, headers: { 'Cache-Control': 'no-store' } })
 
 }

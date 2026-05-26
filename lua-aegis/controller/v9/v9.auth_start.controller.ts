@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse }  from 'next/server'
 import { createHash, randomBytes }    from 'node:crypto'
-import * as rate_limit                from '@core/security/rateLimit'
 import * as middleware                from '@core/security/requestGuard'
 import * as ak1                       from '@core/crypto/ak1'
 import * as hash                      from '@core/crypto/hash'
@@ -18,9 +17,7 @@ import { derive_envelope_key }        from '@core/crypto/envelope'
 import { _derive_cdn_marker }         from '@core/loader/wrap_script'
 import * as v9                        from './_v9_envelope'
 import { __auth_uuid_re,
-         __auth_active_session_ttl_s,
-         __rl_auth_start,
-         __rl_script_exec }           from '@/lib/constants'
+         __auth_active_session_ttl_s } from '@/lib/constants'
 import * as env                       from '@/lib/env'
 
 // - v9 nonce TTL for /start. 5min covers the full envelope tolerance window even if the loader        - \\
@@ -58,10 +55,7 @@ export async function handle_v9_auth_start(
 ): Promise<NextResponse> {
 
   const ip   = middleware.get_client_ip(req)
-  const rl   = rate_limit.check_rate_limit(rate_limit.rl_key_ip('v9_start', ip), __rl_auth_start.window_ms, __rl_auth_start.max)
-  const hdrs = rate_limit.rate_limit_headers(__rl_auth_start.max, rl.remaining, rl.reset_ms)
-
-  if (!rl.allowed) return v9.v9_rate_limited(hdrs)
+  const hdrs: Record<string, string> = {}
 
   const { session: session_id } = params
   const t = req.nextUrl.searchParams.get('t')
@@ -231,24 +225,6 @@ export async function handle_v9_auth_start(
   if (expected_a !== (body.va >>> 0) || expected_b !== (body.vb >>> 0)) {
     const __uname_v2 = typeof session.metadata?.roblox_username === 'string' ? session.metadata.roblox_username as string : null
     return v9.v9_tamper_kick({ type_code: 2, opts, ip_hash, project_id: session.project_id ?? '', ban_duration_s: null, user_id: session.user_id ?? null, hwid_hash: session.hwid, roblox_username: __uname_v2, meta: { sd: body.sd, session_id } })
-  }
-
-  // - per-user execution rate limit (60/min per user, script). fires AFTER the envelope + HWID +    - \\
-  // - verifier checks so we don't burn a slot on a forged request, but BEFORE session_start so a    - \\
-  // - rejected attempt doesn't leave an activated row behind. only enforced for whitelisted sessions - \\
-  // - that have a user_id; FFA is already capped by the per-IP /v9/start limit at the top.           - \\
-  if (session.user_id) {
-    const __exec_rl = rate_limit.check_rate_limit(
-      `script_exec:${session.user_id}:${session.script_uuid}`,
-      __rl_script_exec.window_ms,
-      __rl_script_exec.max,
-    )
-    if (!__exec_rl.allowed) {
-      const __retry_s = Math.ceil(__exec_rl.reset_ms / 1000)
-      return v9.v9_user_kick('rate_limit_script', opts, ip_hash,
-        `You're executing this script too fast. Try again in about ${__retry_s}s.`,
-        { session_id, reason: 'script_exec_rate_limit', user_id: session.user_id })
-    }
   }
 
   // - decrypt session info (executor / uid / device / region / place_id) BEFORE session_start so we - \\

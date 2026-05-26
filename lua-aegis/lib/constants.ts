@@ -86,12 +86,6 @@ export const __rl_auth_init  = __rl_loader
 export const __rl_auth_start = __rl_loader
 export const __rl_heartbeat  = __rl_loader
 
-// - per-user execution rate limit. fires at /v9/start once the session has been auth'd and we know  - \\
-// - which (user, script) is launching. 120/min is generous for normal play (aggressive server-hop,    - \\
-// - crash respawn loops, alt accounts via cloned-keys) while still cutting bot-driven exec loops that - \\
-// - typically run continuously.                                                                         - \\
-export const __rl_script_exec = { window_ms: 60_000, max: 120 } // - 120 execs / min per (user, script) - \\
-
 // - heartbeat session extension on each valid keepalive - \\
 export const __hb_extend_s = 60
 

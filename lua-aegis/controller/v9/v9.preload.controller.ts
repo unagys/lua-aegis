@@ -5,7 +5,6 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import { createHash, createHmac }    from 'node:crypto'
-import * as rate_limit               from '@core/security/rateLimit'
 import * as middleware               from '@core/security/requestGuard'
 import * as ak1                      from '@core/crypto/ak1'
 import * as hash                     from '@core/crypto/hash'
@@ -14,8 +13,7 @@ import * as projects_dal             from '@core/database/dal/projects'
 import { get_script_file_cached }    from '@core/storage/r2'
 import { derive_cdn_key,
          derive_ffa_cdn_key }        from '@core/crypto/derive_key'
-import { __rl_preload,
-         __bootstrap_ttl_s }         from '@/lib/constants'
+import { __bootstrap_ttl_s }         from '@/lib/constants'
 import * as env                      from '@/lib/env'
 
 const __no_executor_msg = 'chikens donut'
@@ -47,10 +45,7 @@ function __validate_verifiers(seed: number, va: number, vb: number, secret: stri
 export async function handle_v9_preload(req: NextRequest): Promise<NextResponse> {
 
   const ip   = middleware.get_client_ip(req)
-  const rl   = rate_limit.check_rate_limit(rate_limit.rl_key_ip('v9_preload', ip), __rl_preload.window_ms, __rl_preload.max)
-  const hdrs = rate_limit.rate_limit_headers(__rl_preload.max, rl.remaining, rl.reset_ms)
-
-  if (!rl.allowed) return new NextResponse('! Too Many Requests', { status: 429, headers: hdrs })
+  const hdrs: Record<string, string> = {}
 
   const __sec     = env.session_secret()
   const __ip_hash = await hash.hash_ip(ip, __sec)

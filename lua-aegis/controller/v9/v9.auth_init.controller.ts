@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse }  from 'next/server'
-import * as rate_limit                from '@core/security/rateLimit'
 import * as middleware                from '@core/security/requestGuard'
 import * as hash                      from '@core/crypto/hash'
 import * as audit                     from '@core/logger/audit'
@@ -18,8 +17,7 @@ import { derive_envelope_key }        from '@core/crypto/envelope'
 import { send_hwid_reset_alert_webhook } from '@core/webhooks/discord_alert_webhook'
 import { __auth_key_len,
          __auth_uuid_re,
-         __auth_pre_session_ttl_s,
-         __rl_auth_init }             from '@/lib/constants'
+         __auth_pre_session_ttl_s }   from '@/lib/constants'
 import { __MIN_LOADER_VERSION }       from '@core/loader/loader_version'
 import * as env                       from '@/lib/env'
 import * as blacklist                 from '@core/blacklist/blacklist_config'
@@ -132,10 +130,7 @@ async function __kick_invalid_signature(
 export async function handle_v9_auth_init(req: NextRequest): Promise<NextResponse> {
 
   const ip   = middleware.get_client_ip(req)
-  const rl   = rate_limit.check_rate_limit(rate_limit.rl_key_ip('v9_init', ip), __rl_auth_init.window_ms, __rl_auth_init.max)
-  const hdrs = rate_limit.rate_limit_headers(__rl_auth_init.max, rl.remaining, rl.reset_ms)
-
-  if (!rl.allowed) return v9.v9_rate_limited(hdrs)
+  const hdrs: Record<string, string> = {}
 
   const url = req.nextUrl
   const t   = url.searchParams.get('t')
@@ -151,15 +146,6 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
     const __sec = env.session_secret()
     const __ip_hash = await hash.hash_ip(ip, __sec)
     return v9.v9_unauthorized('schema', { endpoint: 'v9.init', scope: 'init', envelope_key: '', nonce_ttl_s: 0, rate_hdrs: hdrs }, __ip_hash, { reason: 'key_len' })
-  }
-
-  // - per-key + per-source rate-limit. defeats IP-rotation key bruteforce.                          - \\
-  const __rl_key = rate_limit.check_rate_limit(rate_limit.rl_key_credential('v9_init', k), 5 * 60_000, 6)
-  if (!__rl_key.allowed) {
-    const __sec = env.session_secret()
-    const __ip_hash = await hash.hash_ip(ip, __sec)
-    audit.audit_auth_failure({ reason: 'rate_limit_key', endpoint: 'v9.init', ip_hash: __ip_hash, key_prefix: k.slice(0, 12) })
-    return v9.v9_rate_limited(hdrs)
   }
 
   // - /v9/init envelope key: same shared master key the loader has baked in. derived from           - \\
@@ -216,13 +202,6 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
 
   const __raw_hwid     = (typeof body.h === 'string' && /^[0-9a-v?]{1,32}$/.test(body.h)) ? body.h : '?'
   const __roblox_uname = __safe_username(body.u)                       // - data-only label, may be null - \\
-
-  // - per-script bucket — wide-radius brake against enumeration scans hitting one script with many keys - \\
-  const __rl_script = rate_limit.check_rate_limit(rate_limit.rl_key_script('v9_init', script_uuid), 60_000, 200)
-  if (!__rl_script.allowed) {
-    audit.audit_auth_failure({ reason: 'rate_limit_script', endpoint: 'v9.init', ip_hash, key_prefix: k.slice(0, 12), metadata: { script_uuid } })
-    return v9.v9_rate_limited(hdrs)
-  }
 
   const __iso2_re    = /^[A-Z]{2}$/
   const __ip_country = __iso2_re.test((body.r ?? '').toUpperCase())
