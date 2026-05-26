@@ -6,12 +6,16 @@ import { createHmac }                from 'node:crypto'
 import { join }                      from 'node:path'
 import { env, req_secret }           from '@/lib/env'
 import { load_loader_src }           from '@core/cache/loader_src_cache'
+import * as middleware               from '@core/security/requestGuard'
+import * as rate_limit               from '@core/security/rateLimit'
+import { __rl_loader }               from '@/lib/constants'
 
-// - NO rate-limit on this route. cache lives in Redis now (see core/cache/loader_src_cache.ts) —    - \\
-// - keyed by file mtime so a build_loader.ts rewrite auto-invalidates without a CF purge round-trip. - \\
-// - middleware sets `no-store` so CF passes through every request; Redis absorbs the hot path.        - \\
-// - abuse model: browsers get rewritten to /forbidden by middleware before they reach this handler;   - \\
-// - only executors + curl-style scrapers reach here, and a Redis-cached hit is ~1ms.                   - \\
+// - per-IP rate limit (__rl_loader = 120/min, unified across every loader-facing endpoint). cache    - \\
+// - lives in Redis (core/cache/loader_src_cache.ts) — keyed by file mtime so a build_loader.ts rewrite - \\
+// - auto-invalidates without a CF purge round-trip. middleware sends `no-store` so CF passes through;   - \\
+// - Redis absorbs the hot path and the per-IP limit caps abusive scrapers.                              - \\
+// - abuse model: browsers get rewritten to /forbidden by middleware before they reach this handler;     - \\
+// - executors + curl-style scrapers reach here. Redis cache hit is ~1ms.                                 - \\
 
 // - source file selection by NODE_ENV:                                                                  - \\
 // -   production  → core/loader/loader.obfuscated.luau (Luraph-obfuscated, rebuilt on deploy)             - \\
@@ -78,7 +82,14 @@ function __substitute(raw: string, is_prod: boolean): string {
  * @param {NextRequest} _req
  * @returns {NextResponse} 200 lua source | 500 | 503
  */
-export async function GET(_req: NextRequest): Promise<NextResponse> {
+export async function GET(req: NextRequest): Promise<NextResponse> {
+
+  const __ip    = middleware.get_client_ip(req)
+  const __rl    = rate_limit.check_rate_limit(`luaegisinit:${__ip}`, __rl_loader.window_ms, __rl_loader.max)
+  const __hdrs  = rate_limit.rate_limit_headers(__rl_loader.max, __rl.remaining, __rl.reset_ms)
+  if (!__rl.allowed) {
+    return new NextResponse('-- rate_limit\n', { status: 429, headers: { ...__hdrs, 'Content-Type': 'text/plain; charset=utf-8' } })
+  }
 
   const __is_prod = process.env.NODE_ENV === 'production'
   const __path    = __is_prod ? __obfuscated_path : __template_path
