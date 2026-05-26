@@ -6,7 +6,7 @@ import {
   TextInputStyle,
 }                                                            from 'discord.js'
 import { register_button }                                   from '@discord/registry'
-import { component, error }                                  from '@utils'
+import { component, error, log_error }                       from '@utils'
 import { get_api_key }                                       from '@managers/guild_config.manager'
 import { panel_get }                                         from '@managers/guild_panels.manager'
 import { parse_panel_button_id }                             from '@utils/panel_message_render'
@@ -19,6 +19,24 @@ import * as aegis                                            from '@integrations
 // -  NOT defer. error path uses interaction.reply ephemeral.                                           - \\
 
 const __modal_max = 4000  // - Discord TextInputStyle.Paragraph hard limit -\\
+
+// - shared ephemeral reply builder. modal flow can't defer, so error states use interaction.reply.   - \\
+function __error_reply(heading: string, body: string) {
+  return {
+    ...component.build_message({
+      components: [
+        component.container({
+          accent_color: component.accent.danger,
+          components  : [
+            component.text(`## ${heading}`),
+            component.text(body),
+          ],
+        }),
+      ],
+    }),
+    ephemeral: true,
+  }
+}
 
 register_button('pb:script_mobile:', async (interaction: ButtonInteraction) => {
 
@@ -38,42 +56,43 @@ register_button('pb:script_mobile:', async (interaction: ButtonInteraction) => {
     return
   }
 
-  let __body = ''
-  try {
-    const __panel = await panel_get(__parsed.panel_id)
-    if (!__panel || __panel.guild_id !== interaction.guildId || !__panel.project_uuid) {
-      throw new Error('panel no longer registered')
-    }
-    const __api_key = await get_api_key(__panel.guild_id)
-    if (!__api_key) throw new Error('server not logged in')
-
-    const r     = await aegis.user_get(__api_key, __panel.project_uuid, interaction.user.id).catch(() => null)
-    const __key = r?.user_data?.user_key
-    if (!r || typeof __key !== 'string' || __key.length === 0) {
-      throw new Error('not whitelisted — click Redeem Key first')
-    }
-
-    __body = `script_key="${__key}";\n${__panel.loader_script_text ?? ''}`
-  } catch (err) {
-    const msg = error.extract_err_msg(err)
-    error.debug_err('PB_SCRIPT_MOBILE_PREP', err)
-    await interaction.reply({
-      ...component.build_message({
-        components: [
-          component.container({
-            accent_color: component.accent.danger,
-            components  : [
-              component.text('## Could Not Open Mobile Copy'),
-              component.divider(),
-              component.text(`- Error: \`${msg}\``),
-            ],
-          }),
-        ],
-      }),
-      ephemeral: true,
-    })
+  const __panel = await panel_get(__parsed.panel_id).catch(() => null)
+  if (!__panel || __panel.guild_id !== interaction.guildId || !__panel.project_uuid) {
+    await interaction.reply(__error_reply('Panel No Longer Registered', 'Ask an admin to re-run `/set_panel`.'))
     return
   }
+  const __api_key = await get_api_key(__panel.guild_id).catch(() => null)
+  if (!__api_key) {
+    await interaction.reply(__error_reply('Server Not Connected', 'Ask an admin to re-run `/login`.'))
+    return
+  }
+
+  let __key: string | undefined
+  try {
+    const r = await aegis.user_get(__api_key, __panel.project_uuid, interaction.user.id)
+    __key   = r.user_data?.user_key
+  } catch (err) {
+    const __code = error.extract_err_code(err)
+    error.debug_err('PB_SCRIPT_MOBILE_PREP', err)
+    if (__code === 'NOT_FOUND') {
+      await interaction.reply(__error_reply('Not Whitelisted', "You don't have a key for this project yet. Click **Redeem Key** on the panel first."))
+      return
+    }
+    await log_error(interaction.client, err as Error, 'PB_SCRIPT_MOBILE_USER_GET', {
+      user : interaction.user.tag,
+      guild: interaction.guild?.name ?? 'DM',
+      code : __code,
+    }).catch(() => {})
+    await interaction.reply(__error_reply("Couldn't Open Mobile Copy", "Something went wrong on our side. Try again in a moment — if it keeps happening, contact support."))
+    return
+  }
+
+  if (typeof __key !== 'string' || __key.length === 0) {
+    await interaction.reply(__error_reply('Not Whitelisted', "You don't have a key for this project yet. Click **Redeem Key** on the panel first."))
+    return
+  }
+
+  const __body = `script_key="${__key}";\n${__panel.loader_script_text ?? ''}`
 
   // - paragraph TextInput maxLength is 4000. truncate gracefully and warn in-modal so users know -\\
   // -  what they're getting. larger loaders are rare; cap is a Discord constraint, not ours.       -\\

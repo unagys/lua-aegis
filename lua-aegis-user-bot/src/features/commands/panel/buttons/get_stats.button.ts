@@ -1,9 +1,10 @@
 import { ButtonInteraction }                                  from 'discord.js'
 import { register_button }                                    from '@discord/registry'
-import { component, error }                                   from '@utils'
+import { component, error, log_error }                        from '@utils'
 import {
   resolve_panel_ctx,
   not_whitelisted_reply,
+  server_error_reply,
 }                                                            from '@commands/panel/buttons/_panel_ctx'
 import * as aegis                                             from '@integrations/api/lua_aegis.api'
 
@@ -13,7 +14,8 @@ import * as aegis                                             from '@integration
 // - layout:                                                                                            - \\
 // -    container 1: ## Your Execution Statistics                                                       - \\
 // -    container 2: section with the stat lines + thumbnail(discord avatar) accessory                   - \\
-// -    not whitelisted → not_whitelisted_reply (shared with Get Script / Reset HWID)                    - \\
+// -    NOT_FOUND       → not_whitelisted_reply (no row)                                                  - \\
+// -    other errors    → server_error_reply + log_error (5xx / network — not a whitelist problem)        - \\
 
 register_button('pb:stats:', async (interaction: ButtonInteraction) => {
 
@@ -25,9 +27,18 @@ register_button('pb:stats:', async (interaction: ButtonInteraction) => {
     const r  = await aegis.user_stats(ctx.api_key, ctx.panel.project_uuid!, interaction.user.id)
     __stats  = r.stats
   } catch (err) {
+    const __code = error.extract_err_code(err)
     error.debug_err('PB_STATS', err)
-    // - 404 here means the user has no row — same surface as the not-whitelisted state. -\\
-    await interaction.editReply(not_whitelisted_reply(ctx.panel.id, 'Get Stats'))
+    if (__code === 'NOT_FOUND') {
+      await interaction.editReply(not_whitelisted_reply(ctx.panel.id, 'Get Stats'))
+      return
+    }
+    await log_error(interaction.client, err as Error, 'PB_STATS', {
+      user : interaction.user.tag,
+      guild: interaction.guild?.name ?? 'DM',
+      code : __code,
+    }).catch(() => {})
+    await interaction.editReply(server_error_reply('Get Stats'))
     return
   }
 

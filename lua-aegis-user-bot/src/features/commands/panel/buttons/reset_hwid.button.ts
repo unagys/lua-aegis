@@ -1,22 +1,27 @@
 import { ButtonInteraction }                                  from 'discord.js'
 import { register_button }                                    from '@discord/registry'
-import { component, error }                                   from '@utils'
+import { component, error, log_error }                        from '@utils'
 import {
   resolve_panel_ctx,
   not_whitelisted_reply,
   blacklisted_reply,
   hwid_cooldown_reply,
   hwid_disabled_reply,
+  no_hwid_yet_reply,
+  server_error_reply,
 }                                                            from '@commands/panel/buttons/_panel_ctx'
 import * as aegis                                             from '@integrations/api/lua_aegis.api'
 
 // - pb:hwid:<panel_id> — buyer-self "Reset HWID" button. clears the user's stored hardware id on    - \\
 // -  the panel's project; the next loader execution rebinds.                                          - \\
 // - layout:                                                                                            - \\
-// -    success      → 1 container, section "## HWID Reset Successfully!" + "Get Stats" accessory       - \\
-// -    no_hwid_yet  → not_whitelisted_reply (user has no row → "Reset HWID" failure with Redeem)       - \\
-// -    BANNED       → blacklisted_reply (server returns 403 BANNED for banned rows)                    - \\
-// -    other errors → not_whitelisted_reply (defensive — covers 404 + transient server errors)         - \\
+// -    success       → 1 container, section "## HWID Reset Successfully!" + "Get Stats" accessory      - \\
+// -    no_hwid_yet   → no_hwid_yet_reply (user redeemed but hasn't executed yet — NOT not_whitelisted)  - \\
+// -    NOT_FOUND     → not_whitelisted_reply (no row in project — genuine case)                          - \\
+// -    BANNED        → blacklisted_reply (server returns 403 BANNED for banned rows)                     - \\
+// -    COOLDOWN      → hwid_cooldown_reply (429 with remaining hours)                                     - \\
+// -    FORBIDDEN     → hwid_disabled_reply (allow_hwid_reset off)                                          - \\
+// -    other errors  → server_error_reply + log_error (5xx / network / timeout — don't blame the user)    - \\
 
 register_button('pb:hwid:', async (interaction: ButtonInteraction) => {
 
@@ -28,9 +33,9 @@ register_button('pb:hwid:', async (interaction: ButtonInteraction) => {
     const r = await aegis.reset_hwid(ctx.api_key, ctx.panel.project_uuid!, interaction.user.id)
 
     if (r.no_hwid_yet) {
-      // - user redeemed but never executed the loader, OR they're not whitelisted at all. surface the  -\\
-      // -  shared failure with Redeem Key — covers both states without an extra API round-trip.        -\\
-      await interaction.editReply(not_whitelisted_reply(ctx.panel.id, 'Reset HWID'))
+      // - user redeemed key but hasn't executed the loader yet. distinct from "not whitelisted" — they  -\\
+      // -  already have a key, they just need to run the script to bind their first HWID.                -\\
+      await interaction.editReply(no_hwid_yet_reply(ctx.panel.id))
       return
     }
 
@@ -73,7 +78,19 @@ register_button('pb:hwid:', async (interaction: ButtonInteraction) => {
       await interaction.editReply(hwid_disabled_reply(ctx.panel.id))
       return
     }
-    await interaction.editReply(not_whitelisted_reply(ctx.panel.id, 'Reset HWID'))
+    // - NOT_FOUND = no users row for this discord_id in this project = genuinely not whitelisted. - \\
+    if (__code === 'NOT_FOUND') {
+      await interaction.editReply(not_whitelisted_reply(ctx.panel.id, 'Reset HWID'))
+      return
+    }
+    // - anything else (5xx / network / timeout) is a server-side problem — don't tell the user to redeem - \\
+    // -  again. log to production for support visibility.                                                  - \\
+    await log_error(interaction.client, err as Error, 'PB_HWID', {
+      user : interaction.user.tag,
+      guild: interaction.guild?.name ?? 'DM',
+      code : __code,
+    }).catch(() => {})
+    await interaction.editReply(server_error_reply('Reset HWID'))
   }
 
 })
