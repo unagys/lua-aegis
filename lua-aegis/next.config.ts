@@ -14,7 +14,12 @@ const __action_origins   : string[] = ['localhost:3000']
 if (__dev_origin_host) __action_origins.push(`${__dev_origin_host}:3000`)
 
 const config: NextConfig = {
-  output                     : 'standalone',
+  // - output: 'standalone' DELIBERATELY OMITTED. we run via custom server.ts (npm start:ws → tsx     - \\
+  // - server.ts) which uses Next.js programmatic API; standalone mode produces a separate bundle     - \\
+  // - at .next/standalone/server.js that nothing in this repo invokes. having it set ALSO triggered   - \\
+  // - "next start does not work with output: standalone" warnings on every restart AND made the         - \\
+  // - image-optimizer code path mis-resolve ./serve-static under tsx invocation (one-shot crash 2026-05-26). - \\
+  // - outputFileTracingIncludes below is harmless without standalone — it just becomes a no-op.       - \\
   distDir                    : process.env.NEXT_DIST_DIR || '.next',
   poweredByHeader            : false,
   productionBrowserSourceMaps: false,

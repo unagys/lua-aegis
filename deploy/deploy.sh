@@ -58,7 +58,20 @@ if [ "$HAS_WEB" -gt 0 ]; then
   # - the new validator.ts (regenerated under .next.new/types/) is the only one tsc reads.            - \\
   (
     cd lua-aegis
-    npm ci
+    # - npm ci WIPES node_modules first, then reinstalls. while it's running, the live pm2 process    - \\
+    # - keeps serving requests — but any code path that lazy-loads a Next internal (image-optimizer's - \\
+    # - require('./serve-static'), webpack/runtime helpers, etc.) hits MODULE_NOT_FOUND and 500s for  - \\
+    # - the ~30s window. on 2026-05-26 this manifested as `/_s/image` returning 500 to users every    - \\
+    # - CI deploy. guard: only `npm ci` when package.json or package-lock.json actually changed in     - \\
+    # - this commit range; otherwise reuse the existing node_modules (which is the steady state we     - \\
+    # - want anyway — npm ci buys nothing if no deps moved).                                            - \\
+    PKG_CHANGED=$(echo "$CHANGED" | grep -cE '^lua-aegis/(package\.json|package-lock\.json)$' || true)
+    if [ "$PKG_CHANGED" -gt 0 ] || [ ! -d node_modules ]; then
+      echo "[ - DEPLOY - ] package files changed or node_modules missing → npm ci"
+      npm ci
+    else
+      echo "[ - DEPLOY - ] package files unchanged → reusing node_modules (avoids /_s/image 500 window)"
+    fi
     rm -rf .next.new .next/types .next/dev
     if [ "$HAS_LOADER_TPL" -gt 0 ]; then
       echo "[ - DEPLOY - ] loader.template.lua changed → re-obfuscating loader"
