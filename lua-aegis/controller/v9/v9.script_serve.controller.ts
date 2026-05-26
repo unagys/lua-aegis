@@ -4,7 +4,6 @@
 // - the script blob from another machine.                                                            - \\
 
 import { NextRequest, NextResponse } from 'next/server'
-import * as rate_limit               from '@core/security/rateLimit'
 import * as middleware               from '@core/security/requestGuard'
 import * as session_store            from '@core/security/session_store'
 import * as sessions_dal             from '@core/database/dal/sessions'
@@ -13,9 +12,7 @@ import * as projects_dal             from '@core/database/dal/projects'
 import { get_script_file_cached }    from '@core/storage/r2'
 import { derive_envelope_key }       from '@core/crypto/envelope'
 import * as v9                       from './_v9_envelope'
-import { __auth_uuid_re,
-         __rl_loader,
-         __rl_script_serve }         from '@/lib/constants'
+import { __auth_uuid_re }            from '@/lib/constants'
 import * as env                      from '@/lib/env'
 
 const __nonce_ttl_serve_s = 90
@@ -37,11 +34,12 @@ export async function handle_v9_script_serve(
 
 ): Promise<NextResponse> {
 
+  // - no rate limit: every fetch is authenticated (AK1 + envelope + session binding) and bound to a   - \\
+  // - server-issued session_id. session_id can't be guessed (UUID v4) so an attacker can't enumerate; - \\
+  // - a stolen session_id without the matching (ip_hash, hwid_hash) tuple fails the binding check.    - \\
+  // - re-fetching the same script just returns the cached R2 blob → no DoS angle either.               - \\
   const ip   = middleware.get_client_ip(req)
-  const rl   = rate_limit.check_rate_limit(rate_limit.rl_key_ip('v9_serve', ip), __rl_loader.window_ms, __rl_loader.max)
-  const hdrs = rate_limit.rate_limit_headers(__rl_loader.max, rl.remaining, rl.reset_ms)
-
-  if (!rl.allowed) return v9.v9_rate_limited(hdrs)
+  const hdrs = {}
 
   const { session_id } = params
   const t              = req.nextUrl.searchParams.get('t')
@@ -55,12 +53,6 @@ export async function handle_v9_script_serve(
 
   const session = await session_store.session_get(session_id).catch(() => null)
   if (!session || !session.started) return v9.v9_unauthorized('session_not_found', __opts_pre, __ip_hash, { session_id })
-
-  // - per-script rate bucket: caps script_uuid enumeration that would otherwise thrash the R2 blob - \\
-  // - cache via rotating IPs (per-IP bucket above is bypassable). bucket is keyed by the session's  - \\
-  // - script_uuid so legitimate users sharing one script aggregate into the same bucket.             - \\
-  const __scr_rl = rate_limit.check_rate_limit(rate_limit.rl_key_script('v9_serve', session.script_uuid), __rl_script_serve.window_ms, __rl_script_serve.max)
-  if (!__scr_rl.allowed) return v9.v9_rate_limited(hdrs)
 
   const __bs_secret  = env.req_secret_strict('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
   const envelope_key = derive_envelope_key(__bs_secret, session_id, 'session')

@@ -33,8 +33,12 @@ export interface manage_users_modal_project {
 }
 
 export interface manage_users_modal_props {
-  state  : ReturnType<typeof useOverlayState>
-  project: manage_users_modal_project | null
+  state       : ReturnType<typeof useOverlayState>
+  project     : manage_users_modal_project | null
+  // - fired AFTER any successful mass-mutation (generate / import / compensate). parent uses this to     - \\
+  // - refetch the project's user table so new rows show up immediately. previously: parent never knew    - \\
+  // - the modal succeeded → table stuck 60s sampai cache expire. callers MAY omit (no-op) buat case lain. - \\
+  on_completed?: () => void
 }
 
 type manage_tab = 'generate' | 'export' | 'import' | 'tools'
@@ -117,7 +121,7 @@ function AnimatedTabContent({ children }: { children: ReactNode; tab_key: string
  * @param {manage_users_modal_props} props
  * @returns {JSX.Element}
  */
-export function ManageUsersModal({ state, project }: manage_users_modal_props) {
+export function ManageUsersModal({ state, project, on_completed }: manage_users_modal_props) {
 
   const [tab, set_tab] = useState<manage_tab>('generate')
 
@@ -193,6 +197,7 @@ export function ManageUsersModal({ state, project }: manage_users_modal_props) {
       set_gen_amount('')
       set_gen_days('')
       set_gen_note('')
+      on_completed?.()
     } catch {
       toast.danger('Network error')
     } finally {
@@ -355,6 +360,7 @@ export function ManageUsersModal({ state, project }: manage_users_modal_props) {
       )
       // - reset wizard so a follow-up import starts fresh - \\
       void __handle_file_pick(null)
+      if (total_generated > 0) on_completed?.()
     } catch {
       toast.danger('Network error')
     } finally {
@@ -378,6 +384,7 @@ export function ManageUsersModal({ state, project }: manage_users_modal_props) {
       if (!json.success) { toast.danger(json.error ?? 'Failed to compensate'); return }
       toast.success(`${comp_days} days added to all users`)
       set_comp_days('')
+      on_completed?.()
     } catch {
       toast.danger('Network error')
     } finally {

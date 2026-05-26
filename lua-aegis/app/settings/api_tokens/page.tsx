@@ -13,6 +13,7 @@ import { Input, TextField, TextArea }    from '@hui-component/input'
 import { AppModal }                      from '@hui-component/modal'
 import { useOverlayState }               from '@hui-component/alert-dialog'
 import { Label, Form, Description, FieldError } from '@heroui/react'
+import { toast }                         from '@hui-component/toast'
 
 import { Key, AddSquare,
          TrashBinMinimalistic, Copy,
@@ -116,17 +117,28 @@ export default function ApiTokensPage() {
     }
   }
 
-  const handle_revoke = async (id: string) => {
+  // - revoke must be authoritative — only remove from local list once the server confirms. - \\
+  // - silent removal made the UI lie about server state when the PATCH failed (network blip,  - \\
+  // - 401 from expired session, etc.) — token stayed live but disappeared from the dashboard.   - \\
+  const handle_revoke = async (id: string): Promise<boolean> => {
     set_is_revoking(id)
     try {
-      await csrf_fetch('/api/v3/developers/apitoken', {
+      const res = await csrf_fetch('/api/v3/developers/apitoken', {
         method : 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body   : JSON.stringify({ id, revoked: true }),
       })
+      if (!res.ok) {
+        const __json = await res.json().catch(() => null) as { error?: string } | null
+        toast.danger(__json?.error ?? 'Failed to revoke token')
+        return false
+      }
       set_tokens(prev => prev.filter(t => t.id !== id))
+      toast.success('Token revoked')
+      return true
     } catch {
-      // - silent fail - \\
+      toast.danger('Network error — failed to revoke token')
+      return false
     } finally {
       set_is_revoking(null)
     }
@@ -333,7 +345,19 @@ export default function ApiTokensPage() {
         body_class_name="overflow-visible"
         footer={
           <>
-            <Button slot="close" variant="secondary" onPress={() => { generate_modal.close(); set_generate_error(null) }}>Cancel</Button>
+            <Button
+              slot   ="close"
+              variant="secondary"
+              onPress={() => {
+                generate_modal.close()
+                set_generate_error(null)
+                set_token_name('')
+                set_allowlist('')
+                set_access(['read_only'])
+              }}
+            >
+              Cancel
+            </Button>
             <LoadingButton
               type      ="submit"
               form      ="generate_token_form"
@@ -440,7 +464,8 @@ export default function ApiTokensPage() {
               is_pending={is_revoking !== null}
               onPress={async () => {
                 if (!confirm_revoke_id) return
-                await handle_revoke(confirm_revoke_id)
+                const ok = await handle_revoke(confirm_revoke_id)
+                if (!ok) return
                 confirm_modal.close()
                 set_confirm_revoke_id(null)
               }}

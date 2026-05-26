@@ -637,10 +637,11 @@ export async function session_active_count_by_script(script_id: string): Promise
 }
 
 /**
- * @description bulk per-project active-session counts. one query fetches only the project_id column
- *   for every started + unexpired session across the given projects, then groups in JS. used by the
- *   dashboard /scripts page header chip; cached for 60s via account_details_cache. returns a Map
- *   pre-seeded with 0 for every requested project so callers can index by id without null checks.
+ * @description bulk per-project active-session counts. uses RPC `sessions_active_counts_by_project_ids`
+ *   (migration: 2026-05-26) which does count(*) GROUP BY server-side — bypasses the PostgREST 1000-row
+ *   cap that previously silently truncated `.range(0, 49999)` queries. dashboard scripts-page card
+ *   chips were under-reporting active sessions on projects with high concurrent load.
+ *   returns a Map pre-seeded with 0 for every requested project so callers can index by id without null checks.
  * @param {string[]} project_ids
  * @returns {Promise<Map<string, number>>}
  */
@@ -650,20 +651,19 @@ export async function sessions_active_counts_by_project_ids(project_ids: string[
   for (const __pid of project_ids) __counts.set(__pid, 0)
   if (project_ids.length === 0) return __counts
 
-  const __now = Math.floor(Date.now() / 1000)
+  const { data, error } = await get_supabase().rpc('sessions_active_counts_by_project_ids', {
+    _project_ids: project_ids,
+  })
 
-  const { data, error } = await get_supabase()
-    .from('sessions')
-    .select('project_id')
-    .in('project_id', project_ids)
-    .eq('started', true)
-    .gt('expires_at', __now)
-    .range(0, 49999)
+  if (error) {
+    console.log('[ - SESSIONS DAL - ] sessions_active_counts_by_project_ids RPC failed:', error.message)
+    return __counts
+  }
 
-  if (error) return __counts
-
-  for (const __row of (data ?? []) as { project_id: string }[]) {
-    __counts.set(__row.project_id, (__counts.get(__row.project_id) ?? 0) + 1)
+  for (const __row of (data ?? []) as { project_id: string; active_count: number | string }[]) {
+    // - bigint comes back as string on some PostgREST configs; coerce defensively. - \\
+    const __n = typeof __row.active_count === 'string' ? parseInt(__row.active_count, 10) : __row.active_count
+    if (Number.isFinite(__n)) __counts.set(__row.project_id, __n)
   }
   return __counts
 

@@ -6,17 +6,17 @@ import type { account_detail }      from '@/models'
 import type { session_user }        from '@/components/layout/topbar'
 
 interface settings_context_value {
-  user           : session_user | null
-  account        : account_detail | null
-  account_loading: boolean
-  on_plan_update : (plan: account_detail['plan']) => void
+  user              : session_user | null
+  account           : account_detail | null
+  account_loading   : boolean
+  on_account_update : (updates: Partial<account_detail>) => void
 }
 
 export const SettingsContext = createContext<settings_context_value>({
-  user           : null,
-  account        : null,
-  account_loading: true,
-  on_plan_update : () => {},
+  user              : null,
+  account           : null,
+  account_loading   : true,
+  on_account_update : () => {},
 })
 
 /**

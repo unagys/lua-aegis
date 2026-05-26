@@ -73,7 +73,7 @@ export default function BillingPage() {
 
 function BillingPageInner() {
 
-  const { user, account, account_loading, on_plan_update } = useSettingsContext()
+  const { user, account, account_loading, on_account_update } = useSettingsContext()
 
   const plan    = account ? plan_label(account.plan) : '—'
   const is_paid = !!account && account.plan !== 'free'
@@ -161,10 +161,13 @@ function BillingPageInner() {
         return
       }
 
-      // - success branch - \\
+      // - success branch — update both plan AND expiry so sidebar plan chip + "Ends At" - \\
+      // - row refresh immediately. without expiry_date_unix the layout's account state    - \\
+      // - keeps the old expiry and the date strip stays stale.                            - \\
       if (res.ok && body.success && body.data && 'plan' in body.data && body.data.plan) {
-        const new_plan = body.data.plan as account_detail['plan']
-        on_plan_update(new_plan)
+        const new_plan   = body.data.plan as account_detail['plan']
+        const new_expiry = (body.data as __redeem_success).expiry_date_unix
+        on_account_update({ plan: new_plan, expiry_date_unix: new_expiry })
         set_invite_history(prev => [{
           plan       : plan_label(new_plan),
           plan_raw   : new_plan,

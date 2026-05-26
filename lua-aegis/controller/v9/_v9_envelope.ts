@@ -99,12 +99,14 @@ export function v9_unauthorized(
 /**
  * @description build a generic 429 — for completeness; controllers usually short-circuit before
  *   they get into here (rate limit gate is the very first check). centralized so the wire body is
- *   consistent.
+ *   consistent. body MUST be the bare `! rate_limit` token so the loader's kick_by_server_code
+ *   maps it to kick_message.rate_limit and renders the structured "Too Many Requests" dialog
+ *   instead of falling through to the generic fallback kick.
  * @param {Record<string, string>} rate_hdrs
  * @returns {NextResponse}
  */
 export function v9_rate_limited(rate_hdrs: Record<string, string>): NextResponse {
-  return new NextResponse('! Too Many Requests, please wait before trying again.', {
+  return new NextResponse('! rate_limit', {
     status : 429,
     headers: rate_hdrs,
   })

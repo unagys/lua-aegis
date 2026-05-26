@@ -26,6 +26,7 @@ import { Gift,
          PenNewSquare,
          Hourglass }             from '@solar-icons/react'
 import { cn, csrf_fetch }             from '@/lib/utils'
+import { toast }                     from '@hui-component/toast'
 import { Card }                      from '@hui-component/card'
 import { Button }                    from '@hui-component/button'
 import { Tabs }                 from '@hui-component/tabs'
@@ -673,16 +674,23 @@ export default function RewardsPage() {
     ;[reordered[idx], reordered[swap]] = [reordered[swap], reordered[idx]]
 
     // - optimistic local renumber - \\
-    const new_orders = new Map(reordered.map((c, i) => [c.id, i + 1]))
+    const __prev_checkpoints = checkpoints
+    const new_orders         = new Map(reordered.map((c, i) => [c.id, i + 1]))
     set_checkpoints(prev => prev.map(c =>
       new_orders.has(c.id) ? { ...c, order: new_orders.get(c.id)! } : c
     ))
 
-    await csrf_fetch(`/api/v3/rewards/${user.sub}/${cp.reward_id}/checkpoints/reorder`, {
+    // - revert local order if server rejects so the UI doesn't lie about persisted state. - \\
+    const res = await csrf_fetch(`/api/v3/rewards/${user.sub}/${cp.reward_id}/checkpoints/reorder`, {
       method : 'POST',
       headers: { 'content-type': 'application/json' },
       body   : JSON.stringify({ checkpoint_ids: reordered.map(c => c.id) }),
-    }).catch(() => {})
+    }).catch(() => null)
+    if (!res || !res.ok) {
+      set_checkpoints(__prev_checkpoints)
+      toast.danger('Failed to save new order')
+      return
+    }
     await refetch()
   }
 
@@ -1291,7 +1299,12 @@ export default function RewardsPage() {
                     name      : create_rw_name.trim(),
                   }),
                 }).catch(() => null)
-                if (!res || !res.ok) return
+                if (!res || !res.ok) {
+                  const __json = await res?.json().catch(() => null) as { error?: string } | null
+                  toast.danger(__json?.error ?? 'Failed to create reward')
+                  return
+                }
+                toast.success('Reward created')
                 create_rw_state.close()
                 await refetch()
               }}
@@ -1373,9 +1386,14 @@ export default function RewardsPage() {
               variant="danger"
               onPress={async () => {
                 if (!user?.sub || !del_cp) return
-                await csrf_fetch(`/api/v3/rewards/${user.sub}/${del_cp.reward_id}/checkpoints/${del_cp.id}`, {
+                const res = await csrf_fetch(`/api/v3/rewards/${user.sub}/${del_cp.reward_id}/checkpoints/${del_cp.id}`, {
                   method: 'DELETE',
-                }).catch(() => {})
+                }).catch(() => null)
+                if (!res || !res.ok) {
+                  toast.danger('Failed to delete checkpoint')
+                  return
+                }
+                toast.success('Checkpoint deleted')
                 await refetch()
               }}
             >

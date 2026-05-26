@@ -1390,7 +1390,21 @@ export default function UsersPage() {
         )
       })}
 
-      <ManageUsersModal state={manage_state} project={manage_project} />
+      <ManageUsersModal
+        state       ={manage_state}
+        project     ={manage_project}
+        on_completed={() => {
+          // - refresh the affected project's user table after any successful mass mutation. previously   - \\
+          // - modal closed silently → users had to refresh / paginate to see imported rows.               - \\
+          if (!manage_project) return
+          const __uuid  = manage_project.uuid
+          const __cur   = get_page(__uuid)
+          const __psize = get_page_size(__uuid)
+          const __start = (__cur - 1) * __psize + 1
+          const __end   = __cur * __psize
+          void refetch_project(__uuid, __start, __end)
+        }}
+      />
 
       <AddUserModal
         state    ={add_state}

@@ -42,10 +42,6 @@ export const __rl_execute        = { window_ms: 10_000, max: 5  }  // - 5 execut
 // - all three must pass before the controller proceeds.                                                - \\
 export const __rl_execute_script = { window_ms: 10_000, max: 100 } // - 100 attempts / 10s per script (across all sources) - \\
 export const __rl_execute_key    = { window_ms: 10_000, max: 20  } // - 20 attempts / 10s per key prefix (12 chars)         - \\
-// - per-script bucket for /api/v9/script/<session_id>. caps script_uuid enumeration that would     - \\
-// - thrash the R2 blob cache (one fetch per unique script). per-IP bucket above is bypassable by    - \\
-// - rotating IPs; this bucket trips regardless of source.                                            - \\
-export const __rl_script_serve   = { window_ms: 60_000, max: 120 } // - 120 fetches / min per script - \\
 export const __rl_key_generate   = { window_ms: 60_000, max: 10 }  // - 10 keys / min - \\
 export const __rl_api_public     = { window_ms: 60_000, max: 60 }  // - 60 req / min - \\
 export const __rl_admin_invite   = { window_ms: 60_000, max: 30 }  // - 30 invite codes / min (bot) - \\
@@ -76,11 +72,14 @@ export const __auth_ts_tolerance_s       = 10    // - timestamp freshness ±tole
 
 // - unified per-IP rate limit for every loader-facing endpoint: bootstrap fetch, luaegisinit /        - \\
 // - _ui.message fetch, /server/sync, /api/v9/{init,start,heartbeat,pl,script_serve/*}. one number     - \\
-// - across the board so client tuning is predictable. 120/min = 2/s headroom — heartbeat ticks at      - \\
-// - 20s (3/min) so we still have ~40× slack for retries/recovery, init/start fire once per session,    - \\
-// - preload/script_serve fire a few times. defensive per-key + per-script buckets STAY (separate        - \\
-// - layer protecting against credential brute-force vs throughput throttle).                            - \\
-export const __rl_loader = { window_ms: 60_000, max: 120 }
+// - across the board so client tuning is predictable. 600/min = 10/s headroom. shared egress is the    - \\
+// - real constraint here: Roblox game servers NAT every player behind one datacenter IP, and each       - \\
+// - new session bursts ~6 hits (loader + luaegisinit + _ui.message + init + start + script_serve).    - \\
+// - at 120/min the old cap a busy server with ~20 concurrent starts could trip; 600/min covers ~100   - \\
+// - concurrent starts/min plus sustained heartbeats while still cutting brute throughput cold.         - \\
+// - defensive per-key + per-script buckets STAY (separate layer protecting against credential brute-   - \\
+// - force vs throughput throttle).                                                                       - \\
+export const __rl_loader = { window_ms: 60_000, max: 600 }
 // - DEPRECATED: per-endpoint per-IP limits replaced by __rl_loader. kept as exports for backward      - \\
 // - compatibility with anything that still imports them; remove once all callers migrate.              - \\
 export const __rl_auth_init  = __rl_loader
@@ -88,9 +87,10 @@ export const __rl_auth_start = __rl_loader
 export const __rl_heartbeat  = __rl_loader
 
 // - per-user execution rate limit. fires at /v9/start once the session has been auth'd and we know  - \\
-// - which (user, script) is launching. 60 successful starts/min is generous for normal play (server  - \\
-// - hopping, re-execs after death, alt accounts via cloned-keys) while cutting bot-driven exec loops. - \\
-export const __rl_script_exec = { window_ms: 60_000, max: 60 }  // - 60 execs / min per (user, script) - \\
+// - which (user, script) is launching. 120/min is generous for normal play (aggressive server-hop,    - \\
+// - crash respawn loops, alt accounts via cloned-keys) while still cutting bot-driven exec loops that - \\
+// - typically run continuously.                                                                         - \\
+export const __rl_script_exec = { window_ms: 60_000, max: 120 } // - 120 execs / min per (user, script) - \\
 
 // - heartbeat session extension on each valid keepalive - \\
 export const __hb_extend_s = 60
