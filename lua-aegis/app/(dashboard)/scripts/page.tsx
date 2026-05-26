@@ -38,21 +38,25 @@ import type { project_list_item,
 /**
  * @description map account_project (from details endpoint) to project_list_item (UI model)
  * @param {account_project} p  - raw project from account details
- * @param {number} index       - array index (used as fallback id)
  * @returns {project_list_item}
+ *
+ * NOTE: row keys (`id`, `project_id`) now derive from the project UUID directly, NOT from the
+ * `array.map((_, index) => index + 1)` pattern used previously. Index-based keys shift whenever the
+ * scripts list mutates (add/delete), causing React to reconcile rows incorrectly (e.g. edit modal
+ * binding to a stale row). UUIDs are stable across mutations.
  */
-function map_to_project(p: account_project, index: number): project_list_item {
+function map_to_project(p: account_project): project_list_item {
   return {
-    id             : String(index + 1),
+    id             : p.uuid,
     name           : p.name,
     uuid           : p.uuid,
     created_at     : p.created_at_unx
       ? new Date(p.created_at_unx * 1000).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
       : '—',
     active_sessions: p.active_sessions ?? 0,
-    scripts        : p.scripts.map((s, j): project_script_item => ({
-      id             : String(j + 1),
-      project_id     : String(index + 1),
+    scripts        : p.scripts.map((s): project_script_item => ({
+      id             : s.uuid,
+      project_id     : p.uuid,
       name           : s.name,
       status         : s.script_enabled ? 'active' : 'inactive',
       version        : s.version,

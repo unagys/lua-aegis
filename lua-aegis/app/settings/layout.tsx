@@ -206,7 +206,7 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
       user,
       account,
       account_loading,
-      on_plan_update: plan => set_account(prev => prev ? { ...prev, plan: plan } : prev),
+      on_account_update: updates => set_account(prev => prev ? { ...prev, ...updates } : prev),
     }}>
       <div className="min-h-screen bg-[#0c0c0e] text-white">
 
