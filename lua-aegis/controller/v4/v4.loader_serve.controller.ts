@@ -2,12 +2,10 @@
 // - on cache miss the bootstrap fetches the full loader from /api/v8/init/:uuid.lua - \\
 
 import { NextRequest, NextResponse }      from 'next/server'
-import * as rate_limit                     from '@core/security/rateLimit'
 import * as middleware                     from '@core/security/requestGuard'
 import * as projects_dal                   from '@core/database/dal/projects'
 import { build_bootstrap }                from '@core/loader/build_bootstrap'
-import { __rl_loader,
-         __loader_allowed_ua_patterns }   from '@/lib/constants'
+import { __loader_allowed_ua_patterns }   from '@/lib/constants'
 import { env }                            from '@/lib/env'
 
 // - standard UUID format: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx - \\
@@ -59,13 +57,7 @@ export async function handle_loader_serve(
   params: { script_id: string },
 ): Promise<NextResponse> {
 
-  const ip   = middleware.get_client_ip(req)
-  const rl   = rate_limit.check_rate_limit(`loader_serve:${ip}`, __rl_loader.window_ms, __rl_loader.max)
-  const hdrs = rate_limit.rate_limit_headers(__rl_loader.max, rl.remaining, rl.reset_ms)
-
-  if (!rl.allowed) {
-    return new NextResponse('-- rate_limit\n', { status: 429, headers: hdrs })
-  }
+  const hdrs: Record<string, string> = {}
 
   // - executor gate — pass if EITHER the UA matches the allowlist OR the request carries a known    - \\
   // - `<name>-fingerprint` header. UA list = models/executor-useragent/allowed.json; fingerprint     - \\
