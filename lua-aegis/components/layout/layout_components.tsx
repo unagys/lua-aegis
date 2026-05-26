@@ -392,7 +392,9 @@ export function TopbarProvider({
     if (__exp <= 0) return -1
     return Math.floor((__exp - Date.now() / 1000) / 86400)
   }, [user])
-  const expiring_soon = __days_left >= 0 && __days_left <= 3 && !read_only
+  const __pathname    = usePathname()
+  const __on_dashboard = __pathname === '/dashboard'
+  const expiring_soon  = __days_left >= 0 && __days_left <= 3 && !read_only && __on_dashboard
 
   const session_value = useMemo(
     () => ({ user, sign_out, read_only }),
