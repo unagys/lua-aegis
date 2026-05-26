@@ -227,15 +227,33 @@ export async function users_by_project(
   project_id: string,
   limit     : number = 100,
   offset    : number = 0,
+  search   ?: string | null,
 
 ): Promise<user_row[]> {
 
-  const { data, error } = await get_supabase()
+  // - PostgREST caps response at ~1000 rows regardless of limit/range. on projects with 1000+ users,    - \\
+  // - dashboard search-by-discord_id (or key / username) silently failed: in-memory filter ran AFTER    - \\
+  // - the truncated fetch, so any user beyond the first ~1000 (especially `last_seen_at IS NULL` rows   - \\
+  // - which sort to the bottom) was invisible — "No users in this project" even though row exists.     - \\
+  // - fix: push search down to DB. ilike on the 4 indexed-ish columns matches the dashboard's          - \\
+  // - in-memory filter shape, runs across ALL rows in the project, then truncation applies to the      - \\
+  // - filtered set (which is small enough to fit).                                                      - \\
+  let __q = get_supabase()
     .from('users')
     .select('*')
     .eq('project_id', project_id)
     .order('last_seen_at', { ascending: false, nullsFirst: false })
-    .range(offset, offset + limit - 1)
+
+  if (search && search.length >= 2) {
+    // - escape `%` and `,` in user input so the .or() pattern stays parseable. ilike-injection: PostgREST - \\
+    // - .or() splits on commas, so a stray `,` in the input would break the predicate. percent literal    - \\
+    // - inside a pattern means "wildcard" — escape both before interpolating.                              - \\
+    const __safe = search.replace(/[\\%_,()]/g, '\\$&')
+    const __p    = `%${__safe}%`
+    __q = __q.or(`discord_id.ilike.${__p},user_key.ilike.${__p},discord_username.ilike.${__p},key_note.ilike.${__p}`)
+  }
+
+  const { data, error } = await __q.range(offset, offset + limit - 1)
 
   if (error) throw error
   return (data as user_row[]) ?? []

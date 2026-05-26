@@ -210,8 +210,12 @@ export async function handle_projects_users(req: NextRequest): Promise<NextRespo
     // - join users + unused_keys per project in parallel - \\
     __full_projects = await Promise.all(rows.map(async (row): Promise<__cached_proj> => {
 
+      // - pass __search down to DAL so the DB filters across ALL rows. without this, PostgREST caps    - \\
+      // - the response at ~1000 rows + we'd filter in-memory after truncation — users beyond the cap   - \\
+      // - (especially the `last_seen_at IS NULL` tail) would never match search. _search applies only   - \\
+      // - on project-scoped queries (?project= set); unscoped owner-wide listing keeps the cache path.   - \\
       const [claimed_rows, unclaimed_rows] = await Promise.all([
-        users_dal.users_by_project(row.id, 100_000, 0).catch(() => []),
+        users_dal.users_by_project(row.id, 100_000, 0, __project_scope ? __search : null).catch(() => []),
         unused_keys.unused_by_project(row.id).catch(() => []),
       ])
 
