@@ -3,6 +3,7 @@
 // - HWID binding lives on users (durable). sessions just reference user_id - \\
 
 import * as sessions_dal from '@core/database/dal/sessions'
+import { proj_users_cache_invalidate_project } from '@core/cache/projects_users_cache'
 import type { session_row } from '@/models/db'
 
 // - public shape consumed by v8 controllers (kept stable, callsites unchanged) - \\
@@ -84,6 +85,12 @@ export async function session_create(
     metadata        : { key: data.key, key_label: data.key_label },
     protocol_version: data.protocol_version ?? 'v8',
   })
+
+  // - bust the proj-users list cache so dashboard's "Active Sessions" / "Active Instances" counts     - \\
+  // - tidak stuck 60s setelah session baru created. fire-and-forget — kalau Redis down ya skip,        - \\
+  // - TTL ceiling tetap jalan sebagai fallback. project_id nullable on FFA-shaped data tapi practical - \\
+  // - selalu set sebelum session_create — guard saja biar TS happy.                                    - \\
+  if (data.project_id) void proj_users_cache_invalidate_project(data.project_id)
 
   return {
     ...data,
