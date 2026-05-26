@@ -20,11 +20,14 @@ export interface project_script_item {
 }
 
 export interface project_list_item {
-  id        : string
-  name      : string
-  uuid      : string
-  created_at: string
-  scripts   : project_script_item[]
+  id              : string
+  name            : string
+  uuid            : string
+  created_at      : string
+  scripts         : project_script_item[]
+  // - populated by /accounts/details (cached 60s); other project endpoints leave this unset and the   - \\
+  // - UI treats undefined as 0. don't read this as a hard accounting number — it's a live indicator.    - \\
+  active_sessions ?: number
 }
 
 // !!! PROJECT USERS !!! \\

@@ -63,6 +63,10 @@ export interface account_project {
   created_at_unx: number
   settings      : account_project_settings
   scripts       : account_project_script[]
+  // - live count of started + unexpired sessions across all scripts in this project. populated by    - \\
+  // - /accounts/details (cached 60s, so the chip can be up to 60s stale — acceptable for a live      - \\
+  // - indicator, not a hard accounting number). undefined on responses that didn't compute it.        - \\
+  active_sessions ?: number
 }
 
 export interface account_details_response {

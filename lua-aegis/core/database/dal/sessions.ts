@@ -637,6 +637,39 @@ export async function session_active_count_by_script(script_id: string): Promise
 }
 
 /**
+ * @description bulk per-project active-session counts. one query fetches only the project_id column
+ *   for every started + unexpired session across the given projects, then groups in JS. used by the
+ *   dashboard /scripts page header chip; cached for 60s via account_details_cache. returns a Map
+ *   pre-seeded with 0 for every requested project so callers can index by id without null checks.
+ * @param {string[]} project_ids
+ * @returns {Promise<Map<string, number>>}
+ */
+export async function sessions_active_counts_by_project_ids(project_ids: string[]): Promise<Map<string, number>> {
+
+  const __counts = new Map<string, number>()
+  for (const __pid of project_ids) __counts.set(__pid, 0)
+  if (project_ids.length === 0) return __counts
+
+  const __now = Math.floor(Date.now() / 1000)
+
+  const { data, error } = await get_supabase()
+    .from('sessions')
+    .select('project_id')
+    .in('project_id', project_ids)
+    .eq('started', true)
+    .gt('expires_at', __now)
+    .range(0, 49999)
+
+  if (error) return __counts
+
+  for (const __row of (data ?? []) as { project_id: string }[]) {
+    __counts.set(__row.project_id, (__counts.get(__row.project_id) ?? 0) + 1)
+  }
+  return __counts
+
+}
+
+/**
  * @description bulk-expire every active session for a single script. used by the dashboard's
  *   "Restart Script" action (kicks all loaders) and the scheduled-restart variant (set future expires_at).
  *   only touches rows where current expires_at > new value, so re-running with the same `at` is a no-op.
