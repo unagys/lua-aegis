@@ -107,8 +107,20 @@ export async function handle_bot_redeem(
 
   const { discord_id, key } = parsed.data
 
-  // - enforce 1 discord per project before attempting any key lookup - \\
-  const existing_user = await users_dal.user_by_discord(project.id, discord_id).catch(() => null)
+  // - enforce 1 discord per project before attempting any key lookup. CRITICAL: distinguish DB error  - \\
+  // - from "row not found" — swallowing a transient Supabase error here lets a whitelisted user fall  - \\
+  // - through to the "Invalid key" branch below, telling them their key is bad when actually the      - \\
+  // - lookup just failed. surface a 500 instead so the client can retry.                              - \\
+  let existing_user: users_dal.user_row | null
+  try {
+    existing_user = await users_dal.user_by_discord(project.id, discord_id)
+  } catch (e) {
+    console.log('[ - BOT_REDEEM - ] user_by_discord failed:', (e as Error).message)
+    return NextResponse.json(
+      models.err_response('Failed to check existing whitelist — please try again', 'INTERNAL'),
+      { status: 500, headers: hdrs },
+    )
+  }
   if (existing_user) {
     return NextResponse.json(
       models.err_response('This Discord user already has a key in this project', 'ALREADY_HAS_KEY'),
@@ -118,10 +130,23 @@ export async function handle_bot_redeem(
 
   // - resolve Discord username + avatar server-side (cached). bot no longer pass-throughs these on -\\
   // -  the request body — the dashboard owns the lookup so callers don't need DISCORD_BOT_TOKEN.    -\\
+  // - non-critical metadata: safe to swallow (rows insert with null username + avatar, dashboard's   -\\
+  // -  __fetch_dc_avatars batches them on first render).                                              -\\
   const __dc = await discord_user_lookup(discord_id).catch(() => null)
 
-  // - path A: key is in unused_keys (most common — unredeemed key being claimed for the first time) - \\
-  const unclaimed = await unused_keys.unused_get(key, project.id).catch(() => null)
+  // - path A: key is in unused_keys (most common — unredeemed key being claimed for the first time). - \\
+  // - same DB-error rule as user_by_discord: throw → 500. swallowing here would silently skip path A  - \\
+  // - and fall to path B with a stale "not found" verdict.                                            - \\
+  let unclaimed: Awaited<ReturnType<typeof unused_keys.unused_get>>
+  try {
+    unclaimed = await unused_keys.unused_get(key, project.id)
+  } catch (e) {
+    console.log('[ - BOT_REDEEM - ] unused_get failed:', (e as Error).message)
+    return NextResponse.json(
+      models.err_response('Failed to look up key — please try again', 'INTERNAL'),
+      { status: 500, headers: hdrs },
+    )
+  }
   if (unclaimed) {
 
     // - reject if expired - \\
@@ -176,8 +201,18 @@ export async function handle_bot_redeem(
     )
   }
 
-  // - path B: key already in users — bind discord_id if it has none - \\
-  const claimed_user = await users_dal.user_by_key(project.id, key).catch(() => null)
+  // - path B: key already in users — bind discord_id if it has none. ditto: DB error → 500, not       - \\
+  // - "Invalid key". the typed key may be perfectly valid; the lookup is what failed.                  - \\
+  let claimed_user: users_dal.user_row | null
+  try {
+    claimed_user = await users_dal.user_by_key(project.id, key)
+  } catch (e) {
+    console.log('[ - BOT_REDEEM - ] user_by_key failed:', (e as Error).message)
+    return NextResponse.json(
+      models.err_response('Failed to look up key — please try again', 'INTERNAL'),
+      { status: 500, headers: hdrs },
+    )
+  }
   if (!claimed_user) {
     return NextResponse.json(
       models.err_response('Invalid key', 'NOT_FOUND'),
