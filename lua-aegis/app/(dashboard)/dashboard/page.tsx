@@ -744,13 +744,18 @@ export default function DashboardPage() {
                       />
                     )}
                   />
+                  {/* - stackId removed (was 'a' on both): stacked rendering made Mobile (72) and Desktop (3) - */}
+                  {/* - look indistinguishable because the desktop area sat on top of the mobile area, only - */}
+                  {/* - 3 units higher than the mobile boundary line at peak hours. now plotted as separate - */}
+                  {/* - overlapping areas — Mobile dominates the Y-axis, Desktop sits low and clearly       - */}
+                  {/* - distinct so the trend comparison is actually readable. tooltip + Peak title keep     - */}
+                  {/* - using the sum (total).                                                              - */}
                   <Area
                     dataKey    ="mobile"
                     type       ="monotone"
                     fill       ="url(#fill_mobile)"
                     stroke     ="var(--color-mobile)"
                     strokeWidth={2}
-                    stackId    ="a"
                   />
                   <Area
                     dataKey    ="desktop"
@@ -758,7 +763,6 @@ export default function DashboardPage() {
                     fill       ="url(#fill_desktop)"
                     stroke     ="var(--color-desktop)"
                     strokeWidth={2}
-                    stackId    ="a"
                   />
                 </AreaChart>
               </ChartContainer>
