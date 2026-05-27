@@ -43,11 +43,12 @@ export function audit_log(entry: Omit<audit_entry, 'timestamp'>): void {
     timestamp: new Date().toISOString(),
   }
 
-  // - log to stdout in every env. structured JSON so a SIEM / log aggregator can parse + index   - \\
-  // - by event type. previously gated to development-only, which meant ALL prod audit events     - \\
-  // - (auth.failure, key.ban, anomaly.detected, tamper signals) silently vanished — defeating    - \\
-  // - the purpose of having an audit log.                                                          - \\
-  console.log(`[ - AUDIT - ] ${record.event}`, JSON.stringify(record))
+  // - log to stderr (NOT stdout) in every env. structured JSON so a SIEM / log aggregator can    - \\
+  // - parse + index by event type. console.error because Next's `removeConsole: { exclude:      - \\
+  // - ['error'] }` strips every console.log/info/warn/debug at build time in production —        - \\
+  // - using console.log here means ZERO audit events ever reach the pm2 out log in prod, defeating - \\
+  // - the entire purpose of an audit log. stderr flows into pm2's error log and stays parseable. - \\
+  console.error(`[ - AUDIT - ] ${record.event}`, JSON.stringify(record))
 
   // - TODO: persist to audit_logs table via db_query (the in-DB sink is the next step; stdout     - \\
   // - alone is enough for SIEM ingest via the process's log driver).                                - \\
