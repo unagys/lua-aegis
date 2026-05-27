@@ -552,12 +552,11 @@ export async function middleware(req: NextRequest) {
     return NextResponse.next({ request: { headers: __req_headers } })
   }
 
-  // - loader-serve UA gate: a browser visiting /scripts/v4/loaders/<id>.lua or                     - \\
-  // - /scripts/v4/req/luaegisinit.luau won't have a roblox / executor UA, so it has no business    - \\
-  // - hitting the route handler. rewrite it to /forbidden so the styled page from /app/forbidden   - \\
-  // - renders WITHOUT changing the URL bar. executors / curl / Roblox client (Accept != text/html) - \\
-  // - fall through to the route handler's plain text 403 / kick lua.                                - \\
-  if (pathname.startsWith('/scripts/v4/loaders') || pathname === '/scripts/v4/req/luaegisinit.luau') {
+  // - loader-serve UA gate: a browser visiting /scripts/v4/loaders/<id>.lua won't have a roblox / -  \\
+  // - executor UA, so it has no business hitting the route handler. rewrite it to /forbidden so   - \\
+  // - the styled page from /app/forbidden renders WITHOUT changing the URL bar. executors / curl  - \\
+  // - / Roblox client (Accept != text/html) fall through to the route handler's plain text 403.    - \\
+  if (pathname.startsWith('/scripts/v4/loaders')) {
     const __accept = req.headers.get('accept') ?? ''
     if (__accept.includes('text/html')) {
       const __ua    = req.headers.get('user-agent') ?? ''

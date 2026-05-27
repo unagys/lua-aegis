@@ -1,40 +1,16 @@
 // - serves the shared luaegisinit loader — production: pre-obfuscated file (manual Luraph), dev: plain template - \\
-// - executor gate: UA primary + fingerprint fallback. mirrors v4 loader-serve.                                   - \\
+// - Roblox/WinInet UA check removed: game:HttpGet UA varies across executor versions/proxies                    - \\
 
-import { NextRequest, NextResponse }    from 'next/server'
-import { createHmac }                   from 'node:crypto'
-import { join }                         from 'node:path'
-import { env, req_secret }              from '@/lib/env'
-import { load_loader_src }              from '@core/cache/loader_src_cache'
-import * as middleware                  from '@core/security/requestGuard'
-import { __loader_allowed_ua_patterns } from '@/lib/constants'
+import { NextRequest, NextResponse } from 'next/server'
+import { createHmac }                from 'node:crypto'
+import { join }                      from 'node:path'
+import { env, req_secret }           from '@/lib/env'
+import { load_loader_src }           from '@core/cache/loader_src_cache'
 
 // - no rate limit: cache lives in Redis (core/cache/loader_src_cache.ts) — keyed by file mtime so a   - \\
 // - build_loader.ts rewrite auto-invalidates without a CF purge round-trip. middleware sends `no-store` - \\
 // - so CF passes through; Redis absorbs the hot path. browsers get rewritten to /forbidden by middleware - \\
 // - before they reach this handler; executors + curl-style scrapers reach here. Redis cache hit ~1ms.    - \\
-
-// - kick payload returned when UA + fingerprint both miss. served at 200 + text/plain so the calling   - \\
-// - game:HttpGet resolves and the executor evaluates the kick line (a 403 would make many executors    - \\
-// - throw on HttpGet before the kick line runs). identical pattern to v4 loader-serve.                  - \\
-const __KICK_MESSAGE = 'Your executor might not be supported, join discord.gg/getsades for more information'
-const __KICK_LUA     = `game:GetService("Players").LocalPlayer:Kick(${JSON.stringify(__KICK_MESSAGE)})\n`
-
-// - cache-bypass triple. middleware also sets these, but we redundantly attach them on every response  - \\
-// - here so the route is self-defensive against future middleware regressions OR a CF cache rule that  - \\
-// - overrides middleware-set headers. without these, an early kick response that hit CF before this    - \\
-// - deploy could be served back to legit executors as a stale 200 (false positive on the UA gate).     - \\
-// - Vary: User-Agent additionally segregates any downstream cache by UA so kick-UAs and valid-UAs      - \\
-// - can never cross-contaminate. CDN-Cache-Control + Cloudflare-CDN-Cache-Control take precedence on   - \\
-// - CF over plain Cache-Control.                                                                        - \\
-const __NO_CACHE_HEADERS: Record<string, string> = {
-  'Cache-Control'                : 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0',
-  'CDN-Cache-Control'            : 'no-store',
-  'Cloudflare-CDN-Cache-Control' : 'no-store',
-  'Pragma'                       : 'no-cache',
-  'Expires'                      : '0',
-  'Vary'                         : 'User-Agent',
-}
 
 // - source file selection by NODE_ENV:                                                                  - \\
 // -   production  → core/loader/loader.obfuscated.luau (Luraph-obfuscated, rebuilt on deploy)             - \\
@@ -97,26 +73,11 @@ function __substitute(raw: string, is_prod: boolean): string {
 /**
  * @description GET /scripts/v4/req/luaegisinit.luau
  *   serves the shared luaegisinit loader. Redis-cached by file mtime, with an in-memory fallback for
- *   transient disk errors. executor gate: UA primary + fingerprint fallback (same as v4 loader-serve).
- * @param {NextRequest} req
- * @returns {NextResponse} 200 lua source | 200 kick lua (UA gate miss) | 500 | 503
+ *   transient disk errors. UA check removed because game:HttpGet UA varies across executor versions.
+ * @param {NextRequest} _req
+ * @returns {NextResponse} 200 lua source | 500 | 503
  */
-export async function GET(req: NextRequest): Promise<NextResponse> {
-
-  // - executor gate. UA list = models/executor-useragent/allowed.json; fingerprint fallback catches  - \\
-  // - executors with quirky / new UAs as long as they send a known `<name>-fingerprint` header. both - \\
-  // - miss → kick lua at 200 (so HttpGet resolves and the executor evaluates the kick).               - \\
-  const __ua    = req.headers.get('user-agent') ?? ''
-  const __ua_ok = __loader_allowed_ua_patterns.some(re => re.test(__ua))
-  if (!__ua_ok) {
-    const __fp = middleware.get_executor_fingerprint(req)
-    if (!__fp) {
-      return new NextResponse(__KICK_LUA, {
-        status : 200,
-        headers: { 'Content-Type': 'text/plain; charset=utf-8', ...__NO_CACHE_HEADERS },
-      })
-    }
-  }
+export async function GET(_req: NextRequest): Promise<NextResponse> {
 
   const __is_prod = process.env.NODE_ENV === 'production'
   const __path    = __is_prod ? __obfuscated_path : __template_path
@@ -138,16 +99,16 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       __src = __rendered_fallback
     } else if (__is_prod) {
       console.log(`[ - LUAEGISINIT - ] FATAL: no payload available (${(e as Error).message}) — refusing to serve plain source`)
-      return new NextResponse('-- unavailable\n', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8', ...__NO_CACHE_HEADERS } })
+      return new NextResponse('-- unavailable\n', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
     } else {
       console.log(`[ - LUAEGISINIT - ] FATAL: cannot render template: ${(e as Error).message}`)
-      return new NextResponse('-- internal\n', { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8', ...__NO_CACHE_HEADERS } })
+      return new NextResponse('-- internal\n', { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
     }
   }
 
   return new NextResponse(__src, {
     status : 200,
-    headers: { 'Content-Type': 'text/plain; charset=utf-8', ...__NO_CACHE_HEADERS },
+    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
   })
 
 }
