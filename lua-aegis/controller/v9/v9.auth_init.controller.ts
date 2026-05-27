@@ -34,7 +34,9 @@ const __nonce_ttl_init_s = 5 * 60
 
 interface v9_init_body {
   p      : string             // - "<script_uuid>|<place_id>"                                       - \\
-  h      : string             // - client hwid (executor or backup)                                  - \\
+  h     ?: string             // - DEPRECATED: legacy UGS-TutorialState backup hwid. ignored server- - \\
+                              // - side now (executor header is the sole source). kept on the interface  - \\
+                              // - so old loaders that still send it don't trip schema validation.        - \\
   d     ?: string             // - executor label                                                    - \\
   r     ?: string             // - client region (ISO-2)                                             - \\
   v      : string             // - script version (numeric, no dots)                                  - \\
@@ -91,11 +93,12 @@ async function __kick_invalid_signature(
   const script_uuid = __pipe_idx === -1 ? __p : __p.slice(0, __pipe_idx)
   if (!__auth_uuid_re.test(script_uuid)) return v9.v9_unauthorized('envelope_sig', opts, ip_hash)
 
-  // - hash the hwid the SAME way the normal path + ban gate do, so the ban matches on re-auth. - \\
+  // - hash the hwid the SAME way the normal path + ban gate do, so the ban matches on re-auth.    - \\
+  // - executor header is the single source of truth (body.h removed). missing header → '?' so the - \\
+  // - ban still lands on a stable per-project sentinel value.                                       - \\
   const __sec      = env.session_secret()
-  const __raw_hwid = (typeof body.h === 'string' && /^[0-9a-v?]{1,32}$/.test(body.h)) ? body.h : '?'
   const __exec_fp  = middleware.get_executor_fingerprint(req)
-  const hwid       = await hash.hash_hwid(__exec_fp?.fingerprint ?? __raw_hwid, __sec)
+  const hwid       = await hash.hash_hwid(__exec_fp?.fingerprint ?? '?', __sec)
 
   const script_row = await projects_dal.script_by_id(script_uuid).catch(() => null)
   if (!script_row?.project_id) return v9.v9_unauthorized('envelope_sig', opts, ip_hash)
@@ -200,7 +203,6 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
   if (!__auth_uuid_re.test(script_uuid)) return v9.v9_unauthorized('schema', opts, ip_hash, { reason: 'uuid_format' })
   if (!/^\d{1,20}$/.test(place_id))       return v9.v9_unauthorized('schema', opts, ip_hash, { reason: 'place_id_format' })
 
-  const __raw_hwid     = (typeof body.h === 'string' && /^[0-9a-v?]{1,32}$/.test(body.h)) ? body.h : '?'
   const __roblox_uname = __safe_username(body.u)                       // - data-only label, may be null - \\
 
   const __iso2_re    = /^[A-Z]{2}$/
@@ -208,11 +210,17 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
     ? (body.r as string).toUpperCase()
     : await resolve_country(req)
 
-  // - HWID: prefer executor-injected fingerprint header (matches /v9/start re-validation source).  - \\
+  // - HWID: executor-injected fingerprint header is the SINGLE source of truth. no body.h fallback. - \\
+  // - if executor doesn't inject a recognized header, kick immediately — the user-facing kick text   - \\
+  // - matches the legacy "HWID Mismatch" wording so loader's existing access_denied path renders it.  - \\
   const __sec      = env.session_secret()
   const __exec_fp  = middleware.get_executor_fingerprint(req)
-  const __raw_for  = __exec_fp?.fingerprint ?? __raw_hwid
-  const hwid       = await hash.hash_hwid(__raw_for, __sec)
+  if (!__exec_fp) {
+    return v9.v9_user_kick('hwid_mismatch', opts, ip_hash,
+      'HWID Mismatch, this key is bound to a different device.',
+      { script_uuid, reason: 'no_fingerprint_header' })
+  }
+  const hwid       = await hash.hash_hwid(__exec_fp.fingerprint, __sec)
 
   const script_row = await projects_dal.script_by_id(script_uuid).catch(() => null)
 
@@ -261,7 +269,9 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
 
     // - FFA fallback: only when key truly doesn't exist AND script allows ffa_mode - \\
     if (script_row?.ffa_mode) {
-      const hwid_ffa   = __raw_hwid !== '?' ? hwid : 'ffa'
+      // - header was already required earlier in this function (kick on no fp), so by here we   - \\
+      // - always have a real hashed hwid. legacy 'ffa' literal removed alongside body.h fallback. - \\
+      const hwid_ffa   = hwid
       const session_id = crypto.randomUUID()
       const expires_at = Math.floor(Date.now() / 1000) + __auth_pre_session_ttl_s
 
@@ -369,9 +379,10 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
   let __binding_proven = false
   if (!__hwidless) {
     if (key_row.hwid === null) {
-      if (resolved.source === 'users' && resolved.user_id) {
-        await users_dal.user_set_fingerprint(resolved.user_id, hwid).catch(() => {})
-      }
+      // - first-use (just-redeemed key OR post-reset): no bind yet. don't write here — /v9/start  - \\
+      // - will commit fingerprint AFTER the executor proves it sends the same header twice in a    - \\
+      // - row (init + start). decouples detect (here) from save (start) so silent DB-write failure  - \\
+      // - paths can't leave the user stuck with fingerprint=NULL forever.                            - \\
     } else if (key_row.hwid !== hwid) {
       // - dev diag: log both hashes + raw inputs so the user can see WHY the bind from a previous run - \\
       // - doesn't match the current attempt. NEVER ship this in production — leaks key fingerprint.    - \\
@@ -379,9 +390,8 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
         console.log('[ - V9_INIT - ] hwid_mismatch debug:', JSON.stringify({
           bound_hwid : key_row.hwid,
           probe_hwid : hwid,
-          raw_source : __exec_fp ? `header:${__exec_fp.header_name}` : 'body.h',
-          raw_value  : __exec_fp ? __exec_fp.fingerprint : __raw_hwid,
-          body_h     : __raw_hwid,
+          raw_source : `header:${__exec_fp.header_name}`,
+          raw_value  : __exec_fp.fingerprint,
           key_id     : key_row.id,
         }))
       }
