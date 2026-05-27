@@ -90,13 +90,14 @@ lua_aegis.kick_message = {
 
     -- - script delivery / execution - \
     script_inactive      = { title = 'Script Disabled',       desc = 'This script has been disabled by its owner and is not currently available.' },
-    script_fetch_failed  = { title = 'Invalid Key',           desc = 'Invalid key! Make sure your script key is correct and that your plan is active. Contact the script owner on Discord for help.' },
+    script_fetch_failed  = { title = 'Script Unavailable',    desc = 'The script could not be loaded right now. Please try again in a moment or contact the script owner if it persists.' },
     script_load_failed   = { title = 'Load Failed',           desc = 'The script could not be loaded. Please re-execute it.' },
     script_exec_failed   = { title = 'Execution Failed',      desc = 'The script could not be executed. Please re-execute it.' },
 
     -- - security / lifecycle - \
     anti_tamper          = { title = 'Tampering Detected',    desc = 'Tampering detected, your session has been terminated.' },
     client_error         = { title = 'Connection Lost',       desc = 'Your session ended due to a connection problem. Please re-execute the script to continue.' },
+    connection_failed    = { title = 'Connection Failed',     desc = 'We could not reach our servers. Please check your internet connection and try again in a moment.' },
     owner_shutdown       = { title = 'Session Ended',         desc = 'Your session was ended by the script owner.' },
     script_restarted     = { title = 'Script Restarted',      desc = 'The script owner restarted this script. Please re-execute to continue.' },
 
@@ -208,6 +209,17 @@ lua_aegis.services.player = lua_aegis.services.players.LocalPlayer
 -- -       fingerprinted closure. broad fingerprint set covers OUTER hook + UA    - \\
 -- -       variant forks. HttpSpy short-circuits to __request without printf'ing  - \\
 -- -       — blank in its console.                                                - \\
+-- -   (4) decoy emitter (separate section after this block) — when HttpSpy is    - \\
+-- -       detected, drive its orphaned log closure with a stubbed `original` to  - \\
+-- -       spawn convincing fake CF-fronted decoys in its UI. zero real traffic.  - \\
+
+-- !!! HttpSpy detection signal + handles for the decoy emitter section. captured  !!! \\
+-- !!! at the layer-3 sweep below; consumed by the decoy emitter that comes after   !!! \\
+-- !!! this `do` block. chunk-level so the locals cross the block boundary.           !!! \\
+local __httpspy_detected   = false
+local __spy_log_closure
+local __spy_enabled_idx
+local __spy_original_idx
 
 do
     local function __resolve(name)
@@ -295,6 +307,10 @@ do
             ['game:%s(%s)\n\n']                          = true,
             ['syn.websocket.connect(%s)\n\n']            = true,
         }
+        -- - log fingerprint = closure printing both request opts AND response data.  - \\
+        -- - decoy emitter (section after this block) drives this specific closure     - \\
+        -- - with `original` upvalue stubbed → fake-log entries, zero real traffic.    - \\
+        local __log_fingerprint = '%s.request(%s)\n\nResponse Data: %s\n\n'
         local __gc_ok, __gc_objs = pcall(__getgc, true)
         if __gc_ok and type(__gc_objs) == 'table' then
             for __i = 1, #__gc_objs do
@@ -302,17 +318,37 @@ do
                 if type(__fn) == 'function' then
                     local __c_ok, __consts = pcall(__getconstants, __fn)
                     if __c_ok and type(__consts) == 'table' then
-                        local __hit = false
+                        local __hit            = false
+                        local __is_log_closure = false
                         for __ci = 1, #__consts do
-                            if __fingerprints[__consts[__ci]] then __hit = true ; break end
+                            local __k = __consts[__ci]
+                            if __fingerprints[__k] then
+                                __hit = true
+                                if __k == __log_fingerprint then __is_log_closure = true end
+                            end
                         end
                         if __hit then
+                            __httpspy_detected = true
                             local __up_ok, __ups = pcall(__getupvalues, __fn)
                             if __up_ok and type(__ups) == 'table' then
+                                local __local_enabled_idx
+                                local __local_original_idx
                                 for __ui, __uv in pairs(__ups) do
                                     if __uv == true then
+                                        __local_enabled_idx = __ui
                                         pcall(__setupvalue, __fn, __ui, false)
+                                    elseif type(__uv) == 'function'
+                                       and not rawequal(__uv, __fn)
+                                       and not __local_original_idx then
+                                        __local_original_idx = __ui
                                     end
+                                end
+                                -- - first log-format closure with both upvalues wins; rest ignored - \\
+                                if __is_log_closure and not __spy_log_closure
+                                   and __local_enabled_idx and __local_original_idx then
+                                    __spy_log_closure  = __fn
+                                    __spy_enabled_idx  = __local_enabled_idx
+                                    __spy_original_idx = __local_original_idx
                                 end
                             end
                         end
@@ -324,6 +360,268 @@ do
 end
 
 assert(type(lua_aegis.http_request) == 'function', '[aegis] no http request function available')
+
+--#================================================================================
+--@ httpspy decoy emitter — fake API call decoys (fires only when HttpSpy detected)
+
+-- !!! intent: bait HttpSpy users with convincing fake CF-fronted api traffic to    !!! \\
+-- !!! <region>-auth.luaegis.net. ZERO real network calls — drives HttpSpy's own     !!! \\
+-- !!! orphaned log closure (captured during the layer-3 sweep) with a stubbed       !!! \\
+-- !!! `original` upvalue + enabled=true so its logging body runs but returns a       !!! \\
+-- !!! crafted fake response instead of doing a real http call. region is pinned       !!! \\
+-- !!! per session; per-call values randomized so each session looks unique.            !!! \\
+-- !!! no-op when HttpSpy absent (__spy_log_closure stays nil → emitter bails).          !!! \\
+-- !!! no-op in dev_mode (would just spam the dev console).                               !!! \\
+
+do
+
+    local function __start_decoy_emitter()
+
+        if __sealed_dev_mode then return end
+        if not (__httpspy_detected and __spy_log_closure and __spy_enabled_idx and __spy_original_idx) then
+            return
+        end
+
+        local __dbg        = rawget(_G, 'debug')
+        local __getupvalue = (type(__dbg) == 'table' and type(__dbg.getupvalue) == 'function') and __dbg.getupvalue or nil
+        local __setupvalue = (type(__dbg) == 'table' and type(__dbg.setupvalue) == 'function') and __dbg.setupvalue or nil
+        local __task_spawn = (type(task) == 'table' and type(task.spawn) == 'function') and task.spawn or nil
+        local __task_wait  = (type(task) == 'table' and type(task.wait)  == 'function') and task.wait  or nil
+
+        if not (__getupvalue and __setupvalue and __task_spawn and __task_wait) then return end
+
+        -- - per-session region pin: random pick, locked for the whole session - \\
+        local __region_pool = {
+            { host = 'sg1-auth.luaegis.net', ray = 'SIN', dc = 'hkg-1' },
+            { host = 'us2-auth.luaegis.net', ray = 'IAD', dc = 'iad-2' },
+            { host = 'eu1-auth.luaegis.net', ray = 'FRA', dc = 'fra-1' },
+            { host = 'jp3-auth.luaegis.net', ray = 'NRT', dc = 'nrt-3' },
+            { host = 'sa1-auth.luaegis.net', ray = 'GRU', dc = 'gru-1' },
+        }
+        local __region = __region_pool[math.random(1, #__region_pool)]
+
+        -- - hangul pool for `?proto=` korean mix (option C: ascii + 1-2 hangul + numeric tag) - \\
+        local __hangul = {
+            '한','국','어','암','호','화','세','션','노','드','정','보','안',
+            '버','전','연','결','상','태','자','동','검','증','명','령','전','송',
+            '응','답','진','입','종','료','초','기','확','인','요','청','복','구',
+            '시','작','복','구','체','크','진','행','검','출',
+        }
+        local __ascii_lower = 'abcdefghijklmnopqrstuvwxyz0123456789'
+        local __b64_alpha   = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+
+        local function __rand_hex(__n)
+            local __out = {}
+            for __i = 1, __n do __out[__i] = string.format('%x', math.random(0, 15)) end
+            return table.concat(__out)
+        end
+
+        local function __rand_b64(__n)
+            local __out = {}
+            for __i = 1, __n do
+                local __r = math.random(1, 64)
+                __out[__i] = __b64_alpha:sub(__r, __r)
+            end
+            return table.concat(__out)
+        end
+
+        local function __rand_alphanum(__n)
+            local __out = {}
+            for __i = 1, __n do
+                local __r = math.random(1, #__ascii_lower)
+                __out[__i] = __ascii_lower:sub(__r, __r)
+            end
+            return table.concat(__out)
+        end
+
+        local function __rand_korean()
+            local __k1 = __hangul[math.random(1, #__hangul)]
+            local __k2 = (math.random(1, 3) ~= 1) and __hangul[math.random(1, #__hangul)] or ''
+            return __k1 .. __k2 .. '_v' .. tostring(math.random(2, 9))
+        end
+
+        local function __gmt_now()
+            local __ok, __s = pcall(os.date, '!%a, %d %b %Y %H:%M:%S GMT')
+            if __ok and type(__s) == 'string' then return __s end
+            return 'Wed, 27 May 2026 12:00:00 GMT'
+        end
+
+        local function __cf_ray()
+            return string.format('%s-%s', __rand_hex(16), __region.ray)
+        end
+
+        -- - cloudflare + nextjs style response header set - \\
+        local function __build_response(__body_str, __extra_headers)
+            local __headers = {
+                Connection                    = 'keep-alive',
+                ['Content-Type']              = 'application/json; charset=utf-8',
+                Date                          = __gmt_now(),
+                ['CF-RAY']                    = __cf_ray(),
+                ['Transfer-Encoding']         = 'chunked',
+                ['cdn-cache-control']         = 'no-store',
+                Server                        = 'cloudflare',
+                ['alt-svc']                   = 'h3=":443"; ma=86400',
+                ['strict-transport-security'] = 'max-age=15552000; includeSubDomains; preload',
+                ['referrer-policy']           = 'strict-origin-when-cross-origin',
+                ['x-dns-prefetch-control']    = 'off',
+                ['x-content-type-options']    = 'nosniff',
+                ['Cache-Control']             = 'no-store, private',
+                ['cf-cache-status']           = 'DYNAMIC',
+                ['x-frame-options']           = 'DENY',
+                ['permissions-policy']        = 'camera=(), microphone=(), geolocation=()',
+            }
+            if __extra_headers then
+                for __k, __v in pairs(__extra_headers) do __headers[__k] = __v end
+            end
+            return {
+                Success       = true,
+                StatusCode    = 200,
+                StatusMessage = 'OK',
+                Body          = __body_str,
+                Headers       = __headers,
+            }
+        end
+
+        -- - per-endpoint builders. each call regenerates randoms → per-call values vary - \\
+        local function __ep_handshake()
+            return {
+                url    = string.format('https://%s/api/v9/handshake?proto=ecdh-p256&curve=secp256r1', __region.host),
+                method = 'GET',
+                resp   = __build_response(
+                    string.format('{"pubkey":"%s","kid":"0x%s","ttl":300,"_thank_u_becca":true}',
+                        __rand_b64(86), __rand_hex(4))
+                ),
+            }
+        end
+
+        local function __ep_challenge()
+            return {
+                url    = string.format('https://%s/api/v9/challenge', __region.host),
+                method = 'GET',
+                resp   = __build_response(
+                    string.format('{"c":"%s","ttl":30,"alg":"hmac-sha256"}', __rand_b64(86))
+                ),
+            }
+        end
+
+        local function __ep_attest()
+            return {
+                url    = string.format('https://%s/api/v9/attest', __region.host),
+                method = 'GET',
+                resp   = __build_response(
+                    string.format('{"ok":true,"sid":"%s","exp":%d,"_yesbabe":1}',
+                        __rand_alphanum(16), os.time() + 3600)
+                ),
+            }
+        end
+
+        local function __ep_keyring()
+            return {
+                url    = string.format('https://%s/api/v9/keyring/rotate?gen=4', __region.host),
+                method = 'GET',
+                resp   = __build_response(
+                    string.format('{"gen":4,"next":%d,"keys":["0x%s","0x%s"]}',
+                        os.time() + 86400, __rand_hex(4), __rand_hex(4))
+                ),
+            }
+        end
+
+        local function __ep_seal()
+            return {
+                url    = string.format('https://%s/api/v9/seal', __region.host),
+                method = 'GET',
+                resp   = __build_response(
+                    string.format('{"env":"%s","kid":"0x%s","_yala":"%s"}',
+                        __rand_b64(64), __rand_hex(4), __rand_alphanum(6)),
+                    {
+                        ['X-Envelope'] = 'AES256-GCM',
+                        ['X-Kid']      = '0x' .. __rand_hex(4),
+                    }
+                ),
+            }
+        end
+
+        local function __ep_authstart()
+            return {
+                url    = string.format('https://%s/api/v9/authstart?proto=%s', __region.host, __rand_korean()),
+                method = 'GET',
+                resp   = __build_response(
+                    string.format('{"proto":"%s","sid":"%s","node":"%s"}',
+                        __rand_korean(), __rand_alphanum(20), __region.dc)
+                ),
+            }
+        end
+
+        local __builders = {
+            __ep_handshake,
+            __ep_challenge,
+            __ep_attest,
+            __ep_keyring,
+            __ep_seal,
+            __ep_authstart,
+        }
+
+        -- - one decoy emit: stub `original` → fake response, flip enabled=true, drive  - \\
+        -- - the log closure (its body runs logging + returns stub result), then restore - \\
+        local function __emit(__spec)
+            local __fake_resp = __spec.resp
+            local __stub      = function() return __fake_resp end
+
+            local __get_ok, _, __old_orig = pcall(__getupvalue, __spy_log_closure, __spy_original_idx)
+
+            pcall(__setupvalue, __spy_log_closure, __spy_original_idx, __stub)
+            pcall(__setupvalue, __spy_log_closure, __spy_enabled_idx,  true)
+
+            pcall(__spy_log_closure, {
+                Url     = __spec.url,
+                Method  = __spec.method,
+                Headers = {
+                    ['Content-Type'] = 'application/json',
+                    ['X-Aegis-Sig']  = string.format('hmac-sha256=%s', __rand_b64(43)),
+                    ['X-Aegis-Ts']   = tostring(os.time()),
+                    Accept           = 'application/json',
+                },
+            })
+
+            pcall(__setupvalue, __spy_log_closure, __spy_enabled_idx, false)
+            if __get_ok and __old_orig ~= nil then
+                pcall(__setupvalue, __spy_log_closure, __spy_original_idx, __old_orig)
+            end
+        end
+
+        __task_spawn(function()
+
+            -- - settle delay 0.4-1.2s so any real loader bootstrap chatter starts first - \\
+            pcall(__task_wait, math.random(40, 120) / 100)
+
+            -- - initial burst: all 6 endpoints, staggered random 80-1200ms (bertahap-random) - \\
+            for __i = 1, #__builders do
+                local __ok, __spec = pcall(__builders[__i])
+                if __ok and type(__spec) == 'table' then
+                    pcall(__emit, __spec)
+                end
+                if __i < #__builders then
+                    pcall(__task_wait, math.random(80, 1200) / 1000)
+                end
+            end
+
+            -- - maintenance: random pick every 45-180s mimics background heartbeat - \\
+            while true do
+                pcall(__task_wait, math.random(45, 180))
+                local __idx = math.random(1, #__builders)
+                local __ok, __spec = pcall(__builders[__idx])
+                if __ok and type(__spec) == 'table' then
+                    pcall(__emit, __spec)
+                end
+            end
+
+        end)
+
+    end
+
+    __start_decoy_emitter()
+
+end
 
 --#================================================================================
 --@ standard library snapshots — captured before any hook can run
@@ -2437,29 +2735,51 @@ lua_aegis.security.kick_by_key = function(key, desc_override)
 
 end
 
--- - server-driven kick: takes a raw server response code (e.g. 'script_inactive', 'rate_limit',  - \
--- - 'not_found') and routes it to the matching kick_message entry. when the server returns a code - \
--- - we don't recognize, falls back to fallback_key so the user always sees a sensible kick dialog. - \
--- - server controllers MUST return their error codes as the plain response body for this to work.   - \
+-- - server-driven kick: routes a raw error string (from server body or http layer) to the      - \
+-- - matching kick_message entry. matching order:                                                - \
+-- -   1. exact kick_message key (after stripping "-- " / "! " prefix)                            - \
+-- -   2. transport-level patterns (request_failed, no_response, empty_response) → connection_failed - \
+-- -   3. http_5xx → internal,  http_404 → not_found,  http_4xx → forbidden                          - \
+-- -   4. "! <free text>"  → access_denied with the text shown verbatim                              - \
+-- -   5. caller-supplied fallback_key                                                                - \
+-- - this stops transport failures (server DOWN, connection blip) from misleadingly surfacing as       - \
+-- - the caller's fallback (e.g. "Invalid Key" when /pl couldn't reach the server).                    - \
 lua_aegis.security.kick_by_server_code = function(server_code, fallback_key)
 
     __maybe_edit_auth_failed_badge()
 
-    -- - servers prefix codes in two ways:                                                          - \
-    -- -   "-- rate_limit\n"      (v8 loader_serve, plain-text response)                              - \
-    -- -   "! script_inactive"    (v9 preload + auth_init, user-readable errors)                      - \
-    -- - strip both prefix flavors plus trailing whitespace so the looked-up key is the bare code.    - \
-    local normalized = nil
-    if type(server_code) == 'string' then
-        normalized = server_code
-            :gsub('^%-%-%s*', '')   -- - v8 loader_serve "-- code\n" - \
-            :gsub('^!%s*',    '')   -- - v9 user-readable "! code"   - \
-            :gsub('%s+$',     '')   -- - trailing newlines / spaces  - \
-    end
+    local raw = type(server_code) == 'string' and server_code or ''
+    local normalized = raw
+        :gsub('^%-%-%s*', '')   -- - v8 loader_serve "-- code\n" - \
+        :gsub('^!%s*',    '')   -- - v9 user-readable "! code"   - \
+        :gsub('%s+$',     '')   -- - trailing newlines / spaces  - \
 
-    if normalized and lua_aegis.kick_message[normalized] then
+    -- - (1) exact kick_message key wins - \
+    if normalized ~= '' and lua_aegis.kick_message[normalized] then
         return lua_aegis.security.kick_by_key(normalized)
     end
+
+    -- - (2) transport-level patterns from lua_aegis.http.get_* - \
+    if normalized == 'request_failed' or normalized == 'no_response' or normalized == 'empty_response' then
+        return lua_aegis.security.kick_by_key('connection_failed')
+    end
+
+    -- - (3) http status patterns from lua_aegis.http.get_raw fallback ("http_<code>") - \
+    if normalized:sub(1, 5) == 'http_' then
+        if normalized == 'http_404'         then return lua_aegis.security.kick_by_key('not_found')         end
+        if normalized:sub(6, 6) == '5'      then return lua_aegis.security.kick_by_key('internal')          end
+        if normalized:sub(6, 6) == '4'      then return lua_aegis.security.kick_by_key('forbidden')         end
+        -- - anything else (http_unknown, http_3xx, etc.) → connection_failed - \
+        return lua_aegis.security.kick_by_key('connection_failed')
+    end
+
+    -- - (4) "! <free text>" — server-sent user-readable message that isn't a known code.       - \
+    -- - surface the text verbatim via access_denied so the player sees the actual reason.       - \
+    if raw:sub(1, 2) == '! ' and normalized ~= '' then
+        return lua_aegis.security.kick_by_key('access_denied', normalized)
+    end
+
+    -- - (5) caller's fallback - \
     return lua_aegis.security.kick_by_key(fallback_key)
 
 end
@@ -3342,12 +3662,11 @@ lua_aegis.bootstrapper.steps = {
                 __sealed_kick_by_key('outdated_loader')
                 return false
             end
-            -- - server sent a user-readable '! reason' message, show it directly - \\
-            if __error_message:sub(1, 2) == '! ' then
-                __sealed_kick_by_key('access_denied', __error_message:sub(3))
-                return false
-            end
-            __sealed_kick_by_key('auth_init_failed')
+            -- - route through kick_by_server_code: handles transport failures (request_failed →   - \\
+            -- - connection_failed), http status fallbacks (5xx → internal), "! free-text" verbatim - \\
+            -- - via access_denied, and known kick_message codes — all without misattributing       - \\
+            -- - server-down to "Invalid Key" / "Authentication Failed".                            - \\
+            __sealed_kick_by_server_code(__error_message, 'auth_init_failed')
             return false
         end
 
@@ -3421,7 +3740,7 @@ lua_aegis.bootstrapper.steps = {
         if stdlib.type(__raw_token) == 'string' and #__raw_token == 36 and __raw_token:match('^[0-9a-fA-F]+%-[0-9a-fA-F]+%-[0-9a-fA-F]+%-[0-9a-fA-F]+%-[0-9a-fA-F]+$') then
             session_id = __raw_token
             lua_aegis.dev.log('session', 'v9 plain session_id from response')
-        else
+        elseif stdlib.type(__raw_token) == 'string' and #__raw_token > 0 then
             local token_raw_bytes  = lua_aegis.base64.decode_url(__raw_token)
             local session_id_parts = {}
             for index = 1, #token_raw_bytes do
@@ -3429,6 +3748,12 @@ lua_aegis.bootstrapper.steps = {
             end
             session_id = table.concat(session_id_parts)
             lua_aegis.dev.log('session', 'v8 xor-decoded session_id')
+        else
+            -- - __session_token missing / wrong type — server response malformed. surface as auth - \
+            -- - init failure instead of crashing on base64_decode(nil) further down.               - \
+            lua_aegis.dev.log('session', 'FATAL: __session_token missing or invalid type')
+            __sealed_kick_by_key('auth_init_failed')
+            return false
         end
 
         lua_aegis.debug.edit(2, 3, 'Loading User Data')
@@ -3537,13 +3862,9 @@ lua_aegis.bootstrapper.steps = {
         if not start_response then
             local __start_err = stdlib.tostring(start_error or '')
             lua_aegis.dev.log('start', 'FATAL: ' .. __start_err)
-            -- - server sent a user-readable '! reason' message (rate limit, etc.) — surface its body  - \\
-            -- - directly so the user sees something actionable instead of generic "auth start failed". - \\
-            if __start_err:sub(1, 2) == '! ' then
-                __sealed_kick_by_key('access_denied', __start_err:sub(3))
-                return false
-            end
-            __sealed_kick_by_key('auth_start_failed')
+            -- - route through kick_by_server_code: same routing as /init failure — server-down → - \\
+            -- - connection_failed, http_5xx → internal, "! reason" verbatim, known codes mapped.  - \\
+            __sealed_kick_by_server_code(__start_err, 'auth_start_failed')
             return false
         end
 
@@ -3656,7 +3977,8 @@ lua_aegis.bootstrapper.steps = {
 
         if stdlib.type(__script_function) ~= 'function' then
             lua_aegis.dev.log('exec', 'FATAL loadstring: ' .. stdlib.tostring(__script_function_error))
-            __sealed_kick_by_key('script_exec_failed')
+            -- - loadstring failed → COMPILE error, not exec. surface as "Load Failed" not "Execution Failed". - \
+            __sealed_kick_by_key('script_load_failed')
             return false
         end
 
@@ -4168,8 +4490,11 @@ lua_aegis.bootstrapper.steps = {
                         -- -   3. TRANSPORT FAILURE (heartbeat_response==nil AND error doesn't start with '!').  - \
                         -- -      genuine network blip — count + cool-off + retry.                               - \
                         if heartbeat_response == nil and stdlib.type(__code) == 'string' and __code:sub(1, 2) == '! ' then
-                            lua_aegis.dev.log('heartbeat', 'server-side rejection (! prefix) — kicking access_denied')
-                            __sealed_kick_by_key('access_denied', __code:sub(3))
+                            lua_aegis.dev.log('heartbeat', 'server-side rejection (! prefix) — kicking via kick_by_server_code')
+                            -- - route via kick_by_server_code so known codes ("! script_inactive", "! key_banned", - \
+                            -- - "! rate_limit", ...) hit their proper kick_message entry; free-form text falls       - \
+                            -- - through to access_denied with the message verbatim.                                  - \
+                            __sealed_kick_by_server_code(__code, 'client_error')
                             break
                         elseif heartbeat_response == nil then
                             __hb_consec_fail = __hb_consec_fail + 1
@@ -4192,7 +4517,10 @@ lua_aegis.bootstrapper.steps = {
                             end
                             -- - fall through; outer while iterates, hits task.wait(heartbeat_interval), retries. - \
                         else
-                            __sealed_kick_by_key('client_error') ; break
+                            -- - server returned non-ok __status (e.g. 'expired') and no __messages toast was   - \
+                            -- - queued. route __code (which IS __status here) via kick_by_server_code so       - \
+                            -- - known statuses map to their proper kick_message entries; fallback client_error. - \
+                            __sealed_kick_by_server_code(__code, 'client_error') ; break
                         end
                     else
                         -- - success: clear the transient-failure counter so a previous blip doesn't    - \
