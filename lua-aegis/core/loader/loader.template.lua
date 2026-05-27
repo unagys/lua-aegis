@@ -256,6 +256,9 @@ do
             for __ri = 1, 8 do
                 local __ok, __hooked = pcall(__isfunctionhooked, __c)
                 if not __ok or not __hooked then break end
+                -- - any hook on request/syn.request/http.request = some spy tool is here. - \\
+                -- - sets the decoy emitter signal independent of plaintext fingerprints.   - \\
+                __httpspy_detected = true
                 pcall(__restorefunction, __c)
             end
         end
@@ -373,8 +376,13 @@ do
 
     local function __start_decoy_emitter()
 
-        if __sealed_dev_mode      then return end
-        if not __httpspy_detected then return end
+        if __sealed_dev_mode then return end
+
+        -- - intentionally no __httpspy_detected gate here: emit regardless. rconsoleprint  - \\
+        -- - is silent when no console window is open, so non-spy users see nothing. only   - \\
+        -- - users with rconsole already open (HttpSpy / forks / debuggers) see the decoy.   - \\
+        -- - we DO gate rconsolecreate() below behind __httpspy_detected so we don't open    - \\
+        -- - an empty window for non-spy users — that would be a visible tell.                - \\
 
         local function __resolve_global(__name)
             local __v = rawget(_G, __name)
@@ -396,10 +404,10 @@ do
 
         if not (__rconsoleprint and __task_spawn and __task_wait) then return end
 
-        -- - force-open rconsole window in case executor needs explicit create (Potassium).  - \\
-        -- - safe to call when already open (idempotent per executor docs). gated behind     - \\
-        -- - __httpspy_detected so we never open an empty window for non-HttpSpy users.       - \\
-        if __rconsolecreate then pcall(__rconsolecreate) end
+        -- - force-open rconsole window when a spy was detected (Potassium needs explicit  - \\
+        -- - rconsolecreate; Synapse auto-creates on print). gated on __httpspy_detected so  - \\
+        -- - non-spy users never see an empty window pop up — that would expose the decoy.   - \\
+        if __httpspy_detected and __rconsolecreate then pcall(__rconsolecreate) end
 
         -- - libtype forced to 'http' regardless of syn presence (decoy intentionally        - \\
         -- - mismatches the real HttpSpy entries on syn executors — easier to recognize on   - \\
