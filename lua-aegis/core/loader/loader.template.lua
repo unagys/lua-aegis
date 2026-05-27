@@ -191,17 +191,23 @@ lua_aegis.services.player = lua_aegis.services.players.LocalPlayer
 --@ http request implementation — request > http.request, with anti-httpspy
 
 -- !!! anti-httpspy — blind external request inspectors to loader traffic !!! \\
--- - HttpSpy (https://github.com/NotDSF/HttpSpy) and similar tools hook the global   - \\
--- - `(syn|http).request` to log every outgoing request. our auth payloads / serve  - \\
--- - / heartbeat are sensitive, but we don't want to kick users running HttpSpy.    - \\
--- - defense: clonefunction() the raw request so we hold a pristine copy that is    - \\
--- - independent of any hook applied to the global reference. all lua_aegis.http.*  - \\
--- - calls flow through this private clone → HttpSpy's hook never fires for us.     - \\
--- - HttpSpy keeps working for non-loader scripts — we don't break it globally.     - \\
--- - extra polish: if HttpSpy is already loaded at init, find its hook closure in   - \\
--- - getgc (uniquely fingerprinted by its `... -- blocked url\n\n` format string)   - \\
--- - and flip the `enabled` upvalue to false. HttpSpy then silently pass-throughs   - \\
--- - every request without printf'ing — equivalent to nil/blank in its console.     - \\
+-- - HttpSpy hooks (syn|http).request to log every outgoing request. our auth     - \\
+-- - payloads / serve / heartbeat are sensitive, but we don't want to kick users  - \\
+-- - running HttpSpy.                                                             - \\
+-- - layered defense:                                                             - \\
+-- -   (1) restorefunction(raw) — if HttpSpy was loaded BEFORE the loader, the    - \\
+-- -       global request fn is already hooked. restorefunction undoes that so    - \\
+-- -       step (2) clones the pristine body. loop with cap in case of multiple   - \\
+-- -       stacked hooks.                                                         - \\
+-- -   (2) clonefunction(raw) — private copy independent of any future hook on    - \\
+-- -       the global reference. lua_aegis.http_request points at this clone.     - \\
+-- -   (3) getgc scan + flip `enabled` upvalue to false. targets HttpSpy's OUTER  - \\
+-- -       request-hook closure (uniquely identified by its `%s.request(%s)\n\n`  - \\
+-- -       format constant). HttpSpy then short-circuits to __request without     - \\
+-- -       printf'ing — blank in its console.                                     - \\
+-- - PREV BUG: matched `... -- blocked url\n\n` which lives in HttpSpy's inner    - \\
+-- -   cwrap closure, NOT the outer hook. inner cwrap does not capture `enabled`  - \\
+-- -   so the flip was a no-op. fixed to the outer-hook constant below.           - \\
 
 do
     local function __resolve(name)
@@ -216,12 +222,14 @@ do
         return nil
     end
 
-    local __clonefunction = __resolve('clonefunction')
-    local __getgc         = __resolve('getgc')
-    local __dbg           = rawget(_G, 'debug')
-    local __getconstants  = (type(__dbg) == 'table' and type(__dbg.getconstants) == 'function') and __dbg.getconstants or nil
-    local __getupvalues   = (type(__dbg) == 'table' and type(__dbg.getupvalues)  == 'function') and __dbg.getupvalues  or nil
-    local __setupvalue    = (type(__dbg) == 'table' and type(__dbg.setupvalue)   == 'function') and __dbg.setupvalue   or nil
+    local __clonefunction    = __resolve('clonefunction')
+    local __restorefunction  = __resolve('restorefunction') or __resolve('unhookfunction')
+    local __isfunctionhooked = __resolve('isfunctionhooked') or __resolve('ishooked')
+    local __getgc            = __resolve('getgc')
+    local __dbg              = rawget(_G, 'debug')
+    local __getconstants     = (type(__dbg) == 'table' and type(__dbg.getconstants) == 'function') and __dbg.getconstants or nil
+    local __getupvalues      = (type(__dbg) == 'table' and type(__dbg.getupvalues)  == 'function') and __dbg.getupvalues  or nil
+    local __setupvalue       = (type(__dbg) == 'table' and type(__dbg.setupvalue)   == 'function') and __dbg.setupvalue   or nil
 
     -- - prefer `request` global > syn.request > http.request - \\
     local __raw
@@ -233,8 +241,18 @@ do
         __raw = http.request
     end
 
-    -- - clone if available. without clonefunction we keep the live ref —     - \\
-    -- - still safe in the normal flow (loader runs before HttpSpy).          - \\
+    -- - layer 1: if request is already hooked (HttpSpy loaded first), unhook it  - \\
+    -- - so layer 2 clones the pristine body. cap at 8 iterations.                - \\
+    if __raw and __isfunctionhooked and __restorefunction then
+        for __ri = 1, 8 do
+            local __ok, __hooked = pcall(__isfunctionhooked, __raw)
+            if not __ok or not __hooked then break end
+            pcall(__restorefunction, __raw)
+        end
+    end
+
+    -- - layer 2: clone for private use. future hooks on the global don't touch  - \\
+    -- - this clone — separate function object.                                   - \\
     if __raw and __clonefunction then
         local __ok, __cloned = pcall(__clonefunction, __raw)
         if __ok and type(__cloned) == 'function' then
@@ -244,10 +262,9 @@ do
 
     lua_aegis.http_request = __raw
 
-    -- - already-loaded HttpSpy: walk getgc, find the hook closure by its     - \\
-    -- - unique format-string constant, flip every boolean=true upvalue to    - \\
-    -- - false. the hook has exactly one bool-true upvalue (`enabled`) so     - \\
-    -- - this safely targets it without depending on a compiler-stable index. - \\
+    -- - layer 3: belt-and-suspenders. scan getgc for HttpSpy's OUTER hook       - \\
+    -- - closure (constant `%s.request(%s)\n\n`) and flip its `enabled` upvalue   - \\
+    -- - to false. fires even when restorefunction is unavailable.                - \\
     if __getgc and __getconstants and __getupvalues and __setupvalue then
         local __gc_ok, __gc_objs = pcall(__getgc, true)
         if __gc_ok and type(__gc_objs) == 'table' then
@@ -256,14 +273,14 @@ do
                 if type(__fn) == 'function' then
                     local __c_ok, __consts = pcall(__getconstants, __fn)
                     if __c_ok and type(__consts) == 'table' then
-                        local __is_httpspy_hook = false
+                        local __is_outer_hook = false
                         for __ci = 1, #__consts do
-                            if __consts[__ci] == '%s.request(%s) -- blocked url\n\n' then
-                                __is_httpspy_hook = true
+                            if __consts[__ci] == '%s.request(%s)\n\n' then
+                                __is_outer_hook = true
                                 break
                             end
                         end
-                        if __is_httpspy_hook then
+                        if __is_outer_hook then
                             local __up_ok, __ups = pcall(__getupvalues, __fn)
                             if __up_ok and type(__ups) == 'table' then
                                 for __ui, __uv in pairs(__ups) do
