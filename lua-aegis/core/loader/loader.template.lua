@@ -210,16 +210,13 @@ lua_aegis.services.player = lua_aegis.services.players.LocalPlayer
 -- -       variant forks. HttpSpy short-circuits to __request without printf'ing  - \\
 -- -       — blank in its console.                                                - \\
 -- -   (4) decoy emitter (separate section after this block) — when HttpSpy is    - \\
--- -       detected, drive its orphaned log closure with a stubbed `original` to  - \\
--- -       spawn convincing fake CF-fronted decoys in its UI. zero real traffic.  - \\
+-- -       detected, emit fake CF-fronted decoy logs via rconsoleprint + appendfile - \\
+-- -       to mimic HttpSpy's own log format (NotDSF/HttpSpy uses both transports). - \\
 
--- !!! HttpSpy detection signal + handles for the decoy emitter section. captured  !!! \\
--- !!! at the layer-3 sweep below; consumed by the decoy emitter that comes after   !!! \\
--- !!! this `do` block. chunk-level so the locals cross the block boundary.           !!! \\
-local __httpspy_detected   = false
-local __spy_log_closure
-local __spy_enabled_idx
-local __spy_original_idx
+-- !!! HttpSpy detection signal — set true when the layer-3 sweep below finds any  !!! \\
+-- !!! HttpSpy-fingerprinted closure in getgc. consumed by the decoy emitter that    !!! \\
+-- !!! comes after this `do` block. chunk-level so it crosses the block boundary.     !!! \\
+local __httpspy_detected = false
 
 do
     local function __resolve(name)
@@ -307,10 +304,6 @@ do
             ['game:%s(%s)\n\n']                          = true,
             ['syn.websocket.connect(%s)\n\n']            = true,
         }
-        -- - log fingerprint = closure printing both request opts AND response data.  - \\
-        -- - decoy emitter (section after this block) drives this specific closure     - \\
-        -- - with `original` upvalue stubbed → fake-log entries, zero real traffic.    - \\
-        local __log_fingerprint = '%s.request(%s)\n\nResponse Data: %s\n\n'
         local __gc_ok, __gc_objs = pcall(__getgc, true)
         if __gc_ok and type(__gc_objs) == 'table' then
             for __i = 1, #__gc_objs do
@@ -318,37 +311,19 @@ do
                 if type(__fn) == 'function' then
                     local __c_ok, __consts = pcall(__getconstants, __fn)
                     if __c_ok and type(__consts) == 'table' then
-                        local __hit            = false
-                        local __is_log_closure = false
+                        local __hit = false
                         for __ci = 1, #__consts do
-                            local __k = __consts[__ci]
-                            if __fingerprints[__k] then
-                                __hit = true
-                                if __k == __log_fingerprint then __is_log_closure = true end
-                            end
+                            if __fingerprints[__consts[__ci]] then __hit = true ; break end
                         end
                         if __hit then
+                            -- - signal the decoy emitter (later section) that HttpSpy is here - \\
                             __httpspy_detected = true
                             local __up_ok, __ups = pcall(__getupvalues, __fn)
                             if __up_ok and type(__ups) == 'table' then
-                                local __local_enabled_idx
-                                local __local_original_idx
                                 for __ui, __uv in pairs(__ups) do
                                     if __uv == true then
-                                        __local_enabled_idx = __ui
                                         pcall(__setupvalue, __fn, __ui, false)
-                                    elseif type(__uv) == 'function'
-                                       and not rawequal(__uv, __fn)
-                                       and not __local_original_idx then
-                                        __local_original_idx = __ui
                                     end
-                                end
-                                -- - first log-format closure with both upvalues wins; rest ignored - \\
-                                if __is_log_closure and not __spy_log_closure
-                                   and __local_enabled_idx and __local_original_idx then
-                                    __spy_log_closure  = __fn
-                                    __spy_enabled_idx  = __local_enabled_idx
-                                    __spy_original_idx = __local_original_idx
                                 end
                             end
                         end
@@ -362,33 +337,57 @@ end
 assert(type(lua_aegis.http_request) == 'function', '[aegis] no http request function available')
 
 --#================================================================================
---@ httpspy decoy emitter — fake API call decoys (fires only when HttpSpy detected)
+--@ httpspy decoy emitter — fake HttpSpy log entries via rconsoleprint + appendfile
 
--- !!! intent: bait HttpSpy users with convincing fake CF-fronted api traffic to    !!! \\
--- !!! <region>-auth.luaegis.net. ZERO real network calls — drives HttpSpy's own     !!! \\
--- !!! orphaned log closure (captured during the layer-3 sweep) with a stubbed       !!! \\
--- !!! `original` upvalue + enabled=true so its logging body runs but returns a       !!! \\
--- !!! crafted fake response instead of doing a real http call. region is pinned       !!! \\
--- !!! per session; per-call values randomized so each session looks unique.            !!! \\
--- !!! no-op when HttpSpy absent (__spy_log_closure stays nil → emitter bails).          !!! \\
--- !!! no-op in dev_mode (would just spam the dev console).                               !!! \\
+-- !!! target: NotDSF/HttpSpy. its `printf` writes to pconsole = clone(rconsoleprint)  !!! \\
+-- !!! and (if SaveLogs) appendfile("<PlaceId>-<dd_mm_yy>-log.txt"). we mimic BOTH by   !!! \\
+-- !!! calling rconsoleprint + appendfile directly with HttpSpy's exact format string:   !!! \\
+-- !!!     '%s.request(%s)\n\nResponse Data: %s\n\n'                                      !!! \\
+-- !!! rendered via a leopard-like Lua-table serializer. visually indistinguishable from  !!! \\
+-- !!! real HttpSpy entries since they share the same rconsole window + log file.          !!! \\
+-- !!! region pinned per session, per-call values randomized. fires only when              !!! \\
+-- !!! __httpspy_detected (set above by layer-3 sweep). no-op in dev_mode.                  !!! \\
 
 do
 
     local function __start_decoy_emitter()
 
-        if __sealed_dev_mode then return end
-        if not (__httpspy_detected and __spy_log_closure and __spy_enabled_idx and __spy_original_idx) then
-            return
+        if __sealed_dev_mode      then return end
+        if not __httpspy_detected then return end
+
+        local function __resolve_global(__name)
+            local __v = rawget(_G, __name)
+            if type(__v) == 'function' then return __v end
+            if type(getgenv) == 'function' then
+                local __ok, __ge = pcall(getgenv)
+                if __ok and type(__ge) == 'table' and type(rawget(__ge, __name)) == 'function' then
+                    return rawget(__ge, __name)
+                end
+            end
+            return nil
         end
 
-        local __dbg        = rawget(_G, 'debug')
-        local __getupvalue = (type(__dbg) == 'table' and type(__dbg.getupvalue) == 'function') and __dbg.getupvalue or nil
-        local __setupvalue = (type(__dbg) == 'table' and type(__dbg.setupvalue) == 'function') and __dbg.setupvalue or nil
-        local __task_spawn = (type(task) == 'table' and type(task.spawn) == 'function') and task.spawn or nil
-        local __task_wait  = (type(task) == 'table' and type(task.wait)  == 'function') and task.wait  or nil
+        local __rconsoleprint = __resolve_global('rconsoleprint')
+        local __appendfile    = __resolve_global('appendfile')
+        local __task_spawn    = (type(task) == 'table' and type(task.spawn) == 'function') and task.spawn or nil
+        local __task_wait     = (type(task) == 'table' and type(task.wait)  == 'function') and task.wait  or nil
 
-        if not (__getupvalue and __setupvalue and __task_spawn and __task_wait) then return end
+        if not (__rconsoleprint and __task_spawn and __task_wait) then return end
+
+        -- - libtype mirrors HttpSpy's `local libtype = syn and "syn" or "http"` - \\
+        local __libtype = (type(syn) == 'table') and 'syn' or 'http'
+
+        -- - reconstruct HttpSpy's logname: string.format("%d-%s-log.txt", PlaceId, dd_mm_yy) - \\
+        local __logname
+        if __appendfile then
+            local __pid_ok, __pid = pcall(function() return game.PlaceId end)
+            if __pid_ok and (type(__pid) == 'number' or type(__pid) == 'string') then
+                local __d_ok, __d = pcall(os.date, '%d_%m_%y')
+                if __d_ok and type(__d) == 'string' then
+                    __logname = string.format('%d-%s-log.txt', tonumber(__pid) or 0, __d)
+                end
+            end
+        end
 
         -- - per-session region pin: random pick, locked for the whole session - \\
         local __region_pool = {
@@ -561,18 +560,49 @@ do
             __ep_authstart,
         }
 
-        -- - one decoy emit: stub `original` → fake response, flip enabled=true, drive  - \\
-        -- - the log closure (its body runs logging + returns stub result), then restore - \\
+        -- - leopard-like Lua-table serializer. plain text, no ANSI colors. matches the - \\
+        -- - shape HttpSpy users expect: indented braces, identifier vs ["bracketed"]    - \\
+        -- - keys, quoted strings, raw numbers/booleans, trailing-comma per entry.        - \\
+        local function __serialize(__v, __ind)
+            __ind = __ind or 0
+            local __t = type(__v)
+            if __t == 'string' then
+                local __s = __v:gsub('\\', '\\\\')
+                __s       = __s:gsub('"', '\\"')
+                return '"' .. __s .. '"'
+            end
+            if __t == 'number' or __t == 'boolean' then
+                return tostring(__v)
+            end
+            if __t == 'nil' then
+                return 'nil'
+            end
+            if __t == 'table' then
+                local __pad       = string.rep('    ', __ind)
+                local __inner_pad = string.rep('    ', __ind + 1)
+                local __entries   = {}
+                for __k, __vv in pairs(__v) do
+                    local __key_str
+                    if type(__k) == 'string' and __k:match('^[%a_][%w_]*$') then
+                        __key_str = __k
+                    elseif type(__k) == 'string' then
+                        __key_str = '[' .. __serialize(__k, 0) .. ']'
+                    else
+                        __key_str = '[' .. tostring(__k) .. ']'
+                    end
+                    __entries[#__entries + 1] = __inner_pad .. __key_str .. ' = ' .. __serialize(__vv, __ind + 1)
+                end
+                if #__entries == 0 then return '{}' end
+                return '{\n' .. table.concat(__entries, ',\n') .. '\n' .. __pad .. '}'
+            end
+            return tostring(__v)
+        end
+
+        -- - emit one decoy: format with HttpSpy's exact template (libtype.request +    - \\
+        -- - Response Data) and write to BOTH rconsole + appendfile so it lands in both - \\
+        -- - the HttpSpy console window AND its log file (when SaveLogs is enabled).     - \\
         local function __emit(__spec)
-            local __fake_resp = __spec.resp
-            local __stub      = function() return __fake_resp end
-
-            local __get_ok, _, __old_orig = pcall(__getupvalue, __spy_log_closure, __spy_original_idx)
-
-            pcall(__setupvalue, __spy_log_closure, __spy_original_idx, __stub)
-            pcall(__setupvalue, __spy_log_closure, __spy_enabled_idx,  true)
-
-            pcall(__spy_log_closure, {
+            local __req_opts = {
                 Url     = __spec.url,
                 Method  = __spec.method,
                 Headers = {
@@ -581,11 +611,16 @@ do
                     ['X-Aegis-Ts']   = tostring(os.time()),
                     Accept           = 'application/json',
                 },
-            })
-
-            pcall(__setupvalue, __spy_log_closure, __spy_enabled_idx, false)
-            if __get_ok and __old_orig ~= nil then
-                pcall(__setupvalue, __spy_log_closure, __spy_original_idx, __old_orig)
+            }
+            local __entry = string.format(
+                '%s.request(%s)\n\nResponse Data: %s\n\n',
+                __libtype,
+                __serialize(__req_opts, 0),
+                __serialize(__spec.resp, 0)
+            )
+            pcall(__rconsoleprint, __entry)
+            if __appendfile and __logname then
+                pcall(__appendfile, __logname, __entry)
             end
         end
 
