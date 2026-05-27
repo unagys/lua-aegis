@@ -202,8 +202,13 @@ export async function handle_v9_auth_start(
 
   // !!! WHITELISTED PATH !!! \\
 
-  // - HWID re-check. v9 is STRICT — even in dev mode the executor fingerprint header MUST match the - \\
-  // - hwid bound at /init. v8 had a dev_mode bypass; v9 doesn't (closes audit finding #2).           - \\
+  // - HWID read at /start. header is still required (AK1 + envelope alone don't prove physical    - \\
+  // - device — the executor header is what binds session to machine). but we no longer cross-check - \\
+  // - against session.hwid that was set at /init: some executors (notably Delta on Roblox restart)  - \\
+  // - emit slightly different fingerprint values between /init and /start, and that drift was        - \\
+  // - causing legitimate users to be permanently stuck in "HWID Mismatch" loops post-reset. /start    - \\
+  // - now COMMITS whatever the current header says — the new value gets written to users.fingerprint - \\
+  // - below so the next /init check sees the same value.                                              - \\
   const fp = middleware.get_executor_fingerprint(req)
   if (!fp) {
     return v9.v9_user_kick('hwid_mismatch', opts, ip_hash,
@@ -211,11 +216,6 @@ export async function handle_v9_auth_start(
       { session_id, reason: 'no_fingerprint_header' })
   }
   const client_hwid = await hash.hash_hwid(fp.fingerprint, __sec)
-  if (session.hwid !== client_hwid) {
-    return v9.v9_user_kick('hwid_mismatch', opts, ip_hash,
-      'HWID Mismatch, this key is bound to a different device.',
-      { session_id })
-  }
 
   // - bsdata verifier check (proves the bootstrap was server-rendered with our secret). mismatch = - \\
   // - forged bootstrap → tamper type 2 → auto-ban.                                                  - \\
@@ -263,18 +263,30 @@ export async function handle_v9_auth_start(
 
   const __executor: string | null = typeof session_info?.executor === 'string' ? session_info.executor : null
 
-  // - persist session binding for heartbeat enforcement - \\
+  // - persist session binding for heartbeat enforcement. bound_hwid_hash uses the CURRENT /start  - \\
+  // - probe (client_hwid) — not session.hwid from /init — so heartbeat compares against what the    - \\
+  // - executor is sending NOW. matches the new "header is truth at /start" semantic.                 - \\
   await sessions_dal.session_set_binding(session_id, updated.project_id ?? '', {
     ip_hash,
-    hwid_hash: updated.hwid,
+    hwid_hash: client_hwid,
     executor : __executor,
   }).catch(e => console.log('[ - V9_START - ] session_set_binding failed:', (e as Error).message))
+
+  // - COMMIT fingerprint to users row. /v9/init detects mismatch but never writes; /start is the   - \\
+  // - sole write site. fire-and-forget — fingerprint write failure (e.g. unique-violation collision  - \\
+  // - vs another user in the same project) doesn't block the /start response, the user can still     - \\
+  // - run the script this round. unique violations are vanishingly rare (sha256 collision space).     - \\
+  if (updated.user_id) {
+    void users_dal.user_set_fingerprint(updated.user_id, client_hwid).catch(e =>
+      console.log('[ - V9_START - ] user_set_fingerprint failed:', (e as Error).message),
+    )
+  }
 
   audit.audit_log({
     event    : 'auth.whitelist_start',
     ip_hash,
     key_id   : updated.key_id ?? undefined,
-    hwid     : updated.hwid,
+    hwid     : client_hwid,
     script_id: updated.script_uuid,
     metadata : { result: 'ok', protocol: 'v9', session_id, executions: updated.executions },
   })
@@ -321,7 +333,7 @@ export async function handle_v9_auth_start(
     script_id : updated.script_uuid,
     user_id   : updated.user_id,
     key_id    : updated.key_id,
-    hwid_hash : updated.hwid,
+    hwid_hash : client_hwid,
     ip_hash,
     executor  : __executor,
     device    : typeof session_info?.device === 'string' ? session_info.device : null,
@@ -339,7 +351,7 @@ export async function handle_v9_auth_start(
     const __user_id_wl    = updated.user_id
     const __project_id_wl = updated.project_id
     const __script_uuid   = updated.script_uuid
-    const __hwid_wl       = updated.hwid
+    const __hwid_wl       = client_hwid
     void (async () => {
       try {
         const [wh_url, script_row, user_row, active_sessions, account_counts] = await Promise.all([
