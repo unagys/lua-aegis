@@ -2,7 +2,7 @@
 // - on cache miss the bootstrap fetches the full init loader from /api/v8/init/{uuid}.lua - \\
 
 import { randomBytes, createHash, createHmac } from 'node:crypto'
-import { readFileSync }                        from 'node:fs'
+import { readFileSync, statSync }              from 'node:fs'
 import { join }                                from 'node:path'
 import { req_secret }                          from '@/lib/env'
 import { ak1_encrypt }                         from '@core/crypto/ak1'
@@ -32,7 +32,10 @@ function _lua_escape(s: string): string {
 }
 
 // - resolved once at module load — same path the luaegisinit.luau route reads from - \\
-const __template_path = join(process.cwd(), 'core', 'loader', 'loader.template.lua')
+const __template_path   = join(process.cwd(), 'core', 'loader', 'loader.template.lua')
+// - obfuscated artifact path. its mtime drives the per-build cache buster on luaegisinit_url so   - \\
+// - every `npm run build-loader` invalidates CF + executor-disk caches without code changes.       - \\
+const __obfuscated_path = join(process.cwd(), 'core', 'loader', 'loader.obfuscated.luau')
 
 // - nibble → 4-char expansion table (charset: A-Z 0-9 . _ -) - \\
 const __quad: readonly string[] = [
@@ -317,7 +320,16 @@ export function build_bootstrap(params: {
   ].join(',') + `,__script_name="${_lua_escape(script_name)}"`
 
   // - no key embed — user sets script_key global before loadstring; FFA generates key in luaegisinit - \\
-  const luaegisinit_url = app_url + '/scripts/v4/req/luaegisinit.luau'
+  // - cache-buster: append `?_=<obfuscated mtime>` so CF + executor disk see a fresh URL on every    - \\
+  // - `npm run build-loader`. ROOT CAUSE we're working around: a CF Cache Rule on the loader        - \\
+  // - subdomain is caching this path despite origin sending `Cache-Control: no-store` — confirmed     - \\
+  // - via `age: 418` + `cf-cache-status: HIT` on a no-store response. without the buster, executors  - \\
+  // - + CF kept serving the pre-rebuild loader, so users got stale binaries that 401'd at /v9/pl.     - \\
+  // - falls back to template mtime if the obfuscated file is missing (dev env).                       - \\
+  let __loader_mtime: number
+  try   { __loader_mtime = Math.floor(statSync(__obfuscated_path).mtimeMs) }
+  catch { __loader_mtime = Math.floor(statSync(__template_path).mtimeMs)   }
+  const luaegisinit_url = `${app_url}/scripts/v4/req/luaegisinit.luau?_=${__loader_mtime}`
 
   // - assemble final bootstrap lines - \\
   // - cache layout: __lgcache8/bsloader/<template_hash>.lua  (folder, in executor workspace).         - \\
@@ -332,12 +344,13 @@ export function build_bootstrap(params: {
   const __cache_root = '__lgcache8'
   const __cache_sub  = 'bsloader'
 
-  // - sha1 of current template + app_url — cache key reflects what the served loader actually   - \\
-  // - looks like, not just the raw on-disk template. without app_url in the hash, two different  - \\
-  // - server URLs (e.g. dev vs prod) would collide on the same cache filename, and re-pointing    - \\
-  // - the loader's base_url would not invalidate stale cached copies on executor disk.             - \\
+  // - sha1 of current template + app_url + obfuscated mtime. cache key reflects what the served    - \\
+  // - loader actually looks like, not just the raw on-disk template — so rebuilding loader.        - \\
+  // - obfuscated.luau (which doesn't touch the template) still rotates the disk-cache filename and  - \\
+  // - forces executors to drop their cached pre-rebuild bootstrap. without app_url in the hash, dev  - \\
+  // - vs prod URLs would collide; without mtime, an obfuscated-only rebuild left stale clients.      - \\
   const __template_src  = readFileSync(__template_path, 'utf-8')
-  const __template_hash = createHash('sha1').update(__template_src).update(app_url).digest('hex')
+  const __template_hash = createHash('sha1').update(__template_src).update(app_url).update(String(__loader_mtime)).digest('hex')
 
 
   // - per-build random variable names - \\
