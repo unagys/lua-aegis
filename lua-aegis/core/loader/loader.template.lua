@@ -195,19 +195,19 @@ lua_aegis.services.player = lua_aegis.services.players.LocalPlayer
 -- - payloads / serve / heartbeat are sensitive, but we don't want to kick users  - \\
 -- - running HttpSpy.                                                             - \\
 -- - layered defense:                                                             - \\
--- -   (1) restorefunction(raw) — if HttpSpy was loaded BEFORE the loader, the    - \\
--- -       global request fn is already hooked. restorefunction undoes that so    - \\
--- -       step (2) clones the pristine body. loop with cap in case of multiple   - \\
--- -       stacked hooks.                                                         - \\
--- -   (2) clonefunction(raw) — private copy independent of any future hook on    - \\
--- -       the global reference. lua_aegis.http_request points at this clone.     - \\
--- -   (3) getgc scan + flip `enabled` upvalue to false. targets HttpSpy's OUTER  - \\
--- -       request-hook closure (uniquely identified by its `%s.request(%s)\n\n`  - \\
--- -       format constant). HttpSpy then short-circuits to __request without     - \\
--- -       printf'ing — blank in its console.                                     - \\
--- - PREV BUG: matched `... -- blocked url\n\n` which lives in HttpSpy's inner    - \\
--- -   cwrap closure, NOT the outer hook. inner cwrap does not capture `enabled`  - \\
--- -   so the flip was a no-op. fixed to the outer-hook constant below.           - \\
+-- -   (1) restorefunction(raw) on every candidate ref — HttpSpy may alias        - \\
+-- -       request / syn.request / http.request via replaceclosure, so unhook     - \\
+-- -       all three. loops up to 8x per ref for stacked hooks.                   - \\
+-- -   (2) get a private clone via clonefunction OR (Potassium fallback)          - \\
+-- -       hookfunction reflexive trick: hookfunction(target, dummy) returns      - \\
+-- -       a COPY of the original (per Potassium docs). then hookfunction(target, - \\
+-- -       clone) restores the global ref's behavior to original so non-loader    - \\
+-- -       scripts keep working. lua_aegis.http_request points at the private     - \\
+-- -       clone; HttpSpy hooks added LATER never see our traffic.                - \\
+-- -   (3) getgc scan + flip `enabled` upvalue to false across every HttpSpy-     - \\
+-- -       fingerprinted closure. broad fingerprint set covers OUTER hook + UA    - \\
+-- -       variant forks. HttpSpy short-circuits to __request without printf'ing  - \\
+-- -       — blank in its console.                                                - \\
 
 do
     local function __resolve(name)
@@ -225,47 +225,76 @@ do
     local __clonefunction    = __resolve('clonefunction')
     local __restorefunction  = __resolve('restorefunction') or __resolve('unhookfunction')
     local __isfunctionhooked = __resolve('isfunctionhooked') or __resolve('ishooked')
+    local __hookfunction     = __resolve('hookfunction')
+    local __newcclosure      = __resolve('newcclosure')
     local __getgc            = __resolve('getgc')
     local __dbg              = rawget(_G, 'debug')
     local __getconstants     = (type(__dbg) == 'table' and type(__dbg.getconstants) == 'function') and __dbg.getconstants or nil
     local __getupvalues      = (type(__dbg) == 'table' and type(__dbg.getupvalues)  == 'function') and __dbg.getupvalues  or nil
     local __setupvalue       = (type(__dbg) == 'table' and type(__dbg.setupvalue)   == 'function') and __dbg.setupvalue   or nil
 
-    -- - prefer `request` global > syn.request > http.request - \\
-    local __raw
-    if type(request) == 'function' then
-        __raw = request
-    elseif type(syn) == 'table' and type(syn.request) == 'function' then
-        __raw = syn.request
-    elseif type(http) == 'table' and type(http.request) == 'function' then
-        __raw = http.request
-    end
+    -- - collect every candidate ref. HttpSpy's replaceclosure(request, reqfunc)  - \\
+    -- - aliases multiple globals to the same hooked fn, so unhook them all.      - \\
+    local __candidates = {}
+    if type(request) == 'function'                                       then __candidates[#__candidates + 1] = request end
+    if type(syn)  == 'table' and type(syn.request)  == 'function'        then __candidates[#__candidates + 1] = syn.request end
+    if type(http) == 'table' and type(http.request) == 'function'        then __candidates[#__candidates + 1] = http.request end
 
-    -- - layer 1: if request is already hooked (HttpSpy loaded first), unhook it  - \\
-    -- - so layer 2 clones the pristine body. cap at 8 iterations.                - \\
-    if __raw and __isfunctionhooked and __restorefunction then
-        for __ri = 1, 8 do
-            local __ok, __hooked = pcall(__isfunctionhooked, __raw)
-            if not __ok or not __hooked then break end
-            pcall(__restorefunction, __raw)
+    -- - layer 1: undo existing hooks on every candidate. Case A defense.         - \\
+    if __isfunctionhooked and __restorefunction then
+        for __ci = 1, #__candidates do
+            local __c = __candidates[__ci]
+            for __ri = 1, 8 do
+                local __ok, __hooked = pcall(__isfunctionhooked, __c)
+                if not __ok or not __hooked then break end
+                pcall(__restorefunction, __c)
+            end
         end
     end
 
-    -- - layer 2: clone for private use. future hooks on the global don't touch  - \\
-    -- - this clone — separate function object.                                   - \\
+    local __raw = __candidates[1]
+
+    -- - layer 2: get a private clone. clonefunction (UNC standard) where         - \\
+    -- - available, else hookfunction reflexive trick. Potassium has no           - \\
+    -- - clonefunction so the fallback path is the actual workhorse there.        - \\
+    local __pristine = __raw
     if __raw and __clonefunction then
         local __ok, __cloned = pcall(__clonefunction, __raw)
-        if __ok and type(__cloned) == 'function' then
-            __raw = __cloned
+        if __ok and type(__cloned) == 'function' then __pristine = __cloned end
+    end
+
+    if __raw and __pristine == __raw and __hookfunction then
+        -- - dummy wrapped in newcclosure so hookfunction sees an executor closure - \\
+        -- - (some executors reject non-cclosure hooks on cclosure targets).       - \\
+        local __dummy = function() end
+        if __newcclosure then
+            local __ok_w, __wrapped = pcall(__newcclosure, __dummy)
+            if __ok_w and type(__wrapped) == 'function' then __dummy = __wrapped end
+        end
+        local __ok, __clone = pcall(__hookfunction, __raw, __dummy)
+        if __ok and type(__clone) == 'function' then
+            __pristine = __clone
+            -- - restore __raw to original behavior so non-loader scripts see a   - \\
+            -- - working request fn (it now delegates to our private clone).      - \\
+            pcall(__hookfunction, __raw, __pristine)
         end
     end
 
-    lua_aegis.http_request = __raw
+    lua_aegis.http_request = __pristine
 
-    -- - layer 3: belt-and-suspenders. scan getgc for HttpSpy's OUTER hook       - \\
-    -- - closure (constant `%s.request(%s)\n\n`) and flip its `enabled` upvalue   - \\
-    -- - to false. fires even when restorefunction is unavailable.                - \\
+    -- - layer 3: belt-and-suspenders. flip `enabled` upvalue across every       - \\
+    -- - HttpSpy-fingerprinted closure. only OUTER hook captures `enabled` as    - \\
+    -- - upvalue so other closures absorbing the flip is harmless.               - \\
     if __getgc and __getconstants and __getupvalues and __setupvalue then
+        local __fingerprints = {
+            ['%s.request(%s)\n\n']                       = true,
+            ['%s.request(%s) -- blocked url\n\n']        = true,
+            ['%s.request(%s)\n\nResponse Data: %s\n\n']  = true,
+            ['game.HttpGet(game, %s)\n\n']               = true,
+            ['game.HttpPost(game, %s)\n\n']              = true,
+            ['game:%s(%s)\n\n']                          = true,
+            ['syn.websocket.connect(%s)\n\n']            = true,
+        }
         local __gc_ok, __gc_objs = pcall(__getgc, true)
         if __gc_ok and type(__gc_objs) == 'table' then
             for __i = 1, #__gc_objs do
@@ -273,14 +302,11 @@ do
                 if type(__fn) == 'function' then
                     local __c_ok, __consts = pcall(__getconstants, __fn)
                     if __c_ok and type(__consts) == 'table' then
-                        local __is_outer_hook = false
+                        local __hit = false
                         for __ci = 1, #__consts do
-                            if __consts[__ci] == '%s.request(%s)\n\n' then
-                                __is_outer_hook = true
-                                break
-                            end
+                            if __fingerprints[__consts[__ci]] then __hit = true ; break end
                         end
-                        if __is_outer_hook then
+                        if __hit then
                             local __up_ok, __ups = pcall(__getupvalues, __fn)
                             if __up_ok and type(__ups) == 'table' then
                                 for __ui, __uv in pairs(__ups) do
