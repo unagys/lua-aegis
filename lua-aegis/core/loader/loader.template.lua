@@ -188,13 +188,99 @@ lua_aegis.services = {
 lua_aegis.services.player = lua_aegis.services.players.LocalPlayer
 
 --#================================================================================
---@ http request implementation — request > http.request
+--@ http request implementation — request > http.request, with anti-httpspy
 
-lua_aegis.http_request = (type(request) == 'function' and request)
-                      or (type(http)    == 'table' and type(http.request) == 'function' and http.request)
-                      or "!! Unsupported"
+-- !!! anti-httpspy — blind external request inspectors to loader traffic !!! \\
+-- - HttpSpy (https://github.com/NotDSF/HttpSpy) and similar tools hook the global   - \\
+-- - `(syn|http).request` to log every outgoing request. our auth payloads / serve  - \\
+-- - / heartbeat are sensitive, but we don't want to kick users running HttpSpy.    - \\
+-- - defense: clonefunction() the raw request so we hold a pristine copy that is    - \\
+-- - independent of any hook applied to the global reference. all lua_aegis.http.*  - \\
+-- - calls flow through this private clone → HttpSpy's hook never fires for us.     - \\
+-- - HttpSpy keeps working for non-loader scripts — we don't break it globally.     - \\
+-- - extra polish: if HttpSpy is already loaded at init, find its hook closure in   - \\
+-- - getgc (uniquely fingerprinted by its `... -- blocked url\n\n` format string)   - \\
+-- - and flip the `enabled` upvalue to false. HttpSpy then silently pass-throughs   - \\
+-- - every request without printf'ing — equivalent to nil/blank in its console.     - \\
 
-assert(lua_aegis.http_request ~= nil, '[aegis] no http request function available')
+do
+    local function __resolve(name)
+        local v = rawget(_G, name)
+        if type(v) == 'function' then return v end
+        if type(getgenv) == 'function' then
+            local __ok, __ge = pcall(getgenv)
+            if __ok and type(__ge) == 'table' and type(rawget(__ge, name)) == 'function' then
+                return rawget(__ge, name)
+            end
+        end
+        return nil
+    end
+
+    local __clonefunction = __resolve('clonefunction')
+    local __getgc         = __resolve('getgc')
+    local __dbg           = rawget(_G, 'debug')
+    local __getconstants  = (type(__dbg) == 'table' and type(__dbg.getconstants) == 'function') and __dbg.getconstants or nil
+    local __getupvalues   = (type(__dbg) == 'table' and type(__dbg.getupvalues)  == 'function') and __dbg.getupvalues  or nil
+    local __setupvalue    = (type(__dbg) == 'table' and type(__dbg.setupvalue)   == 'function') and __dbg.setupvalue   or nil
+
+    -- - prefer `request` global > syn.request > http.request - \\
+    local __raw
+    if type(request) == 'function' then
+        __raw = request
+    elseif type(syn) == 'table' and type(syn.request) == 'function' then
+        __raw = syn.request
+    elseif type(http) == 'table' and type(http.request) == 'function' then
+        __raw = http.request
+    end
+
+    -- - clone if available. without clonefunction we keep the live ref —     - \\
+    -- - still safe in the normal flow (loader runs before HttpSpy).          - \\
+    if __raw and __clonefunction then
+        local __ok, __cloned = pcall(__clonefunction, __raw)
+        if __ok and type(__cloned) == 'function' then
+            __raw = __cloned
+        end
+    end
+
+    lua_aegis.http_request = __raw
+
+    -- - already-loaded HttpSpy: walk getgc, find the hook closure by its     - \\
+    -- - unique format-string constant, flip every boolean=true upvalue to    - \\
+    -- - false. the hook has exactly one bool-true upvalue (`enabled`) so     - \\
+    -- - this safely targets it without depending on a compiler-stable index. - \\
+    if __getgc and __getconstants and __getupvalues and __setupvalue then
+        local __gc_ok, __gc_objs = pcall(__getgc, true)
+        if __gc_ok and type(__gc_objs) == 'table' then
+            for __i = 1, #__gc_objs do
+                local __fn = __gc_objs[__i]
+                if type(__fn) == 'function' then
+                    local __c_ok, __consts = pcall(__getconstants, __fn)
+                    if __c_ok and type(__consts) == 'table' then
+                        local __is_httpspy_hook = false
+                        for __ci = 1, #__consts do
+                            if __consts[__ci] == '%s.request(%s) -- blocked url\n\n' then
+                                __is_httpspy_hook = true
+                                break
+                            end
+                        end
+                        if __is_httpspy_hook then
+                            local __up_ok, __ups = pcall(__getupvalues, __fn)
+                            if __up_ok and type(__ups) == 'table' then
+                                for __ui, __uv in pairs(__ups) do
+                                    if __uv == true then
+                                        pcall(__setupvalue, __fn, __ui, false)
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+assert(type(lua_aegis.http_request) == 'function', '[aegis] no http request function available')
 
 --#================================================================================
 --@ standard library snapshots — captured before any hook can run
@@ -1939,6 +2025,74 @@ lua_aegis.security.anti_tamper = function()
 
     -- - game userdata integrity — replacing game with a proxy table breaks cloneref protection - \
     if stdlib.type(game) ~= 'userdata' then return false, 'game_swap' end
+
+    -- - antidebug sweep: metamethod probe + getfenv env-override. ported from auth.m.luau antidebug_fn. - \\
+    -- - complements isfunctionhooked (executor-API) with pure behavioral detection: works on executors  - \\
+    -- - that don't expose isfunctionhooked. math/bit32 fns are probed because native Luau errors at      - \\
+    -- - lua_tonumber without touching any Lua metamethods — a Lua hook wrapping them often calls         - \\
+    -- - tostring(arg) for logging first, which fires our decoy __tostring. the getfenv branch (if        - \\
+    -- - available) catches hooks that call print/error directly on the arg instead of tostring.          - \\
+    do
+
+        local __mm_triggered = false
+        local __mm_reason    = nil
+        local function __mm_flag(__r)
+            __mm_triggered = true
+            __mm_reason    = __r
+            return (' '):rep(1024)
+        end
+
+        -- - decoy: common metamethods wired to __mm_flag - \\
+        local __ad_decoy = stdlib.setmetatable({}, {
+            __tostring = function() return __mm_flag('mm:tostring') end,
+            __len      = function() return __mm_flag('mm:len')      end,
+            __index    = function() return __mm_flag('mm:index')    end,
+            __eq       = function() return __mm_flag('mm:eq')       end,
+        })
+
+        -- - probe fns: must NOT call Lua metamethods on a table arg in native Luau - \\
+        local __ad_probes = {
+            { fn = function() stdlib.math.abs(__ad_decoy)      end, label = 'math.abs'   },
+            { fn = function() stdlib.math.floor(__ad_decoy)    end, label = 'math.floor' },
+            { fn = function() stdlib.math.ceil(__ad_decoy)     end, label = 'math.ceil'  },
+            { fn = function() stdlib.bit32.band(__ad_decoy, 0) end, label = 'bit32.band' },
+            { fn = function() stdlib.bit32.bxor(__ad_decoy, 0) end, label = 'bit32.bxor' },
+        }
+
+        for _, __p in stdlib.ipairs(__ad_probes) do
+            __mm_triggered = false
+            stdlib.pcall(__p.fn)
+            if __mm_triggered then
+                return false, 'anti_debug:mm:' .. __p.label .. ':' .. stdlib.tostring(__mm_reason or '?')
+            end
+        end
+
+        -- - getfenv env probe: swap tostring/print/error, call probe fns, restore on all paths - \\
+        if stdlib.type(getfenv) == 'function' then
+            local __ev_ok, __env = stdlib.pcall(getfenv)
+            if __ev_ok and stdlib.type(__env) == 'table' then
+                local __o_ts  = __env.tostring
+                local __o_pr  = __env.print
+                local __o_er  = __env.error
+                local __ev_hit = false
+                local __ev_why = nil
+                local function __ev_flag(__r) __ev_hit = true ; __ev_why = __r ; return (' '):rep(1024) end
+                __env.tostring = function() return __ev_flag('env:tostring') end
+                __env.print    = function() return __ev_flag('env:print')    end
+                __env.error    = function() return __ev_flag('env:error')    end
+                for _, __p in stdlib.ipairs(__ad_probes) do
+                    __ev_hit = false
+                    stdlib.pcall(__p.fn)
+                    if __ev_hit then
+                        __env.tostring = __o_ts ; __env.print = __o_pr ; __env.error = __o_er
+                        return false, 'anti_debug:env:' .. __p.label .. ':' .. stdlib.tostring(__ev_why or '?')
+                    end
+                end
+                __env.tostring = __o_ts ; __env.print = __o_pr ; __env.error = __o_er
+            end
+        end
+
+    end
 
     -- !! ====================================================================== !! \\
     -- !!  end-to-end pipeline self-tests                                         !! \\
