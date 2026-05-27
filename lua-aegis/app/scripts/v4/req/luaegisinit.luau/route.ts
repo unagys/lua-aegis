@@ -20,6 +20,22 @@ import { __loader_allowed_ua_patterns } from '@/lib/constants'
 const __KICK_MESSAGE = 'Your executor might not be supported, join discord.gg/getsades for more information'
 const __KICK_LUA     = `game:GetService("Players").LocalPlayer:Kick(${JSON.stringify(__KICK_MESSAGE)})\n`
 
+// - cache-bypass triple. middleware also sets these, but we redundantly attach them on every response  - \\
+// - here so the route is self-defensive against future middleware regressions OR a CF cache rule that  - \\
+// - overrides middleware-set headers. without these, an early kick response that hit CF before this    - \\
+// - deploy could be served back to legit executors as a stale 200 (false positive on the UA gate).     - \\
+// - Vary: User-Agent additionally segregates any downstream cache by UA so kick-UAs and valid-UAs      - \\
+// - can never cross-contaminate. CDN-Cache-Control + Cloudflare-CDN-Cache-Control take precedence on   - \\
+// - CF over plain Cache-Control.                                                                        - \\
+const __NO_CACHE_HEADERS: Record<string, string> = {
+  'Cache-Control'                : 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0',
+  'CDN-Cache-Control'            : 'no-store',
+  'Cloudflare-CDN-Cache-Control' : 'no-store',
+  'Pragma'                       : 'no-cache',
+  'Expires'                      : '0',
+  'Vary'                         : 'User-Agent',
+}
+
 // - source file selection by NODE_ENV:                                                                  - \\
 // -   production  → core/loader/loader.obfuscated.luau (Luraph-obfuscated, rebuilt on deploy)             - \\
 // -   any other   → core/loader/loader.template.lua    (plain source, easier to debug locally)            - \\
@@ -97,7 +113,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     if (!__fp) {
       return new NextResponse(__KICK_LUA, {
         status : 200,
-        headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+        headers: { 'Content-Type': 'text/plain; charset=utf-8', ...__NO_CACHE_HEADERS },
       })
     }
   }
@@ -122,16 +138,16 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       __src = __rendered_fallback
     } else if (__is_prod) {
       console.log(`[ - LUAEGISINIT - ] FATAL: no payload available (${(e as Error).message}) — refusing to serve plain source`)
-      return new NextResponse('-- unavailable\n', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
+      return new NextResponse('-- unavailable\n', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8', ...__NO_CACHE_HEADERS } })
     } else {
       console.log(`[ - LUAEGISINIT - ] FATAL: cannot render template: ${(e as Error).message}`)
-      return new NextResponse('-- internal\n', { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
+      return new NextResponse('-- internal\n', { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8', ...__NO_CACHE_HEADERS } })
     }
   }
 
   return new NextResponse(__src, {
     status : 200,
-    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    headers: { 'Content-Type': 'text/plain; charset=utf-8', ...__NO_CACHE_HEADERS },
   })
 
 }
