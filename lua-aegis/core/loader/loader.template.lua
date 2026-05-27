@@ -295,6 +295,7 @@ do
     -- - HttpSpy-fingerprinted closure. only OUTER hook captures `enabled` as    - \\
     -- - upvalue so other closures absorbing the flip is harmless.               - \\
     if __getgc and __getconstants and __getupvalues and __setupvalue then
+        -- - exact-match fingerprints (fast path — covers NotDSF/HttpSpy mainline) - \\
         local __fingerprints = {
             ['%s.request(%s)\n\n']                       = true,
             ['%s.request(%s) -- blocked url\n\n']        = true,
@@ -303,6 +304,16 @@ do
             ['game.HttpPost(game, %s)\n\n']              = true,
             ['game:%s(%s)\n\n']                          = true,
             ['syn.websocket.connect(%s)\n\n']            = true,
+        }
+        -- - fuzzy substring markers — catch fork variants (Potassium-targeted forks)  - \\
+        -- - whose format strings drift from NotDSF mainline but still contain these   - \\
+        -- - distinctive markers (Response Data / HttpSpy banner / HttpGet log shape). - \\
+        local __fuzzy_markers = {
+            'Response Data:',
+            'eleutheri.com',
+            'HttpSpy',
+            'game.HttpGet(game,',
+            'game.HttpPost(game,',
         }
         local __gc_ok, __gc_objs = pcall(__getgc, true)
         if __gc_ok and type(__gc_objs) == 'table' then
@@ -313,7 +324,17 @@ do
                     if __c_ok and type(__consts) == 'table' then
                         local __hit = false
                         for __ci = 1, #__consts do
-                            if __fingerprints[__consts[__ci]] then __hit = true ; break end
+                            local __c = __consts[__ci]
+                            if __fingerprints[__c] then __hit = true ; break end
+                            if type(__c) == 'string' then
+                                for __mi = 1, #__fuzzy_markers do
+                                    if __c:find(__fuzzy_markers[__mi], 1, true) then
+                                        __hit = true
+                                        break
+                                    end
+                                end
+                                if __hit then break end
+                            end
                         end
                         if __hit then
                             -- - signal the decoy emitter (later section) that HttpSpy is here - \\
@@ -367,15 +388,23 @@ do
             return nil
         end
 
-        local __rconsoleprint = __resolve_global('rconsoleprint')
-        local __appendfile    = __resolve_global('appendfile')
-        local __task_spawn    = (type(task) == 'table' and type(task.spawn) == 'function') and task.spawn or nil
-        local __task_wait     = (type(task) == 'table' and type(task.wait)  == 'function') and task.wait  or nil
+        local __rconsoleprint  = __resolve_global('rconsoleprint')
+        local __rconsolecreate = __resolve_global('rconsolecreate')
+        local __appendfile     = __resolve_global('appendfile')
+        local __task_spawn     = (type(task) == 'table' and type(task.spawn) == 'function') and task.spawn or nil
+        local __task_wait      = (type(task) == 'table' and type(task.wait)  == 'function') and task.wait  or nil
 
         if not (__rconsoleprint and __task_spawn and __task_wait) then return end
 
-        -- - libtype mirrors HttpSpy's `local libtype = syn and "syn" or "http"` - \\
-        local __libtype = (type(syn) == 'table') and 'syn' or 'http'
+        -- - force-open rconsole window in case executor needs explicit create (Potassium).  - \\
+        -- - safe to call when already open (idempotent per executor docs). gated behind     - \\
+        -- - __httpspy_detected so we never open an empty window for non-HttpSpy users.       - \\
+        if __rconsolecreate then pcall(__rconsolecreate) end
+
+        -- - libtype forced to 'http' regardless of syn presence (decoy intentionally        - \\
+        -- - mismatches the real HttpSpy entries on syn executors — easier to recognize on   - \\
+        -- - http-only executors which are the common target).                                - \\
+        local __libtype = 'http'
 
         -- - reconstruct HttpSpy's logname: string.format("%d-%s-log.txt", PlaceId, dd_mm_yy) - \\
         local __logname
