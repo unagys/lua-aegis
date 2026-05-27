@@ -597,47 +597,99 @@ do
             __ep_authstart,
         }
 
-        -- - leopard-like Lua-table serializer. plain text, no ANSI colors. matches the - \\
-        -- - shape HttpSpy users expect: indented braces, identifier vs ["bracketed"]    - \\
-        -- - keys, quoted strings, raw numbers/booleans, trailing-comma per entry.        - \\
-        local function __serialize(__v, __ind)
-            __ind = __ind or 0
-            local __t = type(__v)
-            if __t == 'string' then
-                local __s = __v:gsub('\\', '\\\\')
-                __s       = __s:gsub('"', '\\"')
-                return '"' .. __s .. '"'
-            end
-            if __t == 'number' or __t == 'boolean' then
-                return tostring(__v)
-            end
-            if __t == 'nil' then
-                return 'nil'
-            end
-            if __t == 'table' then
-                local __pad       = string.rep('    ', __ind)
-                local __inner_pad = string.rep('    ', __ind + 1)
-                local __entries   = {}
-                for __k, __vv in pairs(__v) do
-                    local __key_str
-                    if type(__k) == 'string' and __k:match('^[%a_][%w_]*$') then
-                        __key_str = __k
-                    elseif type(__k) == 'string' then
-                        __key_str = '[' .. __serialize(__k, 0) .. ']'
+        -- - leopard-compatible serializer (matches NotDSF/leopard rbx/leopard-syn.lua).   - \\
+        -- - rules: 4-space tab; strings green \27[32m"..."\27[0m; numbers/booleans yellow - \\
+        -- - \27[33m...\27[0m; identifier keys bare, non-identifier keys [bracketed];      - \\
+        -- - last entry has no trailing comma; bytes <32 or >126 escaped as \<dec>.         - \\
+        local __TAB = '    '
+
+        local function __format_string(__s)
+            local __out = {}
+            for __pos = 1, #__s do
+                local __ch = __s:sub(__pos, __pos)
+                if __ch == '\n' then
+                    __out[__pos] = '\\n'
+                elseif __ch == '\t' then
+                    __out[__pos] = '\\t'
+                elseif __ch == '"' then
+                    __out[__pos] = '\\"'
+                else
+                    local __code = __ch:byte()
+                    if __code < 32 or __code > 126 then
+                        __out[__pos] = string.format('\\%d', __code)
                     else
-                        __key_str = '[' .. tostring(__k) .. ']'
+                        __out[__pos] = __ch
                     end
-                    __entries[#__entries + 1] = __inner_pad .. __key_str .. ' = ' .. __serialize(__vv, __ind + 1)
                 end
-                if #__entries == 0 then return '{}' end
-                return '{\n' .. table.concat(__entries, ',\n') .. '\n' .. __pad .. '}'
             end
-            return tostring(__v)
+            return table.concat(__out)
         end
 
-        -- - emit one decoy: format with HttpSpy's exact template (libtype.request +    - \\
-        -- - Response Data) and write to BOTH rconsole + appendfile so it lands in both - \\
-        -- - the HttpSpy console window AND its log file (when SaveLogs is enabled).     - \\
+        local __serialize
+        local function __format_index(__idx)
+            local __t = type(__idx)
+            if __t == 'string' then
+                if __idx:find('[^_%a%d]') then
+                    return string.format('[\27[32m"%s"\27[0m]', __format_string(__idx))
+                end
+                return __idx
+            elseif __t == 'number' or __t == 'boolean' then
+                return string.format('[\27[33m%s\27[0m]', tostring(__idx))
+            end
+            return string.format('[%s]', tostring(__idx))
+        end
+
+        __serialize = function(__tbl, __scope, __checked)
+            __checked = __checked or {}
+            if __checked[__tbl] then
+                return string.format('"%s -- recursive table"', tostring(__tbl))
+            end
+            __checked[__tbl] = true
+            __scope = __scope or 0
+
+            local __out        = {}
+            local __scope_tab  = __TAB:rep(__scope)
+            local __scope_tab2 = __TAB:rep(__scope + 1)
+            local __len        = 0
+
+            for __k, __v in pairs(__tbl) do
+                local __need_idx  = __len + 1 ~= __k
+                local __fmt_idx   = __need_idx and (__format_index(__k) .. ' = ') or ''
+                local __val_type  = type(__v)
+                local __i         = #__out + 1
+
+                if __val_type == 'string' then
+                    __out[__i] = string.format('%s%s\27[32m"%s"\27[0m,\n', __scope_tab2, __fmt_idx, __format_string(__v))
+                elseif __val_type == 'number' or __val_type == 'boolean' then
+                    __out[__i] = string.format('%s%s\27[33m%s\27[0m,\n', __scope_tab2, __fmt_idx, tostring(__v))
+                elseif __val_type == 'table' then
+                    __out[__i] = string.format('%s%s%s,\n', __scope_tab2, __fmt_idx, __serialize(__v, __scope + 1, __checked))
+                else
+                    __out[__i] = string.format('%s%s"%s",\n', __scope_tab2, __fmt_idx, tostring(__v))
+                end
+                __len = __len + 1
+            end
+
+            -- - strip trailing comma from the last entry (leopard convention) - \\
+            local __last = __out[#__out]
+            if __last then
+                __out[#__out] = __last:sub(1, -3) .. '\n'
+            end
+
+            if __len > 0 then
+                if __scope < 1 then
+                    return string.format('{\n%s}', table.concat(__out))
+                else
+                    return string.format('{\n%s%s}', table.concat(__out), __scope_tab)
+                end
+            end
+            return '{}'
+        end
+
+        -- - emit one decoy: format with HttpSpy's exact template (libtype.request + - \\
+        -- - Response Data) via leopard-style serializer (ANSI green strings + yellow - \\
+        -- - numbers/booleans). rconsole gets the colored entry; appendfile gets the   - \\
+        -- - same entry with ANSI codes stripped (matching HttpSpy's printf line 84).   - \\
         local function __emit(__spec)
             local __req_opts = {
                 Url     = __spec.url,
@@ -657,7 +709,9 @@ do
             )
             pcall(__rconsoleprint, __entry)
             if __appendfile and __logname then
-                pcall(__appendfile, __logname, __entry)
+                -- - strip ANSI color codes before appendfile (HttpSpy printf line 84) - \\
+                local __plain = __entry:gsub('\27%[%d+m', '')
+                pcall(__appendfile, __logname, __plain)
             end
         end
 
