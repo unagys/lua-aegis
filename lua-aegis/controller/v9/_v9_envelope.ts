@@ -63,6 +63,16 @@ export interface v9_parse_opts {
 // - get the same UX. real reason lives only in the audit log.                                         - \\
 const __ERR_BODY = '! auth error - 认证出问题了'
 
+// - belt-and-suspenders cache kill on every v9 response. middleware already sets these for /api/v9/* - \\
+// - but stamping them on the controller response too means a CF Page Rule / Origin Rule misconfig    - \\
+// - can never silently start caching a 1-shot auth token. THREE headers cover browsers / RFC-9213    - \\
+// - CDNs / CF-specific cache tier — see middleware.apply_cf_cache_headers for the full rationale.    - \\
+const __NO_CACHE_HEADERS = {
+  'Cache-Control'                : 'no-store, private',
+  'CDN-Cache-Control'            : 'no-store',
+  'Cloudflare-CDN-Cache-Control' : 'no-store',
+} as const
+
 /**
  * @description build a generic 401 + audit the real reason. callers return this directly.
  * @param {audit.auth_failure_reason} reason
@@ -91,7 +101,7 @@ export function v9_unauthorized(
 
   return new NextResponse(__ERR_BODY, {
     status : 401,
-    headers: { ...opts.rate_hdrs, 'Content-Type': 'text/plain; charset=utf-8' },
+    headers: { ...opts.rate_hdrs, ...__NO_CACHE_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' },
   })
 
 }
@@ -108,7 +118,7 @@ export function v9_unauthorized(
 export function v9_rate_limited(rate_hdrs: Record<string, string>): NextResponse {
   return new NextResponse('! rate_limit', {
     status : 429,
-    headers: rate_hdrs,
+    headers: { ...rate_hdrs, ...__NO_CACHE_HEADERS },
   })
 }
 
@@ -147,7 +157,7 @@ export function v9_user_kick(
 
   return new NextResponse(`! ${user_message}`, {
     status : 403,
-    headers: { ...opts.rate_hdrs, 'Content-Type': 'text/plain; charset=utf-8' },
+    headers: { ...opts.rate_hdrs, ...__NO_CACHE_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' },
   })
 
 }
@@ -301,7 +311,7 @@ export async function v9_tamper_kick(input: {
 
   return new NextResponse(`! Tampering detected! ( type ${type_code} )`, {
     status : 403,
-    headers: { ...opts.rate_hdrs, 'Content-Type': 'text/plain; charset=utf-8' },
+    headers: { ...opts.rate_hdrs, ...__NO_CACHE_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' },
   })
 
 }
@@ -393,7 +403,7 @@ export function seal_v9_response(
 
   return new NextResponse(__ak1_wrapped, {
     status : 200,
-    headers: { ...extra_hdrs, 'Content-Type': 'text/plain; charset=utf-8' },
+    headers: { ...extra_hdrs, ...__NO_CACHE_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' },
   })
 
 }

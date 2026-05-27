@@ -19,6 +19,14 @@ import * as env                      from '@/lib/env'
 const __no_executor_msg = 'chikens donut'
 const __ERR_AUTH        = '! auth error - 认证出问题了'
 
+// - same belt-and-suspenders triple as _v9_envelope.ts. preload responds outside the envelope helper - \\
+// - (custom shape) so it stamps these directly. all three layers: browser, RFC-9213 CDN, CF-specific. - \\
+const __NO_CACHE_HEADERS = {
+  'Cache-Control'                : 'no-store, private',
+  'CDN-Cache-Control'            : 'no-store',
+  'Cloudflare-CDN-Cache-Control' : 'no-store',
+} as const
+
 interface __pl_token_payload { u: string; s: number; a: number; b: number; t: number }
 interface __gyj_payload      { g: string; x: number; n: number; v: number }
 
@@ -52,13 +60,13 @@ export async function handle_v9_preload(req: NextRequest): Promise<NextResponse>
 
   const __unauth = (reason: audit.auth_failure_reason, meta?: Record<string, unknown>) => {
     audit.audit_auth_failure({ reason, endpoint: 'v9.preload', ip_hash: __ip_hash, metadata: meta })
-    return new NextResponse(__ERR_AUTH, { status: 401, headers: { ...hdrs, 'Content-Type': 'text/plain; charset=utf-8' } })
+    return new NextResponse(__ERR_AUTH, { status: 401, headers: { ...hdrs, ...__NO_CACHE_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' } })
   }
 
   // - gyj header required. confusing fallback message kept (matches v8 UX). - \\
   const gyj_raw = req.headers.get('gyj') ?? ''
   if (!gyj_raw) {
-    return new NextResponse(__no_executor_msg, { status: 403, headers: { 'Content-Type': 'text/plain' } })
+    return new NextResponse(__no_executor_msg, { status: 403, headers: { ...__NO_CACHE_HEADERS, 'Content-Type': 'text/plain' } })
   }
 
   const s_raw = req.nextUrl.searchParams.get('s') ?? ''
@@ -128,7 +136,7 @@ export async function handle_v9_preload(req: NextRequest): Promise<NextResponse>
     audit.audit_auth_failure({ reason: 'unknown', endpoint: 'v9.preload', ip_hash: __ip_hash, metadata: { stage: 'script_inactive', script_uuid } })
     return new NextResponse('! script_inactive', {
       status : 403,
-      headers: { ...hdrs, 'Content-Type': 'text/plain; charset=utf-8' },
+      headers: { ...hdrs, ...__NO_CACHE_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' },
     })
   }
   if (!script_row.obfuscated_file_path) return __unauth('unknown', { stage: 'script_no_obfuscated', script_uuid })
@@ -167,7 +175,7 @@ export async function handle_v9_preload(req: NextRequest): Promise<NextResponse>
 
   return new NextResponse(blob, {
     status : 200,
-    headers: { ...hdrs, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+    headers: { ...hdrs, ...__NO_CACHE_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' },
   })
 
 }
