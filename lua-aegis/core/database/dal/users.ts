@@ -231,32 +231,56 @@ export async function users_by_project(
 
 ): Promise<user_row[]> {
 
-  // - PostgREST caps response at ~1000 rows regardless of limit/range. on projects with 1000+ users,    - \\
-  // - dashboard search-by-discord_id (or key / username) silently failed: in-memory filter ran AFTER    - \\
-  // - the truncated fetch, so any user beyond the first ~1000 (especially `last_seen_at IS NULL` rows   - \\
-  // - which sort to the bottom) was invisible — "No users in this project" even though row exists.     - \\
-  // - fix: push search down to DB. ilike on the 4 indexed-ish columns matches the dashboard's          - \\
-  // - in-memory filter shape, runs across ALL rows in the project, then truncation applies to the      - \\
-  // - filtered set (which is small enough to fit).                                                      - \\
-  let __q = get_supabase()
-    .from('users')
-    .select('*')
-    .eq('project_id', project_id)
-    .order('last_seen_at', { ascending: false, nullsFirst: false })
+  // - PostgREST caps response at ~1000 rows per .range() call regardless of how wide the range is.       - \\
+  // - search path: push ilike to DB across 4 indexed-ish columns so the filtered set fits inside one     - \\
+  // - round-trip (search hits sit comfortably below the cap).                                             - \\
+  // - full-fetch path (limit > 1000, used by /users no-limit endpoint + admin export): chunk the          - \\
+  // - .range() into 1000-row windows so callers that need every row (4700+) actually get every row.       - \\
+  // - small limit (≤ 1000) stays single round-trip — no extra latency for dashboard pagination.            - \\
+  const __build_q = () => {
+    let q = get_supabase()
+      .from('users')
+      .select('*')
+      .eq('project_id', project_id)
+      .order('last_seen_at', { ascending: false, nullsFirst: false })
 
-  if (search && search.length >= 2) {
-    // - escape `%` and `,` in user input so the .or() pattern stays parseable. ilike-injection: PostgREST - \\
-    // - .or() splits on commas, so a stray `,` in the input would break the predicate. percent literal    - \\
-    // - inside a pattern means "wildcard" — escape both before interpolating.                              - \\
-    const __safe = search.replace(/[\\%_,()]/g, '\\$&')
-    const __p    = `%${__safe}%`
-    __q = __q.or(`discord_id.ilike.${__p},user_key.ilike.${__p},discord_username.ilike.${__p},key_note.ilike.${__p}`)
+    if (search && search.length >= 2) {
+      // - escape `%` and `,` in user input so the .or() pattern stays parseable. ilike-injection: PostgREST - \\
+      // - .or() splits on commas, so a stray `,` in the input would break the predicate. percent literal    - \\
+      // - inside a pattern means "wildcard" — escape both before interpolating.                              - \\
+      const __safe = search.replace(/[\\%_,()]/g, '\\$&')
+      const __p    = `%${__safe}%`
+      q = q.or(`discord_id.ilike.${__p},user_key.ilike.${__p},discord_username.ilike.${__p},key_note.ilike.${__p}`)
+    }
+    return q
   }
 
-  const { data, error } = await __q.range(offset, offset + limit - 1)
+  const __chunk = 1000
 
-  if (error) throw error
-  return (data as user_row[]) ?? []
+  // - fast path: caller wants ≤ 1000 rows → one round-trip, same as before. - \\
+  if (limit <= __chunk) {
+    const { data, error } = await __build_q().range(offset, offset + limit - 1)
+    if (error) throw error
+    return (data as user_row[]) ?? []
+  }
+
+  // - chunked path: caller wants > 1000 → loop .range() windows. break early when a chunk returns       - \\
+  // - fewer rows than requested (exhausted the table). 4700-user project = 5 sequential round-trips.    - \\
+  const __out: user_row[] = []
+  let __cursor = offset
+  const __end  = offset + limit
+
+  while (__cursor < __end) {
+    const __take = Math.min(__chunk, __end - __cursor)
+    const { data, error } = await __build_q().range(__cursor, __cursor + __take - 1)
+    if (error) throw error
+    const __rows = (data as user_row[]) ?? []
+    __out.push(...__rows)
+    if (__rows.length < __take) break
+    __cursor += __take
+  }
+
+  return __out
 
 }
 
