@@ -273,13 +273,18 @@ export async function handle_v9_auth_start(
   }).catch(e => console.log('[ - V9_START - ] session_set_binding failed:', (e as Error).message))
 
   // - COMMIT fingerprint to users row. /v9/init detects mismatch but never writes; /start is the   - \\
-  // - sole write site. fire-and-forget — fingerprint write failure (e.g. unique-violation collision  - \\
-  // - vs another user in the same project) doesn't block the /start response, the user can still     - \\
-  // - run the script this round. unique violations are vanishingly rare (sha256 collision space).     - \\
+  // - sole write site. AWAITED (was fire-and-forget) so a subsequent /reset-hwid POST can't be       - \\
+  // - overwritten by a still-pending write from this /start. race incident 2026-05-28: user clicks   - \\
+  // - reset → /reset-hwid commits fingerprint=null → previous /start's async write lands → fingerprint - \\
+  // - = old hwid → next /v9/init sees mismatch and kicks. await makes the write fully observable      - \\
+  // - before /start returns. errors swallowed in-place (unique collision = sha256 birthday, vanishingly - \\
+  // - rare) so /start still returns 200 and the user runs this round.                                   - \\
   if (updated.user_id) {
-    void users_dal.user_set_fingerprint(updated.user_id, client_hwid).catch(e =>
-      console.log('[ - V9_START - ] user_set_fingerprint failed:', (e as Error).message),
-    )
+    try {
+      await users_dal.user_set_fingerprint(updated.user_id, client_hwid)
+    } catch (e) {
+      console.log('[ - V9_START - ] user_set_fingerprint failed:', (e as Error).message)
+    }
   }
 
   audit.audit_log({

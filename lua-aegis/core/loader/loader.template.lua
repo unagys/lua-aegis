@@ -387,13 +387,13 @@ local __sealed_isfunctionhooked = lua_aegis.exec_api.isfunctionhooked
 local __sealed_getfunctionhash  = lua_aegis.exec_api.getfunctionhash
 
 -- !!! VULN-001 fix — verify newcclosure ACTUALLY hides upvalues before we wrap any secrets in it. !!! \\
--- - threat: Potassium-class executors may expose a stubbed `newcclosure` that returns the input         - \\
--- - unchanged (or wraps as a Lua closure with visible upvalues). every subsequent wrap site then         - \\
--- - silently leaks: bsdata HMAC key in `__bs_*` closures, session_envelope_key in sealed auth-step       - \\
--- - closures, user_key in `__ncl_wrap`-ed heartbeat callbacks. attacker pulls them out via                - \\
+-- - threat: Potassium-class executors may expose a stubbed `newcclosure` that returns the input            - \\
+-- - unchanged (or wraps as a Lua closure with visible upvalues). every subsequent wrap site then           - \\
+-- - silently leaks: bsdata HMAC key in `__bs_*` closures, session_envelope_key in sealed auth-step         - \\
+-- - closures, user_key in `__ncl_wrap`-ed heartbeat callbacks. attacker pulls them out via                 - \\
 -- - `debug.getupvalue(fn, i)` + `filtergc` → forges valid envelopes → full whitelist bypass.               - \\
 -- - probe: wrap a closure carrying a known-sentinel upvalue, then attempt to read upvalue 1 of the         - \\
--- - wrap. on a real C-closure wrap, the read returns nil/errors. on a stub, the sentinel string comes      - \\
+-- - wrap. on a real C-closure wrap, the read returns nil/errors. on a stub, the sentinel string comes          - \\
 -- - back. fail loud: kick + crash; refuse to expose any secret to a broken wrap.                            - \\
 -- - call site: HERE, before any wrap fires. self-contained termination (no dep on security.kick /           - \\
 -- - bootstrapper.__send_tamper_report — those don't exist yet at this point in chunk-load).                  - \\
