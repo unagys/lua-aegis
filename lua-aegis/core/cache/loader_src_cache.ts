@@ -16,6 +16,24 @@ import { statSync, readFileSync } from 'node:fs'
 
 const __DEFAULT_TTL_S = 3600
 
+// - per-phase timing emitted alongside the value so route handlers can format `Server-Timing` headers - \\
+// - for client-side breakdown of "where did the time go on this request". diagnostic surface added     - \\
+// - when user reported the loader felt slow despite the Redis cache — needed evidence on whether the    - \\
+// - bottleneck is stat / redis / disk before deciding the fix.                                          - \\
+export interface load_loader_src_timings {
+  cache_hit: boolean   // - true when Redis returned a hit; false on miss / Redis down                    - \\
+  stat_ms  : number    // - statSync(file_path) duration                                                  - \\
+  redis_ms : number    // - Redis GET duration (0 when Redis is null)                                     - \\
+  disk_ms  : number    // - readFileSync duration (0 when cache hit, no disk read needed)                  - \\
+  render_ms: number    // - opts.render() duration (0 when no render or cache hit)                         - \\
+}
+
+export interface load_loader_src_result {
+  value   : string
+  mtime_ms: number    // - source file mtime — handler uses this as the ETag so CF can revalidate cheaply - \\
+  timings : load_loader_src_timings
+}
+
 /**
  * @description load a static Lua source file from disk through a per-mtime Redis cache. on cache
  *   hit returns the cached bytes; on miss reads the file, optionally runs `render` (e.g. placeholder
@@ -33,7 +51,7 @@ const __DEFAULT_TTL_S = 3600
  *   the final wire bytes.
  * @param {number} [opts.ttl_s=3600] - Redis TTL in seconds. matches the previous CF s-maxage so
  *   the worst-case staleness window doesn't get longer than what we had before.
- * @returns {Promise<string>} the rendered Lua source.
+ * @returns {Promise<load_loader_src_result>} the rendered Lua source plus per-phase timings.
  * @throws on disk read failure (no cache + no file = no response).
  */
 export async function load_loader_src(opts: {
@@ -41,28 +59,44 @@ export async function load_loader_src(opts: {
   prefix   : string
   render  ?: (raw: string) => string
   ttl_s   ?: number
-}): Promise<string> {
+}): Promise<load_loader_src_result> {
+
+  const __timings: load_loader_src_timings = { cache_hit: false, stat_ms: 0, redis_ms: 0, disk_ms: 0, render_ms: 0 }
 
   // - stat first so the cache key embeds the current file mtime. a rebuilt loader.obfuscated.luau    - \\
   // - lands with a new mtime → cold miss → disk read + reseed. no purge needed.                       - \\
+  const __t_stat   = performance.now()
   const __mtime_ms = statSync(opts.file_path).mtimeMs
+  __timings.stat_ms = performance.now() - __t_stat
+
   const __key      = `loader:src:${opts.prefix}:${__mtime_ms}`
   const __ttl_s    = opts.ttl_s ?? __DEFAULT_TTL_S
 
   // - Redis GET; on any error / Redis down, fall through to disk read. cache MUST NOT block serving. - \\
   const __redis = get_redis()
   if (__redis) {
+    const __t_redis = performance.now()
     try {
       const __cached = await __redis.get(__key)
-      if (__cached !== null) return __cached
+      __timings.redis_ms = performance.now() - __t_redis
+      if (__cached !== null) {
+        __timings.cache_hit = true
+        return { value: __cached, mtime_ms: __mtime_ms, timings: __timings }
+      }
     } catch (e) {
+      __timings.redis_ms = performance.now() - __t_redis
       console.log(`[ - LOADER_SRC_CACHE - ] redis get failed (${opts.prefix}):`, (e as Error).message)
     }
   }
 
   // - cache miss / Redis down. read fresh + render + seed.                                            - \\
-  const __raw      = readFileSync(opts.file_path, 'utf-8')
+  const __t_disk = performance.now()
+  const __raw    = readFileSync(opts.file_path, 'utf-8')
+  __timings.disk_ms = performance.now() - __t_disk
+
+  const __t_render = performance.now()
   const __rendered = opts.render ? opts.render(__raw) : __raw
+  __timings.render_ms = performance.now() - __t_render
 
   // - fire-and-forget seed. if Redis goes down between GET and SET, we just don't cache this request. - \\
   if (__redis) {
@@ -71,6 +105,6 @@ export async function load_loader_src(opts: {
     })
   }
 
-  return __rendered
+  return { value: __rendered, mtime_ms: __mtime_ms, timings: __timings }
 
 }
