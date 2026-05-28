@@ -389,6 +389,45 @@ async function __boot() {
   // - first sweep on boot so a long-stopped server doesn't wait 15 min before reclaiming old rows. - \\
   void outbound.outbound_purge_old().catch(err => console.log('[ - SERVER - ] outbound_purge_old (boot) failed:', (err as Error).message))
 
+  // - memory observability: pm2 monit nunjukin 436 restart loop dengan max_memory_restart=1500MB.  - \\
+  // - periodic snapshot ke stdout (visible via `pm2 logs lua-aegis-web | grep MEMORY`) ngasih trend - \\
+  // - data buat diagnose mana yang growing: V8 heap (heapUsed monotone) vs off-heap Buffer/native    - \\
+  // - (external/arrayBuffers naik). 1-menit cadence murah (~5ms per call) + opt-out via env flag.    - \\
+  if (process.env.MEMORY_SNAPSHOT_DISABLED !== '1') {
+    const __MEM_SNAPSHOT_INTERVAL_MS = 60 * 1000
+    setInterval(() => {
+      const m = process.memoryUsage()
+      const __mb = (n: number): string => (n / 1024 / 1024).toFixed(1)
+      console.log(`[ - MEMORY - ] rss=${__mb(m.rss)}MB heapUsed=${__mb(m.heapUsed)}MB heapTotal=${__mb(m.heapTotal)}MB external=${__mb(m.external)}MB arrayBuffers=${__mb(m.arrayBuffers)}MB`)
+    }, __MEM_SNAPSHOT_INTERVAL_MS)
+  }
+
+  // - on-demand heap dump via `kill -USR2 <pid>`. Node's standard mechanism — writes a              - \\
+  // - .heapsnapshot file load-able di Chrome DevTools Memory tab. 2 snapshot diff (baseline +       - \\
+  // - 5 min nanti) bakal langsung kasih object class yang growing.                                   - \\
+  // - opt-out via env karena GC pause ~1-3 detik selama snapshot streaming.                          - \\
+  if (process.env.HEAP_DUMP_DISABLED !== '1') {
+    const v8        = await import('node:v8')
+    const fs_module = await import('node:fs')
+    process.on('SIGUSR2', () => {
+      const __path = `/tmp/heap-${Date.now()}.heapsnapshot`
+      try {
+        const __stream = v8.getHeapSnapshot()
+        const __write  = fs_module.createWriteStream(__path)
+        __stream.pipe(__write)
+        __write.on('finish', () => {
+          console.log(`[ - HEAP_DUMP - ] written to ${__path}`)
+        })
+        __write.on('error', (err: Error) => {
+          console.log(`[ - HEAP_DUMP - ] write failed: ${err.message}`)
+        })
+      } catch (err) {
+        console.log(`[ - HEAP_DUMP - ] snapshot threw: ${(err as Error).message}`)
+      }
+    })
+    console.log('[ - SERVER - ] SIGUSR2 → heap dump handler armed (kill -USR2 <pid>)')
+  }
+
 }
 
 __boot().catch((err) => {
