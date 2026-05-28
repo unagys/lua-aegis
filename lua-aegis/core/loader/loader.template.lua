@@ -171,6 +171,20 @@ lua_aegis.config.base_url = nil
 -- - report pre-sync yang tetap ke __sealed_base_url.                                                - \\
 local __resolved_base_url = __sealed_base_url
 
+-- - host portion of __sealed_base_url (lowercased, no port). dipake __sync_nodes buat gate node       - \\
+-- - replacement: cuma node yang hostnya == sealed_host atau *.sealed_host yang boleh nimpa             - \\
+-- - __resolved_base_url. defense-in-depth — kalau /server/sync ke-MITM atau artifact ke-bake ke domain - \\
+-- - lain (e.g. dev IP), loader gak akan request ke host di luar registrable domain yang ke-bake.        - \\
+local __sealed_base_host
+do
+    local __h = __sealed_base_url:match('^https?://([^/]+)')
+    if type(__h) == 'string' then
+        -- - strip port suffix if present (e.g. "localhost:3000" → "localhost") - \\
+        __h = __h:gsub(':%d+$', ''):lower()
+        if #__h > 0 then __sealed_base_host = __h end
+    end
+end
+
 -- - server_time - os.time(), diisi __sync_nodes dari payload `st`. default 0 = pakai jam lokal. - \\
 local __clock_offset = 0
 
@@ -2985,11 +2999,30 @@ lua_aegis.bootstrapper.steps = {
         local st = tonumber(data.st)
         if st then __clock_offset = st - os.time() end
 
-        -- - random-pick node; strip trailing slash; cuma terima yang berawalan http. - \\
+        -- - random-pick node; strip trailing slash; force https + host-suffix gate vs __sealed_base_host. - \\
+        -- - guard rejects: http (non-https), malformed, hosts di luar registrable domain dari __sealed_base_url. - \\
+        -- - even kalau /server/sync ke-compromise dan return "https://attacker.com", node ditolak.                 - \\
         if stdlib.type(data.nodes) == 'table' and #data.nodes > 0 then
             local node = stdlib.tostring(data.nodes[math.random(1, #data.nodes)])
             if node:sub(-1) == '/' then node = node:sub(1, -2) end
-            if node:sub(1, 4) == 'http' then __resolved_base_url = node end
+            local __accept = false
+            if __sealed_base_host and node:sub(1, 8) == 'https://' then
+                local __nh = node:sub(9):match('^([^/]+)')
+                if type(__nh) == 'string' then
+                    __nh = __nh:gsub(':%d+$', ''):lower()
+                    -- - exact match (e.g. luaegis.net) OR subdomain (e.g. sg1-auth.luaegis.net). - \\
+                    if __nh == __sealed_base_host
+                        or __nh:sub(-(#__sealed_base_host + 1)) == ('.' .. __sealed_base_host)
+                    then
+                        __accept = true
+                    end
+                end
+            end
+            if __accept then
+                __resolved_base_url = node
+            else
+                lua_aegis.dev.log('sync', 'node rejected (host gate): ' .. node)
+            end
         end
 
         lua_aegis.dev.log('sync', 'node=' .. __resolved_base_url .. ' offset=' .. stdlib.tostring(__clock_offset))
