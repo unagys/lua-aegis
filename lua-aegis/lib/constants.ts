@@ -5,8 +5,11 @@ import __allowed_executor_uas from '@/models/executor-useragent/allowed.json'
 export const __app_name    = 'Lua Aegis'
 export const __app_version = '0.1.0'
 
-// - key format — 32 mixed-case letters, no prefix (≈182 bits entropy) - \\
-export const __key_pattern   = /^[a-zA-Z]{32}$/
+// - key format — 32 mixed-case alphanumeric, no prefix (≈190 bits entropy).             - \\
+// - validator pattern is intentionally wider than the canonical generator alphabet so     - \\
+// - historical ad-reward rows (charset included digits) keep passing SDK / loader checks.  - \\
+// - new keys use __key_alphabet (letters only) — see core/integrations/rewards/key_gen.ts.   - \\
+export const __key_pattern   = /^[a-zA-Z0-9]{32}$/
 export const __key_length    = 32
 export const __key_alphabet  = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'
 export const __key_max_hwids = 3

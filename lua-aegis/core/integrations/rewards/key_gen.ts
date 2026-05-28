@@ -1,21 +1,23 @@
-import { randomBytes }  from 'node:crypto'
+import { randomBytes }    from 'node:crypto'
+import { __key_alphabet,
+         __key_length }   from '@/lib/constants'
 
-// - server-side key + token helpers used by the rewards public flow. server-only —     - \\
-// - lives under core/ rather than lib/ so the client bundle never picks it up.            - \\
-// - format matches existing keys produced by _random_ffa_key in core/loader/patch_loader.ts - \\
-
-const __script_key_charset = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+// - server-side key + token helpers used by the rewards public flow. server-only —    - \\
+// - lives under core/ rather than lib/ so the client bundle never picks it up.          - \\
+// - charset MUST match __key_alphabet (constants.ts) so ad-reward keys pass the          - \\
+// - __key_pattern validator on /keys/check, /keys/validate, /keys/revoke.                 - \\
 
 /**
- * @description generate a 32-char alphanumeric script key. format matches the FFA loader's
- *   internal key generator so a key issued by the rewards flow is indistinguishable from one
- *   minted by the whitelist/redeem path — the v9 loader needs no change to accept it.
- * @returns {string} 32-char [A-Za-z0-9]
+ * @description generate a 32-char mixed-case script key. uses the canonical __key_alphabet
+ *   from constants so the issued key passes __key_pattern on every server-side validator
+ *   (SDK pre-flight, loader validate, revoke). previously used an alphanumeric charset that
+ *   embedded digits ~99.6% of the time, so ad-reward keys reliably failed SDK check.
+ * @returns {string} 32-char [A-Za-z]
  */
 export function generate_script_key(): string {
 
-  const bytes = randomBytes(32)
-  return Array.from(bytes).map(b => __script_key_charset[b % __script_key_charset.length]).join('')
+  const bytes = randomBytes(__key_length)
+  return Array.from(bytes).map(b => __key_alphabet[b % __key_alphabet.length]).join('')
 
 }
 
