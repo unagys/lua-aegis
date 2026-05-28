@@ -197,6 +197,40 @@ async function __is_banned_via_internal(account_id: string): Promise<boolean> {
 
 }
 
+// - hot-path ban cache: __is_banned_via_internal does a node-side fetch. calling it on every       - \\
+// - protected request would add a round-trip per request (slow). cache the verdict briefly          - \\
+// - (best-effort, per edge isolate) so a banned account is rejected within __ban_cache_ttl_ms        - \\
+// - while fetching at most once per account per window. memory bounded via FIFO evict.               - \\
+const __ban_cache         = new Map<string, { banned: boolean; exp_ms: number }>()
+const __ban_cache_ttl_ms  = 60_000
+const __ban_cache_cap     = 10_000
+
+/**
+ * @description Cached wrapper over __is_banned_via_internal for the auth hot-path. Returns the
+ *   cached verdict when fresh, otherwise fetches once and memoizes for __ban_cache_ttl_ms.
+ *   Inherits fail-open semantics — any infra error resolves to false (not banned).
+ * @param {string} account_id
+ * @returns {Promise<boolean>} true when the account is definitively banned
+ */
+async function __is_banned_cached(account_id: string): Promise<boolean> {
+
+  const __now = Date.now()
+  const __hit = __ban_cache.get(account_id)
+  if (__hit && __hit.exp_ms > __now) return __hit.banned
+
+  const __banned = await __is_banned_via_internal(account_id)
+
+  // - FIFO evict to bound memory (same pattern as __ws_session_fails) - \\
+  if (__ban_cache.size >= __ban_cache_cap) {
+    const __oldest = __ban_cache.keys().next().value
+    if (__oldest !== undefined) __ban_cache.delete(__oldest)
+  }
+  __ban_cache.set(account_id, { banned: __banned, exp_ms: __now + __ban_cache_ttl_ms })
+
+  return __banned
+
+}
+
 /**
  * @description silently refresh access token using a valid refresh token.
  *   Re-mints access + refresh tokens and attaches them to the response.
@@ -621,15 +655,30 @@ export async function middleware(req: NextRequest) {
     const secret      = new TextEncoder().encode(req_secret('JWT_SECRET', 'dev-secret-change-me'))
     const { payload } = await jwtVerify(token, secret, { algorithms: ['HS256'] })
 
+    // - ban gate on the hot path: a banned account with a still-valid access token must NOT keep    - \\
+    // - using the app for the full token TTL. silent-refresh already checks ban (only fires on       - \\
+    // - expiry), so this closes the valid-token window. cached 60s → at most one fetch per account   - \\
+    // - per minute; fail-open inside __is_banned_cached on any infra error.                          - \\
+    const __sub = (payload as Record<string, unknown>).sub as string | undefined
+    if (__sub && await __is_banned_cached(__sub)) {
+      if (pathname.startsWith('/api/')) {
+        return __finalize(NextResponse.json({ success: false, error: 'Account banned', code: '403', requestid: crypto.randomUUID() }, { status: 403 }))
+      }
+      const url = req.nextUrl.clone()
+      url.pathname = '/login'
+      const res = NextResponse.redirect(url)
+      clear_auth_cookies(res)
+      return __finalize(res)
+    }
+
     // - csrf: HMAC-signed token in x-csrf-token request header, bound to the session's user_id.    - \\
     // - the cookie-based double-submit was retired in PR-2 because a Domain=.luaegis.net cookie     - \\
     // - would leak the token to ads/loader subdomains, defeating its purpose. mint side is in       - \\
     // - core/security/csrf_token.ts; auth controllers return X-CSRF-Token on success and rotate       - \\
     // - on every /auth/me poll (15min TTL).                                                            - \\
     if (pathname.startsWith('/api/') && __mutating_methods.has(req.method)) {
-      const __user_id  = (payload as Record<string, unknown>).sub as string | undefined
       const __header_csrf = req.headers.get('x-csrf-token')
-      const __csrf_ok = __user_id ? await verify_csrf(__header_csrf, __user_id) : false
+      const __csrf_ok = __sub ? await verify_csrf(__header_csrf, __sub) : false
       if (!__csrf_ok) {
         return __finalize(NextResponse.json({ success: false, error: 'Invalid CSRF token', code: '403', requestid: crypto.randomUUID() }, { status: 403 }))
       }

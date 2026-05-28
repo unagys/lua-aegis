@@ -86,7 +86,7 @@ lua_aegis.kick_message = {
     auth_init_failed     = { title = 'Authentication Failed', desc = 'We could not verify your session. Please try again in a moment.' },
     auth_start_failed    = { title = 'Authentication Failed', desc = 'We could not start your session. Please try again in a moment.' },
     access_denied        = { title = 'Access Denied',         desc = 'You do not have permission to run this script.' },
-    outdated_loader      = { title = 'Loader Outdated',       desc = 'Your Lua Aegis loader is outdated. Re-execute the script to load the latest version.' },
+    outdated_loader      = { title = 'Outdated Loader',       desc = 'Your loader is out of date and could not update automatically. Please re-execute the script to load the latest version.' },
 
     -- - script delivery / execution - \
     script_inactive      = { title = 'Script Disabled',       desc = 'This script has been disabled by its owner and is not currently available.' },
@@ -3372,7 +3372,7 @@ lua_aegis.bootstrapper.steps = {
             -- - CRITICAL: step 2 (__resolve_user_key) consumed `script_key` and nil'd it in _G,             - \\
             -- - getfenv(0/1), getrenv(), getsenv(). without restoring, the fresh luaegisinit's              - \\
             -- - __resolve_user_key probes every env, finds nil, kicks `invalid_key` ("Loader Error") and    - \\
-            -- - the user never sees the actual "Loader Outdated" reason. restore the key into _G + getrenv  - \\
+            -- - the user never sees the actual "Outdated Loader" reason. restore the key into _G + getrenv  - \\
             -- - + getsenv just before re-run; the fresh loader will re-consume it.                          - \\
             -- -                                                                                              - \\
             -- - tradeoff: there's a ~milliseconds window where script_key is plaintext-global again, which   - \\
@@ -3380,6 +3380,21 @@ lua_aegis.bootstrapper.steps = {
             -- - real-world hit-rate is near zero; user-facing benefit (auto-heal vs forced re-execute)        - \\
             -- - dominates.                                                                                    - \\
             if __error_message:find('OUTDATED_LOADER', 1, true) then
+                -- - one-shot self-heal: pull the LATEST luaegisinit (bootstrap) and re-run ONCE. the      - \\
+                -- - heal marker lives in _G so the re-run's fresh chunk can see a prior attempt happened.  - \\
+                -- - if we're back here WITH the marker set, the refetch didn't resolve the mismatch (stale - \\
+                -- - cached copy / version still below min) → stop looping + kick a clear "Outdated Loader" - \\
+                -- - instead of silently hanging.                                                          - \\
+                local __healed = false
+                stdlib.pcall(function() __healed = rawget(_G, '__aegis_loader_healed') == true end)
+                if __healed then
+                    lua_aegis.dev.log('init', 'still OUTDATED after self-heal — kicking outdated_loader')
+                    stdlib.pcall(function() rawset(_G, '__aegis_loader_healed', nil) end)
+                    __sealed_kick_by_key('outdated_loader')
+                    return false
+                end
+
+                -- - restore key (step 2 consumed + nil'd it) so the fresh loader can re-resolve it - \\
                 stdlib.pcall(function() rawset(_G, 'script_key', user_key) end)
                 if stdlib.type(getrenv) == 'function' then
                     stdlib.pcall(function() local r = getrenv(); if stdlib.type(r) == 'table' then rawset(r, 'script_key', user_key) end end)
@@ -3387,14 +3402,21 @@ lua_aegis.bootstrapper.steps = {
                 if stdlib.type(getsenv) == 'function' then
                     stdlib.pcall(function() local s = getsenv(); if stdlib.type(s) == 'table' then rawset(s, 'script_key', user_key) end end)
                 end
-                local __fresh_src = lua_aegis.http.get_raw(__resolved_base_url .. '/scripts/v4/req/luaegisinit.luau')
+
+                -- - cache-bust the refetch so CF edge + executor HTTP cache are bypassed — always pull   - \\
+                -- - the freshly-built bootstrap from origin (the whole point of the self-heal).          - \\
+                local __cb        = stdlib.tostring(os.time()) .. stdlib.tostring(math.random(100000, 999999))
+                local __fresh_src = lua_aegis.http.get_raw(__resolved_base_url .. '/scripts/v4/req/luaegisinit.luau?cb=' .. __cb)
                 if __fresh_src then
                     local __fresh_fn = loadstring(__fresh_src)
                     if type(__fresh_fn) == 'function' then
+                        -- - mark BEFORE running so the re-run's OUTDATED path sees the prior attempt - \\
+                        stdlib.pcall(function() rawset(_G, '__aegis_loader_healed', true) end)
                         __fresh_fn()
                         return false
                     end
                 end
+                -- - refetch / compile failed → can't self-heal → kick - \\
                 __sealed_kick_by_key('outdated_loader')
                 return false
             end
@@ -3405,6 +3427,9 @@ lua_aegis.bootstrapper.steps = {
             __sealed_kick_by_server_code(__error_message, 'auth_init_failed')
             return false
         end
+
+        -- - init OK → clear any leftover self-heal guard so a future OUTDATED starts a clean attempt - \\
+        stdlib.pcall(function() rawset(_G, '__aegis_loader_healed', nil) end)
 
         -- - adopt server's canonical hwid: server hashed either the executor-injected             - \
         -- - `<executor>-fingerprint` HEADER (machine-bound) or the encrypted `h` field (our       - \
