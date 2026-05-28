@@ -60,3 +60,22 @@ export interface user_row {
   updated_at: string
 
 }
+
+// - bot-facing slim shape returned by GET /api/v3/projects/{uuid}/users.                    - \\
+// - omits HWID/IP hash fields (sensitive), unban_token (CRITICAL — self-unban capability),  - \\
+// - reward linkage (low-value enumeration vector), and discord profile cache (bot resolves   - \\
+// - usernames via Discord mention `<@id>` syntax, gak butuh cached profile).                  - \\
+// - Dashboard `/api/v3/projects/users` pakai proj_user_entry mapping yang beda — gak kena.    - \\
+// - Admin export `/users/keys/export` tetap pake user_row full karena butuh fingerprint.       - \\
+export type user_row_slim = Omit<
+  user_row,
+  | 'fingerprint'
+  | 'banned_ip_hash'
+  | 'pending_reset_old_hwid'
+  | 'last_login_ip_hash'
+  | 'unban_token'
+  | 'reward_id'
+  | 'reward_click_id'
+  | 'discord_username'
+  | 'discord_avatar'
+>

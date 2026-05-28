@@ -1,5 +1,5 @@
-import { get_supabase }                              from '@core/database/supabase'
-import type { user_row, user_status, unused_key_row } from '@/models/db'
+import { get_supabase }                                              from '@core/database/supabase'
+import type { user_row, user_row_slim, user_status, unused_key_row } from '@/models/db'
 import {
   users_active_cache_get,
   users_active_cache_seed,
@@ -28,7 +28,7 @@ const __invalidate_user    = (user_id   : string)        => void proj_users_cach
 // - row is inserted or extended via user_create_from_reward / user_renew_for_reward /             - \\
 // - user_extend_expire. ~18 GB/month egress saving at 100K visitors/day.                          - \\
 
-export type { user_row, user_status, unused_key_row }
+export type { user_row, user_row_slim, user_status, unused_key_row }
 
 // !!! READS !!! \\
 
@@ -275,6 +275,88 @@ export async function users_by_project(
     const { data, error } = await __build_q().range(__cursor, __cursor + __take - 1)
     if (error) throw error
     const __rows = (data as user_row[]) ?? []
+    __out.push(...__rows)
+    if (__rows.length < __take) break
+    __cursor += __take
+  }
+
+  return __out
+
+}
+
+// - explicit slim column list. drops sensitive fields (fingerprint, banned_ip_hash, last_login_ip_hash, - \\
+// - pending_reset_old_hwid, unban_token) and bot-redundant fields (discord_username, discord_avatar,    - \\
+// - reward_id, reward_click_id). saves ~40% bytes/row vs select('*'). matches user_row_slim type.        - \\
+const __slim_cols = [
+  'id', 'project_id', 'script_id', 'user_key', 'discord_id',
+  'status', 'total_executions', 'total_resets', 'roblox_uids',
+  'ban_reason', 'ban_until', 'last_reset',
+  'key_expire', 'key_note', 'note',
+  'last_seen_at', 'last_executor', 'last_place_id',
+  'created_at', 'updated_at',
+].join(',')
+
+/**
+ * @description bot-facing slim variant of users_by_project. drops sensitive/redundant columns at
+ *   the DB layer so payloads stay tight + Redis cache size stays small. used by the bot /users
+ *   endpoint (`handle_users_get_list`). admin export keeps using the full variant — it needs
+ *   `fingerprint` for the JSON export contract.
+ *
+ *   xref: when adding a column to users table, decide whether bot needs it. if yes, add to
+ *   __slim_cols above AND keep it out of user_row_slim's Omit list in users.models.ts.
+ *
+ * @param {string} project_id
+ * @param {number} limit
+ * @param {number} offset
+ * @param {string | null} [search]
+ * @returns {Promise<user_row_slim[]>}
+ */
+export async function users_by_project_slim(
+
+  project_id: string,
+  limit     : number = 100,
+  offset    : number = 0,
+  search   ?: string | null,
+
+): Promise<user_row_slim[]> {
+
+  // - same chunked .range() shape as users_by_project, but with explicit column list. search domain - \\
+  // - is narrower (no discord_username — not selected, and the slim DB column list wouldn't match it - \\
+  // - anyway). bot doesn't search by username — uses Discord mention `<@id>` for display.            - \\
+  const __build_q = () => {
+    let q = get_supabase()
+      .from('users')
+      .select(__slim_cols)
+      .eq('project_id', project_id)
+      .order('last_seen_at', { ascending: false, nullsFirst: false })
+
+    if (search && search.length >= 2) {
+      const __safe = search.replace(/[\\%_,()]/g, '\\$&')
+      const __p    = `%${__safe}%`
+      q = q.or(`discord_id.ilike.${__p},user_key.ilike.${__p},key_note.ilike.${__p}`)
+    }
+    return q
+  }
+
+  const __chunk = 1000
+
+  // - fast path: caller wants ≤ 1000 rows → one round-trip. - \\
+  if (limit <= __chunk) {
+    const { data, error } = await __build_q().range(offset, offset + limit - 1)
+    if (error) throw error
+    return (data as unknown as user_row_slim[]) ?? []
+  }
+
+  // - chunked path: caller wants > 1000 → loop .range() per 1000 window. matches the full variant. - \\
+  const __out: user_row_slim[] = []
+  let __cursor = offset
+  const __end  = offset + limit
+
+  while (__cursor < __end) {
+    const __take = Math.min(__chunk, __end - __cursor)
+    const { data, error } = await __build_q().range(__cursor, __cursor + __take - 1)
+    if (error) throw error
+    const __rows = (data as unknown as user_row_slim[]) ?? []
     __out.push(...__rows)
     if (__rows.length < __take) break
     __cursor += __take
