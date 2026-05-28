@@ -1,4 +1,5 @@
 import { get_supabase }                          from '@core/database/supabase'
+import { invite_history_cache_invalidate }      from '@core/cache/invite_history_cache'
 import type { account_record,
               account_status,
               account_invite_history_entry }    from '@/models/db'
@@ -117,6 +118,10 @@ export async function account_push_invite_history(id: string, entry: account_inv
     .eq('id', id)
 
   if (write_err) throw write_err
+
+  // - drop the cached snapshot so the next GET /api/v3/accounts/:id/invite-history re-reads from DB. - \\
+  // - without this the cache (60s TTL) serves the pre-push array and the new entry "ga muncul".      - \\
+  await invite_history_cache_invalidate(id)
 
 }
 

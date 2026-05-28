@@ -6,11 +6,11 @@ import * as models                     from '@/models'
 import { __rl_api_public }            from '@/lib/constants'
 import * as env                        from '@/lib/env'
 import { account_by_id }              from '@core/database/dal/accounts'
-import { make_endpoint_cache }        from '@core/cache/_simple_endpoint_cache'
+import { invite_history_cache_get,
+         invite_history_cache_seed }  from '@core/cache/invite_history_cache'
 
-// - cache invite_history JSONB column · append-only (new entries on redeem). 60s TTL caps lag      - \\
-// - between a successful redeem and seeing the entry in history.                                     - \\
-const __invite_history_cache = make_endpoint_cache('accounts:invite_history', 60)
+// - cache invite_history JSONB column · append-only (new entries on redeem / sign-up). 60s TTL caps  - \\
+// - lag; invalidation on write lives in the accounts DAL so the next GET sees fresh data immediately. - \\
 
 /**
  * @description GET /api/v3/accounts/:account_uuid/invite-history — return invite redemption
@@ -51,7 +51,7 @@ export async function handle_accounts_invite_history(req: NextRequest, params: {
   }
 
   // !!! cache lookup · gated by owner-only authZ above !!! \\
-  const __cached = await __invite_history_cache.get(account_uuid)
+  const __cached = await invite_history_cache_get(account_uuid)
   if (__cached !== null) {
     return NextResponse.json(
       models.ok_response({ history: __cached as unknown[] }),
@@ -65,7 +65,7 @@ export async function handle_accounts_invite_history(req: NextRequest, params: {
   }
 
   const __history = account.invite_history ?? []
-  await __invite_history_cache.seed(account_uuid, __history)
+  await invite_history_cache_seed(account_uuid, __history)
 
   return NextResponse.json(
     models.ok_response({ history: __history }),
