@@ -3,19 +3,23 @@ import { single_flight } from '@core/cache/_single_flight'
 import { get_supabase } from '@core/database/supabase'
 
 // - per-project user list cache. two keys:                                                          - \\
-// -   proj:users:project:{project_uuid}  60s  per-project list (claimed users + unclaimed keys)     - \\
-// -   proj:users:owner:{owner_id}        60s  cross-project merged dashboard view                     - \\
+// -   proj:users:project:v2:{project_uuid}  60s  per-project list (claimed users + unclaimed keys)  - \\
+// -   proj:users:owner:{owner_id}           60s  cross-project merged dashboard view                  - \\
 // -                                                                                                   - \\
 // - mutation sites call proj_users_cache_invalidate(project_uuid, owner_id) to fan-out delete both.  - \\
 // - single_flight() prevents stampedes; stale:{key} fallback at 600s keeps the dashboard responsive   - \\
 // - during DB hiccups.                                                                                 - \\
+// -                                                                                                   - \\
+// - v2 namespace bump on the project key auto-invalidates old `proj:users:project:<uuid>` entries     - \\
+// - after the user_row → user_row_slim trim. old entries would otherwise leak sensitive fields        - \\
+// - (fingerprint, unban_token, etc.) until the 60s TTL elapsed. owner key shape didn't change.        - \\
 
 const __TTL_PROJ_USERS = 60
 
-const __key_project = (project_uuid: string) => `proj:users:project:${project_uuid}`
+const __key_project = (project_uuid: string) => `proj:users:project:v2:${project_uuid}`
 const __key_owner   = (owner_id: string)     => `proj:users:owner:${owner_id}`
 
-const __NS_PROJECT = 'proj:users:project'
+const __NS_PROJECT = 'proj:users:project:v2'   // - v2 alongside the key bump — metrics label aligned. - \\
 const __NS_OWNER   = 'proj:users:owner'
 
 // !!! PROJECT-SCOPED LIST !!! \\

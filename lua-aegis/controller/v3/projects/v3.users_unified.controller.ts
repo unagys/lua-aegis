@@ -565,10 +565,11 @@ export async function handle_users_delete(
  *     - `?limit=N` (1-500)  → slice with `?offset=` (default 0); envelope includes `limit`,
  *                              `offset`, `next_offset` (or null when last page).
  *
- *   Caching: per-project Redis key `proj:users:project:{uuid}` with single_flight stampede
- *   protection + 600s stale-on-error fallback. invalidated by every user mutation in this file
- *   (POST/PATCH/DELETE) + the user_actions / bot_users / users_manage controllers. cache holds
- *   the full unsliced row list so paginated calls slice post-cache (no extra DB hit).
+ *   Caching: per-project Redis key `proj:users:project:v2:{uuid}` (v2 namespace bumped after the
+ *   user_row → user_row_slim trim to auto-invalidate old full-shape entries). single_flight
+ *   stampede protection + 180s stale-on-error fallback. invalidated by every user mutation in
+ *   this file (POST/PATCH/DELETE) + the user_actions / bot_users / users_manage controllers.
+ *   cache holds the full unsliced slim-row list so paginated calls slice post-cache (no extra DB hit).
  *
  * @param {NextRequest} req
  * @param {{ project_uuid: string }} params
@@ -589,12 +590,14 @@ export async function handle_users_get_list(
   const __limit_raw = __url.searchParams.get('limit')
   const __no_limit  = __limit_raw === null || __limit_raw === ''
 
-  // - get-or-load the full unsliced user list. cache holds claimed rows; pagination is post-slice. - \\
-  let __all: users_dal.user_row[] = []
+  // - get-or-load the slim per-project user list. cache holds the same shape (v2 key bumped to    - \\
+  // - auto-invalidate old full-row entries). uses the slim DAL so sensitive columns (fingerprint, - \\
+  // - HWID/IP hash, unban_token, reward linkage, discord profile cache) never leave the DB.        - \\
+  let __all: users_dal.user_row_slim[] = []
   try {
     __all = await proj_users_project_get_or_load(
       project.id,
-      () => users_dal.users_by_project(project.id, 100_000, 0),
+      () => users_dal.users_by_project_slim(project.id, 100_000, 0),
     )
   } catch (e) {
     console.log('[ - USERS_GET_LIST - ]', (e as Error).message)
