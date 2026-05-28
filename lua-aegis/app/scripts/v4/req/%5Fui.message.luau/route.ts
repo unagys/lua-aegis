@@ -18,22 +18,59 @@ const __module_path = join(process.cwd(), 'core', 'loader', 'cdn', '_msg.lg.luau
  * @param {NextRequest} _req
  * @returns {NextResponse} 200 lua source | 500 on disk read failure
  */
-export async function GET(_req: NextRequest): Promise<NextResponse> {
+// - CF edge cache strategy: same as luaegisinit.luau — short s-maxage + mtime-based ETag. - \\
+const __EDGE_MAX_AGE_S     = 60
+const __EDGE_CDN_MAX_AGE_S = 300
 
-  let __src: string
+export async function GET(req: NextRequest): Promise<NextResponse> {
+
+  const __t_total = performance.now()
+
+  let __src     : string
+  let __timing  : string
+  let __mtime_ms: number
+
   try {
-    __src = await load_loader_src({
+    const __r = await load_loader_src({
       file_path: __module_path,
       prefix   : 'msg_module',
     })
+    __src      = __r.value
+    __mtime_ms = __r.mtime_ms
+    const __t  = __r.timings
+    __timing   = `stat;dur=${__t.stat_ms.toFixed(2)}, cache;desc="hit=${__t.cache_hit}";dur=${__t.redis_ms.toFixed(2)}, disk;dur=${__t.disk_ms.toFixed(2)}`
   } catch (e) {
     console.log(`[ - UI_MESSAGE - ] FATAL: cannot read ${__module_path}: ${(e as Error).message}`)
     return new NextResponse('-- internal\n', { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
   }
 
+  const __etag = `"${__mtime_ms}"`
+
+  // - revalidation short-circuit: CF sends If-None-Match on expired cache; matching mtime → 304. - \\
+  const __if_none_match = req.headers.get('if-none-match')
+  if (__if_none_match === __etag) {
+    const __total_ms = performance.now() - __t_total
+    return new NextResponse(null, {
+      status : 304,
+      headers: {
+        'Cache-Control'    : `public, max-age=${__EDGE_MAX_AGE_S}, s-maxage=${__EDGE_CDN_MAX_AGE_S}, must-revalidate`,
+        'CDN-Cache-Control': `public, s-maxage=${__EDGE_CDN_MAX_AGE_S}`,
+        'ETag'             : __etag,
+        'Server-Timing'    : `${__timing}, total;dur=${__total_ms.toFixed(2)}, 304_match;dur=0`,
+      },
+    })
+  }
+
+  const __total_ms = performance.now() - __t_total
   return new NextResponse(__src, {
     status : 200,
-    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    headers: {
+      'Content-Type'     : 'text/plain; charset=utf-8',
+      'Cache-Control'    : `public, max-age=${__EDGE_MAX_AGE_S}, s-maxage=${__EDGE_CDN_MAX_AGE_S}, must-revalidate`,
+      'CDN-Cache-Control': `public, s-maxage=${__EDGE_CDN_MAX_AGE_S}`,
+      'ETag'             : __etag,
+      'Server-Timing'    : `${__timing}, total;dur=${__total_ms.toFixed(2)}`,
+    },
   })
 
 }

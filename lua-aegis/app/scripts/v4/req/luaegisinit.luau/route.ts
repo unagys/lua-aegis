@@ -77,26 +77,44 @@ function __substitute(raw: string, is_prod: boolean): string {
  * @param {NextRequest} _req
  * @returns {NextResponse} 200 lua source | 500 | 503
  */
-export async function GET(_req: NextRequest): Promise<NextResponse> {
+// - CF edge cache strategy: short s-maxage (5 min) + ETag from file mtime. CF revalidates with the      - \\
+// - origin via If-None-Match → 304 NOT MODIFIED is sub-10ms compared to full origin RTT. deploys      - \\
+// - propagate within s-maxage window, or instantly via `wrangler cache purge` / dashboard purge.       - \\
+// - previous strategy (1h s-maxage, no ETag) caused deploy lag; current strategy (no-store, Redis-only) - \\
+// - made CF cache hit rate ~0% → 1M+ uncached requests/day hit VPS. this fixes the imbalance.           - \\
+const __EDGE_MAX_AGE_S      = 60      // - browser cache 60s — Roblox HttpGet in-game caches per-place. - \\
+const __EDGE_CDN_MAX_AGE_S  = 300     // - CF edge 5 min — soft deploy-lag ceiling.                      - \\
 
+export async function GET(req: NextRequest): Promise<NextResponse> {
+
+  const __t_total = performance.now()
   const __is_prod = process.env.NODE_ENV === 'production'
   const __path    = __is_prod ? __obfuscated_path : __template_path
   const __prefix  = __is_prod ? 'luaegisinit_prod' : 'luaegisinit_dev'
 
-  let __src: string
+  let __src     : string
+  let __timing  : string
+  let __mtime_ms: number
+
   try {
-    __src = await load_loader_src({
+    const __r = await load_loader_src({
       file_path: __path,
       prefix   : __prefix,
       render   : (raw) => __substitute(raw, __is_prod),
     })
+    __src      = __r.value
+    __mtime_ms = __r.mtime_ms
     __rendered_fallback = __src
+    const __t  = __r.timings
+    __timing   = `stat;dur=${__t.stat_ms.toFixed(2)}, cache;desc="hit=${__t.cache_hit}";dur=${__t.redis_ms.toFixed(2)}, disk;dur=${__t.disk_ms.toFixed(2)}, render;dur=${__t.render_ms.toFixed(2)}`
   } catch (e) {
     // - disk read / stat / substitute failed. fall back to the last good rendered payload.       - \\
     // - prod with no fallback → 503. dev with no fallback → 500. NEVER serve plain template in prod. - \\
     if (__rendered_fallback !== null) {
       console.log(`[ - LUAEGISINIT - ] WARN: source unreadable (${(e as Error).message}), serving in-memory fallback`)
-      __src = __rendered_fallback
+      __src      = __rendered_fallback
+      __mtime_ms = 0  // - fallback path has no fresh mtime; use 0 sentinel so ETag doesn't collide with a real build - \\
+      __timing   = `error;desc="${(e as Error).message.replace(/[",;]/g, ' ')}"`
     } else if (__is_prod) {
       console.log(`[ - LUAEGISINIT - ] FATAL: no payload available (${(e as Error).message}) — refusing to serve plain source`)
       return new NextResponse('-- unavailable\n', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
@@ -106,9 +124,44 @@ export async function GET(_req: NextRequest): Promise<NextResponse> {
     }
   }
 
+  // - ETag = mtime in ms (file timestamp). build_loader.ts bumps mtime → new ETag → cache revalidates. - \\
+  const __etag = `"${__mtime_ms}"`
+
+  // - If-None-Match short-circuit. CF (or any cache) sends back the previous ETag on revalidate; if it - \\
+  // - matches we skip the 254KB body and return 304. typical 304 = ~5-10ms vs ~100-400ms full transfer. - \\
+  const __if_none_match = req.headers.get('if-none-match')
+  if (__if_none_match === __etag) {
+    const __total_ms = performance.now() - __t_total
+    return new NextResponse(null, {
+      status : 304,
+      headers: {
+        'Cache-Control'    : `public, max-age=${__EDGE_MAX_AGE_S}, s-maxage=${__EDGE_CDN_MAX_AGE_S}, must-revalidate`,
+        'CDN-Cache-Control': `public, s-maxage=${__EDGE_CDN_MAX_AGE_S}`,
+        'ETag'             : __etag,
+        'Server-Timing'    : `${__timing}, total;dur=${__total_ms.toFixed(2)}, 304_match;dur=0`,
+      },
+    })
+  }
+
+  const __total_ms = performance.now() - __t_total
   return new NextResponse(__src, {
     status : 200,
-    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    headers: {
+      'Content-Type'     : 'text/plain; charset=utf-8',
+      // - Cache-Control: public lets CF + Roblox HttpGet cache the body. s-maxage scopes the 5-min     - \\
+      // - edge TTL specifically to CDNs (browsers still respect max-age=60). must-revalidate forces    - \\
+      // - a conditional GET (If-None-Match) at expiry instead of silently serving stale.                - \\
+      'Cache-Control'    : `public, max-age=${__EDGE_MAX_AGE_S}, s-maxage=${__EDGE_CDN_MAX_AGE_S}, must-revalidate`,
+      // - CDN-Cache-Control (RFC 9213) takes precedence on Cloudflare; explicit s-maxage here in case - \\
+      // - middleware future-proofs a default that conflicts.                                           - \\
+      'CDN-Cache-Control': `public, s-maxage=${__EDGE_CDN_MAX_AGE_S}`,
+      'ETag'             : __etag,
+      // - Server-Timing exposes per-phase ms breakdown to anyone with the response. safe to ship:    - \\
+      // - cache hit/miss + Redis latency are diagnostic, not security-sensitive. lets the operator   - \\
+      // - confirm in DevTools / curl -i whether slowness is Redis (cache;dur high) vs disk (disk;dur - \\
+      // - high) vs network-only (handler returns fast).                                               - \\
+      'Server-Timing'    : `${__timing}, total;dur=${__total_ms.toFixed(2)}`,
+    },
   })
 
 }

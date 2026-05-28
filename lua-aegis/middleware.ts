@@ -291,19 +291,29 @@ async function try_silent_refresh(refresh_token: string, res: NextResponse): Pro
 // - mutate sessions, dashboard responses are user-specific — caching any of them is a security/UX     - \\
 // - regression. defensive default catches CF account-level "always-cache" misconfig.                   - \\
 // -                                                                                                    - \\
-// - LOADER ENDPOINTS (luaegisinit.luau + _ui.message.luau) used to long-cache at CF (s-maxage=3600).   - \\
-// - dropped: a 1h edge TTL makes deploys feel laggy (users get the old loader for up to an hour after   - \\
-// - rebuild, and OUTDATED_LOADER re-fetch loops the CF cache back at itself). caching moved to Redis     - \\
-// - inside the route handler — keyed by file mtime so a build_loader.ts rewrite auto-invalidates,        - \\
-// - and `redis-cli DEL loader:src:*` lets us flush instantly on demand without CF API tokens.            - \\
-// - notable NON-exceptions (worth documenting why):                                                       - \\
-// -   /scripts/v4/loaders/<uuid>.lua  → bsdata is fresh per request (build_ts + seed for anti-replay)    - \\
-// -   /api/v9/pl, /api/v8/pl          → cache key needs to include `gyj` header for security; CF's       - \\
-// -                                      `Vary: gyj` support is unreliable, and hit rate on rotating     - \\
-// -                                      build tokens is near-zero anyway. not worth the risk.            - \\
+// - LOADER BOOTSTRAP EXCEPTION: /scripts/v4/req/luaegisinit.luau + /_ui.message.luau opted back in to  - \\
+// - CF edge caching after CF analytics showed 99.94% uncached → 1M+ daily requests hitting VPS origin.  - \\
+// - the route handlers set their own `Cache-Control: public, s-maxage=300` + ETag (mtime-keyed) so      - \\
+// - deploys propagate within the 5-min CDN window AND CF can do cheap If-None-Match revalidation.       - \\
+// - middleware below SKIPS the no-store stamp for those two paths so handler-set headers survive.       - \\
+// - other loader endpoints still get no-store:                                                          - \\
+// -   /scripts/v4/loaders/<uuid>.lua  → bsdata is fresh per request (build_ts + seed for anti-replay)   - \\
+// -   /api/v9/pl, /api/v8/pl          → cache key needs `gyj` header; CF Vary support unreliable        - \\
 const __NO_STORE = 'no-store, private'
 
-function apply_cf_cache_headers(res: NextResponse): NextResponse {
+// - bootstrap paths set their own cache headers. anything else under /scripts/v4 stays no-store. - \\
+const __LOADER_BOOTSTRAP_CACHEABLE = [
+  '/scripts/v4/req/luaegisinit.luau',
+  '/scripts/v4/req/_ui.message.luau',
+]
+
+function apply_cf_cache_headers(res: NextResponse, pathname: string): NextResponse {
+
+  // - bootstrap loader paths: handler stamps its own ETag + s-maxage. don't override or we'd nuke    - \\
+  // - the CF edge cache opt-in and re-impose the 99.94% uncached pattern that brought VPS to its knees. - \\
+  if (__LOADER_BOOTSTRAP_CACHEABLE.includes(pathname)) {
+    return res
+  }
 
   // - every response under this matcher gets the no-store triple. THREE headers for redundancy:      - \\
   // -   Cache-Control      → browsers + transparent proxies                                           - \\
@@ -354,7 +364,7 @@ function __apply_cors_headers(res: NextResponse, req: NextRequest, sub: 'api' | 
  * @param {string}       nonce - per-request CSP nonce
  * @returns {NextResponse}
  */
-function apply_security_headers(res: NextResponse, nonce: string): NextResponse {
+function apply_security_headers(res: NextResponse, nonce: string, pathname: string): NextResponse {
   res.headers.set('X-Frame-Options',           'DENY')
   res.headers.set('X-Content-Type-Options',    'nosniff')
   res.headers.set('Referrer-Policy',           'strict-origin-when-cross-origin')
@@ -401,7 +411,7 @@ function apply_security_headers(res: NextResponse, nonce: string): NextResponse 
   if (process.env.NODE_ENV === 'production') {
     res.headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
   }
-  apply_cf_cache_headers(res)
+  apply_cf_cache_headers(res, pathname)
   return res
 }
 
@@ -428,7 +438,7 @@ export async function middleware(req: NextRequest) {
   // - one place every middleware return runs through: apply security headers + CORS (CORS no-ops    - \\
   // - when sub != api or origin not in allowlist). saves wiring `req` + `__sub` through 14 callsites. - \\
   const __finalize = (res: NextResponse): NextResponse => {
-    apply_security_headers(res, __nonce)
+    apply_security_headers(res, __nonce, pathname)
     __apply_cors_headers(res, req, __sub)
     return res
   }

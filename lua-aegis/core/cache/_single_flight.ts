@@ -24,18 +24,22 @@ import { record_cache_hit,
 // - GRACEFUL DEGRADATION: when Redis is null (REDIS_URL unset / down), bypass all caching and run     - \\
 // - `load()` directly. zero behavior change for dev / outage.                                           - \\
 
-const __LOCK_TTL_S        = 5         // - lock auto-expires in 5s in case the loader dies / hangs - \\
-const __LOAD_TIMEOUT_MS   = 4_000     // - load() soft timeout. MUST be < __LOCK_TTL_S × 1000 so the lock-holder - \\
-                                       // - never outlasts its lock; otherwise concurrent callers would acquire a    - \\
-                                       // - fresh lock + start a parallel load = stampede protection breaks.          - \\
+const __LOCK_TTL_S        = 16        // - lock auto-expires in 16s — MUST be > __LOAD_TIMEOUT_MS/1000 so lock-holder - \\
+                                       // - never outlasts its lock; bumped from 5s to match the longer load timeout.  - \\
+const __LOAD_TIMEOUT_MS   = 15_000    // - load() soft timeout, 15s. raised from 4s because users_by_project_slim on a   - \\
+                                       // - 14k-user project does 14 chunked .range() round-trips + DB sort = 4-7s pre-   - \\
+                                       // - index, ~1-2s post-index. 4s ceiling rejected legit loads → cache never seed → - \\
+                                       // - bot retry storm → process OOM. 15s leaves headroom; concurrent callers still   - \\
+                                       // - poll-shortcut via __POLL_INTERVAL_MS × __POLL_ATTEMPTS = 1s max wait.            - \\
 const __POLL_INTERVAL_MS  = 100       // - 10 × 100ms = 1s max wait for concurrent loader to finish - \\
 const __POLL_ATTEMPTS     = 10
 const __STALE_MULT        = 3         // - stale:{key} TTL = 3× the fresh TTL. dropped from 10× to bound Redis memory  - \\
                                        // - on high-cardinality caches. 3× still buys ~3min fallback on 60s caches —     - \\
                                        // - usually enough to ride out a DB hiccup without blowing prod memory.           - \\
-const __MAX_PAYLOAD_BYTES = 2_000_000 // - 2MB cap. JSON values larger than this skip cache seed (logged) — prevents     - \\
-                                       // - 50MB Redis SETs on outsize projects (100k+ rows). caller still gets the data;  - \\
-                                       // - just no caching for that response.                                              - \\
+const __MAX_PAYLOAD_BYTES = 16_000_000 // - 16MB cap. raised from 2MB because slim user list for a 14k-user project ≈    - \\
+                                       // - 5-7MB → was silently skipping cache seed → every bot poll hit DB → process    - \\
+                                       // - OOM. 16MB ceiling still blocks pathological 100k+ row dumps from polluting    - \\
+                                       // - Redis. caller always gets the data; cap only affects whether we seed.          - \\
 
 /**
  * @description get-or-load with stampede protection + stale-on-error.

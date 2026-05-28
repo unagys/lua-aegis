@@ -12,8 +12,11 @@ module.exports = {
       cwd              : './lua-aegis',
       script           : 'npm',
       args             : 'run start:ws',
-      env              : { NODE_ENV: 'production', PORT: '3001' },
-      max_memory_restart: '600M',
+      // - NODE_OPTIONS max-old-space-size=1280 = cap V8 heap di 1280MB. pm2 ceiling 1500MB ngasih    - \\
+      // - 220MB buat off-heap (Buffers, native handles, jemalloc frag) sebelum SIGKILL. tanpa flag    - \\
+      // - V8 auto-sense bisa lewatin pm2 limit duluan = restart loop kayak insiden 2026-05-28.        - \\
+      env              : { NODE_ENV: 'production', PORT: '3001', NODE_OPTIONS: '--max-old-space-size=1280' },
+      max_memory_restart: '1500M',
       time             : true,
     },
     {
