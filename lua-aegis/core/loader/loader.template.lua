@@ -124,7 +124,7 @@ lua_aegis.config = {
     -- - reading from _bsdata0[14] would let an attacker who bypasses the entry loader point us at - \\
     -- - their own server (full MITM: fake init responses, capture user_key via wire AK1 with their - \\
     -- - chosen test plaintexts). hardcoded single-quoted string here is the patch placeholder.     - \\
-    base_url           = 'https://luaegis.net/',
+    base_url           = '__AEGIS_BASE_URL__',
     -- - loader_version: unix-seconds timestamp baked pre-Luraph by build_loader.ts. server compares - \\
     -- - against .min_loader_version and kicks OUTDATED_LOADER if stale. anti-tamper: encoded by       - \\
     -- - Luraph as alphabet-encoded constant, not a plain integer literal.                              - \\

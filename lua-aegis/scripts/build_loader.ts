@@ -67,32 +67,16 @@ async function main() {
 
   const __is_prod = __mode === 'production'
 
-  // - resolve env values. dev: fall back to lib/env.ts defaults; prod: REQUIRE explicit values. - \\
-  const __app_url = process.env.NEXT_PUBLIC_APP_URL
-                 ?? process.env.APP_URL
-                 ?? (!__is_prod ? 'http://192.168.1.5:3000' : null)
-  if (!__app_url) {
-    console.error('[ - BUILD-LOADER - ] FATAL: NEXT_PUBLIC_APP_URL / APP_URL not set in env (production)')
-    process.exit(1)
-  }
-
-  // - SECURITY: never bake a LAN/loopback origin into the Luraph-obfuscated loader. once baked, the - \\
-  // - loader fetches /server/sync + /api/v9/* from 192.168.x.x — a customer's home router — until    - \\
-  // - the next rebuild + CF purge. this guard fails the build instead of silently shipping a         - \\
-  // - poisoned artifact. caught the 2026-05-25 incident in retro.                                     - \\
-  if (__is_prod) {
-    try {
-      const __h = new URL(__app_url).hostname.toLowerCase()
-      const __is_local = __h === 'localhost' || __h === '0.0.0.0' || __h.startsWith('127.') || __h.startsWith('192.168.') || __h.startsWith('10.') || /^172\.(1[6-9]|2\d|3[01])\./.test(__h)
-      if (__is_local || new URL(__app_url).protocol !== 'https:') {
-        console.error(`[ - BUILD-LOADER - ] FATAL: refusing to bake ${__app_url} into the obfuscated loader — must be a public https origin in production`)
-        process.exit(1)
-      }
-    } catch {
-      console.error(`[ - BUILD-LOADER - ] FATAL: NEXT_PUBLIC_APP_URL is not a valid URL: ${__app_url}`)
-      process.exit(1)
-    }
-  }
+  // !!! HARDCODED PRODUCTION BASE — env vars IGNORED for base_url substitution. !!! \\
+  // - rationale: dev .env.local has APP_URL=192.168.x.x for local dashboard work, but any         - \\
+  // - `npm run build-loader` run on that machine bakes the LAN URL into loader.obfuscated.luau    - \\
+  // - and ships it to customers, who then can't reach the server. ignoring env entirely makes the - \\
+  // - baked URL impossible to poison from a developer's local config — regardless of NODE_ENV,    - \\
+  // - .env files, or who runs the build. middleware 301-redirects /scripts/v4/* and /api/v[489]/* - \\
+  // - from luaegis.net → loader.luaegis.net so the loader still reaches loader subdomain via one  - \\
+  // - extra hop (cached by the executor after first call). /server/sync lives on luaegis.net      - \\
+  // - directly so node-discovery works without any redirect.                                       - \\
+  const __app_url = 'https://luaegis.net'
 
   const __bs_secret = process.env.BOOTSTRAP_SECRET ?? (!__is_prod ? 'lua-aegis-dev-bootstrap' : null)
   if (!__bs_secret) {
