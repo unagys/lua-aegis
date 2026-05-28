@@ -92,6 +92,8 @@ lua_aegis.kick_message = {
     script_inactive      = { title = 'Script Disabled',       desc = 'This script has been disabled by its owner and is not currently available.' },
     script_fetch_failed  = { title = 'Script Unavailable',    desc = 'The script could not be loaded right now. Please try again in a moment or contact the script owner if it persists.' },
     script_load_failed   = { title = 'Load Failed',           desc = 'The script could not be loaded. Please re-execute it.' },
+    -- - script_exec_failed: no longer raised — user-script runtime errors now surface to the console - \
+    -- - via task.spawn handoff (step 8). kept only so older refs / server codes still resolve.        - \
     script_exec_failed   = { title = 'Execution Failed',      desc = 'The script could not be executed. Please re-execute it.' },
 
     -- - security / lifecycle - \
@@ -3766,12 +3768,14 @@ lua_aegis.bootstrapper.steps = {
         -- - already succeeded and the user script is about to take over.                             - \
         lua_aegis.bootstrapper.__auth_phase = false
 
-        local __script_ok, __script_error = stdlib.pcall(__script_function, ctx.cdn_key)
-        if not __script_ok then
-            lua_aegis.dev.log('exec', 'FATAL pcall: ' .. stdlib.tostring(__script_error))
-            __sealed_kick_by_key('script_exec_failed')
-            return false
-        end
+        -- - hand off on a fresh scheduler thread: task.spawn lets any runtime error in the USER     - \\
+        -- - script surface NATURALLY in the executor console with a full traceback. Lua Aegis only  - \\
+        -- - reports LOADER faults — never the owner's script. errors stay on the spawned thread, so  - \\
+        -- - the loader thread is never crashed and never blocks; heartbeat keeps running even when   - \\
+        -- - the script yields forever. cdn_key passes as the first arg; the newcclosure wrap on      - \\
+        -- - __script_function above is preserved (same ref handed off).                              - \\
+        lua_aegis.dev.log('exec', 'spawning user script on its own thread (errors surface to console)')
+        task.spawn(__script_function, ctx.cdn_key)
 
         return true
 
