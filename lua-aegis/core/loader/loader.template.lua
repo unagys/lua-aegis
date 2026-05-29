@@ -1147,7 +1147,9 @@ do
     -- - seal a body table into a v9 envelope JSON string. caller AK1-encrypts before sending. - \
     function lua_aegis.envelope.seal(body, key_hex)
         local body_str = lua_aegis.json.encode(body)
-        local ts       = lua_aegis.stdlib.os.time()
+        -- - server-corrected time (os.time + /server/sync offset) so a skewed device clock doesn't - \
+        -- - blow the server's ±60s envelope window → false "auth error". see lua_aegis.server_time. - \
+        local ts       = lua_aegis.server_time()
         local n        = gen_nonce()
         local sig      = lua_aegis.hmac_sha256.hex(key_hex, body_str .. '|' .. ts .. '|' .. n)
         return lua_aegis.json.encode({ b = body_str, ts = ts, n = n, sig = sig })
@@ -1165,8 +1167,9 @@ do
         local expected = lua_aegis.hmac_sha256.hex(key_hex, decoded.b .. '|' .. decoded.ts .. '|' .. decoded.n)
         if not lua_aegis.hmac_sha256.eq_ct(decoded.sig, expected) then return nil end
 
-        -- - ±60s freshness. don't trust os.time too tightly because Roblox's clock can skew - \
-        local now = lua_aegis.stdlib.os.time()
+        -- - ±60s freshness vs server-corrected time (not raw os.time) so a skewed device clock - \
+        -- - doesn't wrongly reject a valid server response. offset comes from /server/sync.       - \
+        local now = lua_aegis.server_time()
         if math.abs(now - decoded.ts) > 60 then return nil end
 
         local body_ok, body = lua_aegis.stdlib.pcall(lua_aegis.json.decode, decoded.b)
