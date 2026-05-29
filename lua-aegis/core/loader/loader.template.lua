@@ -58,17 +58,13 @@ local lua_aegis = {}
 -- - from _bsdata0 — that would be circular and let an attacker swap the key alongside the data.       - \
 lua_aegis.bsdata_hmac_key = '__AEGIS_BSDATA_HMAC_KEY__'
 
---#================================================================================
---@ kick_message — centralized titles/descriptions for every security.kick() call site
+--#region ══╗ Kick Messages ╔═══════════════════════════════════════════════════════════════
+--@ kick_message — one place for every security.kick() title + description
 
--- - centralized kick title/desc strings — every security.kick() call site reads from here so               - \
--- - the dialog wording stays consistent and is editable from one place. dynamic-desc kicks                 - \
--- - (e.g. server-supplied access_denied reasons) call security.kick_by_key(key, desc_override).            - \
--- - copy guidelines:                                                                                       - \
--- -   • address the player directly ("Your session...", "We could not...")                                 - \
--- -   • say WHAT happened, then WHAT to do next, in plain english                                          - \
--- -   • avoid jargon ("loadstring", "bootstrap", "ak1") in user-facing text where possible                 - \
--- -   • keep titles short (≤ 22 chars) so they fit the Roblox kick dialog                                  - \
+-- - every security.kick() call site reads its wording from here, so dialogs stay - \
+-- - consistent and editable in one spot. dynamic kicks pass a desc override via   - \
+-- - security.kick_by_key(key, desc). copy rules: talk to the player directly, say - \
+-- - what happened then what to do, skip jargon, keep titles short (≤ 22 chars).   - \
 -- thanks becca <3
 
 lua_aegis.kick_message = {
@@ -115,30 +111,29 @@ lua_aegis.kick_message = {
 
 }
 
---#================================================================================
---@ config — all per-script values come from _bsdata0, set by entry loader before loadstring
+--#endregion ═══════════════════════════════════════════════════════════════════════════════
+--#region ══╗ Config ╔══════════════════════════════════════════════════════════════════════
+--@ config — per-script values come from _bsdata0, set by the entry loader before loadstring
 
 local lua_aegis_bsdata_snapshot = (type(_bsdata0) == 'table' and _bsdata0) or {}
 
 lua_aegis.config = {
 
-    -- - base_url is server-baked at template render (patch_loader.ts) — NEVER read from _bsdata0. - \\
-    -- - reading from _bsdata0[14] would let an attacker who bypasses the entry loader point us at - \\
-    -- - their own server (full MITM: fake init responses, capture user_key via wire AK1 with their - \\
-    -- - chosen test plaintexts). hardcoded single-quoted string here is the patch placeholder.     - \\
+    -- - base_url is baked at template render — NEVER read from _bsdata0. reading it from there - \\
+    -- - would let anyone who skips the entry loader point us at their own server (full MITM).  - \\
+    -- - the single-quoted string below is the patch placeholder.                               - \\
     base_url           = '__AEGIS_BASE_URL__',
-    -- - loader_version: unix-seconds timestamp baked pre-Luraph by build_loader.ts. server compares - \\
-    -- - against .min_loader_version and kicks OUTDATED_LOADER if stale. anti-tamper: encoded by       - \\
-    -- - Luraph as alphabet-encoded constant, not a plain integer literal.                              - \\
+    -- - loader_version: unix-seconds stamp baked pre-Luraph. server compares it to              - \\
+    -- - .min_loader_version and kicks OUTDATED_LOADER if stale.                                 - \\
     loader_version     = __AEGIS_LOADER_VERSION__,
-    -- - protocol_version: emitted by patch_loader.ts. v9 unlocks envelope HMAC + bsdata HMAC verify. - \\
+    -- - protocol_version: v9 unlocks envelope HMAC + bsdata HMAC verify.                        - \\
     protocol_version   = 9,
     script_uuid        = lua_aegis_bsdata_snapshot[13] or '',
     version            = lua_aegis_bsdata_snapshot[15] or '0',
     timeout_seconds    = 10,
     heartbeat_interval = lua_aegis_bsdata_snapshot[16] or 20,
     key_length         = 32,
-    dev_mode           = false,  -- - if true: skip anti_tamper, skip unhook_loaders, skip WebSocket (HTTP heartbeat only), enable rconsole tracing. server auth (/init, /start, /pl) still runs. MUST be false for any prod build. - \\
+    dev_mode           = false,  -- - true = skip anti_tamper / unhook / WebSocket + rconsole tracing (server auth still runs). MUST be false in prod. - \\
 
     -- - heartbeat / keep-alive tunables (step 9 / __setup_heartbeat) - \\
     ws_silence_threshold_s = 60,   -- - kick if no server frame received within N seconds - \\
@@ -152,31 +147,25 @@ lua_aegis.config = {
 
 }
 
--- !!! sealed dev_mode flag — captured ONCE at chunk load. CRITICAL: every gated_* fn AND the !!! \
--- !!! init pcall side-channel capture this as an upvalue (NOT a dynamic table read), so an     !!! \
--- !!! attacker mutating `lua_aegis.config.dev_mode = true` mid-session cannot disable our       !!! \
--- !!! anti-tamper / unhook_loaders / pcall guard. dev_mode is set ONCE at template render time   !!! \
--- !!! by patch_loader.ts and never changes legitimately at runtime → zero false-positive risk.    !!! \
+-- !!! sealed dev_mode — captured once as an upvalue (not a live table read), so an attacker !!! \
+-- !!! flipping `lua_aegis.config.dev_mode = true` mid-session can't disable anti_tamper /     !!! \
+-- !!! unhook / the pcall guard. baked once at render time, never changes legitimately.        !!! \
 local __sealed_dev_mode = (lua_aegis.config.dev_mode == true)
 
--- !!! sealed base_url — same upvalue-capture pattern as __sealed_dev_mode. closes the in-process !!! \
--- !!! MITM where attacker does `lua_aegis.config.base_url = "https://my-mitm/"` between chunk     !!! \
--- !!! load and the first http call. every closure that needs the URL reads __sealed_base_url       !!! \
--- !!! (chunk-level upvalue, captured once); the public lua_aegis.config.base_url is wiped after    !!! \
--- !!! the seal so it can't be read or written by attacker code.                                     !!! \
+-- !!! sealed base_url — same upvalue trick. closes the in-process MITM where an attacker sets !!! \
+-- !!! `lua_aegis.config.base_url` before the first request. closures read __sealed_base_url;  !!! \
+-- !!! the public field is wiped right after so it can't be read or written.                   !!! \
 local __sealed_base_url = lua_aegis.config.base_url
 lua_aegis.config.base_url = nil
 
--- - resolved base for SESSION requests. mulai = __sealed_base_url, lalu diganti ke node regional - \\
--- - yang dipilih __sync_nodes dari /server/sync. chunk-level upvalue → imun mutasi in-process,    - \\
--- - sama kayak __sealed_base_url. SEMUA request sesi baca ini; cuma /server/sync sendiri + tamper- - \\
--- - report pre-sync yang tetap ke __sealed_base_url.                                                - \\
+-- - base url for SESSION requests. starts at __sealed_base_url, then __sync_nodes may swap it to - \\
+-- - a regional node from /server/sync. also an upvalue → immune to in-process mutation. only      - \\
+-- - /server/sync itself and the pre-sync tamper report keep using __sealed_base_url.              - \\
 local __resolved_base_url = __sealed_base_url
 
--- - host portion of __sealed_base_url (lowercased, no port). dipake __sync_nodes buat gate node       - \\
--- - replacement: cuma node yang hostnya == sealed_host atau *.sealed_host yang boleh nimpa             - \\
--- - __resolved_base_url. defense-in-depth — kalau /server/sync ke-MITM atau artifact ke-bake ke domain - \\
--- - lain (e.g. dev IP), loader gak akan request ke host di luar registrable domain yang ke-bake.        - \\
+-- - host of __sealed_base_url (lowercased, no port). __sync_nodes uses it to gate node swaps:    - \\
+-- - only a node whose host == sealed_host or *.sealed_host may overwrite __resolved_base_url.     - \\
+-- - defense-in-depth so a MITM'd /server/sync can't redirect us off the baked domain.            - \\
 local __sealed_base_host
 do
     local __h = __sealed_base_url:match('^https?://([^/]+)')
@@ -187,11 +176,12 @@ do
     end
 end
 
--- - server_time - os.time(), diisi __sync_nodes dari payload `st`. default 0 = pakai jam lokal. - \\
+-- - server_time − os.time() offset, filled by __sync_nodes from the `st` payload. 0 = local clock. - \\
 local __clock_offset = 0
 
---#================================================================================
---@ services — cloneref guards against service table replacement
+--#endregion ═══════════════════════════════════════════════════════════════════════════════
+--#region ══╗ Roblox Services ╔═════════════════════════════════════════════════════════════
+--@ services — cloneref guards against service-table replacement
 
 lua_aegis.services = {
 
@@ -204,27 +194,19 @@ lua_aegis.services = {
 
 lua_aegis.services.player = lua_aegis.services.players.LocalPlayer
 
---#================================================================================
---@ http request implementation — request > http.request, with anti-httpspy
+--#endregion ═══════════════════════════════════════════════════════════════════════════════
+--#region ══╗ HTTP Request (anti-HttpSpy) ╔═════════════════════════════════════════════════
+--@ http request — a pristine request fn, hidden from HttpSpy-style hooks
 
--- !!! anti-httpspy — blind external request inspectors to loader traffic !!! \\
--- - HttpSpy hooks (syn|http).request to log every outgoing request. our auth     - \\
--- - payloads / serve / heartbeat are sensitive, but we don't want to kick users  - \\
--- - running HttpSpy.                                                             - \\
--- - layered defense:                                                             - \\
--- -   (1) restorefunction(raw) on every candidate ref — HttpSpy may alias        - \\
--- -       request / syn.request / http.request via replaceclosure, so unhook     - \\
--- -       all three. loops up to 8x per ref for stacked hooks.                   - \\
--- -   (2) get a private clone via clonefunction OR (Potassium fallback)          - \\
--- -       hookfunction reflexive trick: hookfunction(target, dummy) returns      - \\
--- -       a COPY of the original (per Potassium docs). then hookfunction(target, - \\
--- -       clone) restores the global ref's behavior to original so non-loader    - \\
--- -       scripts keep working. lua_aegis.http_request points at the private     - \\
--- -       clone; HttpSpy hooks added LATER never see our traffic.                - \\
--- -   (3) getgc scan + flip `enabled` upvalue to false across every HttpSpy-     - \\
--- -       fingerprinted closure. broad fingerprint set covers OUTER hook + UA    - \\
--- -       variant forks. HttpSpy short-circuits to __request without printf'ing  - \\
--- -       — blank in its console.                                                - \\
+-- !!! anti-httpspy: keep loader traffic out of external request inspectors without !!! \\
+-- !!! kicking users who run HttpSpy. three layers:                                 !!! \\
+-- - (1) restorefunction on every request alias (request / syn.request /            - \\
+-- -     http.request), looped up to 8x for stacked hooks.                          - \\
+-- - (2) grab a private clone via clonefunction, else the hookfunction reflexive    - \\
+-- -     trick, then restore the global ref so other scripts still work. our        - \\
+-- -     http_request points at the clone, so later hooks never see our traffic.    - \\
+-- - (3) getgc scan: flip the `enabled` upvalue to false on every HttpSpy-          - \\
+-- -     fingerprinted closure so it silently skips logging.                        - \\
 
 do
     local function __resolve(name)
@@ -342,7 +324,8 @@ end
 
 assert(type(lua_aegis.http_request) == 'function', '[aegis] no http request function available')
 
---#================================================================================
+--#endregion ═══════════════════════════════════════════════════════════════════════════════
+--#region ══╗ Standard Library Snapshots ╔══════════════════════════════════════════════════
 --@ standard library snapshots — captured before any hook can run
 
 lua_aegis.stdlib = {
@@ -367,12 +350,12 @@ lua_aegis.stdlib = {
 
 }
 
---#================================================================================
---@ executor anti-tamper api integrations — newcclosure / isfunctionhooked / getfunctionhash / setsafeenv
--- - executors expose these under varying namespaces (root globals, getgenv()). __resolve_global    - \\
--- - silently returns nil when the executor doesn't expose a fn → all integrations no-op gracefully  - \\
--- - on older / non-supporting executors. resolved at module load to capture the references BEFORE   - \\
--- - any user script can wrap them.                                                                   - \\
+--#endregion ═══════════════════════════════════════════════════════════════════════════════
+--#region ══╗ Executor Anti-Tamper API ╔════════════════════════════════════════════════════
+--@ executor anti-tamper api — newcclosure / isfunctionhooked / getfunctionhash / setsafeenv
+-- - executors expose these under different namespaces (globals, getgenv()). __resolve_global - \\
+-- - returns nil when one is missing → every integration no-ops on older executors. resolved   - \\
+-- - at load time to capture the refs before any user script can wrap them.                    - \\
 do
     local function __resolve_global(name)
         local v = rawget(_G, name)
@@ -393,26 +376,20 @@ do
     }
 end
 
--- !!! sealed exec_api fn locals — attacker setting `lua_aegis.exec_api.isfunctionhooked = nil` !!! \
--- !!! after chunk load CANNOT disable our hook detection. these chunk-level locals are captured  !!! \
--- !!! as upvalues by every consumer (anti_tamper, newcclosure-wrap sites, hash snapshot loop).    !!! \
--- !!! lua_aegis.exec_api table is kept for backwards-compat / future inspection but no internal   !!! \
--- !!! site reads from it after chunk load.                                                          !!! \
+-- !!! sealed exec_api locals — every consumer (anti_tamper, wrap sites, hash loop) captures   !!! \
+-- !!! these as upvalues, so clearing `lua_aegis.exec_api.*` after load can't disable hook       !!! \
+-- !!! detection. the public table stays only for backwards-compat; nothing internal reads it.   !!! \
 local __sealed_newcclosure      = lua_aegis.exec_api.newcclosure
 local __sealed_isfunctionhooked = lua_aegis.exec_api.isfunctionhooked
 local __sealed_getfunctionhash  = lua_aegis.exec_api.getfunctionhash
 
--- !!! VULN-001 fix — verify newcclosure ACTUALLY hides upvalues before we wrap any secrets in it. !!! \\
--- - threat: Potassium-class executors may expose a stubbed `newcclosure` that returns the input            - \\
--- - unchanged (or wraps as a Lua closure with visible upvalues). every subsequent wrap site then           - \\
--- - silently leaks: bsdata HMAC key in `__bs_*` closures, session_envelope_key in sealed auth-step         - \\
--- - closures, user_key in `__ncl_wrap`-ed heartbeat callbacks. attacker pulls them out via                 - \\
--- - `debug.getupvalue(fn, i)` + `filtergc` → forges valid envelopes → full whitelist bypass.               - \\
--- - probe: wrap a closure carrying a known-sentinel upvalue, then attempt to read upvalue 1 of the         - \\
--- - wrap. on a real C-closure wrap, the read returns nil/errors. on a stub, the sentinel string comes          - \\
--- - back. fail loud: kick + crash; refuse to expose any secret to a broken wrap.                            - \\
--- - call site: HERE, before any wrap fires. self-contained termination (no dep on security.kick /           - \\
--- - bootstrapper.__send_tamper_report — those don't exist yet at this point in chunk-load).                  - \\
+-- !!! VULN-001 fix — confirm newcclosure really hides upvalues BEFORE we wrap any secret in it. !!! \\
+-- - some executors stub newcclosure so it returns the input unchanged. then every wrap site     - \\
+-- - leaks its secret (bsdata key, envelope key, user_key) via debug.getupvalue → forged          - \\
+-- - envelopes → whitelist bypass. probe: wrap a closure holding a sentinel upvalue and try to    - \\
+-- - read it back. a real C-closure hides it; a stub returns the sentinel → kick + crash.         - \\
+-- - runs here, before any wrap fires, with self-contained termination (security.kick doesn't     - \\
+-- - exist yet at this point in chunk-load).                                                      - \\
 do
     if type(__sealed_newcclosure) == 'function' then
         local __sentinel        = '__ae_ncl_probe_' .. tostring(math.random(1, 1e9))
@@ -444,12 +421,10 @@ do
     end
 end
 
--- !!! __ncl_wrap — convenience newcclosure helper for inline-spawned closures. !!! \\
--- - take a Lua closure, return a C-closure wrapper if newcclosure is available, else the original. - \\
--- - used to wrap task.spawn / Connect callbacks in __setup_heartbeat so their upvalues (user_key,   - \\
--- - session_envelope_key, session_id) stop being reachable via filtergc / debug.getupvalue.          - \\
--- - silently no-ops on executors that don't expose newcclosure — the closure still works, just         - \\
--- - introspectable as a plain Lua closure (same as before this helper existed).                         - \\
+-- !!! __ncl_wrap — newcclosure helper for inline-spawned closures. !!! \\
+-- - returns a C-closure wrap when newcclosure exists, else the original. used on the task.spawn / - \\
+-- - Connect callbacks in __setup_heartbeat so their upvalues (user_key, envelope key, session_id) - \\
+-- - stop showing up in filtergc / debug.getupvalue. no-ops gracefully without newcclosure.        - \\
 local function __ncl_wrap(__fn)
     if type(__sealed_newcclosure) ~= 'function' then return __fn end
     local __ok, __wrapped = pcall(__sealed_newcclosure, __fn)
@@ -457,9 +432,9 @@ local function __ncl_wrap(__fn)
     return __fn
 end
 
--- - debug.setsafeenv: marker that auto-flips to false when any global is replaced via getfenv. - \\
--- - we set true at module load; anti_tamper re-reads via debug.getsafeenv to detect mid-session  - \\
--- - env tampering. cheap canary, executor-managed → no false-positive on sandboxed envs.          - \\
+-- - debug.setsafeenv: a flag that flips to false when any global is replaced via getfenv. we set - \\
+-- - it true at load; anti_tamper re-reads getsafeenv to spot mid-session env tampering. cheap     - \\
+-- - executor-managed canary.                                                                      - \\
 do
     local __dbg = rawget(_G, 'debug')
     if type(__dbg) == 'table' and type(__dbg.setsafeenv) == 'function' then
@@ -467,13 +442,11 @@ do
     end
 end
 
--- !!! sealed stdlib fn-hash snapshot — chunk-level local, NOT a public table field. attacker !!! \
--- !!! cannot do `lua_aegis.stdlib_fn_hashes = {}` to clear our reference snapshots. anti_tamper !!! \
--- !!! captures this as upvalue for the verify loop.                                              !!! \
--- - per-fn integrity hash captured at snapshot time. attacker hookfunction → fn ref changes → hash - \\
--- - diverges → anti_tamper catches via verify. silently empty if executor doesn't expose            - \\
--- - getfunctionhash. ONLY hashes top-level fns (not table libs like math/string) since                - \\
--- - getfunctionhash takes a function arg.                                                              - \\
+-- !!! sealed stdlib fn-hash snapshot — a local, not a public field, so it can't be cleared. !!! \
+-- !!! anti_tamper captures it as an upvalue for the verify loop.                             !!! \
+-- - per-fn hash taken at snapshot time. a hookfunction changes the ref → the hash diverges →  - \\
+-- - anti_tamper catches it. empty without getfunctionhash. only hashes top-level fns (not      - \\
+-- - libs like math/string), since getfunctionhash takes a function.                            - \\
 local __sealed_stdlib_fn_hashes = {}
 if __sealed_getfunctionhash then
     for __k, __v in pairs(lua_aegis.stdlib) do
@@ -486,23 +459,21 @@ if __sealed_getfunctionhash then
     end
 end
 
--- !!! VULN-002 fix — anti-tamper relies on `__sealed_isfunctionhooked` reporting truth. attacker !!! \\
--- - can neutralize the entire hook-detection sweep by `oth.hook`-ing isfunctionhooked itself to return - \\
--- - false. two probes catch this:                                                                       - \\
--- -   (a) snapshot getfunctionhash(isfunctionhooked) at module load; re-hash in anti_tamper and          - \\
--- -       compare. catches the case where oth.hook materially changes the function reference.             - \\
--- -   (b) at anti_tamper time, install a temp hook via `hookfunction`, ask isfunctionhooked about the     - \\
--- -       hooked target, expect true. if it lies, fail. catches the case where oth.hook hides the         - \\
--- -       changed-ref from getfunctionhash but the BEHAVIOR is still wrong.                                - \\
--- - both probes silently skip when the executor doesn't expose the relevant APIs.                          - \\
+-- !!! VULN-002 fix — anti_tamper trusts __sealed_isfunctionhooked. an attacker can hook it to !!! \\
+-- - always return false and kill the whole sweep. two probes catch that:                       - \\
+-- -   (a) snapshot getfunctionhash(isfunctionhooked) at load, re-hash in anti_tamper, compare   - \\
+-- -       — catches a changed reference.                                                        - \\
+-- -   (b) in anti_tamper, install a temp hook and ask isfunctionhooked about it, expecting true - \\
+-- -       — catches a lying answer even when the ref looks unchanged.                           - \\
+-- - both skip quietly when the executor lacks the APIs.                                         - \\
 local __sealed_isfunctionhooked_hash
 if __sealed_getfunctionhash and __sealed_isfunctionhooked then
     local __ok, __h = pcall(__sealed_getfunctionhash, __sealed_isfunctionhooked)
     if __ok and type(__h) == 'string' then __sealed_isfunctionhooked_hash = __h end
 end
 
--- - resolve hookfunction once: root globals → getgenv() → nil. captured as upvalue so attacker can't  - \\
--- - swap it post-chunk-load. consumed by the behavioral self-probe inside anti_tamper.                  - \\
+-- - resolve hookfunction once (globals → getgenv → nil), captured as an upvalue so it can't be - \\
+-- - swapped after load. used by the behavioral self-probe in anti_tamper.                       - \\
 local __sealed_hookfunction
 do
     local __g = rawget(_G, 'hookfunction')
@@ -516,12 +487,14 @@ do
     end
 end
 
---#================================================================================
+--#endregion ═══════════════════════════════════════════════════════════════════════════════
+--#region ══╗ Random Seed ╔═════════════════════════════════════════════════════════════════
 --@ random number generator seed
 
 math.randomseed(os.time() + math.floor(tick() * 1000) % 100000)
 
---#================================================================================
+--#endregion ═══════════════════════════════════════════════════════════════════════════════
+--#region ══╗ JSON ╔════════════════════════════════════════════════════════════════════════
 --@ json
 
 lua_aegis.json = {}
@@ -540,7 +513,8 @@ lua_aegis.json.decode = function(json_string)
 
 end
 
---#================================================================================
+--#endregion ═══════════════════════════════════════════════════════════════════════════════
+--#region ══╗ Base64 URL ╔══════════════════════════════════════════════════════════════════
 --@ base64 url encoding
 
 lua_aegis.base64 = {}
@@ -577,7 +551,8 @@ lua_aegis.base64.decode_url = function(encoded_string)
 
 end
 
---#================================================================================
+--#endregion ═══════════════════════════════════════════════════════════════════════════════
+--#region ══╗ HWID ╔════════════════════════════════════════════════════════════════════════
 --@ hwid — server-issued canonical fingerprint (set via hwid.set after /v9/init responds)
 
 lua_aegis.hwid = {}
@@ -616,7 +591,8 @@ do
 
 end
 
---#================================================================================
+--#endregion ═══════════════════════════════════════════════════════════════════════════════
+--#region ══╗ Crypto (CSPRNG) ╔═════════════════════════════════════════════════════════════
 --@ crypto — CSPRNG-quality entropy source for cipher operations (AK1 salts, etc.)
 
 -- - math.random alone is a deterministic LCG seeded by predictable timing values (tick + os.time).     - \
@@ -677,7 +653,8 @@ do
 
 end
 
---#================================================================================
+--#endregion ═══════════════════════════════════════════════════════════════════════════════
+--#region ══╗ AK1 Cipher ╔══════════════════════════════════════════════════════════════════
 --@ ak1: aegis-krypt v1 — must match core/crypto/ak1.ts exactly
 
 lua_aegis.ak1 = {}
@@ -979,7 +956,8 @@ lua_aegis.ak1.decrypt_b64 = function(encoded, key)
 
 end
 
---#================================================================================
+--#endregion ═══════════════════════════════════════════════════════════════════════════════
+--#region ══╗ HMAC-SHA256 ╔═════════════════════════════════════════════════════════════════
 --@ hmac_sha256 — pure-Lua SHA-256 + HMAC for the v9 envelope authentication layer.
 -- - executor-native crypto APIs vary (Synapse: crypt.hash, MacSploit: different, etc) so we ship  - \
 -- - our own. ~150 LoC of bit32 ops; the loader bootstrap budget can afford it. NOT performance-   - \
@@ -1120,7 +1098,8 @@ do
 
 end
 
---#================================================================================
+--#endregion ═══════════════════════════════════════════════════════════════════════════════
+--#region ══╗ Envelope v9 ╔═════════════════════════════════════════════════════════════════
 --@ envelope_v9 — request/response envelope authenticator. mirrors core/crypto/envelope.ts.
 -- - wire shape (after AK1 decryption):                                                              - \
 -- -   { "b": "<body json string>", "ts": <unix s>, "n": "<32 hex nonce>", "sig": "<hex>" }            - \
@@ -1178,7 +1157,8 @@ do
     end
 end
 
---#================================================================================
+--#endregion ═══════════════════════════════════════════════════════════════════════════════
+--#region ══╗ HTTP Helpers ╔════════════════════════════════════════════════════════════════
 --@ http
 
 lua_aegis.http = {}
@@ -1293,7 +1273,8 @@ lua_aegis.http.post = function(url, body_table)
 
 end
 
---#================================================================================
+--#endregion ═══════════════════════════════════════════════════════════════════════════════
+--#region ══╗ BSData HMAC Key (sealed) ╔════════════════════════════════════════════════════
 --@ bsdata_hmac_key — sealed in closure scope, public field removed
 -- !!! the bsdata HMAC key (server-baked at template render by patch_loader.ts) was previously   !!! \
 -- !!! exposed as `lua_aegis.bsdata_hmac_key` — a public table field readable via `print(...)`.    !!! \
@@ -1349,9 +1330,9 @@ do
     lua_aegis._bs_init_get = __bs_init_get
 end
 
---#================================================================================
---@ dev — 开发模式 rconsole 全流程跟踪 (DEV ONLY) - \\
---@ dev — rconsole full-flow tracer, only active when config.dev_mode is true (DEV ONLY) - \\
+--#endregion ═══════════════════════════════════════════════════════════════════════════════
+--#region ══╗ Dev Tracer ╔══════════════════════════════════════════════════════════════════
+--@ dev — rconsole full-flow tracer, active only when config.dev_mode is true (DEV ONLY)
 
 lua_aegis.dev = {}
 
@@ -1443,7 +1424,8 @@ do
 
 end
 
---#================================================================================
+--#endregion ═══════════════════════════════════════════════════════════════════════════════
+--#region ══╗ Security / Anti-Tamper ╔══════════════════════════════════════════════════════
 --@ security
 
 lua_aegis.security = {}
@@ -2610,12 +2592,14 @@ do
 
 end
 
---#================================================================================
---@ session — populated inside bootstrapper after /init - \\
+--#endregion ═══════════════════════════════════════════════════════════════════════════════
+--#region ══╗ Session ╔═════════════════════════════════════════════════════════════════════
+--@ session — populated inside bootstrapper after /init
 lua_aegis.session = {}
 
---#================================================================================
---@ debug — anchor one devconsole entry and edit it in place across close/reopen - \\
+--#endregion ═══════════════════════════════════════════════════════════════════════════════
+--#region ══╗ Debug Console ╔═══════════════════════════════════════════════════════════════
+--@ debug — anchor one devconsole entry and edit it in place across close/reopen
 
 lua_aegis.debug = {}
 
@@ -2780,7 +2764,8 @@ lua_aegis.debug.edit = function(current_step, total_steps, message, status_color
 
 end
 
---#================================================================================
+--#endregion ═══════════════════════════════════════════════════════════════════════════════
+--#region ══╗ Bootstrapper ╔════════════════════════════════════════════════════════════════
 --@ loader
 
 -- - bootstrapper namespace — the orchestrator (run) wires the step functions into a pipeline. - \
@@ -2789,6 +2774,7 @@ end
 -- - returns false. ctx is local to a single run() call — no shared state between executions.    - \
 lua_aegis.bootstrapper = {}
 
+--#region ══╗ Tamper Report ╔═══════════════════════════════════════════════════════════════
 -- - __send_tamper_report — fire-and-forget /v9/init request carrying a `tamper` field. server   - \
 -- - reroutes the request from normal /init flow to the tamper-ban path; loader doesn't wait for - \
 -- - the response. wire shape is INDISTINGUISHABLE from a real /init request to any observer that - \
@@ -2882,6 +2868,8 @@ if type(__sealed_newcclosure) == 'function' then
     end
 end
 
+--#endregion ═══════════════════════════════════════════════════════════════════════════════
+--#region ══╗ Init Macros ╔═════════════════════════════════════════════════════════════════
 -- - LGS macros — single place that wires every `LGS_*` global the user script can read.        - \\
 -- - called at the end of step 6 (__build_session_info) once ctx has both init-response data    - \\
 -- - and the decoded session_id. all macros + back-compat aliases + the LGS_BLACKLIST function   - \\
@@ -2948,6 +2936,7 @@ lua_aegis.bootstrapper.init_macros = function(ctx)
 
 end
 
+--#endregion ═══════════════════════════════════════════════════════════════════════════════
 --# ctx flow — what each step reads from / writes to the shared ctx table.
 --# (the orchestrator computes a few prep fields between steps 3 and 4: key_bytes,
 --#  key_length, bsdata_seed, verifier_a, verifier_b, local_hwid, auth_start_time)
@@ -2980,6 +2969,7 @@ do
 
 lua_aegis.bootstrapper.steps = {
 
+    --#region ══╗ Step 0 — Sync Nodes ╔═════════════════════════════════════════════════════
     --# sync: hit /server/sync, random-pick node regional + koreksi clock skew. jalan sekali sebelum
     --#       request sesi pertama. selalu return true — gagal sync = home base + offset 0, flow lanjut.
 
@@ -3035,6 +3025,8 @@ lua_aegis.bootstrapper.steps = {
 
     end,
 
+    --#endregion ═══════════════════════════════════════════════════════════════════════════
+    --#region ══╗ Step 1 — Validate bsdata ╔════════════════════════════════════════════════
     --# step 1: validate _bsdata0, anchor devconsole, reject expired bootstraps
 
     __validate_bsdata = function(ctx)
@@ -3126,6 +3118,8 @@ lua_aegis.bootstrapper.steps = {
 
     end,
 
+    --#endregion ═══════════════════════════════════════════════════════════════════════════
+    --#region ══╗ Step 2 — Resolve User Key ╔═══════════════════════════════════════════════
     --# step 2: resolve user_key (whitelist requires script_key; FFA generates random fallback)
 
     __resolve_user_key = function(ctx)
@@ -3251,6 +3245,8 @@ lua_aegis.bootstrapper.steps = {
 
     end,
 
+    --#endregion ═══════════════════════════════════════════════════════════════════════════
+    --#region ══╗ Step 3 — Anti-Tamper Gate ╔═══════════════════════════════════════════════
     --# step 3: anti-tamper preflight (rejects hooked stdlib / dumper environments)
 
     __anti_tamper_gate = function(ctx)
@@ -3278,6 +3274,8 @@ lua_aegis.bootstrapper.steps = {
 
     end,
 
+    --#endregion ═══════════════════════════════════════════════════════════════════════════
+    --#region ══╗ Step 4 — CDN Preload ╔════════════════════════════════════════════════════
     --# step 4: cdn preload — fetch encrypted script blob (decrypted later in step 8 with cdn_key)
 
     __cdn_preload = function(ctx)
@@ -3310,6 +3308,8 @@ lua_aegis.bootstrapper.steps = {
 
     end,
 
+    --#endregion ═══════════════════════════════════════════════════════════════════════════
+    --#region ══╗ Step 5 — Auth Init ╔══════════════════════════════════════════════════════
     --# step 5: /init handshake — sends encrypted payload, receives session_token + script metadata
 
     __auth_init = function(ctx)
@@ -3487,6 +3487,8 @@ lua_aegis.bootstrapper.steps = {
 
     end,
 
+    --#endregion ═══════════════════════════════════════════════════════════════════════════
+    --#region ══╗ Step 6 — Build Session Info ╔═════════════════════════════════════════════
     --# step 6: build session.info + auth_token (signed proof for /start)
 
     __build_session_info = function(ctx)
@@ -3585,6 +3587,8 @@ lua_aegis.bootstrapper.steps = {
 
     end,
 
+    --#endregion ═══════════════════════════════════════════════════════════════════════════
+    --#region ══╗ Step 7 — Auth Start ╔═════════════════════════════════════════════════════
     --# step 7: /start handshake — exchanges auth_token for cdn_key + ws_token
 
     __auth_start = function(ctx)
@@ -3661,6 +3665,8 @@ lua_aegis.bootstrapper.steps = {
 
     end,
 
+    --#endregion ═══════════════════════════════════════════════════════════════════════════
+    --#region ══╗ Step 8 — Execute Script ╔═════════════════════════════════════════════════
     --# step 8: pre-exec anti-tamper, decrypt cdn blob, loadstring + execute user script
 
     __execute_script = function(ctx)
@@ -3784,6 +3790,8 @@ lua_aegis.bootstrapper.steps = {
 
     end,
 
+    --#endregion ═══════════════════════════════════════════════════════════════════════════
+    --#region ══╗ Step 9 — Heartbeat ╔══════════════════════════════════════════════════════
     --# step 9: heartbeat channel — WebSocket primary + HTTP heartbeat fallback + external-kick
     --#         detection. kept as one function on purpose: every internal closure (OnMessage,
     --#         OnClose, watchdog, heartbeat loop, PlayerRemoving) shares state via captured
@@ -4307,6 +4315,7 @@ lua_aegis.bootstrapper.steps = {
 
     end,
 
+    --#endregion ═══════════════════════════════════════════════════════════════════════════
 }
 
 end -- - close sealed-locals wrap around steps table - \
@@ -4358,6 +4367,7 @@ do
     local __sealed_setup_heartbeat     = __sealed_steps_table.__setup_heartbeat
     local __sealed_hwid_get            = lua_aegis.hwid.get
 
+--#region ══╗ Orchestrator (run) ╔══════════════════════════════════════════════════════════
 --# orchestrator: wires the steps into a linear pipeline. early-exits on any false return
 --# (the failing step has already called security.kick_by_key with the appropriate message).
 lua_aegis.bootstrapper.run = function()
@@ -4400,7 +4410,9 @@ end
 
 end -- - close sealed-locals wrap around run() - \
 
---#================================================================================
+--#endregion ═══════════════════════════════════════════════════════════════════════════════
+--#endregion ═══════════════════════════════════════════════════════════════════════════════
+--#region ══╗ Entry Point ╔═════════════════════════════════════════════════════════════════
 --@ entry — reads _bsdata0 and script_key globals set by entry loader
 
 -- - capture run() as a local before invoking, so a stub planted in lua_aegis.bootstrapper.run - \
@@ -4427,3 +4439,5 @@ do
     end
 
 end
+
+--#endregion ═══════════════════════════════════════════════════════════════════════════════
