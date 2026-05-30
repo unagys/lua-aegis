@@ -7,7 +7,7 @@ import { FolderOpen,
          DocumentText,
          TrashBinTrash,
          DownloadMinimalistic }            from '@solar-icons/react'
-import { Plus }                            from '@gravity-ui/icons'
+import { Plus, Check }                     from '@gravity-ui/icons'
 import { cn }                              from '@/lib/utils'
 import { csrf_fetch }                      from '@/lib/utils'
 import { PLAN_LIMITS }                     from '@/lib/plan_limits'
@@ -109,9 +109,8 @@ function ScriptStatusChip({ status }: { status: project_script_item['status'] })
 // !!! ACTIVE SESSIONS CHIP !!! \\
 
 /**
- * @description live session indicator shown beside the project title. green ping when count > 0,
- *   muted dot when zero. tabular-nums prevents width-twitch as the count changes between e.g.
- *   "9 active" → "10 active". the ping animation is opacity+transform only (GPU-friendly).
+ * @description live session indicator shown beside the project title — a HeroUI chip with a check
+ *   icon: success (green) when sessions are live, muted gray when zero.
  * @param {{ count: number }} props
  * @returns {JSX.Element}
  */
@@ -119,22 +118,10 @@ function ActiveSessionsChip({ count }: { count: number }) {
   const __live  = count > 0
   const __label = `${count.toLocaleString()} active session${count === 1 ? '' : 's'}`
   return (
-    <div
-      title={`Total ${__label}`}
-      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-white/[0.04] border border-white/[0.06]"
-    >
-      {__live ? (
-        <span className="relative flex h-1.5 w-1.5" aria-hidden="true">
-          <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 animate-ping" />
-          <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500" />
-        </span>
-      ) : (
-        <span className="h-1.5 w-1.5 rounded-full bg-white/20" aria-hidden="true" />
-      )}
-      <span className={`text-xs tabular-nums ${__live ? 'text-white/65' : 'text-white/40'}`}>
-        {__label}
-      </span>
-    </div>
+    <Chip color={__live ? 'success' : 'default'} size="sm" title={`Total ${__label}`}>
+      <Check width={12} />
+      <Chip.Label className="font-normal">{__label}</Chip.Label>
+    </Chip>
   )
 }
 
