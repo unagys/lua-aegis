@@ -27,7 +27,21 @@
 
 import { Luraph } from 'luraph'
 import type { LuraphOptionList, LuraphOptionValue } from 'luraph'
-import { __branding } from '@core/loader/branding'
+import { randomBytes }       from 'node:crypto'
+import { __branding }        from '@core/loader/branding'
+import { ak1_encrypt_b64 }   from '@core/crypto/ak1'
+import { derive_inner_key }  from '@core/crypto/derive_key'
+
+// - format-2 (server per-session re-key, audit C1). when on, obfuscate_and_store inner-encrypts the - \\
+// - branded Luraph blob with a per-build inner key IK before R2 upload, and tags the row obf_format=2 - \\
+// - + obf_build=<bt>. the server derives IK from obf_build at /start and re-keys per session; the     - \\
+// - loader never sees IK. OFF (default) = legacy format-1 (blob stored as-is, cdn_key-decrypted).     - \\
+// - flag-gated so format-2 only starts AFTER the new loader is live on the VPS (rollout FASE 4).       - \\
+function __is_format2_enabled(): boolean {
+
+  return process.env.LUA_AEGIS_OBF_FORMAT2 === '1'
+
+}
 
 // - lazy-loaded heavy imports. R2 + DAL transitively import @/lib/env which validates Supabase /     - \\
 // - JWT / etc env vars at module load and throws if missing. CLI scripts (build_loader.ts) only call - \\
@@ -296,18 +310,39 @@ export async function obfuscate_and_store(
     // - so any branding inside the input wrapped blob does NOT survive obfuscation; we re-prepend    - \\
     // - here so the served obfuscated blob carries the credit / copyright header.                    - \\
     const branded = __branding + obf.data
-    const obf_buf = Buffer.from(branded, 'utf-8')
+
+    // - FORMAT-2 (audit C1): inner-encrypt the branded blob with a per-build inner key IK before R2   - \\
+    // - upload. IK = HMAC(BS_SECRET,'ikv1:'+uuid+':'+bt) — rotates per build, NEVER stored. the server - \\
+    // - re-derives IK from obf_build at /start, decrypts, and re-keys per session; the loader never    - \\
+    // - sees IK. flag OFF → legacy format-1 (blob stored as-is). req_secret_strict called HERE (not at - \\
+    // - module load) because CLI build scripts import this module without the full env.                 - \\
+    let __obf_format = 1
+    let __obf_build : string | null = null
+    let __store_buf = Buffer.from(branded, 'utf-8')
+    if (__is_format2_enabled()) {
+      const __secret = (await import('@/lib/env')).req_secret_strict('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
+      __obf_build    = Date.now().toString(36) + '-' + randomBytes(4).toString('hex')
+      const __ik     = derive_inner_key(script_id, __obf_build, __secret)
+      __store_buf    = Buffer.from(ak1_encrypt_b64(branded, __ik), 'utf-8')
+      __obf_format   = 2
+    }
+
+    const obf_buf = __store_buf
     const __r2    = await __get_r2_mod()
     const __dal   = await __get_dal_mod()
     const obf_key = await __r2.upload_obfuscated_file(project_id, script_id, obf_buf)
     // - bust the delivery hot-path cache: the obfuscated key is deterministic, so a re-save overwrites - \\
     // - the same R2 object with new content. without this, /pl would serve the stale cached blob.       - \\
     __r2.invalidate_script_file(obf_key)
+    // - obf_format + obf_build written ATOMICALLY with the path so the server never derives IK from a   - \\
+    // - build tag that doesn't match the CORE blob in R2.                                                - \\
     await __dal.script_set_obfuscated_artifacts(script_id, project_id, {
       obfuscated_file_path: obf_key,
       obfuscated_file_size: obf_buf.length,
+      obf_format          : __obf_format,
+      obf_build           : __obf_build,
     })
-    console.log(`[ - LURAPH SYNC - ] ${script_id} done (${Date.now() - __started}ms) → ${obf_key}`)
+    console.log(`[ - LURAPH SYNC - ] ${script_id} done (${Date.now() - __started}ms) → ${obf_key} [fmt${__obf_format}]`)
     return { ok: true, key: obf_key, size: obf_buf.length }
   } catch (e) {
     console.log(`[ - LURAPH SYNC - ] ${script_id} persist failed (${Date.now() - __started}ms): ${(e as Error).message}`)

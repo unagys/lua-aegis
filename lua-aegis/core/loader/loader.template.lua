@@ -3650,10 +3650,15 @@ lua_aegis.bootstrapper.steps = {
         -- - cdn_marker (server-bound binding the wrap_script wrapper verifies). 64-char hex from server. - \\
         -- - stashed onto session.info so the wrapped user script can read it during stage E validation.   - \\
         local __cdn_marker = stdlib.type(start_response.m) == 'string' and start_response.m or nil
+        -- - s = format-2 per-session re-keyed body (audit C1). present only for re-obfuscated scripts.   - \\
+        -- - the loader decrypts it with rk it recomputes locally from session_envelope_key + local_hwid  - \\
+        -- - (rk never travels the wire). absent → legacy format-1 → use cdn_blob + cdn_key as before.     - \\
+        local __reblob = stdlib.type(start_response.s) == 'string' and start_response.s or nil
 
         ctx.cdn_key    = __cdn_key
         ctx.ws_token   = __ws_token
         ctx.cdn_marker = __cdn_marker
+        ctx.reblob     = __reblob
 
         -- - stash onto session.info so wrap_script's stage E can verify it. lua_aegis.session.info     - \
         -- - was populated in __build_session_info BEFORE __auth_start runs, so we just patch the field. - \
@@ -3705,7 +3710,19 @@ lua_aegis.bootstrapper.steps = {
         local __frame_t0 = (stdlib.type(__sealed_frame_snapshot) == 'function')
             and __sealed_frame_snapshot() or nil
         lua_aegis.dev.section('STEP 3.5 — decrypt cdn blob')
-        local __script_source = lua_aegis.ak1.decrypt_b64(ctx.cdn_blob, ctx.cdn_key)
+        -- - format-2 (audit C1): the body is a per-session re-keyed blob from /start. derive rk locally  - \\
+        -- - = hmac(session_envelope_key, 'rkv1:'+local_hwid)[:32] — identical to the server's derivation - \\
+        -- - but never transmitted. wrong/absent rk → ak1.decrypt_b64 returns nil → script can't run. a   - \\
+        -- - dumped CORE / preload blob is inert because no one can produce rk without a live /start. for  - \\
+        -- - legacy format-1 scripts ctx.reblob is nil → decrypt the preload blob with cdn_key as before.  - \\
+        local __decrypt_blob, __decrypt_key
+        if ctx.reblob then
+            local __rk = lua_aegis.hmac_sha256.hex(ctx.session_envelope_key, 'rkv1:' .. stdlib.tostring(ctx.local_hwid)):sub(1, 32)
+            __decrypt_blob, __decrypt_key = ctx.reblob, __rk
+        else
+            __decrypt_blob, __decrypt_key = ctx.cdn_blob, ctx.cdn_key
+        end
+        local __script_source = lua_aegis.ak1.decrypt_b64(__decrypt_blob, __decrypt_key)
         if not __script_source then
             lua_aegis.dev.log('cdn', 'FATAL: cdn decrypt failed')
             __sealed_kick_by_key('script_load_failed')

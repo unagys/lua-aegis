@@ -202,6 +202,7 @@ export async function handle_accounts_details(req: NextRequest, params: { accoun
         heartbeat           : sc.heartbeat,
         fastmode            : sc.fast_mode,
         script_enabled      : sc.status === 'active',
+        hardened            : (sc.obf_format ?? 1) >= 2,
         last_edit_un        : Math.floor(new Date(sc.updated_at).getTime() / 1000),
         created_at_unx      : Math.floor(new Date(sc.created_at).getTime() / 1000),
         auto_security_update: sc.auto_sec_update,

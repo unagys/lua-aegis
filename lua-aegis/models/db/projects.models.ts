@@ -55,6 +55,10 @@ export interface script_row {
   wrapped_checksum     : string | null
   obfuscated_file_path : string | null
   obfuscated_file_size : number | null
+  // - obf_format: 1 = legacy (cdn_key-decrypted blob) · 2 = server per-session re-keyed inner core. - \\
+  // - obf_build: per-build tag; server derives inner key IK from it (never stored). null = legacy.   - \\
+  obf_format           : number
+  obf_build            : string | null
   injection_id         : string | null
   // - script-wide scheduled restart (independent of session count). per-session metadata.kick_at - \\
   // - is still written for runtime enforcement; this is the dashboard's source of truth.          - \\

@@ -12,13 +12,78 @@ import * as projects_dal              from '@core/database/dal/projects'
 import { send_ffa_exec_webhook,
          send_exec_log_webhook }      from '@core/webhooks/discord_exec_webhook'
 import { derive_cdn_key,
-         derive_ffa_cdn_key }         from '@core/crypto/derive_key'
+         derive_ffa_cdn_key,
+         derive_inner_key,
+         derive_rekey_key }           from '@core/crypto/derive_key'
 import { derive_envelope_key }        from '@core/crypto/envelope'
 import { _derive_cdn_marker }         from '@core/loader/wrap_script'
+import { get_script_file_cached }     from '@core/storage/r2'
+import { __FORMAT2_MIN_LOADER_VERSION } from '@core/loader/loader_version'
 import * as v9                        from './_v9_envelope'
 import { __auth_uuid_re,
          __auth_active_session_ttl_s } from '@/lib/constants'
 import * as env                       from '@/lib/env'
+
+// - audit C1 — server per-session re-key. for a format-2 script, R2 holds CORE = AK1(branded-luraph, IK)  - \\
+// - where IK = derive_inner_key(uuid, obf_build) NEVER leaves the server. at /start we decrypt CORE with   - \\
+// - IK, then re-encrypt with rk = derive_rekey_key(session_env_key, session.hwid) — a per-session key the  - \\
+// - loader recomputes locally (it holds the env key from /init + the /init canonical hwid) but which is    - \\
+// - never transmitted. so a captured CORE / preload blob is inert without a live authenticated /start.     - \\
+// - returns the re-keyed blob (base64url) or null for format-1 / any failure (caller falls back to the     - \\
+// - legacy cdn_key path). NEVER logs IK / rk / the blob.                                                    - \\
+async function __rekey_core(
+  script_row  : { id: string; obf_format?: number; obf_build?: string | null; obfuscated_file_path: string | null } | null,
+  session_id  : string,
+  session_hwid: string,
+  bs_secret   : string,
+): Promise<string | null> {
+
+  if (!script_row || (script_row.obf_format ?? 1) < 2)        return null
+  if (!script_row.obf_build || !script_row.obfuscated_file_path) return null
+
+  let core: string
+  try   { core = await get_script_file_cached(script_row.obfuscated_file_path) }
+  catch { return null }
+
+  const ik       = derive_inner_key(script_row.id, script_row.obf_build, bs_secret)
+  const user_obf = ak1.ak1_decrypt_b64(core, ik)
+  if (!user_obf) return null
+
+  const session_env_key = derive_envelope_key(bs_secret, session_id, 'session')
+  const rk              = derive_rekey_key(session_env_key, session_hwid)
+  return ak1.ak1_encrypt_b64(user_obf, rk)
+
+}
+
+/**
+ * @description format-2 rollout guard. a re-keyed body can only be decoded by a loader new enough to run
+ *   the per-session re-key path. if the session's loader (loader_version stashed at /init) is older than
+ *   the format-2 minimum, kick OUTDATED_LOADER so the loader self-heals to a new build instead of getting
+ *   an undecryptable blob. returns the kick response, or null when the loader is allowed to proceed.
+ * @param {number} obf_format - script's obfuscation format (1 = legacy, 2 = re-keyed)
+ * @param {Record<string, unknown> | null | undefined} metadata - session metadata (carries loader_version)
+ * @param {v9.v9_parse_opts} opts
+ * @param {string} ip_hash
+ * @param {string} session_id
+ * @returns {NextResponse | null}
+ */
+function __format2_loader_guard(
+  obf_format: number,
+  metadata  : Record<string, unknown> | null | undefined,
+  opts      : v9.v9_parse_opts,
+  ip_hash   : string,
+  session_id: string,
+): NextResponse | null {
+
+  if (obf_format < 2) return null
+  const __session_lv = typeof metadata?.loader_version === 'number' ? metadata.loader_version as number : 0
+  if (__session_lv < __FORMAT2_MIN_LOADER_VERSION) {
+    return v9.v9_user_kick('outdated_loader', opts, ip_hash, 'OUTDATED_LOADER',
+      { session_id, reason: 'format2_needs_new_loader' })
+  }
+  return null
+
+}
 
 // - v9 nonce TTL for /start. 5min covers the full envelope tolerance window even if the loader        - \\
 // - is delayed between /init and /start by user pause / network hiccup.                                - \\
@@ -112,6 +177,15 @@ export async function handle_v9_auth_start(
     const updated_ffa = await session_store.session_start(session_id, __auth_active_session_ttl_s)
     if (!updated_ffa) return v9.v9_unauthorized('session_expired', opts, ip_hash, { session_id, stage: 'ffa_start' })
 
+    // - hoist script_row: needed for the H3 build_tag (FFA cdn_key rotation), the format-2 guard, and - \\
+    // - the per-session re-key. reused by the exec webhook below so we don't double-fetch.             - \\
+    const __script_ffa = await projects_dal.script_by_id(updated_ffa.script_uuid).catch(() => null)
+
+    // - format-2 rollout guard: a re-keyed FFA body needs a loader new enough to decode it. stale     - \\
+    // - loader → OUTDATED_LOADER → self-heal (never an undecryptable blob).                            - \\
+    const __g_ffa = __format2_loader_guard(__script_ffa?.obf_format ?? 1, updated_ffa.metadata, opts, ip_hash, session_id)
+    if (__g_ffa) return __g_ffa
+
     // - bind (ip, hwid, executor) on top-level columns so heartbeat enforces the tuple. - \\
     let __executor_ffa: string | null = null
     let session_info_ffa: Record<string, unknown> | null = null
@@ -134,8 +208,13 @@ export async function handle_v9_auth_start(
       metadata : { result: 'ok_ffa', protocol: 'v9', session_id, executions: updated_ffa.executions },
     })
 
-    const ffa_cdn_key   = derive_ffa_cdn_key(updated_ffa.script_uuid, __bs_secret)
+    // - H3: FFA cdn_key rotates with the build tag so a captured key dies on re-upload. legacy blobs - \\
+    // - (obf_build null) fall back to the original static formula and keep decrypting.                 - \\
+    const ffa_cdn_key   = derive_ffa_cdn_key(updated_ffa.script_uuid, __bs_secret, __script_ffa?.obf_build ?? null)
     const __ws_token_ff = randomBytes(24).toString('base64url')
+
+    // - C1: per-session re-key for format-2 FFA scripts. null for format-1 → loader uses cdn_key path. - \\
+    const __reblob_ffa  = await __rekey_core(__script_ffa, session_id, updated_ffa.hwid, __bs_secret)
 
     try {
       await session_store.session_set_metadata(session_id, updated_ffa.project_id, {
@@ -168,10 +247,8 @@ export async function handle_v9_auth_start(
     if (updated_ffa.project_id) {
       void (async () => {
         try {
-          const [wh_url, script_row] = await Promise.all([
-            projects_dal.project_exec_logs_wh(updated_ffa.project_id!),
-            projects_dal.script_by_id(updated_ffa.script_uuid),
-          ])
+          const wh_url     = await projects_dal.project_exec_logs_wh(updated_ffa.project_id!)
+          const script_row = __script_ffa
           if (wh_url) {
             // - job_id captured at /v9/init from loader's body.j (Roblox game.JobId) and stashed on session metadata. - \\
             const __job_id_ffa = typeof updated_ffa.metadata?.job_id === 'string' && (updated_ffa.metadata.job_id as string).length > 0
@@ -193,8 +270,12 @@ export async function handle_v9_auth_start(
     // - cdn_marker: server-bound binding the script wrapper verifies. without BS_SECRET the loader  - \\
     // - cannot forge this value, so a leaked cdn_key alone can't run the wrapped script standalone.  - \\
     const __ffa_marker = _derive_cdn_marker(ffa_cdn_key, updated_ffa.script_uuid, __bs_secret)
+    // - s = re-keyed body (format-2 only). loader decrypts it with the rk it recomputes locally; for  - \\
+    // - format-1 it's absent and the loader uses the cdn_key path. NEVER logged.                       - \\
+    const __body_ffa: Record<string, unknown> = { k: ffa_cdn_key, w: __ws_token_ff, m: __ffa_marker }
+    if (__reblob_ffa) __body_ffa.s = __reblob_ffa
     return v9.seal_v9_response(
-      { k: ffa_cdn_key, w: __ws_token_ff, m: __ffa_marker },
+      __body_ffa,
       updated_ffa.key, envelope_key, hdrs,
     )
 
@@ -299,9 +380,17 @@ export async function handle_v9_auth_start(
   // - cdn_key derivation. ffa_mode script with a whitelisted user_key still needs the FFA-derived  - \\
   // - key because preload picks based on script_row.ffa_mode.                                       - \\
   const __script = await projects_dal.script_by_id(updated.script_uuid).catch(() => null)
+
+  // - format-2 rollout guard (same as FFA branch): stale loader meeting a re-keyed body → OUTDATED kick. - \\
+  const __g_wl = __format2_loader_guard(__script?.obf_format ?? 1, updated.metadata, opts, ip_hash, session_id)
+  if (__g_wl) return __g_wl
+
   const cdn_key  = __script?.ffa_mode
-    ? derive_ffa_cdn_key(updated.script_uuid, __bs_secret)
+    ? derive_ffa_cdn_key(updated.script_uuid, __bs_secret, __script?.obf_build ?? null)
     : derive_cdn_key(body.sd >>> 0, body.va >>> 0, body.vb >>> 0, __bs_secret)
+
+  // - C1: per-session re-key for format-2 scripts. null for format-1 → loader uses cdn_key path. - \\
+  const __reblob_wl = await __rekey_core(__script, session_id, updated.hwid, __bs_secret)
 
   const __ws_token = randomBytes(24).toString('base64url')
 
@@ -359,9 +448,11 @@ export async function handle_v9_auth_start(
     const __hwid_wl       = client_hwid
     void (async () => {
       try {
-        const [wh_url, script_row, user_row, active_sessions, account_counts] = await Promise.all([
+        // - reuse the __script row already fetched above (Redis-cached) instead of a 3rd lookup —  - \\
+        // - mirrors the FFA branch which reuses __script_ffa.                                        - \\
+        const script_row = __script
+        const [wh_url, user_row, active_sessions, account_counts] = await Promise.all([
           projects_dal.project_exec_logs_wh(__project_id_wl),
-          projects_dal.script_by_id(__script_uuid),
           users_dal.user_by_id(__user_id_wl),
           sessions_dal.sessions_active_by_user(__user_id_wl),
           sessions_dal.roblox_account_counts_by_user_ids([__user_id_wl]),
@@ -394,8 +485,11 @@ export async function handle_v9_auth_start(
   }
 
   const __wl_marker = _derive_cdn_marker(cdn_key, updated.script_uuid, __bs_secret)
+  // - s = re-keyed body (format-2 only); absent for format-1. NEVER logged. - \\
+  const __body_wl: Record<string, unknown> = { k: cdn_key, w: __ws_token, m: __wl_marker }
+  if (__reblob_wl) __body_wl.s = __reblob_wl
   return v9.seal_v9_response(
-    { k: cdn_key, w: __ws_token, m: __wl_marker },
+    __body_wl,
     updated.key, envelope_key, hdrs,
   )
 

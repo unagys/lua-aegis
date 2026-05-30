@@ -23,14 +23,59 @@ export function derive_cdn_key(seed: number, va: number, vb: number, secret: str
 /**
  * @description derive a stable cdn_key for FFA scripts.
  *   FFA scripts skip Kkr validation — key is derived from script_uuid + secret only.
- *   both /api/v8/preload and /api/v8/auth/start use this for sessions with key_label = 'ffa'.
+ *   both /api/v9/preload and /api/v9/auth/start use this for sessions with key_label = 'ffa'.
  *
- * @param {string} script_uuid - UUID of the script
- * @param {string} secret      - BOOTSTRAP_SECRET env var
+ *   H3 fix: when build_tag is provided (a re-obfuscated format-2 script's obf_build), the key
+ *   rotates per build so a captured FFA cdn_key dies on the next re-upload. build_tag is OMITTED
+ *   (null/undefined) for legacy blobs — the fallback is byte-identical to the original formula so
+ *   existing FFA blobs in R2 keep decrypting unchanged.
+ *
+ * @param {string} script_uuid       - UUID of the script
+ * @param {string} secret            - BOOTSTRAP_SECRET env var
+ * @param {string|null} [build_tag]  - per-build tag (scripts.obf_build); null/undefined = legacy
  * @returns {string} 32-char hex key
  */
-export function derive_ffa_cdn_key(script_uuid: string, secret: string): string {
+export function derive_ffa_cdn_key(script_uuid: string, secret: string, build_tag?: string | null): string {
 
-  return createHmac('sha256', secret).update('ffa:' + script_uuid).digest('hex').slice(0, 32)
+  const data = build_tag ? `ffa:${script_uuid}:${build_tag}` : `ffa:${script_uuid}`
+  return createHmac('sha256', secret).update(data).digest('hex').slice(0, 32)
+
+}
+
+/**
+ * @description derive the per-build INNER key (IK) that encrypts the format-2 CORE blob stored in R2.
+ *   rotates on every re-obfuscation (build_tag changes). NEVER leaves the server — the loader never
+ *   receives IK; the server decrypts CORE with IK at /start and re-keys per session. This is what
+ *   makes a captured R2/preload artifact inert without a live authenticated /start.
+ *
+ * @param {string} script_uuid - UUID of the script (scripts.id)
+ * @param {string} build_tag   - per-build tag (scripts.obf_build)
+ * @param {string} secret      - BOOTSTRAP_SECRET env var
+ * @returns {string} 32-char hex key for the AK1 cipher
+ */
+export function derive_inner_key(script_uuid: string, build_tag: string, secret: string): string {
+
+  return createHmac('sha256', secret).update('ikv1:' + script_uuid + ':' + build_tag).digest('hex').slice(0, 32)
+
+}
+
+/**
+ * @description derive the per-SESSION re-key (rk) used to re-encrypt the inner core for one execution.
+ *   keyed by the per-session envelope key (which the loader already holds from /init and which never
+ *   reappears on the wire after /init) and bound to the /init canonical HWID, so the loader can
+ *   recompute rk locally — rk itself is NEVER transmitted. session_env_key is the 64-char hex output
+ *   of derive_envelope_key(secret, session_id, 'session'); hwid is the /init canonical hwid hash.
+ *
+ * @param {string} session_env_key - per-session envelope key (64-char hex), HMAC key material
+ * @param {string} hwid            - /init canonical hwid hash (server: session.hwid · loader: ctx.local_hwid)
+ * @returns {string} 32-char hex key for the AK1 cipher
+ */
+export function derive_rekey_key(session_env_key: string, hwid: string): string {
+
+  // - hex-decode the 64-char hex env key to raw bytes so server + loader (hmac_sha256.hex) match. - \\
+  const __key = (session_env_key.length === 64 && /^[0-9a-fA-F]+$/.test(session_env_key))
+    ? Buffer.from(session_env_key, 'hex')
+    : Buffer.from(session_env_key, 'utf8')
+  return createHmac('sha256', __key).update('rkv1:' + hwid).digest('hex').slice(0, 32)
 
 }

@@ -13,8 +13,23 @@ import * as projects_dal             from '@core/database/dal/projects'
 import { get_script_file_cached }    from '@core/storage/r2'
 import { derive_cdn_key,
          derive_ffa_cdn_key }        from '@core/crypto/derive_key'
+import { check_rate_limit,
+         rl_key_ip }                 from '@core/security/rateLimit'
 import { __bootstrap_ttl_s }         from '@/lib/constants'
 import * as env                      from '@/lib/env'
+
+// - coarse per-IP rate gate on /pl (H3). the old per-(uuid,seed) nonce broke because the 5-min        - \\
+// - bootstrap cache shares one seed across executions; per-IP avoids that. 60 req/min/IP is generous  - \\
+// - for legit re-execs but kills bulk blob-scraping from one host. NAT/warnet may share an IP — 60 is - \\
+// - loose enough to not false-reject normal play.                                                      - \\
+const __PL_RATE_WINDOW_MS = 60_000
+const __PL_RATE_MAX       = 60
+
+// - format-2 preload placeholder. for a re-keyed script the real (re-keyed) body is delivered at       - \\
+// - /start; /pl returns this small opaque marker instead of the full CORE so we don't double egress.   - \\
+// - the loader stores it as ctx.cdn_blob, passes the >34-char sanity check, then ignores it once it    - \\
+// - sees start_response.s. NOT '! '-prefixed (that would read as a server error).                       - \\
+const __FORMAT2_PRELOAD_MARKER = 'aegis_format2_body_delivered_at_start_v1'
 
 const __no_executor_msg = 'chikens donut'
 const __ERR_AUTH        = '! auth error - 认证出问题了'
@@ -57,6 +72,14 @@ export async function handle_v9_preload(req: NextRequest): Promise<NextResponse>
 
   const __sec     = env.session_secret()
   const __ip_hash = await hash.hash_ip(ip, __sec)
+
+  // - H3: coarse per-IP rate limit before any work. 429 with a '! rate_limit' body the loader maps via - \\
+  // - kick_by_server_code. keeps the no-cache headers so CF never caches the throttle response.         - \\
+  const __rl = check_rate_limit(rl_key_ip('v9.pl', ip), __PL_RATE_WINDOW_MS, __PL_RATE_MAX)
+  if (!__rl.allowed) {
+    audit.audit_auth_failure({ reason: 'unknown', endpoint: 'v9.preload', ip_hash: __ip_hash, metadata: { stage: 'rate_limit' } })
+    return new NextResponse('! rate_limit', { status: 429, headers: { ...__NO_CACHE_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' } })
+  }
 
   const __unauth = (reason: audit.auth_failure_reason, meta?: Record<string, unknown>) => {
     audit.audit_auth_failure({ reason, endpoint: 'v9.preload', ip_hash: __ip_hash, metadata: meta })
@@ -141,9 +164,28 @@ export async function handle_v9_preload(req: NextRequest): Promise<NextResponse>
   }
   if (!script_row.obfuscated_file_path) return __unauth('unknown', { stage: 'script_no_obfuscated', script_uuid })
 
+  // - C1 format-2: the re-keyed body is delivered at /start, not here. return a small marker so we     - \\
+  // - don't ship the full CORE blob the loader can't use (it has no inner key). keep the verifier check - \\
+  // - for non-FFA so a forged bootstrap still can't probe, and keep the success audit.                  - \\
+  if ((script_row.obf_format ?? 1) >= 2) {
+    if (!script_row.ffa_mode && !__validate_verifiers(seed, va, vb, __secret)) {
+      return __unauth('envelope_sig', { stage: 'verifiers' })
+    }
+    audit.audit_log({
+      event   : 'cdn.preload.serve',
+      ip_hash : __ip_hash,
+      metadata: { protocol: 'v9', script_uuid, seed, build_ts, ffa_mode: !!script_row.ffa_mode, format: 2 },
+    })
+    return new NextResponse(__FORMAT2_PRELOAD_MARKER, {
+      status : 200,
+      headers: { ...hdrs, ...__NO_CACHE_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' },
+    })
+  }
+
   let cdn_key: string
   if (script_row.ffa_mode) {
-    cdn_key = derive_ffa_cdn_key(script_uuid, __secret)
+    // - H3: rotate the FFA cdn_key with the build tag (null = legacy → original static formula). - \\
+    cdn_key = derive_ffa_cdn_key(script_uuid, __secret, script_row.obf_build ?? null)
   } else {
     if (!__validate_verifiers(seed, va, vb, __secret)) {
       return __unauth('envelope_sig', { stage: 'verifiers' })

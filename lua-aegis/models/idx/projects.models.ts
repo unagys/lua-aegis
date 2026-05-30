@@ -16,6 +16,8 @@ export interface project_script_item {
   heartbeat      : boolean
   fast_mode      : boolean
   auto_sec_update: boolean
+  // - hardened = per-session re-keyed delivery; a dumped body is inert without a live session.   - \\
+  hardened       ?: boolean
   project_uuid_raw: string
 }
 

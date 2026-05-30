@@ -293,12 +293,12 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
       // - also stash job_id (Roblox game.JobId) for inclusion in the FFA execution webhook payload at    - \\
       // - /v9/start time. empty string from Studio testing maps to falsy in the webhook formatter.        - \\
       const __job_id_ffa = typeof body.j === 'string' && body.j.length > 0 ? body.j : null
-      if (__roblox_uname || __job_id_ffa) {
-        const __meta_patch: Record<string, unknown> = {}
-        if (__roblox_uname) __meta_patch.roblox_username = __roblox_uname
-        if (__job_id_ffa)   __meta_patch.job_id          = __job_id_ffa
-        await sessions_dal.session_set_metadata(session_id, script_row.project_id, __meta_patch).catch(() => {})
-      }
+      // - always stash loader_version so /start's format-2 guard can tell whether this loader is new   - \\
+      // - enough to decode a re-keyed body (audit C1 rollout). roblox_username / job_id stay optional.   - \\
+      const __meta_patch_ffa: Record<string, unknown> = { loader_version: __loader_ver }
+      if (__roblox_uname) __meta_patch_ffa.roblox_username = __roblox_uname
+      if (__job_id_ffa)   __meta_patch_ffa.job_id          = __job_id_ffa
+      await sessions_dal.session_set_metadata(session_id, script_row.project_id, __meta_patch_ffa).catch(() => {})
 
       if (Math.random() < 0.02) session_store.purge_expired().catch(() => {})
 
@@ -501,12 +501,11 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
   // - banned_hwid_add for admin visibility. job_id captured here flows into the whitelisted exec-log   - \\
   // - webhook payload at /v9/start time.                                                                - \\
   const __job_id_wl = typeof body.j === 'string' && body.j.length > 0 ? body.j : null
-  if (__roblox_uname || __job_id_wl) {
-    const __meta_patch: Record<string, unknown> = {}
-    if (__roblox_uname) __meta_patch.roblox_username = __roblox_uname
-    if (__job_id_wl)    __meta_patch.job_id          = __job_id_wl
-    await sessions_dal.session_set_metadata(session_id, key_row.project_id, __meta_patch).catch(() => {})
-  }
+  // - always stash loader_version (audit C1 rollout) — see FFA branch. roblox_username / job_id optional. - \\
+  const __meta_patch_wl: Record<string, unknown> = { loader_version: __loader_ver }
+  if (__roblox_uname) __meta_patch_wl.roblox_username = __roblox_uname
+  if (__job_id_wl)    __meta_patch_wl.job_id          = __job_id_wl
+  await sessions_dal.session_set_metadata(session_id, key_row.project_id, __meta_patch_wl).catch(() => {})
 
   if (Math.random() < 0.02) session_store.purge_expired().catch(() => {})
 

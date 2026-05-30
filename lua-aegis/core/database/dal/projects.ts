@@ -465,6 +465,10 @@ export async function script_set_wrap_artifacts(
       ...patch,
       obfuscated_file_path: null,
       obfuscated_file_size: null,
+      // - reset format tags too: a re-wrap invalidates the old obfuscated artifact, so until the   - \\
+      // - obfuscation step re-runs the script is treated as legacy (format 1, no inner key).        - \\
+      obf_format          : 1,
+      obf_build           : null,
     })
     .eq('id',         script_id)
     .eq('project_id', project_id)
@@ -485,9 +489,12 @@ export async function script_set_wrap_artifacts(
  *   create + update controllers (and backfill) after the obfuscated blob has been uploaded to R2.
  *   independent from script_set_wrap_artifacts so a luraph failure does not roll back the wrap.
  *   TENANT FILTER: project_id REQUIRED — see script_set_wrap_artifacts for rationale.
+ *   obf_format + obf_build are written ATOMICALLY in the same statement as the path, so the server
+ *   never derives the inner key IK from a build tag that doesn't match the CORE blob in R2 (a split
+ *   write would brick every session on the script). format-1 callers omit them → row stays legacy.
  * @param {string} script_id
  * @param {string} project_id
- * @param {object} patch - obfuscated_file_path, obfuscated_file_size
+ * @param {object} patch - obfuscated_file_path, obfuscated_file_size, [obf_format], [obf_build]
  * @returns {Promise<script_row>} updated row
  */
 export async function script_set_obfuscated_artifacts(
@@ -496,6 +503,8 @@ export async function script_set_obfuscated_artifacts(
   patch     : {
     obfuscated_file_path: string
     obfuscated_file_size: number
+    obf_format         ?: number
+    obf_build          ?: string | null
   },
 ): Promise<script_row> {
 

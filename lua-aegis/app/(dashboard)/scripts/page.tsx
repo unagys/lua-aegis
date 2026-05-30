@@ -66,6 +66,7 @@ function map_to_project(p: account_project): project_list_item {
         ? new Date(s.created_at_unx * 1000).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
         : '—',
       ffa_mode       : s.freeforall,
+      hardened       : s.hardened,
       dev_consoles   : s.devconsoles,
       heartbeat      : s.heartbeat,
       fast_mode      : s.fastmode,
@@ -711,7 +712,12 @@ export default function ScriptsPage() {
 
                             {/* - status - */}
                             <Table.Cell>
-                              <ScriptStatusChip status={script.status} />
+                              <div className="flex items-center gap-2">
+                                <ScriptStatusChip status={script.status} />
+                                {script.hardened && (
+                                  <Chip color="success" variant="soft" size="sm">Hardened</Chip>
+                                )}
+                              </div>
                             </Table.Cell>
 
                             {/* - version - */}

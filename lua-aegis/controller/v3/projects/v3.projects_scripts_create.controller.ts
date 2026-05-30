@@ -199,6 +199,8 @@ export async function handle_create_script(
       wrapped_checksum     : null,
       obfuscated_file_path : null,
       obfuscated_file_size : null,
+      obf_format           : 1,
+      obf_build            : null,
       injection_id         : null,
       scheduled_restart_at : null,
       scheduled_restart_key: null,
