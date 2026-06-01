@@ -688,6 +688,7 @@ export async function handle_user_keys_list(
     key_note       : u.key_note   ?? null,
     note           : u.note       ?? null,
     fingerprint_set: !!u.fingerprint,
+    created_at     : u.created_at,
   }))
 
   return NextResponse.json(

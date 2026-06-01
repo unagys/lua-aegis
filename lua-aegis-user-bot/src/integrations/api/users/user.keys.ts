@@ -12,6 +12,7 @@ export interface user_key_summary {
   key_note       : string | null
   note           : string | null
   fingerprint_set: boolean
+  created_at     : string          // - ISO timestamptz; when the key row was created (whitelist/redeem) - \\
 }
 
 export interface user_keys_payload {

@@ -104,15 +104,22 @@ export async function reply_action_error(
 }
 
 /**
- * @description one-line select-option description for a key (status + HWID + expiry presence).
- * @param {aegis.user_key_summary} key
+ * @description format a key's created_at (ISO timestamptz) into a compact "1 Jun 20:22 2026" string
+ *   for the select-option description. fixed to Asia/Jakarta (WIB) because select-option text can't
+ *   use Discord's <t:> viewer-local timestamps. empty string on an unparseable date.
+ * @param {string} iso
  * @returns {string}
  */
-function __key_option_desc(key: aegis.user_key_summary): string {
+function __fmt_created(iso: string): string {
 
-  const __parts = [key.status, key.fingerprint_set ? 'HWID set' : 'no HWID']
-  if (key.key_expire) __parts.push('has expiry')
-  return __parts.join(' · ').slice(0, 100)
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return ''
+  const __parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Jakarta', day: 'numeric', month: 'short', year: 'numeric',
+    hour    : '2-digit', minute: '2-digit', hour12: false,
+  }).formatToParts(d)
+  const __get = (t: string) => __parts.find(p => p.type === t)?.value ?? ''
+  return `${__get('day')} ${__get('month')} ${__get('hour')}:${__get('minute')} ${__get('year')}`
 
 }
 
@@ -155,11 +162,14 @@ export async function with_key_selection(
   // - multiple keys → let the user pick which one this action targets. value carries the user_id so  -\\
   // -  the chosen key resolves unambiguously on the dashboard side.                                   -\\
   const __shown   = __keys.slice(0, __SELECT_MAX)
-  const __options = __shown.map((k, i) => ({
-    label      : k.key_note?.trim() ? k.key_note.trim().slice(0, 100) : `Key #${i + 1} ····${k.user_key.slice(-4)}`,
-    value      : k.user_id,
-    description: __key_option_desc(k),
-  }))
+  const __options = __shown.map((k, i) => {
+    const __when = __fmt_created(k.created_at)
+    return {
+      label      : `Key ${i + 1}: ${k.user_key}`.slice(0, 100),
+      value      : k.user_id,
+      description: (__when ? `Created at ${__when}` : 'Created at unknown').slice(0, 100),
+    }
+  })
 
   const __note = __keys.length > __SELECT_MAX
     ? `\n-# Showing the first ${__SELECT_MAX} of ${__keys.length} keys.`

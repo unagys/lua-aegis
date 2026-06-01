@@ -2511,8 +2511,13 @@ lua_aegis.security.kick_by_server_code = function(server_code, fallback_key)
     end
 
     -- - (4) "! <free text>" — server-sent user-readable message that isn't a known code.       - \
-    -- - surface the text verbatim via access_denied so the player sees the actual reason.       - \
-    if raw:sub(1, 2) == '! ' and normalized ~= '' then
+    -- - surface the text verbatim via access_denied so the player sees the actual reason —     - \
+    -- - but ONLY when it's clean printable ASCII. the server's opaque auth catch-all            - \
+    -- - ("! auth error - 认证出问题了") and any locale-translated executor error carry bytes      - \
+    -- - outside space..~; showing those rendered as mojibake (looked like "korean"). when the    - \
+    -- - text isn't plain ASCII we DON'T override — fall through to the caller's proper English    - \
+    -- - fallback (step 5) so the original message stays intact.                                  - \
+    if raw:sub(1, 2) == '! ' and normalized ~= '' and not normalized:find('[^\32-\126]') then
         return lua_aegis.security.kick_by_key('access_denied', normalized)
     end
 

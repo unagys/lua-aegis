@@ -1,10 +1,9 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { motion, AnimatePresence, useReducedMotion } from 'motion/react'
-import Link from 'next/link'
+import { motion, AnimatePresence, useReducedMotion, type MotionProps } from 'motion/react'
 import Image from 'next/image'
-import { Gift, Copy, ConfoundedSquare, DangerCircle } from '@solar-icons/react'
+import { Gift, Copy, ConfoundedSquare, DangerCircle, ArrowRight } from '@solar-icons/react'
 import { Table } from '@hui-component/table'
 import { Chip } from '@hui-component/chip'
 import { Button } from '@hui-component/button'
@@ -83,6 +82,7 @@ interface api_envelope<T> {
   error?: string
   code?: string
   blacklist?: { hours: number; reason: string | null }
+  cooldown?: { wait_s: number }
 }
 
 interface stored_key {
@@ -90,6 +90,9 @@ interface stored_key {
   expires_at: number
   issued_at: number
 }
+
+// - shape of an ad-reward legal doc (privacy /pp + terms /tos). rendered in-panel by LegalDocBody. - \\
+type legal_doc_content = { title: string; intro: string; sections: { heading: string; body: string[] }[] }
 
 // !!! GLASS TOKENS (SKILL.md → todo/ad-reward-glass.md) — glass-over-photo, matched to Figma !!!
 
@@ -139,6 +142,29 @@ function fmt_remaining(seconds: number): string {
 
 }
 
+// - verbose duration with full unit words, largest-first. drops leading zero units, and omits   - \\
+// - seconds once days are present so it stays readable. e.g. 89 → "1 minute 29 seconds",         - \\
+// - 5361 → "1 hour 29 minutes 21 seconds", 91680 → "1 day 1 hour 28 minutes".                     - \\
+function fmt_duration_long(seconds: number): string {
+
+  const total = Math.max(0, Math.floor(seconds))
+  const d = Math.floor(total / 86400)
+  const h = Math.floor((total % 86400) / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = total % 60
+
+  const parts: string[] = []
+  const push = (n: number, unit: string) => { if (n > 0) parts.push(`${n} ${unit}${n === 1 ? '' : 's'}`) }
+
+  push(d, 'day')
+  push(h, 'hour')
+  push(m, 'minute')
+  if (d === 0) push(s, 'second')          // - once days show, seconds are noise - \\
+
+  return parts.length > 0 ? parts.join(' ') : '0 seconds'
+
+}
+
 // - discord_avatar_url moved to @/lib/discord_avatar so the save-side (OAuth callback) + the     - \\
 // - read-side (users dashboard + this page) all share one implementation.                         - \\
 
@@ -154,6 +180,139 @@ function detect_browser_name(): string {
   if (/Chrome\//.test(ua))    return 'Chrome'
   if (/Safari\//.test(ua))    return 'Safari'
   return 'this browser'
+
+}
+
+// - copy with a legacy fallback: the async Clipboard API is missing/blocked in many mobile   - \\
+// - in-app browsers (Discord webview) that open these reward links. returns whether it landed. - \\
+async function copy_to_clipboard(text: string): Promise<boolean> {
+
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch { /* fall through to the legacy path */ }
+  }
+
+  try {
+    const el          = document.createElement('textarea')
+    el.value          = text
+    el.readOnly       = true
+    el.style.position = 'fixed'
+    el.style.top      = '0'
+    el.style.opacity  = '0'
+    document.body.appendChild(el)
+    el.focus()
+    el.select()
+    el.setSelectionRange(0, text.length)
+    const ok = document.execCommand('copy')
+    document.body.removeChild(el)
+    return ok
+  } catch {
+    return false
+  }
+
+}
+
+// - copy button for one reward key. composes three transitions-dev motions, all driven by the - \\
+// - per-row `copied` flag the parent owns:                                                       - \\
+// -   · icon-swap     — the Copy glyph cross-fades to a check                                     - \\
+// -   · success-check — the check rotates + bobs in and draws its stroke                          - \\
+// -   · text-swap     — the key blurs out and "Copied to clipboard" slides in (and back)          - \\
+interface copy_key_button_props {
+  script_key : string
+  copied     : boolean
+  on_copy    : () => void
+}
+
+function CopyKeyButton({ script_key, copied, on_copy }: copy_key_button_props) {
+
+  const text_ref  = useRef<HTMLSpanElement | null>(null)
+  const did_mount = useRef(false)
+
+  // - text-swap scoped to THIS row's span via a ref (one button per key, so no querySelector).   - \\
+  // - 3-phase: exit up+blur → swap textContent + jump below (no transition) → reflow → settle.    - \\
+  // - skips the mount run so first paint just shows the key.                                       - \\
+  useEffect(() => {
+
+    const el = text_ref.current
+    if (!el) return
+    if (!did_mount.current) {
+      did_mount.current = true
+      return
+    }
+
+    const next = copied ? 'Copied to clipboard' : script_key
+    const dur  = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--text-swap-dur')) || 150
+
+    el.classList.add('is-exit')
+    const t = setTimeout(() => {
+      el.textContent = next
+      el.classList.remove('is-exit')
+      el.classList.add('is-enter-start')
+      void el.offsetHeight                  // - force reflow so the enter actually animates - \\
+      el.classList.remove('is-enter-start')
+    }, dur)
+    return () => clearTimeout(t)
+
+  }, [copied, script_key])
+
+  return (
+    <button
+      onClick={on_copy}
+      title={copied ? 'Copied!' : 'Click to copy'}
+      className={`group inline-flex items-center gap-2 max-w-[260px] text-left cursor-pointer text-white/45 hover:text-white transition-colors ${__ease}`}
+    >
+      {/* icon-swap slot: Copy (a) cross-fades to the check (b); the check also runs success-check. */}
+      <span className="t-icon-swap shrink-0" data-state={copied ? 'b' : 'a'}>
+        <span className="t-icon" data-icon="a">
+          <Copy size={14} color="currentColor" weight="Linear" aria-hidden />
+        </span>
+        <span className="t-icon t-success-check text-emerald-400" data-icon="b" data-state={copied ? 'in' : 'out'} aria-hidden>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+            <path d="M5 12.5l4.5 4.5L19 7.5" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </span>
+      </span>
+      <span
+        ref={text_ref}
+        className="t-text-swap min-w-0 truncate font-mono text-[13px] text-white/85 group-hover:text-white"
+      >
+        {script_key}
+      </span>
+    </button>
+  )
+
+}
+
+// - renders an ad-reward legal doc (title + intro + sections) inside the panel. shared by the    - \\
+// - privacy gate and the footer-triggered legal viewer. null doc → loading dots.                  - \\
+function LegalDocBody({ doc }: { doc: legal_doc_content | null }) {
+
+  if (!doc) {
+    return (
+      <div className="h-full flex items-center justify-center py-12">
+        <DotLoader />
+      </div>
+    )
+  }
+
+  return (
+    <>
+      <h1 className="text-[20px] sm:text-[24px] font-medium text-white tracking-[-1px]">{doc.title}</h1>
+      <div className="mt-4 space-y-5 pb-2">
+        <p className="text-[14px] sm:text-[15px] leading-relaxed text-white/55">{doc.intro}</p>
+        {doc.sections.map((s, i) => (
+          <div key={i} className="space-y-1.5">
+            <h2 className="text-[15px] sm:text-[16px] font-medium text-white/85">{s.heading}</h2>
+            {s.body.map((b, j) => (
+              <p key={j} className="text-[14px] sm:text-[15px] leading-relaxed text-white/55">{b}</p>
+            ))}
+          </div>
+        ))}
+      </div>
+    </>
+  )
 
 }
 
@@ -183,6 +342,9 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
   const reduce_motion = useReducedMotion()
   // - blacklist (fingerprint/ip/discord) — set when /s returns BLACKLISTED. terminal. - \\
   const [blacklisted, set_blacklisted] = useState<{ hours: number; reason: string | null } | null>(null)
+  // - cooldown wall-clock target (epoch seconds). set when /s returns COOLDOWN_ACTIVE; the now_s - \\
+  // - ticker drives a live countdown shown above the Start button. null = no active cooldown.    - \\
+  const [cooldown_until, set_cooldown_until] = useState<number | null>(null)
   const turnstile_widget_ref = useRef<HTMLDivElement | null>(null)
   // - tracks whether turnstile.render() already ran on this container so StrictMode's double - \\
   // - effect invocation doesn't try to render a second widget into the same DOM node.        - \\
@@ -194,7 +356,11 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
   // - default open so content never flashes first; an effect drops it if already accepted.       - \\
   const [privacy_open, set_privacy_open] = useState<boolean>(true)
   // - privacy-policy content fetched from /api/v3/r/pp (moved off the client). null = still loading. - \\
-  const [pp, set_pp] = useState<{ title: string; intro: string; sections: { heading: string; body: string[] }[] } | null>(null)
+  const [pp, set_pp] = useState<legal_doc_content | null>(null)
+  // - ad-reward terms of service (GET /api/v3/r/tos), same shape as pp. fetched alongside pp.    - \\
+  const [tos, set_tos] = useState<legal_doc_content | null>(null)
+  // - in-panel legal viewer opened from the footer links (no redirect). null = closed.           - \\
+  const [legal_view, set_legal_view] = useState<'terms' | 'privacy' | null>(null)
   // - browser/country block — set when /s returns BROWSER_BLOCKED / COUNTRY_BLOCKED. terminal. - \\
   const [blocked, set_blocked] = useState<{ kind: 'browser' | 'country'; name?: string } | null>(null)
 
@@ -666,10 +832,22 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
     [keys],
   )
   const active_count = visible_keys.filter(k => k.expires_at === 0 || k.expires_at > now_s).length
+  // - live cooldown remaining (seconds). recomputed every now_s tick → the notice counts down. - \\
+  const cooldown_remaining = cooldown_until ? Math.max(0, cooldown_until - now_s) : 0
 
   // - derived auth state - \\
   const needs_discord = boot?.require_dc_oauth2 === true && !boot?.discord_user
   const signed_in = Boolean(boot?.discord_user)
+
+  // - time-of-day greeting (visitor local time, off the now_s tick). only rendered post-/b in the - \\
+  // - signed-in header, so reading the clock can't cause an SSR/hydration mismatch. English-only.  - \\
+  const greeting = useMemo(() => {
+    const h = new Date(now_s * 1000).getHours()
+    if (h >= 5  && h < 12) return 'Good morning'
+    if (h >= 12 && h < 17) return 'Good afternoon'
+    if (h >= 17 && h < 21) return 'Good evening'
+    return 'Good night'
+  }, [Math.floor(now_s / 3600)])      // - recompute hourly, not every tick - \\
 
   // - actions - \\
 
@@ -690,9 +868,16 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
     ;(async () => {
       try {
         const res  = await fetch('/api/v3/r/pp', { credentials: 'same-origin' })
-        const json = await res.json() as { success?: boolean; data?: { title: string; intro: string; sections: { heading: string; body: string[] }[] } }
+        const json = await res.json() as { success?: boolean; data?: legal_doc_content }
         if (!cancelled && json?.success && json.data) set_pp(json.data)
       } catch { /* leave pp null → the gate shows the loader */ }
+    })()
+    ;(async () => {
+      try {
+        const res  = await fetch('/api/v3/r/tos', { credentials: 'same-origin' })
+        const json = await res.json() as { success?: boolean; data?: legal_doc_content }
+        if (!cancelled && json?.success && json.data) set_tos(json.data)
+      } catch { /* leave tos null → the viewer shows the loader */ }
     })()
     return () => { cancelled = true }
 
@@ -789,6 +974,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
     if (!session) return
     set_starting(true)
     set_err(null)
+    set_cooldown_until(null)
 
     try {
       // - the full fingerprint payload was already posted to /i at mount time + lives in the    - \\
@@ -843,6 +1029,13 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
           set_starting(false)
           return
         }
+        if (json.code === 'COOLDOWN_ACTIVE') {
+          const wait_s = json.cooldown?.wait_s ?? 0
+          if (wait_s > 0) set_cooldown_until(Math.floor(Date.now() / 1000) + wait_s)
+          else            set_err(json.error ?? 'Cooldown active')
+          set_starting(false)
+          return
+        }
         set_err(json.error ?? 'Unable to start')
         set_starting(false)
         return
@@ -868,13 +1061,32 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
 
   const on_copy = async (k: stored_key) => {
 
-    try {
-      await navigator.clipboard.writeText(k.script_key)
-      set_copied_k(k.script_key)
-      setTimeout(() => set_copied_k(prev => prev === k.script_key ? null : prev), 1500)
-    } catch { /* secure-context required */ }
+    const ok = await copy_to_clipboard(k.script_key)
+    if (!ok) {
+      set_err('Couldn\'t copy the key. Select it and copy manually.')
+      return
+    }
+    set_err(null)
+    set_copied_k(k.script_key)
+    setTimeout(() => set_copied_k(prev => prev === k.script_key ? null : prev), 1500)
 
   }
+
+  // - shared entrance preset for the page's motion elements: fade + rise + de-blur, or a plain   - \\
+  // - fade when the visitor prefers reduced motion. pass a delay to cascade siblings.             - \\
+  // - transform/opacity only — no filter:blur. blur entrances forced a repaint on the 50px        - \\
+  // - backdrop-blur panel every frame (see learned FPS audit); y+opacity keeps the feel, GPU-cheap. - \\
+  const rise = (delay = 0): MotionProps =>
+    reduce_motion
+      ? { initial: { opacity: 0 }, animate: { opacity: 1 }, transition: { duration: 0.25, delay } }
+      : {
+          initial   : { opacity: 0, y: 12 },
+          animate    : { opacity: 1, y: 0 },
+          transition : { duration: 0.55, delay, ease: [0.22, 1, 0.36, 1] },
+        }
+
+  // - tactile press/hover for the white pill CTAs; skipped under reduced motion. - \\
+  const press = reduce_motion ? {} : { whileHover: { scale: 1.03 }, whileTap: { scale: 0.97 } }
 
   // - body - \\
 
@@ -897,22 +1109,22 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
       />
 
       {/* BRAND LOCKUP — top-left, over the photo. */}
-      <header className="absolute top-0 left-0 z-10 p-6 sm:p-9 lg:p-12">
+      <motion.header {...rise(0.1)} className="absolute top-0 left-0 z-10 p-6 sm:p-9 lg:p-12">
         <div className="flex items-center gap-3" style={__photo_text_shadow}>
           <AegisLogo className="w-5 h-6 sm:w-6 sm:h-7 text-white shrink-0" />
           <span className="text-[17px] sm:text-[20px] font-medium text-white whitespace-nowrap">
             Lua Aegis - Ad Reward
           </span>
         </div>
-      </header>
+      </motion.header>
 
       {/* LEGAL LINKS — bottom-left, over the photo. */}
-      <footer className="absolute bottom-0 left-0 z-10 p-6 sm:p-9 lg:p-12">
+      <motion.footer {...rise(0.2)} className="absolute bottom-0 left-0 z-10 p-6 sm:p-9 lg:p-12">
         <div className="flex items-center gap-6 text-[14px] sm:text-[17px]" style={__photo_text_shadow}>
-          <Link href="/ad-reward/terms" className="text-white/50 hover:text-white transition-colors">Terms of Service</Link>
-          <Link href="/ad-reward/privacy" className="text-white/50 hover:text-white transition-colors">Privacy Policy</Link>
+          <button onClick={() => set_legal_view('terms')} className="text-white/50 hover:text-white transition-colors">Terms of Service</button>
+          <button onClick={() => set_legal_view('privacy')} className="text-white/50 hover:text-white transition-colors">Privacy Policy</button>
         </div>
-      </footer>
+      </motion.footer>
 
       {/* GLASS PANEL — right-pinned ~48% on lg, near-full-width on mobile, ~12px margins (Figma). */}
       {/* the container is pointer-events-none so the exposed photo + brand/footer stay clickable. */}
@@ -926,11 +1138,11 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
           {/* keyed by state so the panel slides in on each transition (e.g. verification → get key). */}
           <AnimatePresence mode="wait">
           <motion.div
-            key={not_found ? 'notfound' : flow_error ? 'flowerr' : checkpoint_done ? 'cpdone' : verify_open ? 'verify' : privacy_open ? 'privacy' : incognito_block_open ? 'incognito' : blocked ? 'block' : result_open ? 'result' : loading ? 'loading' : needs_discord ? 'signin' : 'main'}
+            key={not_found ? 'notfound' : legal_view ? `legal-${legal_view}` : flow_error ? 'flowerr' : checkpoint_done ? 'cpdone' : verify_open ? 'verify' : privacy_open ? 'privacy' : incognito_block_open ? 'incognito' : blocked ? 'block' : result_open ? 'result' : loading ? 'loading' : needs_discord ? 'signin' : 'main'}
             className="flex flex-1 min-h-0 flex-col"
-            initial={reduce_motion ? { opacity: 0 } : { opacity: 0, x: 22, scale: 0.985, filter: 'blur(8px)' }}
-            animate={reduce_motion ? { opacity: 1 } : { opacity: 1, x: 0, scale: 1, filter: 'blur(0px)' }}
-            exit={reduce_motion ? { opacity: 0 } : { opacity: 0, x: -16, scale: 0.99, filter: 'blur(6px)' }}
+            initial={reduce_motion ? { opacity: 0 } : { opacity: 0, x: 22, scale: 0.985 }}
+            animate={reduce_motion ? { opacity: 1 } : { opacity: 1, x: 0, scale: 1 }}
+            exit={reduce_motion ? { opacity: 0 } : { opacity: 0, x: -16, scale: 0.99 }}
             transition={{ duration: reduce_motion ? 0.2 : 0.55, ease: [0.16, 1, 0.3, 1] }}
           >
           {not_found ? (
@@ -946,17 +1158,28 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
                 We couldn&apos;t find this reward in our database. Check the URL or ask the reward owner.
               </p>
             </div>
+          ) : legal_view ? (
+            <div className="flex-1 flex flex-col min-h-0 px-9 sm:px-12 pt-9 sm:pt-12 pb-7">
+              {/* in-panel legal viewer opened from the footer links — same chrome as the privacy gate. */}
+              <ScrollShadow hideScrollBar className="flex-1 min-h-0">
+                <LegalDocBody doc={legal_view === 'privacy' ? pp : tos} />
+              </ScrollShadow>
+              <div className="shrink-0 flex justify-end pt-4">
+                <motion.button onClick={() => set_legal_view(null)} {...press} className={`rounded-full ${__btn_white} px-9 py-2.5 text-[15px] font-medium transition-colors ${__ease}`}>Back</motion.button>
+              </div>
+            </div>
           ) : flow_error ? (
             <div className="flex-1 flex flex-col justify-center px-9 sm:px-14">
               <DangerCircle size={50} color="currentColor" weight="Bold" className="text-white/85" aria-hidden />
               <h1 className="mt-4 text-[20px] sm:text-[24px] font-medium text-white tracking-[-1px]">Session expired</h1>
               <p className="mt-2 text-[15px] sm:text-[17px] text-white/50 max-w-[420px]">{flow_error}</p>
-              <button
+              <motion.button
                 onClick={() => window.location.reload()}
-                className={`mt-7 w-fit rounded-full ${__btn_white} px-9 py-3 text-[15px] font-medium active:scale-[0.97] transition ${__ease}`}
+                {...press}
+                className={`mt-7 w-fit rounded-full ${__btn_white} px-9 py-3 text-[15px] font-medium transition-colors ${__ease}`}
               >
                 Start over
-              </button>
+              </motion.button>
             </div>
           ) : checkpoint_done ? (
             <div className="flex-1 flex flex-col justify-center px-9 sm:px-14">
@@ -1003,29 +1226,10 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
             <div className="flex-1 flex flex-col min-h-0 px-9 sm:px-12 pt-9 sm:pt-12 pb-7">
               {/* scrollable policy body; the Ok. button below stays fixed (it lives outside the scroller). */}
               <ScrollShadow hideScrollBar className="flex-1 min-h-0">
-                {pp ? (
-                  <>
-                    <h1 className="text-[20px] sm:text-[24px] font-medium text-white tracking-[-1px]">{pp.title}</h1>
-                    <div className="mt-4 space-y-5 pb-2">
-                      <p className="text-[14px] sm:text-[15px] leading-relaxed text-white/55">{pp.intro}</p>
-                      {pp.sections.map((s, i) => (
-                        <div key={i} className="space-y-1.5">
-                          <h2 className="text-[15px] sm:text-[16px] font-medium text-white/85">{s.heading}</h2>
-                          {s.body.map((b, j) => (
-                            <p key={j} className="text-[14px] sm:text-[15px] leading-relaxed text-white/55">{b}</p>
-                          ))}
-                        </div>
-                      ))}
-                    </div>
-                  </>
-                ) : (
-                  <div className="h-full flex items-center justify-center py-12">
-                    <DotLoader />
-                  </div>
-                )}
+                <LegalDocBody doc={pp} />
               </ScrollShadow>
               <div className="shrink-0 flex justify-end pt-4">
-                <button onClick={accept_privacy} className={`rounded-full ${__btn_white} px-9 py-2.5 text-[15px] font-medium active:scale-[0.97] transition ${__ease}`}>Ok.</button>
+                <motion.button onClick={accept_privacy} {...press} className={`rounded-full ${__btn_white} px-9 py-2.5 text-[15px] font-medium transition-colors ${__ease}`}>Ok.</motion.button>
               </div>
             </div>
           ) : incognito_block_open ? (
@@ -1092,15 +1296,16 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
               <p className="mt-2 text-[15px] sm:text-[17px] text-white/50 max-w-[420px]">
                 You need to log in first to claim this reward.
               </p>
-              <a
+              <motion.a
                 href={boot?.oauth_start_url}
-                className={`mt-7 inline-flex items-center gap-2.5 w-fit rounded-full ${__btn_white} pl-5 pr-6 py-3 text-[15px] font-medium active:scale-[0.98] transition ${__ease}`}
+                {...press}
+                className={`mt-7 inline-flex items-center gap-2.5 w-fit rounded-full ${__btn_white} pl-5 pr-6 py-3 text-[15px] font-medium transition-colors ${__ease}`}
               >
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
                   <path d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.078.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028 14.09 14.09 0 0 0 1.226-1.994.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.03zM8.02 15.33c-1.182 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z" />
                 </svg>
                 Sign in with Discord
-              </a>
+              </motion.a>
               {err && <p className="mt-4 text-[13px] text-rose-300/80">{err}</p>}
             </div>
           ) : (
@@ -1114,14 +1319,14 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
                   </div>
                 ) : (
                   <>
-                    <h1 className="text-[22px] sm:text-[27px] font-medium text-white truncate tracking-[-1px]">
+                    <motion.h1 {...rise(0.05)} className="text-[22px] sm:text-[27px] font-medium text-white truncate tracking-[-1px]">
                       Get Key for {boot?.reward_name ?? 'Reward'}
-                    </h1>
-                    <p className="mt-1.5 text-[15px] sm:text-[17px] text-white/60 truncate">
+                    </motion.h1>
+                    <motion.p {...rise(0.13)} className="mt-1.5 text-[15px] sm:text-[17px] text-white/60 truncate">
                       {signed_in && boot?.discord_user
                         ? <>Signed in as {boot.discord_user.username}</>
                         : (boot?.project_name ?? ' ')}
-                    </p>
+                    </motion.p>
                   </>
                 )}
               </div>
@@ -1145,8 +1350,10 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
                 {/* EMPTY */}
                 {!loading && visible_keys.length === 0 && (
                   <div className="h-full min-h-[260px] flex flex-col items-center justify-center text-center">
-                    <Gift size={40} color="currentColor" weight="Linear" className="text-white" aria-hidden />
-                    <p className="mt-4 text-[15px] sm:text-[17px] text-white">No keys yet. Press Start to earn one.</p>
+                    <motion.div {...rise(0.05)}>
+                      <Gift size={40} color="currentColor" weight="Linear" className="text-white" aria-hidden />
+                    </motion.div>
+                    <motion.p {...rise(0.13)} className="mt-4 text-[15px] sm:text-[17px] text-white">No keys yet. Press Start to earn one.</motion.p>
                     {err && <p className="mt-3 text-[13px] text-rose-300/80">{err}</p>}
                   </div>
                 )}
@@ -1157,7 +1364,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
                     {err && <p className="pb-2 text-[13px] text-rose-300/80">{err}</p>}
                     <Table
                       aria-label="Your reward keys"
-                      className="[&_table]:bg-transparent [&_th]:bg-transparent [&_th]:text-white/45 [&_th]:font-normal [&_th]:text-[12px] [&_th]:normal-case [&_td]:align-middle [&_td]:border-white/[0.06] [&_tr]:bg-transparent"
+                      className="reward-keys-table [&_table]:bg-transparent [&_th]:bg-transparent [&_th]:text-white/45 [&_th]:font-normal [&_th]:text-[12px] [&_th]:normal-case [&_td]:align-middle [&_td]:border-white/[0.06] [&_tr]:bg-transparent"
                     >
                       <Table.ScrollContainer>
                         <Table.Content>
@@ -1179,16 +1386,11 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
                               return (
                                 <Table.Row key={k.script_key} id={k.script_key}>
                                   <Table.Cell>
-                                    <button
-                                      onClick={() => on_copy(k)}
-                                      title={copied ? 'Copied!' : 'Click to copy'}
-                                      className={`group inline-flex items-center gap-2 max-w-[260px] text-left cursor-pointer text-white/45 hover:text-white transition-colors ${__ease}`}
-                                    >
-                                      <Copy size={14} color="currentColor" weight="Linear" aria-hidden />
-                                      <span className="font-mono text-[13px] text-white/85 group-hover:text-white truncate transition-colors">
-                                        {copied ? 'Copied to clipboard' : k.script_key}
-                                      </span>
-                                    </button>
+                                    <CopyKeyButton
+                                      script_key={k.script_key}
+                                      copied     ={copied}
+                                      on_copy    ={() => on_copy(k)}
+                                    />
                                   </Table.Cell>
                                   <Table.Cell>
                                     <span className={`text-[13px] tabular-nums ${active ? 'text-white/70' : 'text-white/35'}`}>
@@ -1225,6 +1427,24 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
 
               </div>
 
+              {/* COOLDOWN NOTICE — sits directly above the Start button and ticks down live. */}
+              <AnimatePresence>
+                {cooldown_remaining > 0 && (
+                  <motion.div
+                    key="cooldown"
+                    initial={reduce_motion ? { opacity: 0 } : { opacity: 0, y: 6 }}
+                    animate={reduce_motion ? { opacity: 1 } : { opacity: 1, y: 0 }}
+                    exit={reduce_motion ? { opacity: 0 } : { opacity: 0, y: 4 }}
+                    transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+                    className="relative z-10 shrink-0 px-9 sm:px-14 pb-3"
+                  >
+                    <p className="text-[13px] text-rose-300/80">
+                      Cooldown active — try again in {fmt_duration_long(cooldown_remaining)}
+                    </p>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
               {/* PANEL FOOTER — white Start pill (left) + discord chip (right), per Figma. */}
               <div className="relative z-10 shrink-0 px-9 sm:px-14 pb-9 sm:pb-12 flex items-center justify-between gap-4">
                 {loading ? (
@@ -1233,9 +1453,11 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
                   <button
                     onClick={() => on_start('new')}
                     disabled={starting || !boot || verify_open}
-                    className={`rounded-full ${__btn_white} px-9 py-3 text-[15px] sm:text-[16px] font-medium active:scale-[0.97] disabled:opacity-50 disabled:active:scale-100 transition ${__ease}`}
+                    className={`group inline-flex items-center gap-2 rounded-full ${__btn_white} px-9 py-3 text-[15px] sm:text-[16px] font-medium disabled:opacity-50 transition-colors ${__ease}`}
                   >
-                    {starting ? 'Starting…' : 'Start'}
+                    <span className="text-nowrap">{starting ? 'Starting…' : 'Start'}</span>
+                    {/* on-hover: ONLY the arrow slides (button itself stays put); thin Linear arrow, not filled. */}
+                    <ArrowRight size={16} color="currentColor" weight="Linear" className="transition-transform group-hover:translate-x-1" />
                   </button>
                 )}
 
@@ -1246,7 +1468,10 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
                         aria-label="Account menu"
                         className="flex items-center gap-2.5 min-w-0 cursor-pointer rounded-full transition hover:opacity-80 active:scale-[0.97]"
                       >
-                        <span className="text-[14px] sm:text-[16px] text-white/50 truncate max-w-[180px]">{boot.discord_user.username}</span>
+                        <div className="flex flex-col items-end min-w-0 leading-tight">
+                          <span className="text-[13px] sm:text-[15px] font-medium text-white truncate max-w-[180px]">{greeting}</span>
+                          <span className="text-[12px] sm:text-[13px] text-white/45 truncate max-w-[180px]">{boot.discord_user.username}</span>
+                        </div>
                         <img
                           src={normalise_discord_avatar(boot.discord_user.id, boot.discord_user.avatar) ?? discord_avatar_url(boot.discord_user.id, null)}
                           alt={boot.discord_user.username}
