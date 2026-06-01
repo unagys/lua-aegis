@@ -118,16 +118,30 @@ export async function release_keys(owner_id: string, count: number): Promise<voi
 
 }
 
+// - postgres int max. used as an "always-allow" cap for unlimited plans so the atomic consume RPC  - \\
+// - still records +1 to obf_count (usage tracking) while its `count >= cap` reject can never trip.  - \\
+const __unlimited_obf_cap = 2_147_483_647
+
 /**
- * @description atomically consume one monthly obfuscation slot. returns true when allowed (or when the
- *   plan is unlimited), false when the monthly cap is already reached.
+ * @description atomically consume one monthly obfuscation slot. returns true when allowed, false when
+ *   the monthly cap is already reached. unlimited plans always return true but STILL record +1 to
+ *   obf_count, so usage is tracked even when there's no cap.
  * @param {string} owner_id
  * @returns {Promise<boolean>}
  */
 export async function try_consume_obfuscation(owner_id: string): Promise<boolean> {
 
   const cap = plan_obfuscations_cap(await __resolve_plan(owner_id))
-  if (cap === Infinity) return true
+
+  // - unlimited: never reject, but still bump obf_count via the same atomic RPC (effectively-infinite - \\
+  // - cap so the reject branch can't fire). best-effort — a counter-write failure must NOT block an    - \\
+  // - unlimited plan's obfuscation, so swallow + log and allow.                                        - \\
+  if (cap === Infinity) {
+    await account_try_consume_obfuscation(owner_id, __unlimited_obf_cap).catch((e) => {
+      console.log('[ - PLAN_ENFORCEMENT - ] unlimited obf count failed:', (e as Error).message, '| owner:', owner_id)
+    })
+    return true
+  }
 
   return account_try_consume_obfuscation(owner_id, cap)
 

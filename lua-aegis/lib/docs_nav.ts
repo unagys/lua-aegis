@@ -50,4 +50,11 @@ export const __docs_nav: docs_nav_group[] = [
       { href: '/docs/api-reference/analytics',        label: 'Analytics'                              },
     ],
   },
+  {
+    title: 'Macros',
+    items: [
+      { href: '/docs/macros/luraph',  label: 'Luraph Macros'  },
+      { href: '/docs/macros/luaegis', label: 'Luaegis Macros' },
+    ],
+  },
 ]

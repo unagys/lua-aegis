@@ -169,13 +169,66 @@ export const __docs_search_index: docs_search_entry[] = [
     "text": "Five steps to get an API key working: sign in, create the key from the dashboard, copy it, and run your first request. Total time: about **five minutes**. Open [luaegis.net/login](https://luaegis.net/login). **If you're new:** click the **Sign up** tab, paste your invite code, then click **Connect Discord**. **If you already have an account:** click the **Sign in** tab. You can either paste your existing API key, or click **Continue with Discord**. Once you're logged in, click your profile, then go to **Settings → API Tokens**. This page is where every key you create lives. Click **Generate Token**. A small form pops up. Fill it in: - **Token Name** — anything you'll recognize later. Examples: \"My bot\", \"CI/CD pipeline\", \"Testing\". - **Allowlist IPs** *(optional)* — if you know exactly which servers will use this key, paste their IPs here, one per line. Anyone else trying the key from a different IP gets blocked. Skip this if you're not sure yet. - **Permissions** — what this key is allowed to do: - **Read Only** *(recommended for testing)* — the key can read your data but can't change anything. - **Update Script** — can update existing scripts. Nothing else. - **Delete** — can delete things. Use only with a paired read role. - **Administrator** — full power. Can create, change, and delete anything. Click **Generate** when you're done. Your new key appears in a banner at the top of the page. **Click Copy now.** Paste it into a password manager or your bot's file before you close the dialog. If you dismiss the banner without copying, the key is gone — you'll have to delete it and create a new one. Run this in your terminal. Replace with the key you just copied. The response depends on what happens. Pick the tab that matches the HTTP status you got back: If you got , your key works. Every other endpoint at follows the same pattern: send your key in the header. What the error codes mean: - **401** — your key is wrong, expired, or you forgot the prefix. - **403** — your key is valid but doesn't have permission for that endpoint. Generate a stronger key. - **429** — too many requests. Wait and try again. - **[Connect the Discord bot](/docs/discord-bot)** — if you run a Discord server alongside your scripts, link the bot and manage users, sessions, and commands from there. - The full API reference, the Roblox SDK library, ad reward flow guides, and the macro docs are still being written. They'll show up here as we ship them. If you get stuck, ping us in [Discord](https://redirect.luaegis.net/discord) — we usually reply within an hour."
   },
   {
+    "href": "/docs/macros/luaegis",
+    "title": "Luaegis Macros",
+    "description": "Globals and helpers the Lua Aegis loader injects into your script at runtime: user identity, key info, and an end-to-end encrypted request helper.",
+    "headings": [
+      "Reading a global",
+      "Correct usage",
+      "Wrong usage",
+      "Identity",
+      "Key and status",
+      "Counters",
+      "Aliases",
+      "LGS_BLACKLIST",
+      "Correct usage",
+      "Wrong usage",
+      "LGS_SecureRequest",
+      "Correct usage",
+      "Wrong usage",
+      "See also"
+    ],
+    "text": "When the loader runs your script, it injects a set of globals and two helper functions. They describe the current session: the user running the script, the state of their key, and a way to make requests through the server. They are available as soon as your script starts, in every script delivered through Lua Aegis, with no or import. Every value has a safe default, so a check like works even when the server has not set a field yet. --- - ** ** *(string)* — the script's name. Default . - ** ** *(string)* — the script's version, e.g. . Default . - ** ** *(string)* — the Discord account linked to the running user's key, or if the key isn't Discord-linked. - ** ** *(string)* — that user's Discord username. Default . - ** ** *(boolean)* — when the user is whitelisted. Default . - ** ** *(string)* — the note attached to the user's key. Default . - ** ** *(number)* — seconds until the key expires. for a perpetual (no-expiry) key. - ** ** *(string)* — the device fingerprint (HWID) bound to this session. - ** ** *(string)* — the current session's ID. - ** ** *(number)* — how many times this user has run your scripts in total. Default . - ** ** *(number)* — how many times **this** script has been run. Default . - ** ** *(number)* — how many sessions this user has opened. Default . Older scripts use longer names. Each alias holds the same value as its canonical macro. They are direct references, not separate fields: - → - → - → - → - → --- Blocks the current user and removes them from the game. It does not return: execution stops at the call, so any code after it never runs. Use it to revoke access when a user breaks a rule you define. - ** ** *(string, optional)* — a short label recorded with the block. Anything that isn't a string is replaced with . --- Sends an HTTP request through the Lua Aegis proxy instead of calling your executor's directly. The request to the proxy is encrypted, which makes it harder for a hooked or a network capture to read the target URL, headers, and body. This raises the effort needed to inspect the call. It does not make your script secure on its own. The request still reaches your URL, so anyone who controls or watches that endpoint can still see and act on the traffic there. Treat it as one layer, not a guarantee. ** ** is a table: - ** ** *(string)* — the target URL. Required; without it the proxy has nothing to fetch. - ** ** *(string)* — , , and so on. - ** ** *(table, optional)* — request headers, as a table. - ** ** *(string, optional)* — the request body. It always returns a table, even on failure, so reading and never errors: - ** ** *(boolean)* — only when the server got a response. - ** ** *(number)* — the HTTP status, or if the request never completed. - ** ** *(string)* — the response body on success; on failure, a short error string (e.g. ). - ** ** *(table)* — the response headers, or . --- - [Luraph Macros](/docs/macros/luraph) — the compile-time directives Luraph applies when it obfuscates your upload."
+  },
+  {
+    "href": "/docs/macros/luraph",
+    "title": "Luraph Macros",
+    "description": "Compile-time directives you write into your script source. Lua Aegis obfuscates every upload with Luraph, which reads these LPH_ macros and acts on them before your code ships.",
+    "headings": [
+      "Testing locally",
+      "LPH_NO_VIRTUALIZE",
+      "Correct usage",
+      "Wrong usage",
+      "LPH_JIT and LPH_JIT_MAX",
+      "Correct usage",
+      "Wrong usage",
+      "LPH_NO_UPVALUES",
+      "Correct usage",
+      "Wrong usage",
+      "LPH_ENCSTR",
+      "Correct usage",
+      "Wrong usage",
+      "LPH_ENCNUM",
+      "Correct usage",
+      "Wrong usage",
+      "LPH_ENCFUNC",
+      "Correct usage",
+      "Wrong usage",
+      "LPH_OBFUSCATED",
+      "Correct usage",
+      "LPH_CRASH",
+      "Correct usage",
+      "Wrong usage",
+      "See also"
+    ],
+    "text": "Every script you upload is obfuscated with **Luraph** before Lua Aegis delivers it. Luraph recognises a set of identifiers that begin with , called macros, and acts on them at obfuscation time. The macros do not appear in the delivered output. They are instructions to the obfuscator, not runtime functions. You write them directly in your Lua source. Lua Aegis runs Luraph for you (Luau target, configured for executors), so there is nothing to set up. Use the macros below. In your raw source the names do not exist yet; they only mean something to Luraph, so running the un-obfuscated script throws . Luraph publishes an open-source shim, the [macro SDK](https://github.com/Luraph/macrosdk), which defines no-op versions of every macro so the script runs while you develop. Luraph ignores the shim on the real build. A minimal stand-in for a single macro looks like this: --- Luraph is a VM-based obfuscator: it turns your code into instructions for its own interpreter. That protection is strong, but each operation costs many interpreter cycles, so code that runs many times per second becomes expensive. excludes a function from virtualization and compiles it to ordinary Lua instead. The result is faster but far less protected. It takes **one constant function** and returns a function, so you call or assign the result inline. **Use it for:** - / / connections - and metamethod hooks - tight loops with no - garbage-collector scan loops ( ) - any function called by one of the above --- A middle ground between full virtualization and . Luraph applies a JIT-style transform that is faster than the VM but more protected than leaving the function un-virtualized. optimizes more aggressively, which is faster but produces larger output. Each takes **one constant function** and returns it. --- Compiles a function so it captures **no upvalues** (no access to locals from the enclosing scope). Takes **one constant function** and returns it. --- Encrypts a **constant string** at obfuscation time and decrypts it at runtime only when it's read. Keeps webhook URLs, keys, and other sensitive literals out of a plain string dump. Alias: . --- The number counterpart to — encrypts a **single constant** double or integer. Alias: . --- Encrypts a whole function; it's decrypted lazily the first time it runs, and only if the decryption key matches. Advanced — most scripts won't need it. Alias: . It takes three arguments: a **constant function**, a **constant string** encryption key, and a **string variable** decryption key (resolved at runtime). --- A boolean that Luraph replaces with the constant during obfuscation. In your raw, un-obfuscated source it's . Use it to refuse to run when the script wasn't actually processed, or to gate dev-only code. --- Crashes and corrupts the VM context, with no clean recovery. Call it from your own integrity checks when you detect tampering. It takes **no arguments**. --- - [Luaegis Macros](/docs/macros/luaegis) — the globals the loader injects at runtime (user identity, key info, secure requests)."
+  },
+  {
     "href": "/docs",
     "title": "Lua Aegis Documentation",
     "description": "Bind your Roblox scripts to a key, hand them out through ad reward flows, and run them through a sealed loader.",
-    "headings": [
-      "More docs soon"
-    ],
-    "text": "Lua Aegis is a key system and loader for Roblox script developers. Gate your scripts behind keys, hand the keys out (sales, free reward flows, Discord whitelist), and the loader at validates every session before your code runs. The dashboard at manages projects, scripts, users, and rewards. The API at drives the same actions from your bots and tools. </CardGroup> The rest of the surface — API reference, Roblox SDK library, ad reward flows, Luraph macros, loader internals — is being rewritten. Check back, or grab your key now and start hitting the API."
+    "headings": [],
+    "text": "Lua Aegis is a key system and loader for Roblox script developers. Gate your scripts behind keys, hand the keys out (sales, free reward flows, Discord whitelist), and the loader at validates every session before your code runs. The dashboard at manages projects, scripts, users, and rewards. The API at drives the same actions from your bots and tools. </CardGroup>"
   },
   {
     "href": "/docs/user-manual/blacklist",

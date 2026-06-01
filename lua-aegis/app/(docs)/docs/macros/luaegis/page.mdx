@@ -1,0 +1,185 @@
+---
+title: "Luaegis Macros"
+icon : "shield"
+description: "Globals and helpers the Lua Aegis loader injects into your script at runtime: user identity, key info, and an end-to-end encrypted request helper."
+---
+
+# Luaegis Macros
+
+When the loader runs your script, it injects a set of `LGS_` globals and two helper functions. They describe the current session: the user running the script, the state of their key, and a way to make requests through the server. They are available as soon as your script starts, in every script delivered through Lua Aegis, with no `require` or import.
+
+Every value has a safe default, so a check like `if LGS_PREMIUM then ... end` works even when the server has not set a field yet.
+
+<Info title="The value globals are read-only">
+  Each `LGS_` value is a snapshot taken when your script starts. Assigning to one (for example `LGS_PREMIUM = true`) only creates a local copy in your script. It does not change anything on the server and does not grant access. Read these values; do not assign to them.
+</Info>
+
+## Reading a global
+
+### Correct usage
+
+```lua
+print("Welcome back, " .. LGS_DiscordUsername)
+
+if LGS_PREMIUM then
+    enable_extra_features()
+end
+
+-- LGS_TimeLeft is in seconds; math.huge means the key never expires
+if LGS_TimeLeft ~= math.huge and LGS_TimeLeft < 3600 then
+    notify("Your key expires in under an hour.")
+end
+```
+
+### Wrong usage
+
+```lua
+-- Wrong: read-only. This only shadows the global locally; the server is unchanged.
+LGS_PREMIUM = true
+
+-- Wrong: it's a boolean value, not a function — don't call it.
+if LGS_PREMIUM() then end
+```
+
+---
+
+## Identity
+
+- **`LGS_ScriptName`** *(string)* — the script's name. Default `""`.
+- **`LGS_ScriptVersion`** *(string)* — the script's version, e.g. `"1.4.2.0"`. Default `"0.0.0.0"`.
+- **`LGS_DiscordID`** *(string)* — the Discord account linked to the running user's key, or `""` if the key isn't Discord-linked.
+- **`LGS_DiscordUsername`** *(string)* — that user's Discord username. Default `"Unknown"`.
+
+## Key and status
+
+- **`LGS_PREMIUM`** *(boolean)* — `true` when the user is whitelisted. Default `false`.
+- **`LGS_Keynote`** *(string)* — the note attached to the user's key. Default `"Not specified"`.
+- **`LGS_TimeLeft`** *(number)* — seconds until the key expires. `math.huge` for a perpetual (no-expiry) key.
+- **`LGS_CurrentHWID`** *(string)* — the device fingerprint (HWID) bound to this session.
+- **`LGS_SessionID`** *(string)* — the current session's ID.
+
+## Counters
+
+- **`LGS_Executions`** *(number)* — how many times this user has run your scripts in total. Default `0`.
+- **`LGS_ScriptExecutions`** *(number)* — how many times **this** script has been run. Default `0`.
+- **`LGS_TotalSessions`** *(number)* — how many sessions this user has opened. Default `0`.
+
+## Aliases
+
+Older scripts use longer names. Each alias holds the same value as its canonical macro. They are direct references, not separate fields:
+
+- `LGS_LinkedDiscordID` → `LGS_DiscordID`
+- `LGS_TotalExecutions` → `LGS_Executions`
+- `LGS_UserNote` → `LGS_Keynote`
+- `LGS_SecondsLeft` → `LGS_TimeLeft`
+- `LGS_IsUserPremium` → `LGS_PREMIUM`
+
+---
+
+## LGS_BLACKLIST
+
+```lua
+LGS_BLACKLIST(reason)
+```
+
+Blocks the current user and removes them from the game. It does not return: execution stops at the call, so any code after it never runs. Use it to revoke access when a user breaks a rule you define.
+
+- **`reason`** *(string, optional)* — a short label recorded with the block. Anything that isn't a string is replaced with `"Blacklisted by script"`.
+
+### Correct usage
+
+```lua
+-- you decide what counts as a rule break; pass any reason string you like
+if shared_key_detected then
+    LGS_BLACKLIST("key sharing")
+end
+```
+
+### Wrong usage
+
+```lua
+-- Wrong: LGS_BLACKLIST never returns, so this line is unreachable
+LGS_BLACKLIST("key sharing")
+print("blocked the user")          -- never runs
+
+-- Wrong: don't rely on a return value — there isn't one
+local ok = LGS_BLACKLIST("key sharing")   -- `ok` is never assigned; the script already stopped
+```
+
+<Warning title="It's a hard stop">
+  `LGS_BLACKLIST` removes the player, flags the user on the server, and ends the script. Only call it on a condition you trust, because a false positive locks out a real customer. The `reason` is optional and defaults to `"Blacklisted by script"`.
+</Warning>
+
+---
+
+## LGS_SecureRequest
+
+```lua
+local response = LGS_SecureRequest(data)
+```
+
+Sends an HTTP request through the Lua Aegis proxy instead of calling your executor's `request()` directly. The request to the proxy is encrypted, which makes it harder for a hooked `request` or a network capture to read the target URL, headers, and body.
+
+This raises the effort needed to inspect the call. It does not make your script secure on its own. The request still reaches your URL, so anyone who controls or watches that endpoint can still see and act on the traffic there. Treat it as one layer, not a guarantee.
+
+**`data`** is a table:
+
+- **`Url`** *(string)* — the target URL. Required; without it the proxy has nothing to fetch.
+- **`Method`** *(string)* — `"GET"`, `"POST"`, and so on.
+- **`Headers`** *(table, optional)* — request headers, as a `{ [name] = value }` table.
+- **`Body`** *(string, optional)* — the request body.
+
+It always returns a table, even on failure, so reading `.Body` and `.Headers` never errors:
+
+- **`Success`** *(boolean)* — `true` only when the server got a `2xx` response.
+- **`StatusCode`** *(number)* — the HTTP status, or `0` if the request never completed.
+- **`Body`** *(string)* — the response body on success; on failure, a short error string (e.g. `"request_failed"`).
+- **`Headers`** *(table)* — the response headers, or `{}`.
+
+### Correct usage
+
+```lua
+local HttpService = game:GetService("HttpService")
+
+local response = LGS_SecureRequest({
+    Url     = "https://your-api.example/verify",
+    Method  = "POST",
+    Headers = { ["Content-Type"] = "application/json" },
+    Body    = HttpService:JSONEncode({ discord_id = LGS_DiscordID }),
+})
+
+if response.Success and response.StatusCode == 200 then
+    local data = HttpService:JSONDecode(response.Body)
+    -- use data ...
+else
+    -- on failure, response.Body holds the error string
+    warn("verify failed: " .. response.Body)
+end
+```
+
+### Wrong usage
+
+```lua
+-- Wrong: it never returns nil. It returns a table even on failure, so check .Success.
+local response = LGS_SecureRequest({ Url = "https://your-api.example" })
+if response == nil then
+    return
+end
+
+-- Wrong: no Url, so the proxy can't fetch anything
+local response = LGS_SecureRequest({ Method = "GET" })
+
+-- Wrong: passing a string instead of a table. Anything that isn't a table
+-- becomes an empty request, which then fails.
+local response = LGS_SecureRequest("https://your-api.example")
+```
+
+<Info title="Always a table">
+  `LGS_SecureRequest` never throws and never returns `nil`. On any failure you still get `{ Success = false, StatusCode = 0, Body = "<error>", Headers = {} }`, so reading `response.Body` is safe. Branch on `response.Success`.
+</Info>
+
+---
+
+## See also
+
+- [Luraph Macros](/docs/macros/luraph) — the `LPH_` compile-time directives Luraph applies when it obfuscates your upload.
