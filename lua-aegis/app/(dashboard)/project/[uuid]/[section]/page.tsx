@@ -235,6 +235,12 @@ export default function ProjectSectionPage() {
                 onChange={v => set_script_cfg(p => ({ ...p, allow_hwid_sharing: v }))}
               />
               <ToggleRow
+                label   ="Allow Multiple Keys"
+                desc    ="Let a user hold more than one key in this project. Whitelisting or redeeming again gives them another key instead of being blocked."
+                value   ={script_cfg.allow_multiple_keys}
+                onChange={v => set_script_cfg(p => ({ ...p, allow_multiple_keys: v }))}
+              />
+              <ToggleRow
                 label   ="HWIDLess Keys"
                 desc    ="Keys skip the hardware-ID check. Any device with a valid key can run the script."
                 value   ={script_cfg.hwidless_keys}

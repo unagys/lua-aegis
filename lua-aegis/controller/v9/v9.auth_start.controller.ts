@@ -20,6 +20,7 @@ import { _derive_cdn_marker }         from '@core/loader/wrap_script'
 import { get_script_file_cached }     from '@core/storage/r2'
 import { __FORMAT2_MIN_LOADER_VERSION } from '@core/loader/loader_version'
 import * as v9                        from './_v9_envelope'
+import * as blacklist                 from '@core/blacklist/blacklist_config'
 import { __auth_uuid_re,
          __auth_active_session_ttl_s } from '@/lib/constants'
 import * as env                       from '@/lib/env'
@@ -161,11 +162,13 @@ export async function handle_v9_auth_start(
 
   // - parse + verify envelope. AK1 layer uses session.key (the user_key from /init). escalate     - \\
   // - envelope_sig failures into auto-ban (type 1) since only an attacker can produce a forged sig. - \\
+  // - TEMPORARY ban (not permanent) so a transient envelope/clock bug can't lock a real user out     - \\
+  // - forever; duration from _tamper_blacklist.json (invalid_signature). consistent with init/hb/serve. - \\
   const parsed = await v9.parse_v9_request<v9_start_body>(req, session.key, t, opts)
   if (!parsed.ok) {
     if (parsed.reason === 'envelope_sig') {
       const __uname_ts = typeof session.metadata?.roblox_username === 'string' ? session.metadata.roblox_username as string : null
-      return v9.v9_tamper_kick({ type_code: 1, opts, ip_hash: __ip_hash, project_id: session.project_id ?? '', ban_duration_s: null, user_id: session.user_id ?? null, hwid_hash: session.hwid, roblox_username: __uname_ts })
+      return v9.v9_tamper_kick({ type_code: 1, opts, ip_hash: __ip_hash, project_id: session.project_id ?? '', ban_duration_s: blacklist.invalid_signature_ban_seconds(), user_id: session.user_id ?? null, hwid_hash: session.hwid, roblox_username: __uname_ts })
     }
     return parsed.response
   }

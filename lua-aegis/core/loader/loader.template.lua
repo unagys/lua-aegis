@@ -1216,6 +1216,39 @@ lua_aegis.http.get_v9 = function(url, ak1_key, envelope_key)
 
 end
 
+-- - v9 helper: POST body_table to url as an AK1+envelope token, then decode the reply the same way    - \
+-- - get_v9 does (AK1-decrypt → envelope.open → inner body). powers the LGS_SecureRequest proxy macro.  - \
+-- - same key pair as the request: envelope_key seals the body, ak1_key wraps it. returns inner body +  - \
+-- - nil, or nil + reason on any failure.                                                               - \
+lua_aegis.http.post_v9 = function(url, body_table, ak1_key, envelope_key)
+
+    local envelope_str = lua_aegis.envelope.seal(body_table, envelope_key)
+    local token        = lua_aegis.ak1.encrypt(envelope_str, ak1_key)
+
+    local request_success, request_response = lua_aegis.stdlib.pcall(lua_aegis.http_request, {
+        Url     = url,
+        Method  = 'POST',
+        Headers = { ['Content-Type'] = 'text/plain' },
+        Body    = token,
+    })
+    if not request_success  then return nil, tostring(request_response) end
+    if not request_response then return nil, 'no_response'              end
+    if not request_response.Success or request_response.StatusCode < 200 or request_response.StatusCode >= 300 then
+        return nil, request_response.Body or ('http_' .. tostring(request_response.StatusCode or 'unknown'))
+    end
+    local body = request_response.Body or ''
+    if body:sub(1, 2) == '! ' then return nil, body end
+
+    local response_envelope = lua_aegis.ak1.decrypt(body, ak1_key)
+    if not response_envelope then return nil, 'ak1_decrypt_failed' end
+
+    local inner_body = lua_aegis.envelope.open(response_envelope, envelope_key)
+    if not inner_body then return nil, 'envelope_open_failed' end
+
+    return inner_body, nil
+
+end
+
 lua_aegis.http.get_plain = function(url)
 
     local request_success, request_response = lua_aegis.stdlib.pcall(lua_aegis.http_request, {
@@ -2932,6 +2965,44 @@ lua_aegis.bootstrapper.init_macros = function(ctx)
             end)
             lua_aegis.security.kick('Blacklisted', __reason)
         end
+    end
+
+    -- - LGS_SecureRequest(data) — drop-in for the executor's request(). relays the call E2E-      - \
+    -- - encrypted through the luaegis proxy (/api/v9/proxy) so no client-side spy (request hook OR  - \
+    -- - network sniffer) ever sees the real url / payload / response. the server decrypts, fetches  - \
+    -- - the target server-side, and seals the reply back. returns { Success, StatusCode, Headers,    - \
+    -- - Body }; on any failure a normalized table so `.Body` access never errors.                    - \
+    do
+        local __sr_post    = lua_aegis.http.post_v9
+        local __sr_type    = stdlib.type
+        local __sr_tostr   = stdlib.tostring
+        local __sr_url     = __resolved_base_url .. '/api/v9/proxy?session_id=' .. (ctx.session_id or '')
+        local __sr_ak1_key = ctx.user_key
+        local __sr_env_key = ctx.session_envelope_key
+        local __sr_hwid    = ctx.local_hwid or LGS_CurrentHWID
+
+        LGS_SecureRequest = __ncl_wrap(function(data)
+            if __sr_type(data) ~= 'table' then data = {} end
+
+            local inner, err = __sr_post(__sr_url, {
+                hwid = __sr_hwid,
+                u    = data.Url,
+                m    = data.Method,
+                h    = data.Headers,
+                b    = data.Body,
+            }, __sr_ak1_key, __sr_env_key)
+
+            if inner and __sr_type(inner) == 'table' then
+                return {
+                    Success    = inner.Success == true,
+                    StatusCode = inner.StatusCode or 0,
+                    Body       = inner.Body       or '',
+                    Headers    = inner.Headers    or {},
+                }
+            end
+
+            return { Success = false, StatusCode = 0, Body = __sr_tostr(err or 'request_failed'), Headers = {} }
+        end)
     end
 
 end

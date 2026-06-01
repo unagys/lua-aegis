@@ -15,6 +15,7 @@ import { useSession }                      from '@/components/layout/layout_comp
 import { EditScriptModal }                 from '@/components/features/edit_script_modal'
 import { AddScriptModal }                  from '@/components/features/add_script_modal'
 import { ScriptDetailModal }               from './elements/script_detail_modal'
+import { ProjectDetailModal }              from './elements/project_detail_modal'
 import { AppModal,
          useOverlayState }                 from '@hui-component/modal'
 import { Button }                          from '@hui-component/button'
@@ -225,6 +226,7 @@ export default function ScriptsPage() {
   const [edit_script,      set_edit_script]       = useState<{ script: project_script_item; project_uuid: string } | null>(null)
   const [add_project_uuid, set_add_project_uuid]  = useState<string | null>(null)
   const [detail_script,    set_detail_script]     = useState<{ script: project_script_item; project_uuid: string } | null>(null)
+  const [detail_project,   set_detail_project]    = useState<project_list_item | null>(null)
   const [toggling_ids,     set_toggling_ids]      = useState<Set<string>>(new Set())
   const [deleting_script,  set_deleting_script]   = useState(false)
   const [deleting_project, set_deleting_project]  = useState(false)
@@ -247,6 +249,7 @@ export default function ScriptsPage() {
   const add_script_state     = useOverlayState()
   const download_modal_state = useOverlayState()
   const detail_modal_state   = useOverlayState()
+  const project_detail_state = useOverlayState()
   const { user }             = useSession()
 
   // - refetch /accounts/details and re-hydrate ALL counter state. called on initial mount AND after - \\
@@ -635,6 +638,7 @@ export default function ScriptsPage() {
                     </Button>
                     <Dropdown.Popover placement="bottom end">
                       <Dropdown.Menu onAction={key => {
+                        if (key === 'detail')   { set_detail_project(project); project_detail_state.open() }
                         if (key === 'copy-uuid') navigator.clipboard.writeText(project.uuid).then(() => toast.success('Project ID copied')).catch(() => {})
                         if (key === 'edit')       router.push(`/project/${project.uuid}`)
                         if (key === 'delete')   { set_delete_project(project); delete_project_state.open() }
@@ -873,6 +877,12 @@ export default function ScriptsPage() {
         script      ={detail_script?.script ?? null}
         project_uuid={detail_script?.project_uuid ?? null}
         state       ={detail_modal_state}
+      />
+
+      {/* - project detail modal - */}
+      <ProjectDetailModal
+        project={detail_project}
+        state  ={project_detail_state}
       />
 
       {/* - add script modal - */}

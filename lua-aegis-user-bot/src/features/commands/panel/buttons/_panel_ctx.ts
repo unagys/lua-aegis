@@ -1,4 +1,4 @@
-import { ButtonInteraction, MessageFlags }                    from 'discord.js'
+import { ButtonInteraction, StringSelectMenuInteraction, MessageFlags } from 'discord.js'
 import * as component                                          from '@utils/components'
 import { get_api_key }                                         from '@managers/guild_config.manager'
 import { panel_get, bot_guild_panel }                          from '@managers/guild_panels.manager'
@@ -15,18 +15,23 @@ export interface panel_ctx {
 }
 
 /**
- * @description resolve panel + api_key for a `pb:*` button click. defers the reply ephemeral up
- *   front so the handlers can simply `editReply` with their result. caller MUST return early when
- *   this returns null — the failure message has already been sent.
- * @param {ButtonInteraction} interaction
+ * @description resolve panel + api_key from a panel_id, deferring the interaction first so callers
+ *   can simply `editReply` their result. buttons get a fresh ephemeral reply; select menus get an
+ *   update (they edit the existing ephemeral message). returns null after sending the matching
+ *   failure message — callers MUST return early.
+ * @param {ButtonInteraction | StringSelectMenuInteraction} interaction
+ * @param {string | null} panel_id - parsed from the custom_id by the caller
  * @returns {Promise<panel_ctx | null>}
  */
-export async function resolve_panel_ctx(interaction: ButtonInteraction): Promise<panel_ctx | null> {
+async function __resolve_panel(
+  interaction: ButtonInteraction | StringSelectMenuInteraction,
+  panel_id   : string | null,
+): Promise<panel_ctx | null> {
 
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral })
+  if (interaction.isButton()) await interaction.deferReply({ flags: MessageFlags.Ephemeral })
+  else                        await interaction.deferUpdate()
 
-  const __parsed = parse_panel_button_id(interaction.customId)
-  if (!__parsed || !interaction.guildId) {
+  if (!panel_id || !interaction.guildId) {
     await interaction.editReply({
       ...component.build_message({
         components: [
@@ -40,7 +45,7 @@ export async function resolve_panel_ctx(interaction: ButtonInteraction): Promise
     return null
   }
 
-  const __panel = await panel_get(__parsed.panel_id).catch(() => null)
+  const __panel = await panel_get(panel_id).catch(() => null)
   if (!__panel || __panel.guild_id !== interaction.guildId || !__panel.project_uuid) {
     await interaction.editReply({
       ...component.build_message({
@@ -71,6 +76,35 @@ export async function resolve_panel_ctx(interaction: ButtonInteraction): Promise
   }
 
   return { panel: __panel, api_key: __api_key }
+
+}
+
+/**
+ * @description resolve panel + api_key for a `pb:*` button click. parses the panel_id from the
+ *   custom_id, then defers + validates. caller MUST return early when this returns null.
+ * @param {ButtonInteraction} interaction
+ * @returns {Promise<panel_ctx | null>}
+ */
+export async function resolve_panel_ctx(interaction: ButtonInteraction): Promise<panel_ctx | null> {
+
+  return __resolve_panel(interaction, parse_panel_button_id(interaction.customId)?.panel_id ?? null)
+
+}
+
+/**
+ * @description resolve panel + api_key for a panel `pk:*` select-menu pick. same defer/validate path
+ *   as resolve_panel_ctx but for a StringSelectMenuInteraction (defers an update). the caller parses
+ *   the panel_id out of the `pk:<action>:<panel_id>` custom_id and passes it in.
+ * @param {StringSelectMenuInteraction} interaction
+ * @param {string} panel_id
+ * @returns {Promise<panel_ctx | null>}
+ */
+export async function resolve_panel_ctx_for_select(
+  interaction: StringSelectMenuInteraction,
+  panel_id   : string,
+): Promise<panel_ctx | null> {
+
+  return __resolve_panel(interaction, panel_id)
 
 }
 

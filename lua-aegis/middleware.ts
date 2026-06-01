@@ -107,7 +107,7 @@ const __bot_route_patterns: RegExp[] = [
   // - v3 redesign: REST-style user family + project add-ons. all Bearer-auth, identifier-flexible.   -\\
   /^\/api\/v3\/projects\/[^/]+\/users\/?$/,                                       // - POST/PATCH/DELETE/GET on the collection -\\
   /^\/api\/v3\/projects\/[^/]+\/users\/get_sessions$/,                            // - GET ?discord_id= alias                  -\\
-  /^\/api\/v3\/projects\/[^/]+\/users\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d{17,20}|[A-Za-z0-9]{32})(\/(shutdown|message|reset-hwid|stats|sessions|ban|unban))?$/, // - GET single OR POST/GET sub-action; identifier shape: UUID / Discord snowflake / 32-char script_key (matches resolve_user_identifier) -\\
+  /^\/api\/v3\/projects\/[^/]+\/users\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d{17,20}|[A-Za-z0-9]{32})(\/(shutdown|message|reset-hwid|stats|sessions|ban|unban|keys))?$/, // - GET single OR POST/GET sub-action; identifier shape: UUID / Discord snowflake / 32-char script_key (matches resolve_user_identifier) -\\
   /^\/api\/v3\/projects\/[^/]+\/(analytics|audit|webhooks)$/,                     // - per-project add-ons                     -\\
 ]
 

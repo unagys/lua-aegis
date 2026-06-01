@@ -53,6 +53,7 @@ export interface account_project_settings {
   hwid_reset_cd          : number
   allow_hwid_reset       : boolean
   allow_hwid_cloned_keys : boolean
+  allow_multiple_keys    : boolean
   hwidless               : boolean
   exec_logs_wh           : string
   alert_logs_wh          : string

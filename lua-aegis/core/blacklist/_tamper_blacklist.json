@@ -6,5 +6,5 @@
     "4": { "label": "bsdata_hmac_fail", "minutes": 1440, "reason": "Tampering detected — bootstrap data integrity failed" },
     "5": { "label": "anti_tamper",      "minutes": 1440, "reason": "Tampering detected — anti-tamper hook" }
   },
-  "invalid_signature": { "minutes": 1440, "reason": "Invalid signature" }
+  "invalid_signature": { "minutes": 10, "reason": "Invalid signature" }
 }

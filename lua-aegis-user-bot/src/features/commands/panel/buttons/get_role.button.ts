@@ -1,12 +1,12 @@
 import { ButtonInteraction, GuildMember }                     from 'discord.js'
 import { register_button }                                    from '@discord/registry'
-import { component, error, log_error }                        from '@utils'
+import { component, error }                                   from '@utils'
 import {
   resolve_panel_ctx,
   not_whitelisted_reply,
   blacklisted_reply,
-  server_error_reply,
 }                                                            from '@commands/panel/buttons/_panel_ctx'
+import { reply_action_error }                                 from '@commands/panel/buttons/_panel_actions'
 import * as aegis                                             from '@integrations/api/lua_aegis.api'
 
 // - pb:role:<panel_id> — buyer "Get Role" button. verifies the user has redeemed a key for the      - \\
@@ -38,35 +38,25 @@ register_button('pb:role:', async (interaction: ButtonInteraction) => {
     return
   }
 
-  // - eligibility: must have a redeemed key for this project. NOT_FOUND → not whitelisted; other errors -\\
-  // -  go to server_error_reply so a transient 5xx doesn't tell a whitelisted user to redeem again.      -\\
-  let r: Awaited<ReturnType<typeof aegis.user_get>>
+  // - eligibility: must hold at least one key in this project. user_keys returns an empty array (not  -\\
+  // -  a 404) for non-whitelisted users, so a thrown error here is a transient 5xx / network fault —   -\\
+  // -  surface server_error_reply rather than telling a whitelisted user to redeem again.             -\\
+  let __keys: Awaited<ReturnType<typeof aegis.user_keys>>
   try {
-    r = await aegis.user_get(ctx.api_key, ctx.panel.project_uuid!, interaction.user.id)
+    __keys = await aegis.user_keys(ctx.api_key, ctx.panel.project_uuid!, interaction.user.id)
   } catch (err) {
-    const __code = error.extract_err_code(err)
-    error.debug_err('PB_ROLE', err)
-    if (__code === 'NOT_FOUND') {
-      await interaction.editReply(not_whitelisted_reply(ctx.panel.id, 'Add Role'))
-      return
-    }
-    await log_error(interaction.client, err as Error, 'PB_ROLE_USER_GET', {
-      user : interaction.user.tag,
-      guild: interaction.guild?.name ?? 'DM',
-      code : __code,
-    }).catch(() => {})
-    await interaction.editReply(server_error_reply('Add Role'))
+    await reply_action_error(interaction, ctx, err, 'Add Role', 'PB_ROLE_USER_KEYS')
     return
   }
 
-  if (!r.user_data?.user_key) {
+  if (__keys.length === 0) {
     await interaction.editReply(not_whitelisted_reply(ctx.panel.id, 'Add Role'))
     return
   }
 
-  // - blacklisted users don't get the buyer role back. /blacklist already strips it; this guards   -\\
-  // -  the reverse path where someone tries to claim it post-ban.                                   -\\
-  if (r.user_data.status === 'banned') {
+  // - blacklisted users don't get the buyer role back. /blacklist already strips it; this guards the -\\
+  // -  reverse path. with multiple keys, a user qualifies as long as ANY key is not banned.           -\\
+  if (__keys.every(k => k.status === 'banned')) {
     await interaction.editReply(blacklisted_reply(ctx.panel.id, 'Add Role'))
     return
   }

@@ -205,6 +205,7 @@ export async function handle_create_script(
       injection_id         : null,
       scheduled_restart_at : null,
       scheduled_restart_key: null,
+      total_executions     : 0,
     })
   } catch {
     return NextResponse.json(models.err_response('Failed to create script', 'INTERNAL'), { status: 500, headers: hdrs })
