@@ -607,7 +607,9 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
     if (recent) {
       const anchor_iso = recent.finished_at ?? recent.started_at
       const wait_s     = Math.max(0, r.cooldown_s - Math.floor((Date.now() - new Date(anchor_iso).getTime()) / 1000))
-      return enc(models.err_response(`Cooldown active — try again in ${wait_s}s`, 'COOLDOWN_ACTIVE'), { status: 429 })
+      // - return the raw remaining seconds as structured data (mirrors the blacklist path) so the - \\
+      // - landing page can render a verbose, live-ticking countdown instead of a stale "Ns" string. - \\
+      return enc({ ...models.err_response('Cooldown active', 'COOLDOWN_ACTIVE'), cooldown: { wait_s } }, { status: 429 })
     }
   }
 
@@ -1432,6 +1434,26 @@ const __privacy_policy = {
   ],
 }
 
+// - ad-reward terms of service — static, public content served at GET /api/v3/r/tos. mirrors the - \\
+// - privacy-policy shape so the landing page renders both in-panel with one component.            - \\
+const __terms_of_service = {
+  title : 'Terms of Service',
+  intro : "These terms cover the reward key system on this page. By starting a session and earning a key here, you agree to them. If you don't, please don't use it.",
+  sections: [
+    { heading: 'What you get',      body: ["This page lets you earn a key for a script by working through a few checkpoints, usually short ad steps. A key is a temporary license to run that script. It isn't something you bought, and it can expire or stop working at any time."] },
+    { heading: 'Fair use',          body: [
+      'Earn your keys the normal way, by going through the checkpoints yourself.',
+      "Please don't use bots, scripts, macros, or other automation to complete or skip checkpoints; don't use VPNs, proxies, or extra browsers to farm keys or get around limits; don't tamper with the page, the ad steps, or our API; and don't sell, trade, or hand out keys you earned here.",
+    ] },
+    { heading: 'Your key',          body: ["Keys are tied to you and the device or identity you used to earn them, so keep them to yourself. We can't promise how long a key lasts. The script owner sets the duration, and it can change."] },
+    { heading: 'About the ads',     body: ["The ad steps come from outside networks we don't run. We're not responsible for their content or for what happens on their sites, so use the same caution you would anywhere else online."] },
+    { heading: 'Suspending access', body: ["If we think you're abusing the system, faking checkpoints, or breaking these terms, we can take away your keys and stop you from earning more, without warning."] },
+    { heading: 'No guarantees',     body: ["The service is provided as is. We don't promise it will always be online or bug free, or that a key will keep working, and we're not liable for any loss that comes from using it or not being able to use it."] },
+    { heading: 'Changes',           body: ["We may update these terms as the service changes. If you keep using the reward system afterward, that counts as accepting the new version."] },
+    { heading: 'Questions',         body: ["If something here isn't clear, or you have a question about your keys, get in touch."] },
+  ],
+}
+
 /**
  * @description serve the ad-reward privacy policy as JSON (static, public). GET /api/v3/r/pp.
  * @param {NextRequest} _req - incoming request (unused; the content is static)
@@ -1440,5 +1462,16 @@ const __privacy_policy = {
 export async function handle_privacy_policy(_req: NextRequest): Promise<NextResponse> {
 
   return NextResponse.json(models.ok_response(__privacy_policy))
+
+}
+
+/**
+ * @description serve the ad-reward terms of service as JSON (static, public). GET /api/v3/r/tos.
+ * @param {NextRequest} _req - incoming request (unused; the content is static)
+ * @returns {Promise<NextResponse>}
+ */
+export async function handle_terms_of_service(_req: NextRequest): Promise<NextResponse> {
+
+  return NextResponse.json(models.ok_response(__terms_of_service))
 
 }
