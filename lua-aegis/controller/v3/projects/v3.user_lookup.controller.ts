@@ -643,6 +643,60 @@ export async function handle_user_stats_v3(
 
 }
 
+// !!! GET keys — every key (users row) a discord user holds in this project !!! \\
+
+const __keys_discord_re = /^\d{17,20}$/
+
+/**
+ * @description GET /api/v3/projects/:project_uuid/users/:raw_identifier/keys
+ *   list ALL keys a user holds in this project. a discord_id returns every row bound to it (powers
+ *   the panel key-selector when allow_multiple_keys is on); a user_id / script_key resolves to that
+ *   single row. always returns an array (empty when none).
+ * @param {NextRequest} req
+ * @param {{ project_uuid: string; raw_identifier: string }} params
+ * @returns {Promise<NextResponse>}
+ */
+export async function handle_user_keys_list(
+
+  req   : NextRequest,
+  params: { project_uuid: string; raw_identifier: string },
+
+): Promise<NextResponse> {
+
+  const ctx = await __bot_gate(req, params.project_uuid, 'user_keys')
+  if (!ctx.ok) return ctx.response
+  const { project, hdrs } = ctx
+
+  let __rows: users_dal.user_row[] = []
+  try {
+    if (__keys_discord_re.test(params.raw_identifier)) {
+      __rows = await users_dal.users_all_by_discord(project.id, params.raw_identifier)
+    } else {
+      const __resolved = await resolve_user_identifier(project.id, params.raw_identifier)
+      if (__resolved) __rows = [__resolved.user]
+    }
+  } catch (e) {
+    console.log('[ - USER_KEYS - ]', (e as Error).message)
+    return NextResponse.json(models.err_response('Failed to list keys', 'INTERNAL'), { status: 500, headers: hdrs })
+  }
+
+  const __keys = __rows.map(u => ({
+    user_id        : u.id,
+    user_key       : u.user_key,
+    status         : u.status,
+    key_expire     : u.key_expire ?? null,
+    key_note       : u.key_note   ?? null,
+    note           : u.note       ?? null,
+    fingerprint_set: !!u.fingerprint,
+  }))
+
+  return NextResponse.json(
+    models.ok_response({ keys: __keys, total: __keys.length }),
+    { status: 200, headers: hdrs },
+  )
+
+}
+
 // !!! GET sessions — flat active session list for the resolved user !!! \\
 
 /**

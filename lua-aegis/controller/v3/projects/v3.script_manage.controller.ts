@@ -17,7 +17,9 @@ import { z }                          from 'zod'
 import { script_cache_invalidate }    from '@core/cache/script_cache'
 import { account_details_cache_invalidate } from '@core/cache/account_details_cache'
 import { wrap_script_static }        from '@core/loader/wrap_script'
-import { obfuscate_and_store }        from '@core/loader/luraph'
+import { obfuscate_and_store,
+         obfuscate_error_response }   from '@core/loader/luraph'
+import { invalidate_bootstrap_cache } from '@/controller/v4/v4.loader_serve.controller'
 import type { project_script_item }  from '@/models'
 
 // - shared session verify helper - \\
@@ -115,6 +117,8 @@ export async function handle_delete_script(
     if (__was_present && __was_present.project_id === project.id) {
       await r2.delete_script_file(`scripts/${project.id}/${script_uuid}.lua`).catch(() => {})
     }
+    // - drop the cached loader bootstrap so a deleted script stops serving its stale loader at once - \\
+    invalidate_bootstrap_cache(script_uuid)
     await Promise.all([
       script_cache_invalidate(script_uuid),
       account_details_cache_invalidate(owner_id),
@@ -192,6 +196,8 @@ export async function handle_patch_script(
     } catch {
       return NextResponse.json(models.err_response('Failed to update script', 'INTERNAL'), { status: 500, headers: hdrs })
     }
+    // - active/inactive change gates loader serving — bust the bootstrap cache so it takes effect now - \\
+    invalidate_bootstrap_cache(script_uuid)
     await Promise.all([
       script_cache_invalidate(script_uuid),
       account_details_cache_invalidate(owner_id),
@@ -301,11 +307,9 @@ export async function handle_patch_script(
       const __obf = await obfuscate_and_store(project.id, script_uuid, wrapped_text)
       if (!__obf.ok) {
         await plan_enforcement.refund_obfuscation(owner_id)
-        console.log(`[ - PATCH SCRIPT - ] obfuscation failed, update not applied: ${__obf.error}`)
-        return NextResponse.json(
-          models.err_response('Script obfuscation is temporarily unavailable — your changes were not saved. Please try again in a moment.', 'OBFUSCATION_UNAVAILABLE'),
-          { status: 503, headers: hdrs },
-        )
+        console.error(`[ - PATCH SCRIPT - ] obfuscation failed, update not applied: ${__obf.error}`)
+        const __er = obfuscate_error_response(__obf.error, 'patch')
+        return NextResponse.json(models.err_response(__er.message, __er.code), { status: __er.status, headers: hdrs })
       }
     }
   }
@@ -316,6 +320,10 @@ export async function handle_patch_script(
   } catch {
     return NextResponse.json(models.err_response('Failed to update script', 'INTERNAL'), { status: 500, headers: hdrs })
   }
+  // - flags (FFA/heartbeat/fast/dev) + a re-uploaded blob live in the bootstrap; bust its cache so   - \\
+  // - the loader picks the change up immediately instead of after the 5-min TTL (FFA "couldn't read  - \\
+  // - your script_key" bug: stale ffa=false bootstrap kept forcing the whitelist key path).           - \\
+  invalidate_bootstrap_cache(script_uuid)
   await Promise.all([
     script_cache_invalidate(script_uuid),
     account_details_cache_invalidate(owner_id),

@@ -10,6 +10,7 @@ import { component, error, log_error }                       from '@utils'
 import { get_api_key }                                       from '@managers/guild_config.manager'
 import { panel_get }                                         from '@managers/guild_panels.manager'
 import { parse_panel_button_id }                             from '@utils/panel_message_render'
+import { key_belongs_to_user }                               from '@commands/panel/buttons/_panel_actions'
 import * as aegis                                            from '@integrations/api/lua_aegis.api'
 
 // - pb:script_mobile:<panel_id> — opens a modal with `script_key="<key>";\n<loader>` pre-filled in a - \\
@@ -67,9 +68,18 @@ register_button('pb:script_mobile:', async (interaction: ButtonInteraction) => {
     return
   }
 
+  // - extra segment (when present) is the specific key's user_id chosen in Get Script — resolves the  -\\
+  // -  exact key for multi-key users. SECURITY: custom_ids are client-controlled, so we only honor it  -\\
+  // -  when it's genuinely one of the caller's keys; otherwise fall back to their canonical key by      -\\
+  // -  discord_id (never another user's key).                                                          -\\
+  let __identifier = interaction.user.id
+  if (__parsed.extra && await key_belongs_to_user(__api_key, __panel.project_uuid, interaction.user.id, __parsed.extra)) {
+    __identifier = __parsed.extra
+  }
+
   let __key: string | undefined
   try {
-    const r = await aegis.user_get(__api_key, __panel.project_uuid, interaction.user.id)
+    const r = await aegis.user_get(__api_key, __panel.project_uuid, __identifier)
     __key   = r.user_data?.user_key
   } catch (err) {
     const __code = error.extract_err_code(err)

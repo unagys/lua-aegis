@@ -137,3 +137,26 @@ export async function activity_exec_count_24h_by_script(script_id: string): Prom
   return count ?? 0
 
 }
+
+/**
+ * @description count exec rows in the activity (hot tier) table for a whole project in the last 24h.
+ *   the activity table carries a `project_id` column, so this is one count query — no per-script fan-out.
+ *   bounded by activity table retention (24h cron in migration 017), so it scans a small slice.
+ * @param {string} project_id
+ * @returns {Promise<number>}
+ */
+export async function activity_exec_count_24h_by_project(project_id: string): Promise<number> {
+
+  const __from = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+
+  const { count, error } = await get_supabase()
+    .from('activity')
+    .select('*', { count: 'exact', head: true })
+    .eq('project_id', project_id)
+    .eq('kind',       'exec')
+    .gte('created_at', __from)
+
+  if (error) return 0
+  return count ?? 0
+
+}

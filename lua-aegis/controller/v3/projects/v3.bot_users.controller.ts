@@ -107,25 +107,31 @@ export async function handle_bot_redeem(
 
   const { discord_id, key } = parsed.data
 
+  // - when allow_multiple_keys is on, a user may hold several keys — skip the 1-discord-per-project   - \\
+  // - gate so they can redeem more.                                                                   - \\
+  const __allow_multi = project.settings?.allow_multiple_keys ?? false
+
   // - enforce 1 discord per project before attempting any key lookup. CRITICAL: distinguish DB error  - \\
   // - from "row not found" — swallowing a transient Supabase error here lets a whitelisted user fall  - \\
   // - through to the "Invalid key" branch below, telling them their key is bad when actually the      - \\
   // - lookup just failed. surface a 500 instead so the client can retry.                              - \\
-  let existing_user: users_dal.user_row | null
-  try {
-    existing_user = await users_dal.user_by_discord(project.id, discord_id)
-  } catch (e) {
-    console.log('[ - BOT_REDEEM - ] user_by_discord failed:', (e as Error).message)
-    return NextResponse.json(
-      models.err_response('Failed to check existing whitelist — please try again', 'INTERNAL'),
-      { status: 500, headers: hdrs },
-    )
-  }
-  if (existing_user) {
-    return NextResponse.json(
-      models.err_response('This Discord user already has a key in this project', 'ALREADY_HAS_KEY'),
-      { status: 409, headers: hdrs },
-    )
+  if (!__allow_multi) {
+    let existing_user: users_dal.user_row | null
+    try {
+      existing_user = await users_dal.user_by_discord(project.id, discord_id)
+    } catch (e) {
+      console.log('[ - BOT_REDEEM - ] user_by_discord failed:', (e as Error).message)
+      return NextResponse.json(
+        models.err_response('Failed to check existing whitelist — please try again', 'INTERNAL'),
+        { status: 500, headers: hdrs },
+      )
+    }
+    if (existing_user) {
+      return NextResponse.json(
+        models.err_response('This Discord user already has a key in this project', 'ALREADY_HAS_KEY'),
+        { status: 409, headers: hdrs },
+      )
+    }
   }
 
   // - resolve Discord username + avatar server-side (cached). bot no longer pass-throughs these on -\\

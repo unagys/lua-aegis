@@ -11,7 +11,8 @@ import * as account_registry              from '@core/database/dal/account_regis
 import { plan_allows_ffa }                from '@/lib/plan_limits'
 import * as plan_enforcement              from '@core/security/plan_enforcement'
 import { wrap_script_static }            from '@core/loader/wrap_script'
-import { obfuscate_and_store }           from '@core/loader/luraph'
+import { obfuscate_and_store,
+         obfuscate_error_response }      from '@core/loader/luraph'
 import { account_details_cache_invalidate } from '@core/cache/account_details_cache'
 import type { project_script_item }      from '@/models'
 
@@ -204,6 +205,7 @@ export async function handle_create_script(
       injection_id         : null,
       scheduled_restart_at : null,
       scheduled_restart_key: null,
+      total_executions     : 0,
     })
   } catch {
     return NextResponse.json(models.err_response('Failed to create script', 'INTERNAL'), { status: 500, headers: hdrs })
@@ -224,11 +226,9 @@ export async function handle_create_script(
     if (!__obf.ok) {
       await plan_enforcement.refund_obfuscation(owner_id)
       await projects.script_delete(row.id, project.id).catch(() => {})
-      console.log(`[ - CREATE SCRIPT - ] obfuscation failed, row rolled back: ${__obf.error}`)
-      return NextResponse.json(
-        models.err_response('Script obfuscation is temporarily unavailable — script was not saved. Please try again in a moment.', 'OBFUSCATION_UNAVAILABLE'),
-        { status: 503, headers: hdrs },
-      )
+      console.error(`[ - CREATE SCRIPT - ] obfuscation failed, row rolled back: ${__obf.error}`)
+      const __er = obfuscate_error_response(__obf.error, 'create')
+      return NextResponse.json(models.err_response(__er.message, __er.code), { status: __er.status, headers: hdrs })
     }
     // - bust /accounts/details cache so the /scripts page "Obfuscations Left" counter reflects     - \\
     // - the freshly-consumed quota slot on next fetch. parallel patch in v3.script_manage already   - \\

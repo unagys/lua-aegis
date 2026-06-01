@@ -29,6 +29,7 @@ export interface script_config {
   roblox_account_limit : number
   allow_hwid_reset     : boolean
   allow_hwid_sharing   : boolean
+  allow_multiple_keys  : boolean
   hwid_reset_cooldown  : number
   hwidless_keys        : boolean
 }
@@ -85,6 +86,7 @@ export default function ProjectLayout({ children }: { children: ReactNode }) {
     roblox_account_limit: 1,
     allow_hwid_reset    : true,
     allow_hwid_sharing  : false,
+    allow_multiple_keys : false,
     hwid_reset_cooldown : 24,
     hwidless_keys       : false,
   })
@@ -112,6 +114,7 @@ export default function ProjectLayout({ children }: { children: ReactNode }) {
           roblox_account_limit: s.rbx_account_limit,
           allow_hwid_reset    : s.allow_hwid_reset,
           allow_hwid_sharing  : s.allow_hwid_cloned_keys,
+          allow_multiple_keys : s.allow_multiple_keys,
           hwid_reset_cooldown : s.hwid_reset_cd,
           hwidless_keys       : s.hwidless,
         })
@@ -139,6 +142,7 @@ export default function ProjectLayout({ children }: { children: ReactNode }) {
           hwid_reset_cd_h       : script_cfg.hwid_reset_cooldown,
           allow_hwid_reset      : script_cfg.allow_hwid_reset,
           allow_hwid_cloned_keys: script_cfg.allow_hwid_sharing,
+          allow_multiple_keys   : script_cfg.allow_multiple_keys,
           hwidless              : script_cfg.hwidless_keys,
           exec_logs_wh          : webhooks.execution_logs,
           alert_logs_wh         : webhooks.alert_logs,

@@ -210,10 +210,70 @@ export type obfuscate_result =
   | { ok: true ; data: string }
   | { ok: false; error: string }
 
+// - coarse buckets for a luraph failure. capacity = the VM compiler ran out of registers for an   - \\
+// - oversized/heavy chunk (deterministic, but lighter settings may fit it). content = the source   - \\
+// - itself won't compile (syntax). transient = network / 5xx / server-side timeout (retry helps).   - \\
+export type obfuscate_error_kind = 'capacity' | 'content' | 'transient'
+
+/**
+ * @description classify a raw luraph error string into a coarse category so callers can pick an
+ *   accurate user message and decide whether retrying (or laddering down settings) is worthwhile.
+ * @param {string} error - raw error string from obfuscate_lua / obfuscate_and_store
+ * @returns {obfuscate_error_kind}
+ */
+export function classify_obfuscate_error(error: string): obfuscate_error_kind {
+
+  const e = (error || '').toLowerCase()
+  if (e.includes('too many registers') || e.includes('out of registers'))                 return 'capacity'
+  if (e.includes('syntax') || e.includes('unexpected') || e.includes('expected ') ||
+      e.includes('parse')  || e.includes('compiler error') || e.includes("'<eof>'"))       return 'content'
+  return 'transient'
+
+}
+
+export type obfuscate_error_response_parts = { message: string; code: string; status: number }
+
+/**
+ * @description map an obfuscation failure to the user-facing message + envelope code + HTTP status.
+ *   capacity / content failures are deterministic (the same upload fails again) so they surface as
+ *   422 with actionable copy; transient failures stay 503 "try again". no vendor / mechanism names
+ *   leak into the copy — only the product's own "obfuscate" vocabulary.
+ * @param {string} error - raw error from obfuscate_and_store
+ * @param {'create' | 'patch'} context - whether the script was being created or edited
+ * @returns {obfuscate_error_response_parts}
+ */
+export function obfuscate_error_response(error: string, context: 'create' | 'patch'): obfuscate_error_response_parts {
+
+  const __what = context === 'create' ? 'script was not saved' : 'your changes were not saved'
+
+  switch (classify_obfuscate_error(error)) {
+    case 'capacity':
+      return {
+        message: `Your script is too large or complex to obfuscate — ${__what}. Reduce its size or split it into smaller scripts, then try again.`,
+        code   : 'OBFUSCATION_TOO_COMPLEX',
+        status : 422,
+      }
+    case 'content':
+      return {
+        message: `Your script couldn't be obfuscated — ${__what}. Check it for syntax errors and try again.`,
+        code   : 'OBFUSCATION_SCRIPT_INVALID',
+        status : 422,
+      }
+    default:
+      return {
+        message: `Script obfuscation is temporarily unavailable — ${__what}. Please try again in a moment.`,
+        code   : 'OBFUSCATION_UNAVAILABLE',
+        status : 503,
+      }
+  }
+
+}
+
 /**
  * @description obfuscate a lua script via the luraph cloud API. soft-fail on any error: returns
- *   { ok: false, error } instead of throwing, so the caller can fall back to the un-obfuscated
- *   wrap. polls getJobStatus up to 2 times (≤ 2 min total) before giving up.
+ *   { ok: false, error } instead of throwing, so the caller can surface an accurate message
+ *   (see classify_obfuscate_error / obfuscate_error_response) and never store plaintext. always
+ *   runs at full strength — a script luraph can't compile is reported, not silently downgraded.
  *
  *   call this AFTER wrap_script_static + validate_wrapped — luraph operates on the wrapped output
  *   so the auth gate bytes also get obfuscated, making the gate harder to locate and patch out.
@@ -250,8 +310,9 @@ export async function obfuscate_lua(source: string, file_name: string): Promise<
       false,   // - enforceSettings — let node fill missing options with defaults; we still pass our preferred set - \\
     )
 
-    // - poll up to 2× (each call blocks up to 60s) before giving up. luraph allows up to 3 polls per - \\
-    // - job, but 2 minutes total wait is already a lot for an upload — skip after 2 retries.          - \\
+    // - poll up to 2× (each getJobStatus blocks server-side until the job finishes, up to ~60s). a  - \\
+    // - finished job returns success OR a hard compiler error; a "not finished" string means the    - \\
+    // - server-side wait elapsed first — retry once more before giving up.                           - \\
     let last_error = 'luraph_timeout'
     for (let attempt = 0; attempt < 2; attempt++) {
       const status = await client.getJobStatus(jobId)
@@ -259,11 +320,9 @@ export async function obfuscate_lua(source: string, file_name: string): Promise<
         const { data } = await client.downloadResult(jobId)
         return { ok: true, data: typeof data === 'string' ? data : String(data) }
       }
-      last_error = status.error || 'unknown'
-      if (last_error !== 'luraph_timeout' && last_error.toLowerCase().indexOf('not finished') === -1) {
-        // - hard error (not a still-processing signal) — abort retry loop - \\
-        break
-      }
+      last_error   = status.error || 'unknown'
+      const __wait = last_error.toLowerCase()
+      if (__wait.indexOf('not finished') === -1 && __wait.indexOf('not yet finished') === -1) break
     }
 
     return { ok: false, error: last_error }
@@ -301,7 +360,8 @@ export async function obfuscate_and_store(
 
   const obf = await obfuscate_lua(wrapped_text, `${script_id}.lua`)
   if (!obf.ok) {
-    console.log(`[ - LURAPH SYNC - ] ${script_id} obfuscation failed (${Date.now() - __started}ms): ${obf.error}`)
+    // - console.error (not log) so it survives next.config removeConsole and is visible in dev + prod - \\
+    console.error(`[ - LURAPH SYNC - ] ${script_id} obfuscation failed (${Date.now() - __started}ms): ${obf.error}`)
     return { ok: false, error: obf.error }
   }
 
@@ -345,7 +405,7 @@ export async function obfuscate_and_store(
     console.log(`[ - LURAPH SYNC - ] ${script_id} done (${Date.now() - __started}ms) → ${obf_key} [fmt${__obf_format}]`)
     return { ok: true, key: obf_key, size: obf_buf.length }
   } catch (e) {
-    console.log(`[ - LURAPH SYNC - ] ${script_id} persist failed (${Date.now() - __started}ms): ${(e as Error).message}`)
+    console.error(`[ - LURAPH SYNC - ] ${script_id} persist failed (${Date.now() - __started}ms): ${(e as Error).message}`)
     return { ok: false, error: (e as Error).message || 'persist_failed' }
   }
 

@@ -191,6 +191,7 @@ export async function handle_accounts_details(req: NextRequest, params: { accoun
         hwid_reset_cd         : s.hwid_reset_cd_h        ?? 24,
         allow_hwid_reset      : s.allow_hwid_reset       ?? true,
         allow_hwid_cloned_keys: s.allow_hwid_cloned_keys ?? false,
+        allow_multiple_keys   : s.allow_multiple_keys    ?? false,
         hwidless              : s.hwidless               ?? false,
       },
       scripts: (row.scripts ?? []).map(sc => ({

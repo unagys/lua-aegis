@@ -16,6 +16,11 @@ const __format2_min_lv_path = join(process.cwd(), 'core', 'loader', '.format2_mi
 // - unix-seconds timestamp baked by build_loader.ts. loaders with lv < this value get kicked.   - \\
 // - defaults to 0 (accept all) until first build-loader run writes the file.                     - \\
 export const __MIN_LOADER_VERSION: number = (() => {
+  // - DEV: the luaegisinit route serves the plain template with loader_version forced to 0          - \\
+  // - ("accepts all loaders"). a leftover .min_loader_version from a local build-loader run would    - \\
+  // - then reject EVERY dev loader (0 < stamp) → OUTDATED_LOADER self-DoS. mirror the serve side:     - \\
+  // - dev accepts all. prod still reads the file — the gate is a prod-only anti-rollback mechanism.   - \\
+  if (process.env.NODE_ENV !== 'production') return 0
   try {
     if (!existsSync(__min_lv_path)) return 0
     const raw = readFileSync(__min_lv_path, 'utf-8').trim()
@@ -29,6 +34,10 @@ export const __MIN_LOADER_VERSION: number = (() => {
 // - minimum loader_version allowed to receive a format-2 (re-keyed) body. MAX = fail-closed until - \\
 // - the rollout writes the file on the VPS.                                                       - \\
 export const __FORMAT2_MIN_LOADER_VERSION: number = (() => {
+  // - DEV: the dev template loader (version 0) is always new enough to decode a format-2 body, so   - \\
+  // - accept all in dev (0) instead of the fail-closed MAX that would OUTDATED_LOADER-brick local    - \\
+  // - format-2 testing. prod keeps the MAX-until-the-rollout-writes-the-file fail-closed default.    - \\
+  if (process.env.NODE_ENV !== 'production') return 0
   try {
     if (!existsSync(__format2_min_lv_path)) return Number.MAX_SAFE_INTEGER
     const raw = readFileSync(__format2_min_lv_path, 'utf-8').trim()

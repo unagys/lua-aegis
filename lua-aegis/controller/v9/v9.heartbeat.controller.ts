@@ -8,6 +8,7 @@ import * as outbound                 from '@core/database/dal/outbound_messages'
 import * as ws_registry              from '@core/realtime/ws_registry'
 import { derive_envelope_key }       from '@core/crypto/envelope'
 import * as v9                       from './_v9_envelope'
+import * as blacklist               from '@core/blacklist/blacklist_config'
 import { __auth_uuid_re,
          __hb_extend_s }              from '@/lib/constants'
 import * as env                      from '@/lib/env'
@@ -36,10 +37,10 @@ interface v9_heartbeat_body {
  */
 export async function handle_v9_heartbeat(req: NextRequest): Promise<NextResponse> {
 
-  // - no per-IP rate limit: heartbeat is fully authenticated (AK1 + envelope HMAC + session binding).  - \\
+  // - no per-IP rate limit: heartbeat is fully authenticated (AK1 + envelope HMAC + single-use nonce). - \\
   // - legit traffic = 3/min per session but shared NAT (Roblox datacenter egress) means a single IP    - \\
   // - hosts many concurrent sessions, and a cap here just kicks real players. credential brute force    - \\
-  // - is impossible — heartbeat needs a valid server-issued session_id that came out of /v9/start.       - \\
+  // - is impossible — heartbeat needs a valid server-issued session_id + per-session envelope key.       - \\
   const ip      = middleware.get_client_ip(req)
   const hdrs    = {}
 
@@ -78,7 +79,11 @@ export async function handle_v9_heartbeat(req: NextRequest): Promise<NextRespons
   if (!parsed.ok) {
     if (parsed.reason === 'envelope_sig') {
       const __uname_hb1 = typeof __session_meta.roblox_username === 'string' ? __session_meta.roblox_username : null
-      return v9.v9_tamper_kick({ type_code: 1, opts, ip_hash: __ip_hash, project_id: __raw_session.project_id ?? '', ban_duration_s: null, user_id: __raw_session.user_id ?? null, hwid_hash: __raw_session.hwid_hash ?? null, roblox_username: __uname_hb1 })
+      // - envelope forge (type 1): a wrong HMAC over a valid nonce can only come from an attacker, but - \\
+      // - we ban TEMPORARILY (not permanently) so a transient envelope/clock bug can't lock a real     - \\
+      // - user out forever. duration sourced from _tamper_blacklist.json (invalid_signature → tune     - \\
+      // - there). nonce single-use + envelope HMAC remain the actual gate.                              - \\
+      return v9.v9_tamper_kick({ type_code: 1, opts, ip_hash: __ip_hash, project_id: __raw_session.project_id ?? '', ban_duration_s: blacklist.invalid_signature_ban_seconds(), user_id: __raw_session.user_id ?? null, hwid_hash: __raw_session.hwid_hash ?? null, roblox_username: __uname_hb1 })
     }
     return parsed.response
   }
@@ -109,7 +114,14 @@ export async function handle_v9_heartbeat(req: NextRequest): Promise<NextRespons
     ? await hash.hash_hwid(__exec_fp.fingerprint, __sec)
     : body.hwid
 
-  // !!! BINDING ENFORCEMENT !!! \\
+  // !!! BINDING (HWID enforcement REMOVED) !!! \\
+  // - HWID re-check at heartbeat was removed. executor fingerprints drift between requests on some   - \\
+  // - executors (Delta etc) — /v9/start already TOLERATES this and commits whatever it sees, so       - \\
+  // - re-enforcing the bound HWID every ~20s permanently banned legitimate users (tamper type 3) on a - \\
+  // - benign drift. the envelope HMAC + single-use nonce already prove session ownership; and when no  - \\
+  // - fingerprint header is injected the heartbeat body.hwid is attacker-supplied anyway, so the check - \\
+  // - added little real security while generating false-positive permanent bans. HWID is still gated   - \\
+  // - at /v9/init (kick is recoverable via reset). here: never ban, never kill on HWID/IP drift.        - \\
   const __binding = await sessions_dal.session_check_binding(
     session_id,
     __raw_session.project_id ?? '',
@@ -119,20 +131,11 @@ export async function handle_v9_heartbeat(req: NextRequest): Promise<NextRespons
   if (__binding === 'not_found') {
     return v9.v9_unauthorized('session_not_found', opts, ip_hash, { session_id })
   }
-  if (__binding === 'mismatch') {
-    // - HWID changed = tamper type 3. different device using a stolen session. force-expire +       - \\
-    // - permanent ban so the bound credentials can't be reused even with a fresh /v9/init.           - \\
-    if (__raw_session.project_id) {
-      await sessions_dal.session_force_expire(session_id, __raw_session.project_id).catch(() => {})
-    }
-    const __uname_hb3 = typeof __session_meta.roblox_username === 'string' ? __session_meta.roblox_username : null
-    return v9.v9_tamper_kick({ type_code: 3, opts, ip_hash, project_id: __raw_session.project_id ?? '', ban_duration_s: null, user_id: __raw_session.user_id ?? null, hwid_hash: probe_hwid, roblox_username: __uname_hb3, meta: { session_id, bound_vs_probe: 'hwid_diff' } })
-  }
-  if (__binding === 'ip_changed') {
-    // - HWID same, IP different. normal behavior: mobile network switch, ISP DHCP renewal, VPN     - \\
-    // - reconnect. audit-only (no ban, no session kill). update the stored IP so next heartbeat     - \\
-    // - matches — prevents repeated ip_changed audit floods for the same roaming event.             - \\
-    audit.audit_auth_failure({ reason: 'ip_roamed', endpoint: 'v9.heartbeat', ip_hash, session_id })
+  if (__binding === 'mismatch' || __binding === 'ip_changed') {
+    // - HWID and/or IP drifted. both benign now: HWID drift = unstable executor fingerprint; IP drift = - \\
+    // - mobile / DHCP / VPN roaming. audit-only, then refresh the bound IP so the same roam doesn't      - \\
+    // - re-audit on every subsequent beat. bound HWID is intentionally left as-is (no longer enforced).  - \\
+    audit.audit_auth_failure({ reason: __binding === 'mismatch' ? 'binding_mismatch' : 'ip_roamed', endpoint: 'v9.heartbeat', ip_hash, session_id })
     await sessions_dal.session_update_bound_ip(session_id, __raw_session.project_id ?? '', ip_hash).catch(() => {})
   }
   if (__binding === 'unbound') {

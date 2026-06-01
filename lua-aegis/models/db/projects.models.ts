@@ -6,6 +6,7 @@ export interface project_settings {
   hwid_reset_cd_h       : number
   allow_hwid_reset      : boolean
   allow_hwid_cloned_keys: boolean
+  allow_multiple_keys   : boolean
   hwidless              : boolean
   exec_logs_wh          : string | null
   alert_logs_wh         : string | null
@@ -18,6 +19,7 @@ export const __default_settings: project_settings = {
   hwid_reset_cd_h       : 24,
   allow_hwid_reset      : true,
   allow_hwid_cloned_keys: false,
+  allow_multiple_keys   : false,
   hwidless              : false,
   exec_logs_wh          : null,
   alert_logs_wh         : null,
@@ -64,6 +66,8 @@ export interface script_row {
   // - is still written for runtime enforcement; this is the dashboard's source of truth.          - \\
   scheduled_restart_at : number | null
   scheduled_restart_key: string | null
+  // - lifetime exec counter, atomically incremented on every exec (FFA + whitelisted). NOT NULL default 0. - \\
+  total_executions     : number
   created_at           : string
   updated_at           : string
 }

@@ -96,18 +96,21 @@ export function panel_link(panel: { guild_id: string; channel_id: string; messag
 }
 
 /**
- * @description parse a `pb:<action>:<panel_id>` custom_id into its parts. returns null on malformed
- *   input (stale custom_id, bot version mismatch).
+ * @description parse a `pb:<action>:<panel_id>[:<extra>]` custom_id into its parts. panel_id is a
+ *   UUID (no colons). `extra` is an optional 4th segment — e.g. the chosen key's user_id that
+ *   Mobile Copy threads through so a multi-key user gets the same key they selected in Get Script.
+ *   returns null on malformed input (stale custom_id, bot version mismatch).
  * @param {string} custom_id
- * @returns {{ action: string; panel_id: string } | null}
+ * @returns {{ action: string; panel_id: string; extra?: string } | null}
  */
-export function parse_panel_button_id(custom_id: string): { action: string; panel_id: string } | null {
+export function parse_panel_button_id(custom_id: string): { action: string; panel_id: string; extra?: string } | null {
 
   const __parts = custom_id.split(':')
   if (__parts.length < 3 || __parts[0] !== 'pb') return null
   const __action   = __parts[1]
-  const __panel_id = __parts.slice(2).join(':')
+  const __panel_id = __parts[2]
+  const __extra    = __parts[3]
   if (!__action || !__panel_id) return null
-  return { action: __action, panel_id: __panel_id }
+  return { action: __action, panel_id: __panel_id, extra: __extra || undefined }
 
 }

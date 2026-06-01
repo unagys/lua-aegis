@@ -171,6 +171,33 @@ export async function user_by_discord(
 }
 
 /**
+ * @description list EVERY row (key) a discord user holds in this project. unlike user_by_discord
+ *   (which returns a single canonical row), this returns all keys — powers the panel key-selector
+ *   when allow_multiple_keys is on. oldest-first so the list order is stable across calls.
+ * @param {string} project_id
+ * @param {string} discord_id - discord snowflake
+ * @returns {Promise<user_row[]>} empty when the user holds no keys
+ */
+export async function users_all_by_discord(
+
+  project_id: string,
+  discord_id: string,
+
+): Promise<user_row[]> {
+
+  const { data, error } = await get_supabase()
+    .from('users')
+    .select('*')
+    .eq('project_id', project_id)
+    .eq('discord_id', discord_id)
+    .order('created_at', { ascending: true })
+
+  if (error) throw error
+  return (data as user_row[] | null) ?? []
+
+}
+
+/**
  * @description bulk-presence check: given a discord_id list, return the subset already present as a
  *   claimed `users` row for this project. used by /users POST bulk to dedupe in ONE query (chunked
  *   internally) instead of N per-id SELECTs.

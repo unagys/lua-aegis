@@ -367,6 +367,9 @@ export async function handle_users_import(
   if (!gate.ok) return gate.response
   const { owner_id, project, hdrs } = gate
 
+  // - allow_multiple_keys on → don't pre-skip already-whitelisted ids; mint a key for every entry. - \\
+  const __allow_multi = project.settings?.allow_multiple_keys ?? false
+
   const script_id = project.scripts?.[0]?.id
   if (!script_id) {
     return NextResponse.json(models.err_response('Project has no scripts to bind keys to', 'NO_SCRIPTS'), { status: 400, headers: hdrs })
@@ -405,16 +408,17 @@ export async function handle_users_import(
   }
   const __unique_entries = Array.from(__by_did.values())
 
-  // - PRE-SKIP EXISTING — query users for ids already whitelisted in this project. these would hit   - \\
-  // - the `users_project_discord_legacy_uniq` partial index; the DAL's onConflict is set to drop them - \\
-  // - silently, but the partial-index inference can fail when an inserted row carries a non-null      - \\
-  // - reward_id (different partial scope), so pre-skipping avoids the whole upsert hazard.            - \\
-  let __existing_set: Set<string>
-  try {
-    __existing_set = await users_dal.users_existing_discord_ids(project.id, __unique_entries.map(e => e.discord_id))
-  } catch (e) {
-    console.log('[ - USERS_IMPORT - ] users_existing_discord_ids failed:', (e as Error).message)
-    return NextResponse.json(models.err_response('Failed to check existing whitelist', 'INTERNAL'), { status: 500, headers: hdrs })
+  // - PRE-SKIP EXISTING — query users for ids already whitelisted in this project, so re-importing   - \\
+  // - the same id doesn't mint a duplicate. skipped entirely when allow_multiple_keys is on (every   - \\
+  // - entry then gets its own key).                                                                  - \\
+  let __existing_set: Set<string> = new Set()
+  if (!__allow_multi) {
+    try {
+      __existing_set = await users_dal.users_existing_discord_ids(project.id, __unique_entries.map(e => e.discord_id))
+    } catch (e) {
+      console.log('[ - USERS_IMPORT - ] users_existing_discord_ids failed:', (e as Error).message)
+      return NextResponse.json(models.err_response('Failed to check existing whitelist', 'INTERNAL'), { status: 500, headers: hdrs })
+    }
   }
 
   const __already: Array<{ discord_id: string; reason: 'already_whitelisted' }> = []

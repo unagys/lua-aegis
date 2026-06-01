@@ -194,6 +194,10 @@ export async function handle_users_post(
   if (!ctx.ok) return ctx.response
   const { account_id, project, hdrs } = ctx
 
+  // - when the project allows multiple keys per user, every whitelist issues a fresh key — skip the - \\
+  // - "already whitelisted" pre-checks (single + bulk dedupe) so a user can stack keys.             - \\
+  const __allow_multi = project.settings?.allow_multiple_keys ?? false
+
   let body: unknown
   try { body = await req.json() }
   catch { return NextResponse.json(models.err_response('Invalid JSON', 'BAD_REQUEST'), { status: 400, headers: hdrs }) }
@@ -219,13 +223,16 @@ export async function handle_users_post(
     }
 
     // - 1. dedupe within the batch + against existing claimed users in ONE chunked SELECT (500/IN). - \\
+    // -    when allow_multiple_keys is on we skip the existing-user pre-skip → every id gets a key.  - \\
     const __unique = Array.from(new Set(parsed.data.discord_ids))
-    let __existing: Set<string>
-    try {
-      __existing = await users_dal.users_existing_discord_ids(project.id, __unique)
-    } catch (e) {
-      console.log('[ - USERS_UNIFIED - ] bulk dedupe lookup failed:', (e as Error).message)
-      return NextResponse.json(models.err_response('Failed to check existing users', 'INTERNAL'), { status: 500, headers: hdrs })
+    let __existing: Set<string> = new Set()
+    if (!__allow_multi) {
+      try {
+        __existing = await users_dal.users_existing_discord_ids(project.id, __unique)
+      } catch (e) {
+        console.log('[ - USERS_UNIFIED - ] bulk dedupe lookup failed:', (e as Error).message)
+        return NextResponse.json(models.err_response('Failed to check existing users', 'INTERNAL'), { status: 500, headers: hdrs })
+      }
     }
 
     const __to_issue = __unique.filter(__did => !__existing.has(__did))
@@ -358,12 +365,14 @@ export async function handle_users_post(
     return NextResponse.json(models.err_response(__exp.message, 'VALIDATION'), { status: 422, headers: hdrs })
   }
 
-  const __existing = await users_dal.user_by_discord(project.id, parsed.data.discord_id).catch(() => null)
-  if (__existing) {
-    return NextResponse.json(
-      models.err_response('User is already whitelisted on this project', 'ALREADY_HAS_KEY'),
-      { status: 409, headers: hdrs },
-    )
+  if (!__allow_multi) {
+    const __existing = await users_dal.user_by_discord(project.id, parsed.data.discord_id).catch(() => null)
+    if (__existing) {
+      return NextResponse.json(
+        models.err_response('User is already whitelisted on this project', 'ALREADY_HAS_KEY'),
+        { status: 409, headers: hdrs },
+      )
+    }
   }
 
   // - per-plan active-keys cap. atomically reserve 1 slot; refund on issue failure. - \\
