@@ -569,23 +569,80 @@ lua_aegis.hwid = {}
 -- !! ==============================================================================        !! \\
 do
 
-    -- - resolved_hwid is empty until server's /v9/init response provides the canonical hwid - \\
-    -- - via hwid.set(). executor header is the single source of truth — no client-side      - \\
-    -- - generation, no UGS TutorialState fallback. empty (not nil) so downstream tostring   - \\
-    -- - + concat sites never see a 'nil' literal.                                             - \\
-    local __resolved_hwid = ''
+    -- - resolved_hwid is empty until either read_pin() loads a stored pin OR /v9/init responds.   - \\
+    -- - PINNED-HWID: the FIRST canonical __hwid the server issues (= hash of the first executor    - \\
+    -- - header) is persisted bit-by-bit in UserGameSettings TutorialState — a LOCAL, per-device    - \\
+    -- - file (GlobalBasicSettings_*.xml, NotReplicated, survives rejoin/restart). on later runs    - \\
+    -- - the loader replays this stable pin instead of the live header, so executors that drift     - \\
+    -- - their fingerprint each session (Delta) or omit it (Potassium) no longer false-mismatch.    - \\
+    -- - the pin is the 64-char sha256-hex __hwid → 256 bits. all UGS access is pcall-guarded so     - \\
+    -- - executors without UserGameSettings degrade to "no pin" (falls back to live header).         - \\
+    local __resolved_hwid  = ''
+    local __pin_prefix     = '__ae_p1_'              -- - bump p1→p2 to invalidate all stored pins - \\
+    local __hex            = '0123456789abcdef'
+    local __hex_rev        = {}
+    for __i = 1, 16 do __hex_rev[__hex:sub(__i, __i)] = __i - 1 end
+
+    -- - read the stored pin. returns a 64-hex string or nil (no pin / unsupported executor / bad). - \\
+    lua_aegis.hwid.read_pin = function()
+
+        local __out = nil
+        pcall(function()
+            local __s = UserSettings():GetService('UserGameSettings')
+            if not __s:GetTutorialState(__pin_prefix) then return end          -- - no pin marker - \\
+            local __chars = {}
+            local __bit_index = 0
+            for __c = 1, 64 do
+                local __nibble = 0
+                local __w = 1
+                for _ = 1, 4 do
+                    if __s:GetTutorialState(__pin_prefix .. __bit_index) then __nibble = __nibble + __w end
+                    __w = __w * 2
+                    __bit_index = __bit_index + 1
+                end
+                __chars[__c] = __hex:sub(__nibble + 1, __nibble + 1)
+            end
+            local __candidate = table.concat(__chars)
+            if __candidate:match('^[0-9a-f]+$') and #__candidate == 64 then __out = __candidate end
+        end)
+        return __out
+
+    end
+
+    -- - persist the pin ONCE (write-once). called from set() on the first canonical __hwid. never  - \\
+    -- - overwrites an existing pin — that's what keeps the device id stable across drift.            - \\
+    local function __write_pin(value)
+        pcall(function()
+            local __s = UserSettings():GetService('UserGameSettings')
+            if __s:GetTutorialState(__pin_prefix) then return end             -- - already pinned - \\
+            local __bit_index = 0
+            for __c = 1, 64 do
+                local __nibble = __hex_rev[value:sub(__c, __c)] or 0
+                local __w = 1
+                for _ = 1, 4 do
+                    __s:SetTutorialState(__pin_prefix .. __bit_index, bit32.band(__nibble, __w) ~= 0)
+                    __w = __w * 2
+                    __bit_index = __bit_index + 1
+                end
+            end
+            __s:SetTutorialState(__pin_prefix, true)                          -- - marker LAST so a - \\
+            -- - half-written pin (crash mid-loop) reads as "no pin" → re-pinned cleanly next run.   - \\
+        end)
+    end
 
     lua_aegis.hwid.get = function()
         return __resolved_hwid
     end
 
-    -- - called from __auth_init after /init returns. server's __hwid is the canonical hash     - \\
-    -- - (hash_hwid(executor_header_fingerprint, SESSION_SECRET)) — by adopting it we guarantee - \\
-    -- - every subsequent identifier (session.info.hwid, LGS_CurrentHWID, heartbeat URLs)       - \\
-    -- - matches what the server has bound for this session.                                     - \\
+    -- - called from __auth_init after /init returns. server's __hwid is the canonical hash         - \\
+    -- - (= the pin we sent, or hash(header) on first run). adopt it AND pin it (write-once) so the - \\
+    -- - next run replays the same stable value. only pins the 64-hex canonical shape.               - \\
     lua_aegis.hwid.set = function(server_hwid)
         if type(server_hwid) == 'string' and #server_hwid > 0 then
             __resolved_hwid = server_hwid
+            if server_hwid:match('^[0-9a-f]+$') and #server_hwid == 64 then
+                __write_pin(server_hwid)
+            end
         end
     end
 
@@ -3416,9 +3473,12 @@ lua_aegis.bootstrapper.steps = {
         end)
         -- - j = game.JobId — Roblox server-instance UUID, sent for execution-log webhooks. empty in - \\
         -- - Studio testing (game.JobId=""), which the server maps to "unknown" in the Discord payload. - \\
+        -- - h = PINNED-HWID: the stored device pin (canonical __hwid from a prior run). server uses it - \\
+        -- - as the device id instead of the drifting live header; nil/'' on first run → server falls   - \\
+        -- - back to hashing the live header (and echoes __hwid which we then pin).                       - \\
         local __init_body = {
             p  = config.script_uuid .. '|' .. stdlib.tostring(game.PlaceId),
-            h  = ctx.local_hwid,
+            h  = ctx.device_pin or '',
             d  = __executor_label,
             r  = __player_region,
             v  = version_nodots,
@@ -3643,10 +3703,16 @@ lua_aegis.bootstrapper.steps = {
         -- - signature_parts is computed above and discarded; the envelope_key (per-session) replaces  - \
         -- - the prove-knowledge-of-key check that v8's `s` signature provided.                        - \
         local _ = signature_parts                                                                   -- - keep var alive for symmetry with v8 dev_mode dumps - \
+        -- - h = PINNED-HWID: after /init, ctx.local_hwid IS the canonical __hwid (the pin). send it so - \\
+        -- - /start commits the STABLE pin as the binding instead of re-hashing the drifting live       - \\
+        -- - header — otherwise /start would overwrite the binding and /init would false-mismatch next  - \\
+        -- - run. only the 64-hex canonical shape is sent; anything else omitted (server falls back).    - \\
+        local __pin_for_start = (type(ctx.local_hwid) == 'string' and ctx.local_hwid:match('^[0-9a-f]+$') and #ctx.local_hwid == 64) and ctx.local_hwid or nil
         local auth_envelope = lua_aegis.envelope.seal({
             sd = ctx.bsdata_seed,
             va = ctx.verifier_a,
             vb = ctx.verifier_b,
+            h  = __pin_for_start,
         }, ctx.session_envelope_key)
         local auth_token = lua_aegis.ak1.encrypt(auth_envelope, user_key)
 
@@ -4459,6 +4525,7 @@ do
     local __sealed_execute_script      = __sealed_steps_table.__execute_script
     local __sealed_setup_heartbeat     = __sealed_steps_table.__setup_heartbeat
     local __sealed_hwid_get            = lua_aegis.hwid.get
+    local __sealed_hwid_read_pin       = lua_aegis.hwid.read_pin
 
 --#region ══╗ Orchestrator (run) ╔══════════════════════════════════════════════════════════
 --# orchestrator: wires the steps into a linear pipeline. early-exits on any false return
@@ -4484,10 +4551,14 @@ lua_aegis.bootstrapper.run = function()
     ctx.bsdata_seed     = ctx.bsdata[1] or 0
     ctx.verifier_a      = ctx.bsdata[6] or 0
     ctx.verifier_b      = ctx.bsdata[7] or 0
-    ctx.local_hwid      = __sealed_hwid_get()
+    -- - PINNED-HWID: load the stored device pin (canonical __hwid from a previous run) BEFORE /init - \\
+    -- - so __auth_init can replay it as body.h. nil → first run / unsupported executor → server uses - \\
+    -- - the live header. hwid.set() (post-/init) overwrites this with the canonical value + re-pins.  - \\
+    ctx.device_pin      = __sealed_hwid_read_pin and __sealed_hwid_read_pin() or nil
+    ctx.local_hwid      = ctx.device_pin or __sealed_hwid_get()
     ctx.auth_start_time = os.clock()
 
-    lua_aegis.dev.log('hwid', 'local_hwid=' .. ctx.stdlib.tostring(ctx.local_hwid))
+    lua_aegis.dev.log('hwid', 'local_hwid=' .. ctx.stdlib.tostring(ctx.local_hwid) .. ' pin=' .. ctx.stdlib.tostring(ctx.device_pin ~= nil))
 
     -- - sync sebelum request sesi pertama: set __resolved_base_url + __clock_offset. never aborts. - \\
     __sealed_sync_nodes(ctx)
