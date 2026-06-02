@@ -31,6 +31,12 @@ const __PL_RATE_MAX       = 60
 // - sees start_response.s. NOT '! '-prefixed (that would read as a server error).                       - \\
 const __FORMAT2_PRELOAD_MARKER = 'aegis_format2_body_delivered_at_start_v1'
 
+// - Layer A flag: when on, format-1 scripts ALSO withhold the body here (placeholder) and deliver it - \\
+// - re-keyed at /start — closing the /pl cdn_key leak without re-upload. OFF → legacy cdn_key serve.  - \\
+function __fmt1_rekey_enabled(): boolean {
+  return process.env.LUA_AEGIS_FMT1_REKEY === '1'
+}
+
 const __no_executor_msg = 'chikens donut'
 const __ERR_AUTH        = '! auth error - 认证出问题了'
 
@@ -164,17 +170,17 @@ export async function handle_v9_preload(req: NextRequest): Promise<NextResponse>
   }
   if (!script_row.obfuscated_file_path) return __unauth('unknown', { stage: 'script_no_obfuscated', script_uuid })
 
-  // - C1 format-2: the re-keyed body is delivered at /start, not here. return a small marker so we     - \\
-  // - don't ship the full CORE blob the loader can't use (it has no inner key). keep the verifier check - \\
-  // - for non-FFA so a forged bootstrap still can't probe, and keep the success audit.                  - \\
-  if ((script_row.obf_format ?? 1) >= 2) {
+  // - C1 format-2 (+ Layer A format-1 rekey when flag on): the re-keyed body is delivered at /start,  - \\
+  // - not here. return a small marker so we don't ship a body the loader will decrypt with rk instead. - \\
+  // - keep the verifier check for non-FFA so a forged bootstrap still can't probe, and keep the audit. - \\
+  if ((script_row.obf_format ?? 1) >= 2 || __fmt1_rekey_enabled()) {
     if (!script_row.ffa_mode && !__validate_verifiers(seed, va, vb, __secret)) {
       return __unauth('envelope_sig', { stage: 'verifiers' })
     }
     audit.audit_log({
       event   : 'cdn.preload.serve',
       ip_hash : __ip_hash,
-      metadata: { protocol: 'v9', script_uuid, seed, build_ts, ffa_mode: !!script_row.ffa_mode, format: 2 },
+      metadata: { protocol: 'v9', script_uuid, seed, build_ts, ffa_mode: !!script_row.ffa_mode, format: script_row.obf_format ?? 1 },
     })
     return new NextResponse(__FORMAT2_PRELOAD_MARKER, {
       status : 200,

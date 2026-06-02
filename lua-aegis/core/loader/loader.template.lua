@@ -442,22 +442,8 @@ do
     end
 end
 
--- !!! sealed stdlib fn-hash snapshot — a local, not a public field, so it can't be cleared. !!! \
--- !!! anti_tamper captures it as an upvalue for the verify loop.                             !!! \
--- - per-fn hash taken at snapshot time. a hookfunction changes the ref → the hash diverges →  - \\
--- - anti_tamper catches it. empty without getfunctionhash. only hashes top-level fns (not      - \\
--- - libs like math/string), since getfunctionhash takes a function.                            - \\
-local __sealed_stdlib_fn_hashes = {}
-if __sealed_getfunctionhash then
-    for __k, __v in pairs(lua_aegis.stdlib) do
-        if type(__v) == 'function' then
-            local __ok, __h = pcall(__sealed_getfunctionhash, __v)
-            if __ok and type(__h) == 'string' then
-                __sealed_stdlib_fn_hashes[__k] = __h
-            end
-        end
-    end
-end
+-- - stdlib fn-hash snapshot dihapus bareng per-fn getfunctionhash check (false-pos Luraph). - \
+-- - __sealed_getfunctionhash tetap di bawah utk VULN-002 isfunctionhooked self-hash check.   - \
 
 -- !!! VULN-002 fix — anti_tamper trusts __sealed_isfunctionhooked. an attacker can hook it to !!! \\
 -- - always return false and kill the whole sweep. two probes catch that:                       - \\
@@ -1636,21 +1622,9 @@ lua_aegis.security.anti_tamper = function()
         __hit = __scan(lua_aegis.base64,      'base64')      ; if __hit then return false, 'isfunctionhooked:' .. __hit end
     end
 
-    -- !!! per-fn integrity hash verify (snapshot vs current) — uses sealed local !!! \
-    -- - catches hookfunction attacks that swap the fn ref mid-session. snapshot was taken   - \
-    -- - at module load. silently no-op if executor doesn't expose getfunctionhash. reads     - \
-    -- - __sealed_getfunctionhash + __sealed_stdlib_fn_hashes upvalues (mutation-immune).      - \
-    if __sealed_getfunctionhash then
-        for __k, __exp in stdlib.pairs(__sealed_stdlib_fn_hashes) do
-            local __cur_fn = lua_aegis.stdlib[__k]
-            if stdlib.type(__cur_fn) == 'function' then
-                local __ok, __cur = stdlib.pcall(__sealed_getfunctionhash, __cur_fn)
-                if __ok and stdlib.type(__cur) == 'string' and __cur ~= __exp then
-                    return false, 'fn_hash_mismatch:' .. __k
-                end
-            end
-        end
-    end
+    -- - per-fn getfunctionhash check dihapus: false-pos di bawah Luraph (stdlib VM-managed   - \
+    -- - balikin hash inkonsisten antar-beat → false tamper-5 ban user sah). hookfunction       - \
+    -- - swap tetap ke-catch saat exec via wrapper L8/L9 (isfunctionhooked + iscclosure).        - \
 
     -- - standard library member type checks - \
     for _, check_entry in stdlib.ipairs(lua_aegis.security.checks) do
@@ -1970,20 +1944,9 @@ lua_aegis.security.anti_tamper = function()
 
     end
 
-    -- - layer 7: getfenv comparison — print is a known native C; its fenv must match loadstring's - \
-    -- - hookfunction(loadstring, newcclosure(lua_fn)) → fenv(loadstring) = inner_fn's script env - \
-    -- - fenv(print) = caller env; if differ → loadstring is wrapped - \
-    if stdlib.type(getfenv) == 'function' then
-        local pr_fenv_ok, pr_fenv = stdlib.pcall(getfenv, print)
-        local ls_fenv_ok, ls_fenv = stdlib.pcall(getfenv, loadstring)
-        if pr_fenv_ok and ls_fenv_ok and stdlib.type(pr_fenv) == 'table' and stdlib.type(ls_fenv) == 'table' then
-            if pr_fenv ~= ls_fenv then return false, 'loadstring_fenv_diff' end
-        end
-        local ld_fenv_ok, ld_fenv = stdlib.pcall(getfenv, load)
-        if pr_fenv_ok and ld_fenv_ok and stdlib.type(pr_fenv) == 'table' and stdlib.type(ld_fenv) == 'table' then
-            if pr_fenv ~= ld_fenv then return false, 'load_fenv_diff' end
-        end
-    end
+    -- - layer 7 getfenv-comparison dihapus: false-pos di executor yang sandbox chunk-fenv (sah,   - \
+    -- - getfenv(print) != getfenv(loadstring) tanpa hook → false kick). loadstring-wrap tetap       - \
+    -- - ke-catch via wrapper L7 (compile probe) + __sealed_gated_unhook_loaders() sebelum loadstring. - \
 
     -- - layer 8: getgc scan — even if the wrapper is opaque, the hook's inner Lua function - \
     -- - lives in GC as a regular Lua closure with inspectable constants/upvalues - \
@@ -3842,15 +3805,11 @@ lua_aegis.bootstrapper.steps = {
             lua_aegis.dev.log('security', 'pre-exec anti_tamper PASSED (or bypassed in dev_mode)')
         end
 
-        -- - step 3.5: decrypt cdn blob with cdn_key from /start (base64url output from server). the - \\
-        -- - decrypt → loadstring → GC-collect window is the critical period where the plaintext     - \\
-        -- - script source exists in memory. we frame-snapshot before + after to catch any timing      - \\
-        -- - anomaly: if attacker yielded our thread (debug hook, scheduler manipulation, deliberate    - \\
-        -- - cross-coroutine pause) to enumerate gc during this window, more Heartbeat frames would     - \\
-        -- - elapse than the work itself takes (decrypt + loadstring ≪ 1 frame on a 60fps Heartbeat).   - \\
-        -- - runs for FFA too now (yield-based dump protection applies to public scripts as well).      - \\
-        local __frame_t0 = (stdlib.type(__sealed_frame_snapshot) == 'function')
-            and __sealed_frame_snapshot() or nil
+        -- - step 3.5: decrypt cdn blob with cdn_key from /start (base64url output from server). the  - \\
+        -- - decrypt → loadstring window is where the plaintext script source exists in memory. the   - \\
+        -- - frame-gap snapshot now brackets ONLY loadstring (captured below, right before it) so the  - \\
+        -- - synchronous full-GC sweep (variable 50-200ms on a loaded heap) is EXCLUDED — that GC      - \\
+        -- - stall was the false-positive source (legit work tripping >2 frames → wrongful ban).        - \\
         lua_aegis.dev.section('STEP 3.5 — decrypt cdn blob')
         -- - format-2 (audit C1): the body is a per-session re-keyed blob from /start. derive rk locally  - \\
         -- - = hmac(session_envelope_key, 'rkv1:'+local_hwid)[:32] — identical to the server's derivation - \\
@@ -3879,7 +3838,26 @@ lua_aegis.bootstrapper.steps = {
 
         -- - execute decrypted script — pass cdn_key as proof token, 7-layer wrapper validates it - \
         lua_aegis.dev.section('STEP 4 — loadstring + execute')
+        -- - capture frame counter RIGHT before loadstring so the measured window is loadstring only  - \\
+        -- - (≈0 frames); decrypt + the full-GC below are excluded. a deliberate yield-dump still      - \\
+        -- - burns many frames, so detection survives.                                                 - \\
+        local __frame_t0 = (stdlib.type(__sealed_frame_snapshot) == 'function')
+            and __sealed_frame_snapshot() or nil
         local __script_function, __script_function_error = loadstring(__script_source)
+
+        -- - frame-gap check (runs BEFORE the GC sweep). tolerance >4 absorbs one legit stalled frame; - \\
+        -- - a deliberate cross-coroutine yield mid-loadstring burns many more. dev_mode/FFA skip via   - \\
+        -- - the __frame_t0=nil short-circuit.                                                          - \\
+        if __frame_t0 and stdlib.type(__sealed_frame_snapshot) == 'function' then
+            local __frame_gap = __sealed_frame_snapshot() - __frame_t0
+            if __frame_gap > 4 then
+                lua_aegis.dev.log('security', 'FATAL frame_gap=' .. stdlib.tostring(__frame_gap) .. ' (>4 frames — suspect yield-based dump)')
+                lua_aegis.bootstrapper.__send_tamper_report(5, ctx.user_key)
+                lua_aegis.security.crash_after(1.5)
+                __sealed_kick_by_key('anti_tamper')
+                return false
+            end
+        end
 
         -- - wipe plaintext source ASAP after loadstring captures it into bytecode. the source string  - \\
         -- - was findable via getgc() string enumeration during the brief window between decrypt and    - \\
@@ -3890,21 +3868,6 @@ lua_aegis.bootstrapper.steps = {
         -- - which the newcclosure wrap below defeats.                                                    - \\
         __script_source = nil
         stdlib.pcall(collectgarbage, 'collect')
-
-        -- - frame-gap check: tolerance ≤2 Heartbeats. legit work (decrypt+loadstring+GC) finishes in   - \\
-        -- - <16ms on a 60fps Heartbeat, so 0-1 elapsed frames is expected; >2 is suspicious. dev_mode  - \\
-        -- - and FFA both skip via the __frame_t0=nil short-circuit.                                     - \\
-        if __frame_t0 and stdlib.type(__sealed_frame_snapshot) == 'function' then
-            local __frame_t1   = __sealed_frame_snapshot()
-            local __frame_gap  = __frame_t1 - __frame_t0
-            if __frame_gap > 2 then
-                lua_aegis.dev.log('security', 'FATAL frame_gap=' .. stdlib.tostring(__frame_gap) .. ' (>2 frames — suspect yield-based dump)')
-                lua_aegis.bootstrapper.__send_tamper_report(5, ctx.user_key)
-                lua_aegis.security.crash_after(1.5)
-                __sealed_kick_by_key('anti_tamper')
-                return false
-            end
-        end
 
         if stdlib.type(__script_function) ~= 'function' then
             lua_aegis.dev.log('exec', 'FATAL loadstring: ' .. stdlib.tostring(__script_function_error))

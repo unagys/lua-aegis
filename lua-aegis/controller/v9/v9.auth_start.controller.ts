@@ -21,6 +21,7 @@ import { get_script_file_cached }     from '@core/storage/r2'
 import { __FORMAT2_MIN_LOADER_VERSION } from '@core/loader/loader_version'
 import * as v9                        from './_v9_envelope'
 import * as blacklist                 from '@core/blacklist/blacklist_config'
+import { check_rate_limit, rl_key_ip } from '@core/security/rateLimit'
 import { __auth_uuid_re,
          __auth_active_session_ttl_s } from '@/lib/constants'
 import * as env                       from '@/lib/env'
@@ -32,6 +33,16 @@ import * as env                       from '@/lib/env'
 // - never transmitted. so a captured CORE / preload blob is inert without a live authenticated /start.     - \\
 // - returns the re-keyed blob (base64url) or null for format-1 / any failure (caller falls back to the     - \\
 // - legacy cdn_key path). NEVER logs IK / rk / the blob.                                                    - \\
+// - Layer A flag: extend the per-session rk re-key to format-1 scripts (close the /pl cdn_key leak  - \\
+// - without re-upload). OFF by default → format-1 keeps the legacy cdn_key path (zero behavior change). - \\
+function __fmt1_rekey_enabled(): boolean {
+  return process.env.LUA_AEGIS_FMT1_REKEY === '1'
+}
+
+function __start_rate_limit_enabled(): boolean {
+  return process.env.LUA_AEGIS_START_RATE_LIMIT === '1'
+}
+
 async function __rekey_core(
   script_row  : { id: string; obf_format?: number; obf_build?: string | null; obfuscated_file_path: string | null } | null,
   session_id  : string,
@@ -39,15 +50,24 @@ async function __rekey_core(
   bs_secret   : string,
 ): Promise<string | null> {
 
-  if (!script_row || (script_row.obf_format ?? 1) < 2)        return null
-  if (!script_row.obf_build || !script_row.obfuscated_file_path) return null
+  if (!script_row || !script_row.obfuscated_file_path) return null
+  const __fmt = script_row.obf_format ?? 1
 
-  let core: string
-  try   { core = await get_script_file_cached(script_row.obfuscated_file_path) }
-  catch { return null }
-
-  const ik       = derive_inner_key(script_row.id, script_row.obf_build, bs_secret)
-  const user_obf = ak1.ak1_decrypt_b64(core, ik)
+  let user_obf: string | null
+  if (__fmt >= 2) {
+    // - format-2: R2 holds AK1(branded-luraph, IK); IK never leaves the server. - \\
+    if (!script_row.obf_build) return null
+    let core: string
+    try   { core = await get_script_file_cached(script_row.obfuscated_file_path) }
+    catch { return null }
+    user_obf = ak1.ak1_decrypt_b64(core, derive_inner_key(script_row.id, script_row.obf_build, bs_secret))
+  } else {
+    // - Layer A (format-1 rk): R2 holds the branded-luraph blob plaintext-at-rest. re-key ONLY when - \\
+    // - the flag is on; off → null → caller falls back to the legacy cdn_key path (unchanged).        - \\
+    if (!__fmt1_rekey_enabled()) return null
+    try   { user_obf = await get_script_file_cached(script_row.obfuscated_file_path) }
+    catch { return null }
+  }
   if (!user_obf) return null
 
   const session_env_key = derive_envelope_key(bs_secret, session_id, 'session')
@@ -76,7 +96,9 @@ function __format2_loader_guard(
   session_id: string,
 ): NextResponse | null {
 
-  if (obf_format < 2) return null
+  // - fmt1 w/o rekey-flag = legacy cdn_key path → no reblob → no loader-version gate needed.        - \\
+  // - fmt2 always, OR fmt1 when rekey flag on → body ships re-keyed → loader MUST support reblob.    - \\
+  if (obf_format < 2 && !__fmt1_rekey_enabled()) return null
   const __session_lv = typeof metadata?.loader_version === 'number' ? metadata.loader_version as number : 0
   if (__session_lv < __FORMAT2_MIN_LOADER_VERSION) {
     return v9.v9_user_kick('outdated_loader', opts, ip_hash, 'OUTDATED_LOADER',
@@ -89,6 +111,17 @@ function __format2_loader_guard(
 // - v9 nonce TTL for /start. 5min covers the full envelope tolerance window even if the loader        - \\
 // - is delayed between /init and /start by user pause / network hiccup.                                - \\
 const __nonce_ttl_start_s = 5 * 60
+
+// - /start velocity guard: format-2 makes a live /start mandatory to obtain a runnable re-keyed body, - \\
+// - so cap per-IP farming of reblobs here (mirror /pl). window/max looser than /pl since a legit exec - \\
+// - hits /start once. in-memory bucket is fine on pm2 fork-single.                                     - \\
+const __START_RATE_WINDOW_MS = 60_000
+const __START_RATE_MAX_IP    = 30
+const __NO_CACHE_HEADERS = {
+  'Cache-Control'                : 'no-store, private',
+  'CDN-Cache-Control'            : 'no-store',
+  'Cloudflare-CDN-Cache-Control' : 'no-store',
+} as const
 
 // !!! v9 START BODY SHAPE !!! \\
 
@@ -144,6 +177,16 @@ export async function handle_v9_auth_start(
   const __opts_pre: v9.v9_parse_opts = { endpoint: 'v9.start', scope: 'start', envelope_key: '', nonce_ttl_s: 0, rate_hdrs: hdrs, extra: { session_id } }
   if (!t)                                 return v9.v9_unauthorized('schema',           __opts_pre, __ip_hash, { missing: 't' })
   if (!__auth_uuid_re.test(session_id))   return v9.v9_unauthorized('schema',           __opts_pre, __ip_hash, { reason: 'session_id_format' })
+
+  // - optional per-IP velocity guard BEFORE the DB hit. default OFF: Roblox/NAT false positives were   - \\
+  // - the reason loader-path rate limits were removed. enable only if ops accepts that tradeoff.        - \\
+  if (__start_rate_limit_enabled()) {
+    const __rl_start = check_rate_limit(rl_key_ip('v9.start', ip), __START_RATE_WINDOW_MS, __START_RATE_MAX_IP)
+    if (!__rl_start.allowed) {
+      audit.audit_auth_failure({ reason: 'rate_limit_key', endpoint: 'v9.start', ip_hash: __ip_hash, metadata: { stage: 'rate_limit' } })
+      return new NextResponse('! rate_limit', { status: 429, headers: { ...__NO_CACHE_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' } })
+    }
+  }
 
   const session = await session_store.session_get(session_id)
   if (!session) return v9.v9_unauthorized('session_not_found', __opts_pre, __ip_hash, { session_id })
