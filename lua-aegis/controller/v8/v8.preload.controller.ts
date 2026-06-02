@@ -74,6 +74,13 @@ const __no_executor_msg = 'chikens donut'
  */
 export async function handle_preload(req: NextRequest): Promise<NextResponse> {
 
+  // - v8 kill-switch: v8 /pl serves the blob behind a weaker gate than v9 (no envelope HMAC; cdn_key  - \\
+  // - derivable). when LUA_AEGIS_V8_DISABLED=1, refuse and force the client onto the v9 loader. OFF by - \\
+  // - default = no behavior change. flip ONLY after confirming zero live v8 traffic in the audit log.   - \\
+  if (process.env.LUA_AEGIS_V8_DISABLED === '1') {
+    return new NextResponse('OUTDATED_LOADER', { status: 410, headers: { 'Content-Type': 'text/plain' } })
+  }
+
   const ip   = middleware.get_client_ip(req)
   const rl   = rate_limit.check_rate_limit(`preload:${ip}`, __rl_preload.window_ms, __rl_preload.max)
   const hdrs = rate_limit.rate_limit_headers(__rl_preload.max, rl.remaining, rl.reset_ms)

@@ -24,6 +24,13 @@ export async function handle_script_serve(
   params: { session_id: string },
 ): Promise<NextResponse> {
 
+  // - v8 kill-switch: v8 script_serve has no envelope HMAC + no IP/HWID binding. when                 - \\
+  // - LUA_AEGIS_V8_DISABLED=1, refuse and force the client onto v9. OFF by default = no behavior       - \\
+  // - change. flip ONLY after confirming zero live v8 traffic in the audit log.                         - \\
+  if (process.env.LUA_AEGIS_V8_DISABLED === '1') {
+    return new NextResponse('OUTDATED_LOADER', { status: 410, headers: { 'Content-Type': 'text/plain' } })
+  }
+
   const ip   = middleware.get_client_ip(req)
   const rl   = rate_limit.check_rate_limit(`script_serve:${ip}`, __rl_execute.window_ms, __rl_execute.max)
   const hdrs = rate_limit.rate_limit_headers(__rl_execute.max, rl.remaining, rl.reset_ms)
