@@ -43,4 +43,6 @@ next-env.d.ts
 core/loader/.loader_cache/
 core/loader/.min_loader_version
 core/loader/.format2_min_loader_version
+# Obfuscated artifact is built ON THE VPS only — committing a dev-built copy ships a wrong base_url to prod
+core/loader/loader.obfuscated.luau
 

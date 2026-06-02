@@ -100,6 +100,10 @@ interface v9_start_body {
   sd : number             // - bsdata seed                                                              - \\
   va : number             // - verifier_a = parseInt(md5(secret+sd)[0..8], 16)                          - \\
   vb : number             // - verifier_b = parseInt(md5(secret+sd)[8..16], 16)                         - \\
+  h ?: string             // - PINNED-HWID: canonical __hwid (64-hex) the loader stored at /init from   - \\
+                          // - TutorialState. when present + valid, /start commits THIS as the device    - \\
+                          // - binding instead of re-hashing the (drifting) live header — keeps the bind  - \\
+                          // - stable across sessions so /init's pin check doesn't false-mismatch later.   - \\
 }
 
 /**
@@ -129,6 +133,12 @@ export async function handle_v9_auth_start(
 
   const __sec      = env.session_secret()
   const __ip_hash  = await hash.hash_ip(ip, __sec)
+
+  // - hwid_device = hash of the LIVE header (pin ignored) — the real device id used for BAN writes so   - \\
+  // - a ban is recorded against the device, not an attacker-chosen body.h pin, and so it matches what   - \\
+  // - /v9/init's ban gate checks. '?' sentinel when no header. binding/commit below use the pin path.   - \\
+  const __start_fp     = middleware.get_executor_fingerprint(req)
+  const hwid_device    = await hash.hash_hwid(__start_fp?.fingerprint ?? '?', __sec)
 
   // - schema gates BEFORE any DB hit - \\
   const __opts_pre: v9.v9_parse_opts = { endpoint: 'v9.start', scope: 'start', envelope_key: '', nonce_ttl_s: 0, rate_hdrs: hdrs, extra: { session_id } }
@@ -168,7 +178,7 @@ export async function handle_v9_auth_start(
   if (!parsed.ok) {
     if (parsed.reason === 'envelope_sig') {
       const __uname_ts = typeof session.metadata?.roblox_username === 'string' ? session.metadata.roblox_username as string : null
-      return v9.v9_tamper_kick({ type_code: 1, opts, ip_hash: __ip_hash, project_id: session.project_id ?? '', ban_duration_s: blacklist.invalid_signature_ban_seconds(), user_id: session.user_id ?? null, hwid_hash: session.hwid, roblox_username: __uname_ts })
+      return v9.v9_tamper_kick({ type_code: 1, opts, ip_hash: __ip_hash, project_id: session.project_id ?? '', ban_duration_s: blacklist.invalid_signature_ban_seconds(), user_id: session.user_id ?? null, hwid_hash: hwid_device, roblox_username: __uname_ts })
     }
     return parsed.response
   }
@@ -286,20 +296,17 @@ export async function handle_v9_auth_start(
 
   // !!! WHITELISTED PATH !!! \\
 
-  // - HWID read at /start. header is still required (AK1 + envelope alone don't prove physical    - \\
-  // - device — the executor header is what binds session to machine). but we no longer cross-check - \\
-  // - against session.hwid that was set at /init: some executors (notably Delta on Roblox restart)  - \\
-  // - emit slightly different fingerprint values between /init and /start, and that drift was        - \\
-  // - causing legitimate users to be permanently stuck in "HWID Mismatch" loops post-reset. /start    - \\
-  // - now COMMITS whatever the current header says — the new value gets written to users.fingerprint - \\
-  // - below so the next /init check sees the same value.                                              - \\
-  const fp = middleware.get_executor_fingerprint(req)
-  if (!fp) {
-    return v9.v9_user_kick('hwid_mismatch', opts, ip_hash,
-      'HWID Mismatch, this key is bound to a different device.',
-      { session_id, reason: 'no_fingerprint_header' })
-  }
-  const client_hwid = await hash.hash_hwid(fp.fingerprint, __sec)
+  // - HWID at /start — PINNED-HWID resolution (mirrors /v9/init). priority:                          - \\
+  // -   1. body.h pin (canonical 64-hex __hwid the loader stored at /init from TutorialState) — the    - \\
+  // -      STABLE device id; using it keeps the binding identical across sessions so /init's pin check  - \\
+  // -      never false-mismatches even when the executor drifts the live header (Delta) or omits it.    - \\
+  // -   2. live header hash — first-ever run before a pin exists.                                       - \\
+  // -   3. session.hwid — header absent too (Potassium intermittent); reuse the /init-bound value so    - \\
+  // -      we never false-kick. anti-sharing is enforced by instance_limit + IP-gate, not this commit.  - \\
+  const __pin_start = (typeof body.h === 'string' && /^[0-9a-f]{64}$/.test(body.h)) ? body.h : null
+  const fp = __start_fp   // - reuse the fingerprint already read at the top (avoids a second header parse) - \\
+  const client_hwid = __pin_start
+    ?? (fp ? await hash.hash_hwid(fp.fingerprint, __sec) : session.hwid)
 
   // - bsdata verifier check (proves the bootstrap was server-rendered with our secret). mismatch = - \\
   // - forged bootstrap → tamper type 2 → auto-ban.                                                  - \\
@@ -308,7 +315,7 @@ export async function handle_v9_auth_start(
   const expected_b = (parseInt(md5_hex.slice(8, 16), 16)) >>> 0
   if (expected_a !== (body.va >>> 0) || expected_b !== (body.vb >>> 0)) {
     const __uname_v2 = typeof session.metadata?.roblox_username === 'string' ? session.metadata.roblox_username as string : null
-    return v9.v9_tamper_kick({ type_code: 2, opts, ip_hash, project_id: session.project_id ?? '', ban_duration_s: null, user_id: session.user_id ?? null, hwid_hash: session.hwid, roblox_username: __uname_v2, meta: { sd: body.sd, session_id } })
+    return v9.v9_tamper_kick({ type_code: 2, opts, ip_hash, project_id: session.project_id ?? '', ban_duration_s: null, user_id: session.user_id ?? null, hwid_hash: hwid_device, roblox_username: __uname_v2, meta: { sd: body.sd, session_id } })
   }
 
   // - decrypt session info (executor / uid / device / region / place_id) BEFORE session_start so we - \\
