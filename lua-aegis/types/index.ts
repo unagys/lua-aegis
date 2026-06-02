@@ -329,18 +329,21 @@ export interface reward_checkpoint {
 }
 
 export interface reward_settings {
-  __reward_duration    : number
-  __allow_extend       : boolean
-  __max_keys           : number
-  __max_hours          : number
-  __allow_forget       : boolean
-  __block_vpn          : boolean
-  __block_incognito    : boolean
-  __require_dc_oauth2  : boolean
-  __fingerprinting     : boolean
-  __blocked_browsers   : string[]
-  __blocked_countries  : string[]
-  __cooldown           : number
+  __reward_duration       : number
+  __allow_extend          : boolean
+  __max_keys              : number
+  __max_hours             : number
+  __allow_forget          : boolean
+  __block_vpn             : boolean
+  __block_incognito       : boolean
+  __require_dc_oauth2     : boolean
+  __require_discord_server: boolean
+  __discord_server_id     : string | null
+  __discord_server_invite : string | null
+  __fingerprinting        : boolean
+  __blocked_browsers      : string[]
+  __blocked_countries     : string[]
+  __cooldown              : number
 }
 
 export interface reward_target_project {

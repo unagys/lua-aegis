@@ -45,6 +45,11 @@ export async function handle_loader_serve(
   params: { hash: string },
 ): Promise<NextResponse> {
 
+  // - v8 kill-switch: stop serving legacy loader source during phase-out. - \\
+  if (process.env.LUA_AEGIS_V8_DISABLED === '1') {
+    return new NextResponse('OUTDATED_LOADER', { status: 410, headers: { 'Content-Type': 'text/plain' } })
+  }
+
   const ip   = middleware.get_client_ip(req)
   const rl   = rate_limit.check_rate_limit(`loader_serve:${ip}`, __rl_api_public.window_ms, __rl_api_public.max)
   const hdrs = rate_limit.rate_limit_headers(__rl_api_public.max, rl.remaining, rl.reset_ms)

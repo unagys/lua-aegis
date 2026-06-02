@@ -78,6 +78,11 @@ function _compute_sig(session_id: string, key: string): string {
  */
 export async function handle_auth_start(req: NextRequest, params: { session: string }): Promise<NextResponse> {
 
+  // - v8 kill-switch: refuse legacy start activation once rollout moves users to v9. - \\
+  if (process.env.LUA_AEGIS_V8_DISABLED === '1') {
+    return new NextResponse('OUTDATED_LOADER', { status: 410, headers: { 'Content-Type': 'text/plain' } })
+  }
+
   const ip   = middleware.get_client_ip(req)
   const rl   = rate_limit.check_rate_limit(`whitelist_start:${ip}`, __rl_auth_start.window_ms, __rl_auth_start.max)
   const hdrs = rate_limit.rate_limit_headers(__rl_auth_start.max, rl.remaining, rl.reset_ms)

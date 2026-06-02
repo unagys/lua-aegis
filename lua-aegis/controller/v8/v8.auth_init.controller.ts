@@ -33,6 +33,11 @@ import { resolve_country }           from '@core/security/geo'
  */
 export async function handle_auth_init(req: NextRequest): Promise<NextResponse> {
 
+  // - v8 kill-switch: force legacy init callers onto the v9 loader during phase-out. - \\
+  if (process.env.LUA_AEGIS_V8_DISABLED === '1') {
+    return new NextResponse('OUTDATED_LOADER', { status: 410, headers: { 'Content-Type': 'text/plain' } })
+  }
+
   const ip   = middleware.get_client_ip(req)
   const rl   = rate_limit.check_rate_limit(`whitelist_init:${ip}`, __rl_auth_init.window_ms, __rl_auth_init.max)
   const hdrs = rate_limit.rate_limit_headers(__rl_auth_init.max, rl.remaining, rl.reset_ms)

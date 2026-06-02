@@ -25,18 +25,21 @@ import type { reward_region_stat,
 export function shape_reward_settings(r: reward_row): reward_settings {
 
   return {
-    reward_duration  : r.reward_duration_s,
-    allow_extend     : r.allow_extend,
-    max_keys         : r.max_keys_per_day,
-    max_hours        : r.max_hours_ceiling,
-    allow_forget     : r.allow_forget,
-    block_vpn        : r.block_vpn,
-    block_incognito  : r.block_incognito,
-    require_dc_oauth2: r.require_dc_oauth2,
-    fingerprinting   : r.fingerprinting,
-    blocked_browsers : r.blocked_browsers,
-    blocked_countries: r.blocked_countries,
-    cooldown         : r.cooldown_s,
+    reward_duration       : r.reward_duration_s,
+    allow_extend          : r.allow_extend,
+    max_keys              : r.max_keys_per_day,
+    max_hours             : r.max_hours_ceiling,
+    allow_forget          : r.allow_forget,
+    block_vpn             : r.block_vpn,
+    block_incognito       : r.block_incognito,
+    require_dc_oauth2     : r.require_dc_oauth2,
+    require_discord_server: r.require_discord_server,
+    discord_server_id     : r.discord_server_id,
+    discord_server_invite : r.discord_server_invite,
+    fingerprinting        : r.fingerprinting,
+    blocked_browsers      : r.blocked_browsers,
+    blocked_countries     : r.blocked_countries,
+    cooldown              : r.cooldown_s,
   }
 
 }

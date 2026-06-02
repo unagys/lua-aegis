@@ -13,6 +13,7 @@ import * as reward_credentials          from '@core/database/dal/reward_provider
 import * as reward_blacklist            from '@core/database/dal/reward_blacklist'
 import * as reward_postbacks            from '@core/database/dal/reward_postbacks'
 import * as account_registry            from '@core/database/dal/account_registry'
+import { bot_guild_config_get }         from '@core/database/dal/bot_guild_configs'
 import { plan_checkpoint_cap }          from '@/lib/plan_limits'
 import * as shape                       from '@/controller/v3/rewards/_shape'
 import { make_endpoint_cache }          from '@core/cache/_simple_endpoint_cache'
@@ -31,6 +32,8 @@ const __reward_detail_cache = make_endpoint_cache('rewards:detail', 60)
 // - the four blacklist kinds. used by handle_blacklist_delete to nuke every kind's cache key on a    - \\
 // - delete (the row id alone doesn't tell us which kind without a refetch; cheaper to invalidate all). - \\
 const __blacklist_kinds: readonly reward_blacklist_kind[] = ['visitor', 'ip', 'discord', 'asn'] as const
+const __discord_snowflake_re = /^\d{17,20}$/
+const __discord_invite_re    = /^https:\/\/(?:discord\.gg|discord(?:app)?\.com\/invite)\/[A-Za-z0-9_.-]+(?:[/?#].*)?$/
 
 /**
  * @description fan-out cache invalidation after a reward mutation. covers (1) the owner's overview
@@ -146,18 +149,21 @@ function pick_config_schema(provider: reward_provider): z.ZodTypeAny {
 }
 
 const __settings_schema = z.object({
-  reward_duration  : z.number().int().min(60).max(60 * 60 * 24 * 30).optional(),   // - 1min .. 30d - \\
-  allow_extend     : z.boolean().optional(),
-  max_keys         : z.number().int().min(0).optional(),
-  max_hours        : z.number().int().min(0).optional(),
-  allow_forget     : z.boolean().optional(),
-  block_vpn        : z.boolean().optional(),
-  block_incognito  : z.boolean().optional(),
-  require_dc_oauth2: z.boolean().optional(),
-  fingerprinting   : z.boolean().optional(),
-  blocked_browsers : z.array(z.string()).optional(),
-  blocked_countries: z.array(z.string()).optional(),
-  cooldown         : z.number().int().min(0).optional(),
+  reward_duration       : z.number().int().min(60).max(60 * 60 * 24 * 30).optional(),   // - 1min .. 30d - \\
+  allow_extend          : z.boolean().optional(),
+  max_keys              : z.number().int().min(0).optional(),
+  max_hours             : z.number().int().min(0).optional(),
+  allow_forget          : z.boolean().optional(),
+  block_vpn             : z.boolean().optional(),
+  block_incognito       : z.boolean().optional(),
+  require_dc_oauth2     : z.boolean().optional(),
+  require_discord_server: z.boolean().optional(),
+  discord_server_id     : z.string().nullable().optional(),
+  discord_server_invite : z.string().nullable().optional(),
+  fingerprinting        : z.boolean().optional(),
+  blocked_browsers      : z.array(z.string()).optional(),
+  blocked_countries     : z.array(z.string()).optional(),
+  cooldown              : z.number().int().min(0).optional(),
 })
 
 const __reward_create_body = z.object({
@@ -250,6 +256,37 @@ function unwrap_zod_err(e: unknown): string {
 
 }
 
+function clean_optional_text(v: string | null | undefined): string | null | undefined {
+
+  if (v === undefined) return undefined
+  if (v === null) return null
+  const s = v.trim()
+  return s.length > 0 ? s : null
+
+}
+
+function is_discord_reward_schema_error(e: unknown): boolean {
+
+  const err = e as { message?: unknown; code?: unknown; details?: unknown; hint?: unknown }
+  const msg = [
+    err.message,
+    err.code,
+    err.details,
+    err.hint,
+    JSON.stringify(e),
+  ].filter(Boolean).join(' ').toLowerCase()
+  return (
+    (msg.includes('require_discord_server')
+      || msg.includes('discord_server_id')
+      || msg.includes('discord_server_invite'))
+    && (msg.includes('column')
+      || msg.includes('schema cache')
+      || msg.includes('pgrst204')
+      || msg.includes('42703'))
+  )
+
+}
+
 // !!! REWARDS COLLECTION !!! \\
 
 /**
@@ -305,18 +342,21 @@ export async function handle_reward_create(req: NextRequest, params: { uuid: str
     start_token,
     // - settings defaults are populated by the SQL DEFAULT clauses; we still need to     - \\
     // - declare them on the typed insert so the Omit<> shape is satisfied.                 - \\
-    reward_duration_s: 21600,
-    allow_extend     : true,
-    max_keys_per_day : 0,
-    max_hours_ceiling: 0,
-    allow_forget     : true,
-    block_vpn        : true,
-    block_incognito  : true,
-    require_dc_oauth2: false,
-    fingerprinting   : false,
-    blocked_browsers : [],
-    blocked_countries: [],
-    cooldown_s       : 3600,
+    reward_duration_s      : 21600,
+    allow_extend           : true,
+    max_keys_per_day       : 0,
+    max_hours_ceiling      : 0,
+    allow_forget           : true,
+    block_vpn              : true,
+    block_incognito        : true,
+    require_dc_oauth2      : false,
+    require_discord_server : false,
+    discord_server_id      : null,
+    discord_server_invite  : null,
+    fingerprinting         : false,
+    blocked_browsers       : [],
+    blocked_countries      : [],
+    cooldown_s             : 3600,
   })
 
   // - only the owner-overview cache needs busting on create — the new reward has no visitor-flow - \\
@@ -400,21 +440,58 @@ export async function handle_reward_update(
 
   if (body.settings) {
     const s = body.settings
-    if (s.reward_duration   !== undefined) patch.reward_duration_s = s.reward_duration
-    if (s.allow_extend      !== undefined) patch.allow_extend      = s.allow_extend
-    if (s.max_keys          !== undefined) patch.max_keys_per_day  = s.max_keys
-    if (s.max_hours         !== undefined) patch.max_hours_ceiling = s.max_hours
-    if (s.allow_forget      !== undefined) patch.allow_forget      = s.allow_forget
-    if (s.block_vpn         !== undefined) patch.block_vpn         = s.block_vpn
-    if (s.block_incognito   !== undefined) patch.block_incognito   = s.block_incognito
-    if (s.require_dc_oauth2 !== undefined) patch.require_dc_oauth2 = s.require_dc_oauth2
-    if (s.fingerprinting    !== undefined) patch.fingerprinting    = s.fingerprinting
-    if (s.blocked_browsers  !== undefined) patch.blocked_browsers  = s.blocked_browsers
-    if (s.blocked_countries !== undefined) patch.blocked_countries = s.blocked_countries
-    if (s.cooldown          !== undefined) patch.cooldown_s        = s.cooldown
+    const __body_server_id     = clean_optional_text(s.discord_server_id)
+    const __body_server_invite = clean_optional_text(s.discord_server_invite)
+    const __next_server_id     = s.discord_server_id     !== undefined ? __body_server_id     : r.discord_server_id
+    const __next_server_invite = s.discord_server_invite !== undefined ? __body_server_invite : r.discord_server_invite
+    const __next_server_gate   = s.require_discord_server ?? r.require_discord_server
+
+    if (__next_server_gate) {
+      if (!__next_server_id || !__discord_snowflake_re.test(__next_server_id)) {
+        return NextResponse.json(models.err_response('Discord server ID is required', 'BAD_REQUEST'), { status: 400 })
+      }
+      if (!__next_server_invite || !__discord_invite_re.test(__next_server_invite)) {
+        return NextResponse.json(models.err_response('Discord invite link is required', 'BAD_REQUEST'), { status: 400 })
+      }
+      const __guild = await bot_guild_config_get(__next_server_id).catch(() => null)
+      if (!__guild || __guild.account_id !== auth.sub) {
+        return NextResponse.json(
+          models.err_response('Connect this Discord server in Discord Bot integrations first', 'DISCORD_SERVER_NOT_CONNECTED'),
+          { status: 404 },
+        )
+      }
+    }
+
+    if (s.reward_duration        !== undefined) patch.reward_duration_s      = s.reward_duration
+    if (s.allow_extend           !== undefined) patch.allow_extend           = s.allow_extend
+    if (s.max_keys               !== undefined) patch.max_keys_per_day       = s.max_keys
+    if (s.max_hours              !== undefined) patch.max_hours_ceiling      = s.max_hours
+    if (s.allow_forget           !== undefined) patch.allow_forget           = s.allow_forget
+    if (s.block_vpn              !== undefined) patch.block_vpn              = s.block_vpn
+    if (s.block_incognito        !== undefined) patch.block_incognito        = s.block_incognito
+    if (s.require_dc_oauth2      !== undefined) patch.require_dc_oauth2      = s.require_dc_oauth2
+    if (s.require_discord_server !== undefined) patch.require_discord_server = s.require_discord_server
+    if (s.discord_server_id      !== undefined) patch.discord_server_id      = __body_server_id
+    if (s.discord_server_invite  !== undefined) patch.discord_server_invite  = __body_server_invite
+    if (s.fingerprinting         !== undefined) patch.fingerprinting         = s.fingerprinting
+    if (s.blocked_browsers       !== undefined) patch.blocked_browsers       = s.blocked_browsers
+    if (s.blocked_countries      !== undefined) patch.blocked_countries      = s.blocked_countries
+    if (s.cooldown               !== undefined) patch.cooldown_s             = s.cooldown
+    if (__next_server_gate) patch.require_dc_oauth2 = true
   }
 
-  const updated = await rewards.reward_update(r.id, patch)
+  let updated: reward_row | null
+  try {
+    updated = await rewards.reward_update(r.id, patch)
+  } catch (e) {
+    if (is_discord_reward_schema_error(e)) {
+      return NextResponse.json(
+        models.err_response('Reward Discord server gate migration is not applied', 'MIGRATION_REQUIRED'),
+        { status: 500 },
+      )
+    }
+    return NextResponse.json(models.err_response('Update failed', 'INTERNAL'), { status: 500 })
+  }
   if (!updated) return NextResponse.json(models.err_response('Update failed', 'INTERNAL'), { status: 500 })
 
   await __invalidate_reward_caches(auth.sub, updated)

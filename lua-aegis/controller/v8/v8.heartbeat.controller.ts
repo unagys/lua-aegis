@@ -35,6 +35,11 @@ async function __handle(
 
 ): Promise<NextResponse> {
 
+  // - v8 kill-switch: covers both POST and GET heartbeat entry points. - \\
+  if (process.env.LUA_AEGIS_V8_DISABLED === '1') {
+    return new NextResponse('OUTDATED_LOADER', { status: 410, headers: { 'Content-Type': 'text/plain' } })
+  }
+
   const ip   = middleware.get_client_ip(req)
   const rl   = rate_limit.check_rate_limit(`heartbeat:${ip}`, __rl_heartbeat.window_ms, __rl_heartbeat.max)
   const hdrs = rate_limit.rate_limit_headers(__rl_heartbeat.max, rl.remaining, rl.reset_ms)

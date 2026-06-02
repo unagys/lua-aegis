@@ -47,6 +47,8 @@ interface bootstrap_secret {
   project_name: string
   total_checkpoints: number
   require_dc_oauth2: boolean
+  require_discord_server: boolean
+  discord_server_invite: string | null
   fingerprinting: boolean
   block_incognito: boolean
   allow_extend: boolean
@@ -63,6 +65,8 @@ interface bootstrap_data {
   project_name: string
   total_checkpoints: number
   require_dc_oauth2: boolean
+  require_discord_server: boolean
+  discord_server_invite: string | null
   fingerprinting: boolean
   block_incognito: boolean
   allow_extend: boolean
@@ -391,6 +395,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
   const [result_phase, set_result_phase] = useState<'verify' | 'issuing' | 'success' | 'error'>('verify')
   const [result_ct, set_result_ct] = useState<string | null>(null)
   const [result_err, set_result_err] = useState<string | null>(null)
+  const [result_code, set_result_code] = useState<string | null>(null)
   // - no separate Turnstile widget for the result modal: the entry-gate captcha that fires before  - \\
   // - /b already proved humanity. once /b lands a session, do_finish auto-fires — the result modal  - \\
   // - just transitions verify → issuing → success/error without a second captcha prompt.            - \\
@@ -423,6 +428,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
 
     set_result_ct(ct)
     set_result_err(null)
+    set_result_code(null)
     set_result_phase('verify')
 
   }, [slug])
@@ -519,6 +525,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
       // - session_key never landed (e.g. /b failed). nothing to encrypt with; bail with a clear     - \\
       // - error rather than firing a plaintext fallback.                                              - \\
       set_result_err('Session not initialised')
+      set_result_code(null)
       set_result_phase('error')
       // - reset the guard so the user can retry once a session lands (e.g. after a Turnstile recovery). - \\
       __finish_fired_for.current = null
@@ -526,6 +533,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
     }
     set_result_phase('issuing')
     set_result_err(null)
+    set_result_code(null)
 
     try {
       // - manual fetch so we can attach the X-Aegis-Turnstile header alongside the encrypted body. - \\
@@ -549,6 +557,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
       const r_n = raw[f_n]
       if (typeof r_b !== 'string' || typeof r_n !== 'string') {
         set_result_err('Unable to issue key')
+        set_result_code(null)
         set_result_phase('error')
         __finish_fired_for.current = null
         return
@@ -561,6 +570,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
 
       if (!json.success || !json.data) {
         set_result_err(json.error ?? 'Unable to issue key')
+        set_result_code(json.code ?? null)
         set_result_phase('error')
         __finish_fired_for.current = null
         return
@@ -589,6 +599,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
       } catch { /* quota / private — non-fatal */ }
     } catch {
       set_result_err('Network error')
+      set_result_code(null)
       set_result_phase('error')
       __finish_fired_for.current = null
     }
@@ -679,6 +690,8 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
           oauth_start_url: `/api/v3/r/${slug_token}/o/s`,
           total_checkpoints: pol.total_checkpoints,
           require_dc_oauth2: pol.require_dc_oauth2,
+          require_discord_server: pol.require_discord_server,
+          discord_server_invite: pol.discord_server_invite,
           fingerprinting: pol.fingerprinting,
           block_incognito: pol.block_incognito,
           allow_extend: pol.allow_extend,
@@ -836,8 +849,9 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
   const cooldown_remaining = cooldown_until ? Math.max(0, cooldown_until - now_s) : 0
 
   // - derived auth state - \\
-  const needs_discord = boot?.require_dc_oauth2 === true && !boot?.discord_user
+  const needs_discord = (boot?.require_dc_oauth2 === true || boot?.require_discord_server === true) && !boot?.discord_user
   const signed_in = Boolean(boot?.discord_user)
+  const needs_server = boot?.require_discord_server === true
 
   // - time-of-day greeting (visitor local time, off the now_s tick). only rendered post-/b in the - \\
   // - signed-in header, so reading the clock can't cause an SSR/hydration mismatch. English-only.  - \\
@@ -1012,6 +1026,16 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
       if (!json.success || !json.data) {
         if (json.code === 'OAUTH_REQUIRED' && boot?.oauth_start_url) {
           window.location.href = boot.oauth_start_url
+          return
+        }
+        if (json.code === 'DISCORD_SERVER_REQUIRED') {
+          set_err('Join the Discord server, then press Start again.')
+          set_starting(false)
+          return
+        }
+        if (json.code === 'DISCORD_SERVER_UNAVAILABLE') {
+          set_err('Discord server membership could not be verified. Try again later.')
+          set_starting(false)
           return
         }
         if (json.code === 'BROWSER_BLOCKED') {
@@ -1272,6 +1296,27 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
                   <DangerCircle size={50} color="currentColor" weight="Bold" className="text-white/85" aria-hidden />
                   <h1 className="mt-4 text-[20px] sm:text-[24px] font-medium text-white tracking-[-1px]">Couldn&apos;t issue your key</h1>
                   <p className="mt-2 text-[15px] sm:text-[17px] text-white/50 max-w-[420px]">{result_err ?? 'Something went wrong. Reload and try again.'}</p>
+                  <div className="mt-6 flex flex-wrap items-center gap-2">
+                    {result_code === 'DISCORD_SERVER_REQUIRED' && boot?.discord_server_invite && (
+                      <motion.a
+                        href     ={boot.discord_server_invite}
+                        target   ="_blank"
+                        rel      ="noopener noreferrer"
+                        {...press}
+                        className={`inline-flex items-center gap-2 rounded-full ${__btn_white} px-5 py-2.5 text-[14px] font-medium transition-colors ${__ease}`}
+                      >
+                        Join Server
+                        <ArrowRight size={14} color="currentColor" weight="Linear" aria-hidden />
+                      </motion.a>
+                    )}
+                    <button
+                      type    ="button"
+                      onClick ={() => do_finish(null)}
+                      className={`inline-flex items-center gap-2 rounded-full bg-white/10 hover:bg-white/15 px-5 py-2.5 text-[14px] font-medium text-white transition-colors ${__ease}`}
+                    >
+                      Try Again
+                    </button>
+                  </div>
                 </>
               ) : (
                 <>
@@ -1294,7 +1339,9 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
             <div className="flex-1 flex flex-col justify-center px-9 sm:px-14">
               <h1 className="text-[22px] sm:text-[27px] font-medium text-white">Sign in first</h1>
               <p className="mt-2 text-[15px] sm:text-[17px] text-white/50 max-w-[420px]">
-                You need to log in first to claim this reward.
+                {boot?.require_discord_server
+                  ? 'Sign in with Discord, then join the community server to claim this reward.'
+                  : 'You need to log in first to claim this reward.'}
               </p>
               <motion.a
                 href={boot?.oauth_start_url}
@@ -1333,6 +1380,33 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
 
               {/* PANEL BODY — scrollable. nothing here uses backdrop-blur (scroll-repaint cost). */}
               <div className="relative z-10 flex-1 min-h-0 overflow-y-auto scrollbar-hide px-9 sm:px-14 py-6">
+
+                {needs_server && (
+                  <motion.div
+                    {...rise(0.03)}
+                    style={__squircle}
+                    className={`mb-4 rounded-2xl ${__glass_inset} px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3`}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-[13px] text-white/85">Discord server required</p>
+                      <p className="mt-0.5 text-[12px] text-white/45">
+                        Join the community server before starting the reward.
+                      </p>
+                    </div>
+                    {boot?.discord_server_invite && (
+                      <motion.a
+                        href     ={boot.discord_server_invite}
+                        target   ="_blank"
+                        rel      ="noopener noreferrer"
+                        {...press}
+                        className={`inline-flex items-center justify-center gap-2 rounded-full ${__btn_white} px-4 py-2 text-[13px] font-medium transition-colors ${__ease}`}
+                      >
+                        Join Server
+                        <ArrowRight size={14} color="currentColor" weight="Linear" aria-hidden />
+                      </motion.a>
+                    )}
+                  </motion.div>
+                )}
 
                 {/* LOADING */}
                 {loading && (

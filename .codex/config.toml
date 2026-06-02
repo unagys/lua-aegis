@@ -1,2 +1,6 @@
+personality = "friendly"
+
+[mcp_servers]
+
 [mcp_servers.supabase]
 url = "https://mcp.supabase.com/mcp?project_ref=qyqymudmsayyjsgnrjhy&features=development%2Cfunctions%2Cbranching%2Cstorage%2Cdebugging%2Caccount%2Cdatabase%2Cdocs"

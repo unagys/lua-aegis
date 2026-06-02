@@ -1,0 +1,30 @@
+Migration inventory:
+  active: instruction files - 2 found
+    - CLAUDE.md
+    - AGENTS.md
+  active: skills - 5 found
+    - humanizer
+    - lua-aegis-api
+    - optimize
+    - potassium
+    - web-design-guidelines
+  inactive: command sources - none found
+  inactive: subagents - none found
+Migration surfaces:
+  active: AGENTS.md - 1 instruction file(s) found.
+  active: skills - 5 skill(s) converted.
+  active: MCP config - 1 MCP server(s) converted into config.toml.
+  inactive: subagents - No subagents found.
+Migration report:
+  symlinked: AGENTS.md - Linked to /private/tmp/codex-migrate-project.lsQlNO/CLAUDE.md.
+  manual_fix_required: .agents/skills/humanizer/SKILL.md - Manual review required for Claude skill fields: `allowed-tools`, `argument-hint`, `user-invocable`.
+  manual_fix_required: .agents/skills/lua-aegis-api/SKILL.md - Manual review required for Claude skill fields: `allowed-tools`.
+  manual_fix_required: .agents/skills/optimize/SKILL.md - Manual review required for Claude skill fields: `argument-hint`, `user-invocable`.
+  manual_fix_required: .agents/skills/potassium/SKILL.md - Manual review required for Claude skill fields: `metadata`, `source`, `version`.
+  manual_fix_required: .agents/skills/web-design-guidelines/SKILL.md - Manual review required for Claude skill fields: `argument-hint`, `author`, `metadata`, `version`.
+  rewritten: .codex/config.toml - Converted 1 MCP server entries.
+  overwritten: .agents/skills/lua-aegis-api - Existing Codex skill will be replaced.
+  overwritten: .agents/skills/optimize - Existing Codex skill will be replaced.
+  overwritten: .agents/skills/humanizer - Existing Codex skill will be replaced.
+  overwritten: .agents/skills/potassium - Existing Codex skill will be replaced.
+  overwritten: .agents/skills/web-design-guidelines - Existing Codex skill will be replaced.

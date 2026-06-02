@@ -50,6 +50,7 @@
 
 --@ lua-aegis luaegisinit — reads _bsdata0 globals, anti-tamper → /init → /start → heartbeat
 
+local __entry_user_key = select(1, ...)
 local lua_aegis = {}
 
 -- - per-build random hex key, server-baked at template render (patch_loader.ts). used to verify the - \
@@ -469,6 +470,21 @@ do
         local __ok, __ge = pcall(getgenv)
         if __ok and type(__ge) == 'table' and type(rawget(__ge, 'hookfunction')) == 'function' then
             __sealed_hookfunction = rawget(__ge, 'hookfunction')
+        end
+    end
+end
+
+-- - resolve restorefunction once so late global swaps cannot neuter pre-exec unhook. - \\
+local __sealed_restorefunction
+do
+    local __g = rawget(_G, 'restorefunction') or rawget(_G, 'hookrestore') or rawget(_G, 'unhookfunction')
+    if type(__g) == 'function' then
+        __sealed_restorefunction = __g
+    elseif type(getgenv) == 'function' then
+        local __ok, __ge = pcall(getgenv)
+        if __ok and type(__ge) == 'table' then
+            local __v = rawget(__ge, 'restorefunction') or rawget(__ge, 'hookrestore') or rawget(__ge, 'unhookfunction')
+            if type(__v) == 'function' then __sealed_restorefunction = __v end
         end
     end
 end
@@ -2288,23 +2304,7 @@ lua_aegis.security.unhook_loaders = function()
 
     local stdlib = lua_aegis.stdlib
 
-    -- - resolve restorefunction from any namespace executors expose it under - \
-    local function __resolve_global(name)
-        local v = stdlib.rawget(_G, name)
-        if stdlib.type(v) == 'function' then return v end
-        if stdlib.type(getgenv) == 'function' then
-            local ok, ge = stdlib.pcall(getgenv)
-            if ok and stdlib.type(ge) == 'table' then
-                local g = stdlib.rawget(ge, name)
-                if stdlib.type(g) == 'function' then return g end
-            end
-        end
-        return nil
-    end
-
-    local restore_fn = __resolve_global('restorefunction')
-                    or __resolve_global('hookrestore')
-                    or __resolve_global('unhookfunction')
+    local restore_fn = __sealed_restorefunction
 
     if stdlib.type(restore_fn) == 'function' then
         stdlib.pcall(restore_fn, loadstring)
@@ -3224,9 +3224,8 @@ lua_aegis.bootstrapper.steps = {
         local config = ctx.config
         local bsdata = ctx.bsdata
 
-        -- - CONSUME-ONCE: snapshot script_key into a local upvalue and immediately nil out the global. - \
-        -- - any other script in the place that reads `script_key` after this point sees nil instead of  - \
-        -- - the user's plaintext key. defeats simple sibling-script credential exfiltration.             - \
+        -- - CONSUME-ONCE: prefer a private vararg key, else snapshot script_key and immediately nil      - \
+        -- - out the global. siblings reading `script_key` after this point see nil.                       - \
         -- - we use rawset on the script's environment to bypass any metatables an attacker might have    - \
         -- - installed on _G that would silently no-op the assignment.                                     - \
         -- -                                                                                                - \
@@ -3247,7 +3246,11 @@ lua_aegis.bootstrapper.steps = {
         end
         -- - probe priority order: _G first (covers ~99% of executors), then chunk-local env, then exec-     - \
         -- - exposed real/script envs. stop at the first non-empty string hit.                                - \
-        __consumed_script_key = __try_env(_G)
+        if stdlib.type(__entry_user_key) == 'string' and #__entry_user_key > 0 then
+            __consumed_script_key = __entry_user_key
+            __entry_user_key      = nil
+        end
+        if not __consumed_script_key then __consumed_script_key = __try_env(_G) end
         if not __consumed_script_key and stdlib.type(getfenv) == 'function' then
             __consumed_script_key = __try_env(stdlib.pcall(getfenv, 0) and getfenv(0))
             if not __consumed_script_key then __consumed_script_key = __try_env(stdlib.pcall(getfenv, 1) and getfenv(1)) end
@@ -3473,16 +3476,7 @@ lua_aegis.bootstrapper.steps = {
             -- - re-fetch the freshly-built luaegisinit + run it inline so the user doesn't have to        - \\
             -- - manually re-execute.                                                                       - \\
             -- -                                                                                            - \\
-            -- - CRITICAL: step 2 (__resolve_user_key) consumed `script_key` and nil'd it in _G,             - \\
-            -- - getfenv(0/1), getrenv(), getsenv(). without restoring, the fresh luaegisinit's              - \\
-            -- - __resolve_user_key probes every env, finds nil, kicks `invalid_key` ("Loader Error") and    - \\
-            -- - the user never sees the actual "Outdated Loader" reason. restore the key into _G + getrenv  - \\
-            -- - + getsenv just before re-run; the fresh loader will re-consume it.                          - \\
-            -- -                                                                                              - \\
-            -- - tradeoff: there's a ~milliseconds window where script_key is plaintext-global again, which   - \\
-            -- - a sibling script could exfil. OUTDATED_LOADER only fires on a fresh-deploy mismatch, so the  - \\
-            -- - real-world hit-rate is near zero; user-facing benefit (auto-heal vs forced re-execute)        - \\
-            -- - dominates.                                                                                    - \\
+            -- - self-heal reruns the fresh loader with user_key as a private chunk vararg. no global restore. - \\
             if __error_message:find('OUTDATED_LOADER', 1, true) then
                 -- - one-shot self-heal: pull the LATEST luaegisinit (bootstrap) and re-run ONCE. the      - \\
                 -- - heal marker lives in _G so the re-run's fresh chunk can see a prior attempt happened.  - \\
@@ -3498,25 +3492,16 @@ lua_aegis.bootstrapper.steps = {
                     return false
                 end
 
-                -- - restore key (step 2 consumed + nil'd it) so the fresh loader can re-resolve it - \\
-                stdlib.pcall(function() rawset(_G, 'script_key', user_key) end)
-                if stdlib.type(getrenv) == 'function' then
-                    stdlib.pcall(function() local r = getrenv(); if stdlib.type(r) == 'table' then rawset(r, 'script_key', user_key) end end)
-                end
-                if stdlib.type(getsenv) == 'function' then
-                    stdlib.pcall(function() local s = getsenv(); if stdlib.type(s) == 'table' then rawset(s, 'script_key', user_key) end end)
-                end
-
                 -- - cache-bust the refetch so CF edge + executor HTTP cache are bypassed — always pull   - \\
                 -- - the freshly-built bootstrap from origin (the whole point of the self-heal).          - \\
                 local __cb        = stdlib.tostring(os.time()) .. stdlib.tostring(math.random(100000, 999999))
                 local __fresh_src = lua_aegis.http.get_raw(__resolved_base_url .. '/scripts/v4/req/luaegisinit.luau?cb=' .. __cb)
                 if __fresh_src then
-                    local __fresh_fn = loadstring(__fresh_src)
+                    local __fresh_fn = stdlib.loadstring(__fresh_src)
                     if type(__fresh_fn) == 'function' then
                         -- - mark BEFORE running so the re-run's OUTDATED path sees the prior attempt - \\
                         stdlib.pcall(function() rawset(_G, '__aegis_loader_healed', true) end)
-                        __fresh_fn()
+                        __fresh_fn(user_key)
                         return false
                     end
                 end
@@ -3843,7 +3828,7 @@ lua_aegis.bootstrapper.steps = {
         -- - burns many frames, so detection survives.                                                 - \\
         local __frame_t0 = (stdlib.type(__sealed_frame_snapshot) == 'function')
             and __sealed_frame_snapshot() or nil
-        local __script_function, __script_function_error = loadstring(__script_source)
+        local __script_function, __script_function_error = stdlib.loadstring(__script_source)
 
         -- - frame-gap check (runs BEFORE the GC sweep). tolerance >4 absorbs one legit stalled frame; - \\
         -- - a deliberate cross-coroutine yield mid-loadstring burns many more. dev_mode/FFA skip via   - \\

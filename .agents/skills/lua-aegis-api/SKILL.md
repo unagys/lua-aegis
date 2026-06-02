@@ -1,17 +1,6 @@
 ---
-name: lua-aegis-api
-description: |
-  Reference for the lua-aegis dashboard's REST API at /api/v3. Use this skill when
-  writing code that calls the API from the user bot (lua-aegis-user-bot), admin bot,
-  Lua loader, frontend, or any external script — and when designing new endpoints
-  that should match the conventions documented here. Covers auth (Bearer api_key
-  for bot/external + cookie session for the dashboard), identifier resolution
-  (discord_id vs script_key vs user_id), error envelope, sync wait semantics on
-  /users/{id}/shutdown and /users/{id}/message, rate limits, and per-endpoint
-  request/response shapes.
-allowed-tools:
-  - Read
-  - Bash
+name: "lua-aegis-api"
+description: "|"
 ---
 
 # Lua Aegis API — `/api/v3`
@@ -1342,3 +1331,12 @@ console.log(r2.data.data) // { terminated, pending, elapsed_time, ... }
 - Use `models.ok_response` / `models.err_response` for the envelope.
 - For identifier-flexible routes, call `resolve_user_identifier` and surface the `kind` field in the response so callers know how their input was matched.
 - Sync wait endpoints cap at 25 s (under CF/proxy 30 s). Document `pending` in the response shape.
+
+## MANUAL MIGRATION REQUIRED
+
+Claude `allowed-tools` was preserved as prompt guidance, not a Codex permission boundary.
+
+You're allowed to use these tools:
+
+- Read
+- Bash

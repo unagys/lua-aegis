@@ -52,18 +52,21 @@ export interface reward_checkpoint {
 }
 
 export interface reward_settings {
-  reward_duration   : number
-  allow_extend      : boolean
-  max_keys          : number
-  max_hours         : number
-  allow_forget      : boolean
-  block_vpn         : boolean
-  block_incognito   : boolean
-  require_dc_oauth2 : boolean
-  fingerprinting    : boolean
-  blocked_browsers  : string[]
-  blocked_countries : string[]
-  cooldown          : number
+  reward_duration       : number
+  allow_extend          : boolean
+  max_keys              : number
+  max_hours             : number
+  allow_forget          : boolean
+  block_vpn             : boolean
+  block_incognito       : boolean
+  require_dc_oauth2     : boolean
+  require_discord_server: boolean
+  discord_server_id     : string | null
+  discord_server_invite : string | null
+  fingerprinting        : boolean
+  blocked_browsers      : string[]
+  blocked_countries     : string[]
+  cooldown              : number
 }
 
 export interface reward_target_project {
@@ -144,23 +147,25 @@ export interface reward_bootstrap_secret {
   // - turnstile_sitekey no longer travels in the encrypted payload. /bootstrap requires a       - \\
   // - solved Turnstile token in the X-Aegis-Turnstile header, so the widget must mount BEFORE   - \\
   // - this fetch — chicken-and-egg solved by reading NEXT_PUBLIC_TURNSTILE_SITE_KEY client-side. - \\
-  require_dc_oauth2: boolean
-  fingerprinting   : boolean
-  block_incognito  : boolean                                  // - client uses this to show the block modal proactively on mount - \\
-  allow_extend     : boolean                                  // - reward.allow_extend → stacking on completion - \\
-  reward_duration_s: number                                   // - seconds added per successful claim — drives the +Nh action label - \\
+  require_dc_oauth2     : boolean
+  require_discord_server: boolean
+  discord_server_invite : string | null
+  fingerprinting        : boolean
+  block_incognito       : boolean                                  // - client uses this to show the block modal proactively on mount - \\
+  allow_extend          : boolean                                  // - reward.allow_extend → stacking on completion - \\
+  reward_duration_s     : number                                   // - seconds added per successful claim — drives the +Nh action label - \\
   // - Discord identity from __aegis_rwd_dc_user cookie (null when not signed in). previously       - \\
   // - shipped plaintext outside the envelope; now folded INSIDE so a probe can't tell whether      - \\
   // - the visitor is signed in without first decrypting the blob.                                   - \\
-  discord_user     : { id: string; username: string; avatar: string | null } | null
+  discord_user          : { id: string; username: string; avatar: string | null } | null
   // - session credentials for the wire-encryption layer on every subsequent reward call. both     - \\
   // - travel inside this AES-GCM-encrypted payload so they never appear on the wire in clear.     - \\
   // -   session_token   — opaque 64-char hex id; client echoes it as `st=` on every request.       - \\
   // -   session_key_b64 — base64url(32-byte AES-256 key); server stateless-derives the same value   - \\
   // -                     from HMAC(BOOTSTRAP_SECRET, 'rwd-v1:' + session_token). client keeps it   - \\
   // -                     in closure scope only.                                                     - \\
-  session_token    : string
-  session_key_b64  : string
+  session_token         : string
+  session_key_b64       : string
 }
 
 export interface reward_bootstrap_response {

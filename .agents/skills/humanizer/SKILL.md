@@ -1,15 +1,6 @@
 ---
-name: humanizer
-description: Detects 43 AI writing patterns and rewrites text in 5 voice profiles. Use when (1) AI text reads like a chatbot, (2) preparing content for publication, (3) auditing prose for AI tells, (4) editing a file in place. Outputs a 0-100 AI-tell score on demand. Pure Markdown, zero dependencies, no network calls.
-user-invocable: true
-argument-hint: '"your text" [--mode detect|rewrite|edit] [--voice casual|professional|technical|warm|blunt] [--file path/to/file.md] [--aggressive] [--iterate N] [--score] [--purpose essay|email|marketing|technical|general]'
-allowed-tools:
-  - Read
-  - Write
-  - Edit
-  - Grep
-  - Glob
-  - AskUserQuestion
+name: "humanizer"
+description: "Detects 43 AI writing patterns and rewrites text in 5 voice profiles. Use when (1) AI text reads like a chatbot, (2) preparing content for publication, (3) auditing prose for AI tells, (4) editing a file in place. Outputs a 0-100 AI-tell score on demand. Pure Markdown, zero dependencies, no network calls."
 ---
 
 # Humanizer: Make Text Sound Like a Human Wrote It
@@ -170,7 +161,7 @@ Scan the input text for ALL of the following patterns. Track each match with its
 
 **P16: Title Case in Headings.**  Triggers: "Strategic Negotiations And Global Partnerships" instead of "Strategic negotiations and global partnerships".
 
-**P17: Curly Quotes and Typographic Tells.** Chatgpt specifically uses curly quotes. Codex uses straight quotes. These are fingerprints. Triggers: Curly/smart quotes instead of straight quotes, consistent use of Oxford comma (LLMs almost always use it).
+**P17: Curly Quotes and Typographic Tells.** Chatgpt specifically uses curly quotes. Claude uses straight quotes. These are fingerprints. Triggers: Curly/smart quotes instead of straight quotes, consistent use of Oxford comma (LLMs almost always use it).
 
 **P18: Formal Register Overuse.** Default to the most formal register in any language. They write like bureaucrats even when the audience expects conversational tone. Triggers: Text reads like a government memo or academic abstract when the context calls for plain language. Phrases like "it should be noted that", "it is essential to", "in the context of", "the implementation of".
 ### COMMUNICATION PATTERNS
@@ -492,3 +483,18 @@ After producing the rewrite, re-run Step 2 (Detect) on the output. If patterns_h
 ---
 
 *Write like a human. Be weird, specific, inconsistent.*
+
+## MANUAL MIGRATION REQUIRED
+
+Claude `allowed-tools` was preserved as prompt guidance, not a Codex permission boundary.
+
+You're allowed to use these tools:
+
+- Read
+- Write
+- Edit
+- Grep
+- Glob
+- AskUserQuestion
+
+Review unsupported Claude skill fields manually: `argument-hint`, `user-invocable`.

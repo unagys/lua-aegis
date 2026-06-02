@@ -1,9 +1,6 @@
 ---
-name: potassium
-description: Reference for the Potassium Roblox Lua executor API (UNC standard). Use when the user asks about Potassium, writes Roblox executor scripts, or mentions UNC functions like hookfunction, hookmetamethod, getgenv, getrenv, getsenv, getrawmetatable, newcclosure, decompile, saveinstance, gethwid, identifyexecutor, request/httpget, fireproximityprompt, fireclickdetector, firetouchinterest, firesignal, replicatesignal, getconnections, Drawing.new, DrawingImmediate, WebSocket.connect, raknet.send, oth.hook, isrbxactive, mouse1click/keypress, readfile/writefile, crypt.encrypt, gethiddenproperty, setthreadidentity, run_on_actor, or any *.luau file targeting a Roblox executor environment.
-metadata:
-  source: https://docs.potassium.pro/llms.txt
-  version: "1.0.0"
+name: "potassium"
+description: "Reference for the Potassium Roblox Lua executor API (UNC standard). Use when the user asks about Potassium, writes Roblox executor scripts, or mentions UNC functions like hookfunction, hookmetamethod, getgenv, getrenv, getsenv, getrawmetatable, newcclosure, decompile, saveinstance, gethwid, identifyexecutor, request/httpget, fireproximityprompt, fireclickdetector, firetouchinterest, firesignal, replicatesignal, getconnections, Drawing.new, DrawingImmediate, WebSocket.connect, raknet.send, oth.hook, isrbxactive, mouse1click/keypress, readfile/writefile, crypt.encrypt, gethiddenproperty, setthreadidentity, run_on_actor, or any *.luau file targeting a Roblox executor environment."
 ---
 
 # Potassium — Roblox Lua Executor API
@@ -453,3 +450,7 @@ https://docs.potassium.pro/llms.txt          # index ringkas
 https://docs.potassium.pro/llms-full.txt     # full reference
 https://docs.potassium.pro/api-reference/<Library>/<function>.md
 ```
+
+## MANUAL MIGRATION REQUIRED
+
+Review unsupported Claude skill fields manually: `metadata`, `source`, `version`.

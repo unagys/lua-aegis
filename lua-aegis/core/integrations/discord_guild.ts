@@ -11,6 +11,47 @@ function __pick_bot_token(): string {
   return process.env.DISCORD_USER_BOT_TOKEN ?? process.env.DISCORD_BOT_TOKEN ?? ''
 }
 
+export type discord_member_state = 'member' | 'not_member' | 'unavailable'
+
+const __member_cache  = new Map<string, __cache_entry<discord_member_state>>()
+const __member_ttl_ms = 2 * 60 * 1000
+
+/**
+ * @description check whether a Discord user is currently a member of a guild using the configured
+ *   user-bot token. returns unavailable when the bot token, guild access, or Discord API is not
+ *   available so callers can fail closed with a clear message.
+ * @param {string} guild_id
+ * @param {string} user_id
+ * @returns {Promise<discord_member_state>}
+ */
+export async function check_guild_member(guild_id: string, user_id: string): Promise<discord_member_state> {
+
+  const key    = `${guild_id}:${user_id}`
+  const now    = Date.now()
+  const cached = __member_cache.get(key)
+  if (cached && cached.expires > now) return cached.data
+
+  const token = __pick_bot_token()
+  if (!token) return 'unavailable'
+
+  const res = await fetch(`https://discord.com/api/v10/guilds/${guild_id}/members/${user_id}`, {
+    headers: { authorization: `Bot ${token}` },
+    cache  : 'no-store',
+  }).catch(() => null)
+
+  const state: discord_member_state =
+    res?.status === 200 ? 'member'
+    : res?.status === 404 ? 'not_member'
+    : 'unavailable'
+
+  __member_cache.set(key, {
+    data   : state,
+    expires: now + (state === 'member' ? __member_ttl_ms : 30 * 1000),
+  })
+  return state
+
+}
+
 // !!! CHANNELS !!! \\
 
 export interface discord_channel { id: string; name: string; type: number; position: number; parent_id: string | null }

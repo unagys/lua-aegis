@@ -29,18 +29,21 @@ export interface reward_row {
   start_token : string
 
   // - settings (column suffix matches DB; mapped to reward_settings at the API boundary) - \\
-  reward_duration_s : number
-  allow_extend      : boolean
-  max_keys_per_day  : number
-  max_hours_ceiling : number
-  allow_forget      : boolean
-  block_vpn         : boolean
-  block_incognito   : boolean
-  require_dc_oauth2 : boolean
-  fingerprinting    : boolean
-  blocked_browsers  : string[]
-  blocked_countries : string[]
-  cooldown_s        : number
+  reward_duration_s      : number
+  allow_extend           : boolean
+  max_keys_per_day       : number
+  max_hours_ceiling      : number
+  allow_forget           : boolean
+  block_vpn              : boolean
+  block_incognito        : boolean
+  require_dc_oauth2      : boolean
+  require_discord_server : boolean
+  discord_server_id      : string | null
+  discord_server_invite  : string | null
+  fingerprinting         : boolean
+  blocked_browsers       : string[]
+  blocked_countries      : string[]
+  cooldown_s             : number
 
   created_at: string
   updated_at: string

@@ -32,6 +32,11 @@ export async function handle_init_serve(
   params: { uuid: string },
 ): Promise<NextResponse> {
 
+  // - v8 kill-switch: stop serving legacy init loader source during phase-out. - \\
+  if (process.env.LUA_AEGIS_V8_DISABLED === '1') {
+    return new NextResponse('OUTDATED_LOADER', { status: 410, headers: { 'Content-Type': 'text/plain' } })
+  }
+
   const ip   = middleware.get_client_ip(req)
   const rl   = rate_limit.check_rate_limit(`init_serve:${ip}`, __rl_auth_init.window_ms, __rl_auth_init.max)
   const hdrs = rate_limit.rate_limit_headers(__rl_auth_init.max, rl.remaining, rl.reset_ms)

@@ -13,9 +13,9 @@ import * as reward_completions              from '@core/database/dal/reward_comp
 import * as reward_blacklist                from '@core/database/dal/reward_blacklist'
 import * as blacklist_config                from '@core/blacklist/blacklist_config'
 import * as reward_postbacks                from '@core/database/dal/reward_postbacks'
-import * as reward_signal_log                from '@core/database/dal/reward_signal_log'
-import { read_visitor_discord }              from '@/controller/v3/rewards/v3.rewards_oauth.controller'
-import { evaluate_signals }                  from '@core/security/userscript_defense'
+import * as reward_signal_log               from '@core/database/dal/reward_signal_log'
+import { read_visitor_discord }             from '@/controller/v3/rewards/v3.rewards_oauth.controller'
+import { evaluate_signals }                 from '@core/security/userscript_defense'
 import { detect_bot_signals,
          type bot_verdict }                  from '@core/security/bot_signals'
 import { proj_users_cache_invalidate }       from '@core/cache/projects_users_cache'
@@ -30,6 +30,7 @@ import { hash_ip }                          from '@core/crypto/hash'
 import { get_provider_adapter }             from '@core/integrations/rewards'
 import { check_vpn, vpn_verdict }            from '@core/integrations/rewards/vpn_custom'
 import { verify_turnstile }                  from '@core/integrations/rewards/turnstile'
+import { check_guild_member }               from '@core/integrations/discord_guild'
 import { generate_hex_token,
          generate_script_key }              from '@core/integrations/rewards/key_gen'
 import { normalize_browser,
@@ -42,7 +43,7 @@ import type { reward_bootstrap_secret,
               reward_finish_response,
               reward_my_keys_entry }        from '@/models'
 import { encrypt_bootstrap }                 from '@/lib/bootstrap_crypto'
-import * as wire                              from '@core/integrations/rewards/wire_crypto'
+import * as wire                             from '@core/integrations/rewards/wire_crypto'
 
 // - public flow controllers — no JWT cookie, no CSRF. each endpoint is gated through         - \\
 // - middleware.ts's __public_paths allowlist. auth is via the per-session click_token        - \\
@@ -373,15 +374,17 @@ export async function handle_bootstrap(req: NextRequest, params: { slug: string 
   const session_key_b64 = wire.session_key_to_b64u(session_key)
 
   const sensitive: reward_bootstrap_secret = {
-    reward_name      : r.name,
-    project_name     : proj?.name ?? 'Unknown project',
-    total_checkpoints: total,
-    require_dc_oauth2: r.require_dc_oauth2,
-    fingerprinting   : r.fingerprinting,
-    block_incognito  : r.block_incognito,
-    allow_extend     : r.allow_extend,
-    reward_duration_s: r.reward_duration_s,
-    discord_user     : discord ? { id: discord.discord_id, username: discord.username, avatar: discord.avatar } : null,
+    reward_name           : r.name,
+    project_name          : proj?.name ?? 'Unknown project',
+    total_checkpoints     : total,
+    require_dc_oauth2     : r.require_dc_oauth2 || r.require_discord_server,
+    require_discord_server: r.require_discord_server,
+    discord_server_invite : r.discord_server_invite,
+    fingerprinting        : r.fingerprinting,
+    block_incognito       : r.block_incognito,
+    allow_extend          : r.allow_extend,
+    reward_duration_s     : r.reward_duration_s,
+    discord_user          : discord ? { id: discord.discord_id, username: discord.username, avatar: discord.avatar } : null,
     session_token,
     session_key_b64,
   }
@@ -450,12 +453,25 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
     console.log(`[ - REWARDS - ] bot shadow-block · score=${__bot.score} ua_class=${__bot.ua_class} sigs=${__bot.signals.join(',')}`)
   }
 
-  // - Discord gate: when require_dc_oauth2=true on the reward, the visitor must hit          - \\
-  // - /api/v3/r/<slug>/oauth/discord/start first. handle_callback sets __aegis_rwd_dc_user.   - \\
-  // - read_visitor_discord verifies the JWT in that cookie.                                    - \\
+  // - Discord gates: OAuth establishes visitor identity; optional server gate then verifies       - \\
+  // - current guild membership via the user-bot token before any click row is created.            - \\
   const discord = await read_visitor_discord(req).catch(() => null)
-  if (r.require_dc_oauth2 && !discord) {
+  if ((r.require_dc_oauth2 || r.require_discord_server) && !discord) {
     return enc(models.err_response('Sign in with Discord to continue', 'OAUTH_REQUIRED'), { status: 401 })
+  }
+  if (r.require_discord_server) {
+    if (!r.discord_server_id) {
+      return enc(models.err_response('Discord server gate is not configured', 'DISCORD_SERVER_UNAVAILABLE'), { status: 503 })
+    }
+    const member_state = discord
+      ? await check_guild_member(r.discord_server_id, discord.discord_id).catch(() => 'unavailable' as const)
+      : 'not_member'
+    if (member_state === 'not_member') {
+      return enc(models.err_response('Join the Discord server to continue', 'DISCORD_SERVER_REQUIRED'), { status: 403 })
+    }
+    if (member_state !== 'member') {
+      return enc(models.err_response('Discord server membership could not be verified', 'DISCORD_SERVER_UNAVAILABLE'), { status: 503 })
+    }
   }
 
   // - Turnstile gate ran at /bootstrap time; if we got here the visitor's token already   - \\
@@ -1173,6 +1189,19 @@ export async function handle_finish(req: NextRequest, params: { slug: string }):
       return enc(models.err_response('Checkpoints incomplete', 'INVALID_STATE'), { status: 409 })
     }
 
+    if (r.require_discord_server) {
+      if (!r.discord_server_id || !click.discord_user_id) {
+        return enc(models.err_response('Discord server gate is not configured', 'DISCORD_SERVER_UNAVAILABLE'), { status: 503 })
+      }
+      const member_state = await check_guild_member(r.discord_server_id, click.discord_user_id).catch(() => 'unavailable' as const)
+      if (member_state === 'not_member') {
+        return enc(models.err_response('Join the Discord server to claim this key', 'DISCORD_SERVER_REQUIRED'), { status: 403 })
+      }
+      if (member_state !== 'member') {
+        return enc(models.err_response('Discord server membership could not be verified', 'DISCORD_SERVER_UNAVAILABLE'), { status: 503 })
+      }
+    }
+
     // - VELOCITY FLOOR: even when the provider has no anti-bypass, a bypasser can capture all the     - \\
     // - (start_token, finish_token) pairs from one legit run and then fire /ads/callback for each on  - \\
     // - subsequent runs without ever visiting the provider. they DID hit /s (so click_token is real)   - \\
@@ -1191,7 +1220,7 @@ export async function handle_finish(req: NextRequest, params: { slug: string }):
       const __rule       = blacklist_config.ad_velocity_rule()
       const __expires_at = new Date(Date.now() + __rule.seconds * 1000).toISOString()
       const __bl_targets : { kind: reward_blacklist_kind; value: string }[] = []
-      if (r.require_dc_oauth2 && click.discord_user_id) {
+      if ((r.require_dc_oauth2 || r.require_discord_server) && click.discord_user_id) {
         __bl_targets.push({ kind: 'discord', value: click.discord_user_id })
       } else {
         const __ip_hash = await hash_ip(middleware.get_client_ip(req), __SESSION_SECRET()).catch(() => null)

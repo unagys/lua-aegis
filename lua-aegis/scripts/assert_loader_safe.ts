@@ -55,6 +55,23 @@ if (!__pv_match) {
   __failures.push({ rule: 'protocol_version_min_9', detail: `loader.template.lua has protocol_version = ${__pv_match[1]}; v9 hardening requires >= 9` })
 }
 
+// - loader key secrecy / decrypt-window hardening. - \\
+if (!__template_src.includes('local __entry_user_key = select(1, ...)')) {
+  __failures.push({ rule: 'entry_key_vararg', detail: 'loader.template.lua must accept private self-heal key via chunk vararg' })
+}
+if (__template_src.includes("rawset(_G, 'script_key', user_key)") || __template_src.includes("rawset(r, 'script_key', user_key)") || __template_src.includes("rawset(s, 'script_key', user_key)")) {
+  __failures.push({ rule: 'no_self_heal_global_key_restore', detail: 'self-heal must not restore user_key into global script_key' })
+}
+if (!__template_src.includes('__fresh_fn(user_key)')) {
+  __failures.push({ rule: 'self_heal_private_key_handoff', detail: 'self-heal must pass user_key as a private vararg to fresh loader' })
+}
+if (!__template_src.includes('local __sealed_restorefunction')) {
+  __failures.push({ rule: 'sealed_restorefunction', detail: 'loader.template.lua must capture restorefunction before late global swaps' })
+}
+if (!__template_src.includes('local __script_function, __script_function_error = stdlib.loadstring(__script_source)')) {
+  __failures.push({ rule: 'execute_uses_snapshotted_loadstring', detail: 'script execution must compile via snapshotted stdlib.loadstring' })
+}
+
 // !!! RULE 2 — server-side known-weak secret strings must not be checked into TS source !!! \\
 // - we scan controller/, core/, lib/ for literal occurrences of the known dev-fallback strings.    - \\
 // - lib/env.ts itself is allowed because it DEFINES the allowlist used by req_secret_strict.        - \\
@@ -107,6 +124,65 @@ for (const __h of __weak_hits) {
     rule  : 'no_weak_dev_fallback_in_source',
     detail: `${__h.file}:${__h.line} contains "${__h.needle}" — replace with req_secret_strict() call`,
   })
+}
+
+// - rule 3: loader bypass hardening must stay wired. - \\
+const __v8_outdated_paths: { rel: string; needs_flag: boolean }[] = [
+  { rel: 'controller/v8/v8.auth_init.controller.ts',                 needs_flag: true  },
+  { rel: 'controller/v8/v8.auth_start.controller.ts',                needs_flag: true  },
+  { rel: 'controller/v8/v8.heartbeat.controller.ts',                 needs_flag: true  },
+  { rel: 'controller/v8/v8.preload.controller.ts',                   needs_flag: true  },
+  { rel: 'controller/v8/v8.script_serve.controller.ts',              needs_flag: true  },
+  { rel: 'controller/v8/v8.init_serve.controller.ts',                needs_flag: true  },
+  { rel: 'controller/v8/v8.loader_serve.controller.ts',              needs_flag: true  },
+  { rel: 'app/api/v8/preload/[script_uuid]/route.ts',                needs_flag: false },
+]
+
+for (const __entry of __v8_outdated_paths) {
+  const __src = readFileSync(join(__root, __entry.rel), 'utf-8')
+  if (!__src.includes('OUTDATED_LOADER') || !__src.includes('status: 410')) {
+    __failures.push({ rule: 'v8_outdated_loader_response', detail: `${__entry.rel} must return 410 OUTDATED_LOADER` })
+  }
+  if (__entry.needs_flag && !__src.includes('LUA_AEGIS_V8_DISABLED')) {
+    __failures.push({ rule: 'v8_disabled_flag_wired', detail: `${__entry.rel} missing LUA_AEGIS_V8_DISABLED gate` })
+  }
+}
+
+const __script_serve_src = readFileSync(join(__root, 'controller/v9/v9.script_serve.controller.ts'), 'utf-8')
+if (!__script_serve_src.includes("__binding === 'unbound' || __binding === 'mismatch'")) {
+  __failures.push({ rule: 'script_serve_fail_closed_binding', detail: 'v9.script_serve must fail closed on unbound or mismatch binding' })
+}
+if (__script_serve_src.includes("__binding === 'mismatch' || __binding === 'ip_changed'")) {
+  __failures.push({ rule: 'script_serve_no_audit_only_mismatch', detail: 'v9.script_serve must not continue after HWID mismatch' })
+}
+if (!__script_serve_src.includes('session_force_expire(session_id')) {
+  __failures.push({ rule: 'script_serve_expire_mismatch', detail: 'v9.script_serve should expire mismatched sessions without auto-ban' })
+}
+if (__script_serve_src.includes('const __hwid_raw = __exec_fp?.fingerprint ?? body.hwid')) {
+  __failures.push({ rule: 'script_serve_no_double_hash', detail: 'v9.script_serve must not re-hash canonical body.hwid when no fingerprint header exists' })
+}
+
+const __v9_pl_src = readFileSync(join(__root, 'controller/v9/v9.preload.controller.ts'), 'utf-8')
+if (!__v9_pl_src.includes('__FORMAT2_PRELOAD_MARKER') || !__v9_pl_src.includes('__fmt1_rekey_enabled()')) {
+  __failures.push({ rule: 'v9_preload_marker_rekey', detail: 'v9.preload must keep marker-only delivery for format-2 and format-1 rekey' })
+}
+
+const __v9_start_src = readFileSync(join(__root, 'controller/v9/v9.auth_start.controller.ts'), 'utf-8')
+if (!__v9_start_src.includes('LUA_AEGIS_FMT1_REKEY') || !__v9_start_src.includes('__body_ffa.s = __reblob_ffa') || !__v9_start_src.includes('__body_wl.s = __reblob_wl')) {
+  __failures.push({ rule: 'v9_start_reblob_response', detail: 'v9.auth_start must keep per-session re-keyed body `s` for FFA and whitelisted flows' })
+}
+
+const __luraph_src = readFileSync(join(__root, 'core/loader/luraph.ts'), 'utf-8')
+if (!__luraph_src.includes("LUA_AEGIS_OBF_FORMAT2 === '1'") || !__luraph_src.includes('obf_format          : __obf_format')) {
+  __failures.push({ rule: 'format2_upload_flag', detail: 'luraph upload must keep the LUA_AEGIS_OBF_FORMAT2 format-2 storage flag wired' })
+}
+
+const __wrap_src = readFileSync(join(__root, 'core/loader/wrap_script.ts'), 'utf-8')
+if (!__wrap_src.includes("('#', ...) ~= 1") || !__wrap_src.includes("#_arg ~= 32") || !__wrap_src.includes("'^[0-9a-f]+$'")) {
+  __failures.push({ rule: 'wrapper_cdn_key_gate', detail: 'wrap_script_static must keep arity, 32-char key, and lowercase hex cdn_key gates' })
+}
+if (!__wrap_src.includes("ENV INJECTION") || !__wrap_src.includes("_G['${injection_id}'] ~= nil")) {
+  __failures.push({ rule: 'wrapper_env_injection_gate', detail: 'wrap_script_static must keep env injection and injection leak check' })
 }
 
 // !!! REPORT !!! \\

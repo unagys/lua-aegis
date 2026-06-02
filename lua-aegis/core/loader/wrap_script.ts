@@ -6,25 +6,21 @@
 // - versions tolerated a 4-arg legacy invocation (_arg, _proof, _nonce, _ts); that path was dropped    - \\
 // - because the v9 loader never sends it, and the extra arity widened the attack surface.              - \\
 // -                                                                                                     - \\
-// - the wrap_script_static output is stored in R2 as a static blob per script (rebuilt only when the    - \\
-// - owner re-uploads the source). delivery path /api/v9/pl just fetches the blob + AK1 encrypt(cdn_key). - \\
+// - the wrap_script_static output is built once per upload. v9 can return only a preload marker and    - \\
+// - deliver a per-session re-keyed body from /auth/start (format-2 / format-1 rekey).                 - \\
 // -                                                                                                       - \\
 // - injection_id = random identifier used to inject cdn_key (passed via varargs `...`) into the user      - \\
 // - script env. generated once per script and persisted in scripts.injection_id so delivery knows which    - \\
 // - identifier was baked (used later if any feature needs to know the injection target).                    - \\
 // -                                                                                                          - \\
-// - ANTI-PATTERN-MATCH: because the wrapper is now static, its byte structure is constant across scripts.    - \\
-// - the future Luraph obfuscation layer (column obfuscated_file_path) is what rotates the byte pattern.       - \\
+// - wrapper role: runtime anti-tamper + env injection. final auth proof is v9 envelope, nonce,        - \\
+// - session binding, Luraph, format-2 storage, and per-session rekey.                                - \\
 
 import { randomBytes, createHmac } from 'node:crypto'
 import { __branding, __branding_lines } from '@core/loader/branding'
 
-// !!! LEGACY: cdn_marker derivation !!! \\
-// - used by v9.auth_start.controller.ts to ship the `m` field to the loader. the pre-rewrite wrapper - \\
-// - (per-request wrap) verified this marker as a server-bound binding. wrap_script_static no longer  - \\
-// - validates the marker — AK1 already implicitly authenticates cdn_key. the loader template still   - \\
-// - stashes `start_response.m` into `lua_aegis.session.info.cdn_marker`, so the field is preserved   - \\
-// - to keep already-deployed loaders from fail-closing. follow-up: drop together with the loader.     - \\
+// - legacy cdn_marker derivation: kept for loader compatibility, not a wrapper auth check. - \\
+// - v9.auth_start still ships `m`; wrap_script_static does not validate it.                - \\
 /**
  * @description derive a server-bound cdn_marker. legacy — no longer validated by the wrapper since
  *   the wrap-once transition, but still shipped to the loader for backwards compatibility.
@@ -103,12 +99,14 @@ function _random_ids(count: number): string[] {
 
 /**
  * @description wrap a user lua script with the static loader-bound preamble. called ONCE when the
- *   owner uploads (or updates) a script. the result is stored in R2 and AK1-encrypted per-request
- *   in the delivery path.
+ *   owner uploads (or updates) a script. the result is then obfuscated and may be inner-encrypted
+ *   before R2 storage.
  *
- *   the wrapper layers (each defensive layer is independent — bypass requires defeating ALL of
- *   them, every UNC-dependent layer is wrapped in type-checks so non-UNC executors silently skip
- *   the layer):
+ *   these runtime layers harden execution, but they are not final authorization. server-side v9
+ *   envelope, nonce, session binding, format-2/rekey delivery, and Luraph carry the leak boundary.
+ *
+ *   the wrapper layers (each defensive layer is independent, every UNC-dependent layer is wrapped
+ *   in type-checks so non-UNC executors silently skip the layer):
  *
  *     L1. snapshot core refs (type, pcall, error, setfenv, getfenv, setmetatable, string.match,
  *         tostring, string.format, string.byte, loadstring, select) — defends against globals
@@ -168,8 +166,8 @@ function _random_ids(count: number): string[] {
  *          live globals (type, pcall, error, ...). catches \`_G.type = fake\` style rebinding done
  *          AFTER our initial snapshot.
  *
- *     L13. AUTH GATE — verify varargs \`...\` is a 32-char lowercase hex string (derive_cdn_key
- *          format). invalid format → invocation outside the normal AK1 → loadstring pipeline.
+ *     L13. CDN KEY SHAPE GATE — verify varargs \`...\` is a 32-char lowercase hex string
+ *          (derive_cdn_key format). invalid format → invocation outside the normal pipeline.
  *
  *     L14. ENV INJECTION — expose cdn_key under a random identifier (injection_id).
  *
@@ -178,8 +176,8 @@ function _random_ids(count: number): string[] {
  *            either set up \`setmetatable(_G, { __index = sniff_fn })\` (intercepting all global
  *            reads) or directly poked the value into _G — both are tampering signals.
  *
- *     L15. AUTH GATE (REDUNDANT) — re-check the auth gate AFTER env injection. defense-in-depth:
- *          if the original L13 was patched out (via debug.setupvalue / setconstant), this catches.
+ *     L15. CDN KEY SHAPE GATE (REDUNDANT) — re-check AFTER env injection. defense-in-depth:
+ *          if the original L13 was patched out, this catches.
  *
  *   note: prior versions had a hash-chain check (getfunctionhash pre/post compare) that proved
  *   too false-positive under Luraph obfuscation (the VM-managed \`type\` returns inconsistent
@@ -189,8 +187,7 @@ function _random_ids(count: number): string[] {
  *   loader.template.lua:53, unreachable) or other globals attackers can fake.
  *
  *   all wrapper-internal locals are randomized per-script to make static pattern-matching harder.
- *   with future Luraph obfuscation, the byte pattern of the gate itself becomes hard to locate
- *   and patch out.
+ *   with Luraph obfuscation, the byte pattern of the gate itself becomes hard to locate and patch out.
  *
  *   header is always __wrap_header_lines lines after minify. validate_wrapped relies on this to
  *   translate an error line in the wrapped output back to the user source line.

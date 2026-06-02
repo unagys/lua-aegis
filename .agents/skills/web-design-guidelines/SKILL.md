@@ -1,10 +1,6 @@
 ---
-name: web-design-guidelines
-description: Review UI code for Web Interface Guidelines compliance. Use when asked to "review my UI", "check accessibility", "audit design", "review UX", or "check my site against best practices".
-metadata:
-  author: vercel
-  version: "1.0.0"
-  argument-hint: <file-or-pattern>
+name: "web-design-guidelines"
+description: "Review UI code for Web Interface Guidelines compliance. Use when asked to \"review my UI\", \"check accessibility\", \"audit design\", \"review UX\", or \"check my site against best practices\"."
 ---
 
 # Web Interface Guidelines
@@ -37,3 +33,7 @@ When a user provides a file or pattern argument:
 4. Output findings using the format specified in the guidelines
 
 If no files specified, ask the user which files to review.
+
+## MANUAL MIGRATION REQUIRED
+
+Review unsupported Claude skill fields manually: `argument-hint`, `author`, `metadata`, `version`.

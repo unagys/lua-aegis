@@ -5,6 +5,7 @@
 // - action-row pattern.                                                                       - \\
 import { useEffect, useRef, useState,
          type ReactNode }                 from 'react'
+import { AnimatePresence, motion }         from 'motion/react'
 import { Modal as HuiModal,
          useOverlayState }                from '@hui-component/modal'
 import { Button }                         from '@hui-component/button'
@@ -51,6 +52,13 @@ export interface edit_reward_modal_props {
 }
 
 type edit_tab = 'basic' | 'access' | 'behavior' | 'filters'
+
+interface discord_guild_option {
+  guild_id      : string
+  guild_name    : string
+  guild_icon_url: string | null
+  status        : 'bound' | 'conflict'
+}
 
 // !!! OPTIONS — local to the modal !!! \\
 
@@ -121,6 +129,27 @@ const __country_options = [
   { code: 'VN', name: 'Vietnam',       flag: '🇻🇳' },
 ] as const
 
+const __default_settings: reward_settings = {
+  reward_duration       : 21600,
+  allow_extend          : true,
+  max_keys              : 100,
+  max_hours             : 0,
+  allow_forget          : true,
+  block_vpn             : true,
+  block_incognito       : true,
+  require_dc_oauth2     : false,
+  require_discord_server: false,
+  discord_server_id     : null,
+  discord_server_invite : null,
+  fingerprinting        : false,
+  blocked_browsers      : [],
+  blocked_countries     : [],
+  cooldown              : 3600,
+}
+
+const __discord_expand_transition   = { type: 'spring' as const, stiffness: 680, damping: 46, mass: 0.42 }
+const __discord_collapse_transition = { type: 'tween' as const, duration: 0.01, ease: 'linear' as const }
+
 // !!! HELPERS !!! \\
 
 /**
@@ -172,13 +201,14 @@ function AnimatedTabContent({ children }: { children: ReactNode; tab_key: string
       className="overflow-hidden min-h-0"
       style    ={{
         height    : height !== null ? `${height}px` : 'auto',
+        maxHeight : 'min(440px, calc(100dvh - 300px))',
         transition: 'height 280ms cubic-bezier(0.4, 0, 0.2, 1)',
       }}
     >
       <div
         ref      ={inner_ref}
         className="overflow-y-auto"
-        style    ={{ maxHeight: 'min(440px, calc(100dvh - 280px))' }}
+        style    ={{ maxHeight: 'min(440px, calc(100dvh - 300px))' }}
       >
         {children}
       </div>
@@ -204,27 +234,32 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
   // - form state (mirrors columns on the reward row) - \\
   const [name,        set_name]        = useState('')
   const [target_proj, set_target_proj] = useState<string | null>(null)
-  const [settings,    set_settings]    = useState<reward_settings>({
-    reward_duration  : 21600,
-    allow_extend     : true,
-    max_keys         : 100,
-    max_hours        : 0,
-    allow_forget     : true,
-    block_vpn        : true,
-    block_incognito  : true,
-    require_dc_oauth2: false,
-    fingerprinting   : false,
-    blocked_browsers : [],
-    blocked_countries: [],
-    cooldown         : 3600,
-  })
+  const [settings,    set_settings]    = useState<reward_settings>(__default_settings)
+  const discord_gate_ref               = useRef<HTMLDivElement>(null)
   // - "string" mirrors for the hour-denominated numeric inputs so partial typing ("0.0") - \\
   // - doesn't snap on every keystroke. the canonical value lives in settings.*.            - \\
   const [dur_str,  set_dur_str]  = useState('6')
   const [cool_str, set_cool_str] = useState('1')
   const [mh_str,   set_mh_str]   = useState('0')
 
-  const [saving, set_saving] = useState(false)
+  const [saving,         set_saving]         = useState(false)
+  const [discord_guilds, set_discord_guilds] = useState<discord_guild_option[]>([])
+  const [guilds_loading, set_guilds_loading] = useState(false)
+  const [guilds_error,   set_guilds_error]   = useState<string | null>(null)
+
+  const reveal_discord_gate = () => {
+
+    window.setTimeout(() => {
+      discord_gate_ref.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    }, 0)
+
+  }
+
+  const open_discord_integrations = () => {
+
+    window.location.href = '/integrations/discord'
+
+  }
 
   // - reset on every open + when the target reward changes - \\
   useEffect(() => {
@@ -233,22 +268,82 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
     set_tab('basic')
     set_name(reward.name)
     set_target_proj(reward.target_project?.uuid ?? null)
-    set_settings(reward.settings)
-    set_dur_str (String(+(reward.settings.reward_duration / 3600).toFixed(4)))
-    set_cool_str(String(+(reward.settings.cooldown        / 3600).toFixed(4)))
-    set_mh_str  (String(reward.settings.max_hours))
+    const next_settings = {
+      ...__default_settings,
+      ...reward.settings,
+      require_dc_oauth2: reward.settings.require_dc_oauth2 || reward.settings.require_discord_server,
+    }
+    set_settings(next_settings)
+    set_dur_str (String(+(next_settings.reward_duration / 3600).toFixed(4)))
+    set_cool_str(String(+(next_settings.cooldown        / 3600).toFixed(4)))
+    set_mh_str  (String(next_settings.max_hours))
 
   }, [state.isOpen, reward])
+
+  useEffect(() => {
+
+    if (!state.isOpen) return
+    let cancelled = false
+    set_guilds_loading(true)
+    set_guilds_error(null)
+
+    ;(async () => {
+      try {
+        const res = await fetch('/api/v3/integrations/discord/bots', {
+          method     : 'GET',
+          credentials: 'include',
+          cache      : 'no-store',
+        })
+        const json = await res.json() as {
+          success: boolean
+          data?: { guilds?: discord_guild_option[]; regrant_required?: boolean }
+          error?: string
+        }
+        if (cancelled) return
+        if (!res.ok || !json.success) {
+          set_guilds_error(json.error ?? 'Connected server list unavailable')
+          set_discord_guilds([])
+          return
+        }
+        if (json.data?.regrant_required) {
+          set_guilds_error('Sign in again from Discord integrations to load connected servers')
+          set_discord_guilds([])
+          return
+        }
+        set_discord_guilds((json.data?.guilds ?? []).filter(g => g.status === 'bound'))
+      } catch {
+        if (!cancelled) {
+          set_guilds_error('Connected server list unavailable')
+          set_discord_guilds([])
+        }
+      } finally {
+        if (!cancelled) set_guilds_loading(false)
+      }
+    })()
+
+    return () => { cancelled = true }
+
+  }, [state.isOpen])
 
   // - save: PUT then call parent refetch and close - \\
   const handle_save = async () => {
 
     if (!owner_id || !reward) return
+    const next_settings: reward_settings = {
+      ...settings,
+      discord_server_id     : settings.discord_server_id?.trim()     || null,
+      discord_server_invite : settings.discord_server_invite?.trim() || null,
+      require_discord_server: settings.require_dc_oauth2 ? settings.require_discord_server : false,
+    }
+    if (next_settings.require_discord_server && (!next_settings.discord_server_id || !next_settings.discord_server_invite)) {
+      toast.danger('Discord server ID and invite link are required')
+      return
+    }
     set_saving(true)
     try {
       const body: Record<string, unknown> = {
         name    : name.trim() || reward.name,
-        settings,
+        settings: next_settings,
       }
       if (target_proj) body.target_project = { uuid: target_proj }
 
@@ -257,8 +352,19 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
         headers: { 'content-type': 'application/json' },
         body   : JSON.stringify(body),
       })
-      const json = await res.json()
-      if (!json.success) { toast.danger(json.error ?? 'Save failed'); return }
+      let json: { success?: boolean; error?: string; code?: string } | null = null
+      try { json = await res.json() }
+      catch {
+        toast.danger('Save failed')
+        return
+      }
+      if (!json?.success) {
+        if (json?.code === 'DISCORD_SERVER_NOT_CONNECTED') {
+          set_guilds_error('Connect this server in Discord Bot integrations first')
+        }
+        toast.danger(json?.error ?? 'Save failed')
+        return
+      }
       toast.success('Reward updated')
       state.close()
       await on_saved()
@@ -280,7 +386,7 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
 
   // - behavior toggles config (rendered as identical rows so it's a single map) - \\
   const __toggles: {
-    key  : keyof Pick<reward_settings, 'allow_extend' | 'allow_forget' | 'block_vpn' | 'block_incognito' | 'require_dc_oauth2' | 'fingerprinting'>
+    key  : keyof Pick<reward_settings, 'allow_extend' | 'allow_forget' | 'block_vpn' | 'block_incognito' | 'fingerprinting'>
     icon : typeof RefreshCircle
     label: string
     desc : string
@@ -290,7 +396,6 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
     { key: 'allow_forget',      icon: TrashBinTrash,    label: 'Allow forgetting',      desc: 'Visitors can unlink their browser. Can be abused, not recommended.', danger: true },
     { key: 'block_vpn',         icon: ShieldWarning,    label: 'Block VPNs',            desc: 'Blocks VPN, proxy, and datacenter traffic.' },
     { key: 'block_incognito',   icon: EyeClosed,        label: 'Block incognito',       desc: 'Blocks private / incognito browsing sessions.' },
-    { key: 'require_dc_oauth2', icon: UserRounded,      label: 'Require Discord OAuth', desc: 'Visitors must sign in with Discord. Keys stack per Discord account when allow extending is on.' },
     { key: 'fingerprinting',    icon: ShieldCheck,      label: 'Fingerprinting',        desc: 'Identifies returning visitors even after they clear cookies.' },
   ]
 
@@ -494,6 +599,184 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
 
                         </div>
 
+                        <motion.div
+                          layout
+                          transition={__discord_expand_transition}
+                          className ="rounded-2xl bg-default/30 border border-separator overflow-hidden"
+                        >
+                          <div className="px-4 py-3 flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <UserRounded size={15} color="currentColor" weight="Bold" className="text-foreground/45 shrink-0" />
+                              <div className="min-w-0">
+                                <p className="text-[13px] text-foreground/85">Require Discord OAuth</p>
+                                <p className="text-[11px] text-foreground/40 truncate">
+                                  Visitors must sign in with Discord before claiming.
+                                </p>
+                              </div>
+                            </div>
+                            <Switch
+                              isSelected={settings.require_dc_oauth2}
+                              onChange   ={v => set_settings(p => ({
+                                ...p,
+                                require_dc_oauth2     : v,
+                                require_discord_server: v ? p.require_discord_server : false,
+                              }))}
+                              className  ="shrink-0 overflow-visible"
+                            >
+                              <Switch.Control className="!overflow-visible"><Switch.Thumb /></Switch.Control>
+                            </Switch>
+                          </div>
+
+                          <AnimatePresence initial={false}>
+                            {settings.require_dc_oauth2 && (
+                              <motion.div
+                                key        ="discord-server-section"
+                                initial    ={{ height: 0 }}
+                                animate    ={{ height: 'auto' }}
+                                exit       ={{ height: 0 }}
+                                transition ={settings.require_dc_oauth2 ? __discord_expand_transition : __discord_collapse_transition}
+                                className  ="overflow-hidden border-t border-separator"
+                              >
+                                <div className="px-4 py-3 flex items-center justify-between gap-3">
+                                  <div className="flex items-center gap-3 min-w-0">
+                                    <ShieldCheck size={15} color="currentColor" weight="Bold" className="text-foreground/45 shrink-0" />
+                                    <div className="min-w-0">
+                                      <p className="text-[13px] text-foreground/85">Discord server required</p>
+                                      <p className="text-[11px] text-foreground/40 truncate">
+                                        Visitors must join the selected community server before claiming.
+                                      </p>
+                                    </div>
+                                  </div>
+                                  <Switch
+                                    isSelected={settings.require_discord_server}
+                                    onChange   ={v => {
+                                      set_settings(p => ({ ...p, require_discord_server: v }))
+                                      if (v) reveal_discord_gate()
+                                    }}
+                                    className  ="shrink-0 overflow-visible"
+                                  >
+                                    <Switch.Control className="!overflow-visible"><Switch.Thumb /></Switch.Control>
+                                  </Switch>
+                                </div>
+
+                                <AnimatePresence initial={false}>
+                                  {settings.require_discord_server && (
+                                    <motion.div
+                                      key        ="discord-server-fields"
+                                      initial    ={{ height: 0 }}
+                                      animate    ={{ height: 'auto' }}
+                                      exit       ={{ height: 0 }}
+                                      transition ={settings.require_discord_server ? __discord_expand_transition : __discord_collapse_transition}
+                                      className  ="overflow-hidden"
+                                    >
+                                      <div ref={discord_gate_ref} className="px-4 pb-3 pt-0 space-y-2.5">
+                                        {discord_guilds.length > 0 && (
+                                          <div className="flex items-center justify-between gap-3">
+                                            <div className="min-w-0">
+                                              <p className="text-[12px] text-foreground/65">Connected server</p>
+                                              <p className="text-[11px] text-foreground/35 truncate">
+                                                {settings.discord_server_id
+                                                  ? (discord_guilds.find(g => g.guild_id === settings.discord_server_id)?.guild_name ?? settings.discord_server_id)
+                                                  : 'Pick a server'}
+                                              </p>
+                                            </div>
+                                            <Dropdown>
+                                              <Button variant="secondary" size="sm" className="w-44 justify-between shrink-0 bg-white/[0.06] hover:bg-white/[0.09]">
+                                                <span className="truncate text-foreground/70">
+                                                  {settings.discord_server_id
+                                                    ? (discord_guilds.find(g => g.guild_id === settings.discord_server_id)?.guild_name ?? 'Manual ID')
+                                                    : guilds_loading ? 'Loading...' : 'Select...'}
+                                                </span>
+                                                <AltArrowDown size={13} className="opacity-40 shrink-0" />
+                                              </Button>
+                                              <Dropdown.Popover placement="bottom end">
+                                                <Dropdown.Menu
+                                                  selectionMode    ="single"
+                                                  selectedKeys     ={settings.discord_server_id ? new Set([settings.discord_server_id]) : new Set()}
+                                                  onSelectionChange={keys => {
+                                                    const picked = Array.from(keys as Set<string>)[0]
+                                                    if (picked) set_settings(p => ({ ...p, discord_server_id: picked }))
+                                                  }}
+                                                >
+                                                  {discord_guilds.map(g => (
+                                                    <Dropdown.Item key={g.guild_id} id={g.guild_id} textValue={g.guild_name}>
+                                                      <Label>{g.guild_name}</Label>
+                                                    </Dropdown.Item>
+                                                  ))}
+                                                </Dropdown.Menu>
+                                              </Dropdown.Popover>
+                                            </Dropdown>
+                                          </div>
+                                        )}
+
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                          <Input
+                                            aria-label ="Discord server ID"
+                                            placeholder="Server ID"
+                                            value      ={settings.discord_server_id ?? ''}
+                                            onChange   ={e => set_settings(p => ({ ...p, discord_server_id: e.target.value }))}
+                                            className  ="bg-white/[0.06]"
+                                          />
+
+                                          <Input
+                                            aria-label ="Discord invite link"
+                                            placeholder="https://discord.gg/..."
+                                            value      ={settings.discord_server_invite ?? ''}
+                                            onChange   ={e => set_settings(p => ({ ...p, discord_server_invite: e.target.value }))}
+                                            className  ="bg-white/[0.06]"
+                                          />
+                                        </div>
+
+                                        {guilds_error && (
+                                          <div className="px-1 py-1 flex items-center justify-between gap-3">
+                                            <div className="min-w-0">
+                                              <p className="text-[13px] font-normal text-foreground/85 leading-tight">
+                                                Discord connection needed
+                                              </p>
+                                              <p className="text-[11px] text-foreground/45 leading-relaxed">
+                                                {guilds_error}. Manual server IDs only work after the server is connected to this account.
+                                              </p>
+                                            </div>
+                                            <Button
+                                              size     ="sm"
+                                              variant  ="primary"
+                                              onPress  ={open_discord_integrations}
+                                              className="h-8 px-3 text-[11px] font-normal shrink-0"
+                                            >
+                                              Open Discord Bot
+                                            </Button>
+                                          </div>
+                                        )}
+
+                                        {!guilds_error && !guilds_loading && discord_guilds.length === 0 && (
+                                          <div className="px-1 py-1 flex items-center justify-between gap-3">
+                                            <div className="min-w-0">
+                                              <p className="text-[13px] font-normal text-foreground/85 leading-tight">
+                                                No connected servers found
+                                              </p>
+                                              <p className="text-[11px] text-foreground/45 leading-relaxed">
+                                                Connect the server in Discord Bot integrations before using this gate.
+                                              </p>
+                                            </div>
+                                            <Button
+                                              size     ="sm"
+                                              variant  ="primary"
+                                              onPress  ={open_discord_integrations}
+                                              className="h-8 px-3 text-[11px] font-normal shrink-0"
+                                            >
+                                              Open Discord Bot
+                                            </Button>
+                                          </div>
+                                        )}
+                                      </div>
+                                    </motion.div>
+                                  )}
+                                </AnimatePresence>
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
+                        </motion.div>
+
                         <p className="px-1 text-[11px] text-foreground/40 leading-relaxed">
                           Duration: how long a key stays active. Cooldown: wait between claims. Max keys: simultaneous active keys per visitor. Max hours: cap on accumulated extensions (0 = no cap).
                         </p>
@@ -501,7 +784,7 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
                       </div>
                     )}
 
-                    {/* BEHAVIOR — six action-row toggles */}
+                    {/* BEHAVIOR — action-row toggles */}
                     {tab === 'behavior' && (
                       <div className="rounded-2xl bg-default/30 border border-separator overflow-hidden divide-y divide-separator">
                         {__toggles.map(({ key, icon: Icon, label, desc, danger }) => {

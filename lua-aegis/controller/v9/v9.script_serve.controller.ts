@@ -85,25 +85,27 @@ export async function handle_v9_script_serve(
   const { body, ip_hash } = parsed
 
   if (typeof body.hwid !== 'string') return v9.v9_unauthorized('schema', opts, ip_hash, { reason: 'hwid_format' })
+  if (body.hwid !== 'ffa' && !/^[0-9a-f]{64}$/.test(body.hwid)) {
+    return v9.v9_unauthorized('schema', opts, ip_hash, { reason: 'hwid_format' })
+  }
 
-  // - HWID enforcement REMOVED (mirrors v9.heartbeat). executor fingerprints drift between requests on  - \\
-  // - some executors; /v9/start already tolerates this, so re-enforcing here permanently banned         - \\
-  // - legitimate users on benign drift (tamper type 3). the session must still exist + be started, the  - \\
-  // - envelope HMAC + single-use nonce already prove ownership, and the served blob is the same          - \\
-  // - obfuscated payload as /pl (cdn_key-gated) — nothing readable. HWID stays gated at /v9/init only.    - \\
+  // - script delivery is fail-closed on HWID mismatch. heartbeat stays audit-only for executor drift. - \\
   const __exec_fp  = middleware.get_executor_fingerprint(req)
-  const __hwid_raw = __exec_fp?.fingerprint ?? body.hwid
-  const probe_hwid = await hash.hash_hwid(__hwid_raw, __sec)
+  const probe_hwid = __exec_fp ? await hash.hash_hwid(__exec_fp.fingerprint, __sec) : body.hwid
 
   const __binding = await sessions_dal.session_check_binding(
     session_id, session.project_id ?? '', { ip_hash, hwid_hash: probe_hwid },
   ).catch(() => 'not_found' as const)
   if (__binding === 'not_found') {
-    return v9.v9_unauthorized('session_not_found', opts, ip_hash, { session_id })
+    return v9.v9_unauthorized('session_not_found', opts, ip_hash, { session_id, binding: __binding })
   }
-  if (__binding === 'mismatch' || __binding === 'ip_changed') {
-    // - HWID/IP drift = benign (no ban, no kill). audit-only; serving continues. - \\
-    audit.audit_auth_failure({ reason: __binding === 'mismatch' ? 'binding_mismatch' : 'ip_roamed', endpoint: 'v9.script_serve', ip_hash, session_id })
+  if (__binding === 'unbound' || __binding === 'mismatch') {
+    audit.audit_auth_failure({ reason: __binding === 'mismatch' ? 'binding_mismatch' : 'binding_unbound', endpoint: 'v9.script_serve', ip_hash, session_id })
+    if (session.project_id) await sessions_dal.session_force_expire(session_id, session.project_id).catch(() => {})
+    return v9.v9_unauthorized('session_not_found', opts, ip_hash, { session_id, binding: __binding })
+  }
+  if (__binding === 'ip_changed') {
+    audit.audit_auth_failure({ reason: 'ip_roamed', endpoint: 'v9.script_serve', ip_hash, session_id })
   }
 
   const script_row = await projects_dal.script_by_id(session.script_uuid).catch(() => null)
