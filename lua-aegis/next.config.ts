@@ -47,9 +47,16 @@ const config: NextConfig = {
     // - branding.lua bundled with them.                                                            - \\
     '/api/v3/projects/[project_uuid]/scripts': [
       './core/loader/branding.lua',
+      // - weave (C1.a): the tree-sitter-luau grammar wasm + web-tree-sitter runtime wasm, loaded at - \\
+      // - upload time by @core/loader/weave to parse + weave the source. without these the standalone - \\
+      // - build can't weave (the upload falls back to un-woven → "Need Update").                      - \\
+      './node_modules/web-tree-sitter/web-tree-sitter.wasm',
+      './node_modules/tree-sitter-luau/tree-sitter-luau.wasm',
     ],
     '/api/v3/projects/[project_uuid]/scripts/[script_uuid]': [
       './core/loader/branding.lua',
+      './node_modules/web-tree-sitter/web-tree-sitter.wasm',
+      './node_modules/tree-sitter-luau/tree-sitter-luau.wasm',
     ],
     // - luaegisinit.luau route reads either the plain template (dev) or the manually-obfuscated   - \\
     // - file (prod) at runtime. include BOTH so the standalone server can serve whichever the     - \\

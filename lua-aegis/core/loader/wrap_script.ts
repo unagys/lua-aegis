@@ -196,9 +196,12 @@ function _random_ids(count: number): string[] {
  * @returns {{ wrapped: string; injection_id: string }} wrapped lua source ready for R2 storage,
  *   plus the random identifier baked into the wrapper (persisted in scripts.injection_id)
  */
-export function wrap_script_static(source: string): { wrapped: string; injection_id: string } {
+export function wrap_script_static(
+  source         : string,
+  weave_sentinel?: { salt: string; ct: string; plaintext: string },
+): { wrapped: string; injection_id: string } {
 
-  // - 19 wrapper-internal random idents + 1 injection_id slot. all unique. - \\
+  // - 19 wrapper-internal random idents + injection_id + UW (weave decoder slot). all unique. - \\
   // - added vs prior version: SEL — snapshot of `select` so varargs counting in L6.5 / L4.5 / arity   - \\
   // - checks can't be bypassed by hooking `select` to lie about return-count.                          - \\
   const [
@@ -206,14 +209,28 @@ export function wrap_script_static(source: string): { wrapped: string; injection
     TOSTR, SFMT, SBYTE, LS, SEL,
     IFH, ICC, ILC, NCC, SSH,
     MSG, K,
-    injection_id,
-  ] = _random_ids(20)
+    injection_id, UW,
+  ] = _random_ids(21)
+
+  // - WEAVE mode (opt-in via weave_sentinel): the chunk is invoked with a 2nd vararg = the __uw decode - \\
+  // - closure the loader builds from the per-session key W. inject it into the user-script env so the  - \\
+  // - woven `__uw("salt","ct")` literals resolve, and bake a sentinel check (__uw must decode a known  - \\
+  // - value, else kick) — deterministic, a live session always passes; an offline/no-W run fails.      - \\
+  // - when OFF (un-woven script) every snippet below is empty → the wrapper is byte-identical to the   - \\
+  // - legacy 1-arg form (backward-compat: old loaders still pass 1 arg, new arity check stays ==1).    - \\
+  const __weave     = !!weave_sentinel
+  const __sig       = __weave ? `local _arg, ${UW} = ...` : 'local _arg = ...'
+  const __arity     = __weave ? '2' : '1'
+  const __uw_inject = __weave ? `, ['__uw'] = ${UW}` : ''
+  const __sentinel  = __weave
+    ? `\n  if ${T_}(${UW}) ~= 'function' or ${UW}('${weave_sentinel!.salt}', '${weave_sentinel!.ct}') ~= '${weave_sentinel!.plaintext}' then ${K}() end`
+    : ''
 
   const __kick_message = '[ Luaegis ] - Session not found/outdated. Please re-run the script !'
 
   const header = `
 do
-  local _arg = ...
+  ${__sig}
   local ${T_} = type
   local ${PC} = pcall
   local ${ERR} = error
@@ -249,7 +266,7 @@ do
   if ${T_}(${NCC}) == 'function' then local _ok, _w = ${PC}(${NCC}, ${K}) if _ok and ${T_}(_w) == 'function' and (${T_}(${ICC}) ~= 'function' or ${ICC}(_w)) then ${K} = _w end end
   if ${T_}(${SSH}) == 'function' then ${PC}(${SSH}, ${K}, true) end
   if ${T_}(${K}) ~= 'function' then ${K}() end
-  if ${SEL}('#', ...) ~= 1 then ${K}() end
+  if ${SEL}('#', ...) ~= ${__arity} then ${K}() end
   if ${T_}(${T_}) ~= 'function' then ${K}() end
   if ${T_}(nil) ~= 'nil' then ${K}() end
   if ${T_}({}) ~= 'table' then ${K}() end
@@ -297,10 +314,10 @@ do
   if ${T_}(_arg) ~= 'string' or #_arg ~= 32 then ${K}() end
   if not ${SMATCH}(_arg, '^[0-9a-f]+$') then ${K}() end
   ${PC}(function()
-    ${SETFENV}(1, ${SETMT}({ ['${injection_id}'] = _arg }, { __index = ${GETFENV}(0) }))
+    ${SETFENV}(1, ${SETMT}({ ['${injection_id}'] = _arg${__uw_inject} }, { __index = ${GETFENV}(0) }))
   end)
   if _G['${injection_id}'] ~= nil then ${K}() end
-  if ${T_}(_arg) ~= 'string' or #_arg ~= 32 or not ${SMATCH}(_arg, '^[0-9a-f]+$') then ${K}() end
+  if ${T_}(_arg) ~= 'string' or #_arg ~= 32 or not ${SMATCH}(_arg, '^[0-9a-f]+$') then ${K}() end${__sentinel}
 end
 `
 
@@ -309,10 +326,12 @@ end
   // - sanity: minified static wrapper MUST be exactly __static_wrapper_lines lines. if not, the     - \\
   // - template / minifier has a bug — fail fast so validate_wrapped's user_source_line translation  - \\
   // - never silently drifts.                                                                         - \\
-  const wrapper_lines = minified.split('\n').length
-  if (wrapper_lines !== __static_wrapper_lines) {
+  // - the weave sentinel adds exactly one line; un-woven output stays at __static_wrapper_lines. - \\
+  const __expected_lines = __static_wrapper_lines + (__weave ? 1 : 0)
+  const wrapper_lines    = minified.split('\n').length
+  if (wrapper_lines !== __expected_lines) {
     throw new Error(
-      `wrap_script_static: minified wrapper has ${wrapper_lines} lines, expected ${__static_wrapper_lines}. ` +
+      `wrap_script_static: minified wrapper has ${wrapper_lines} lines, expected ${__expected_lines}. ` +
       `update __static_wrapper_lines or fix the template.`,
     )
   }

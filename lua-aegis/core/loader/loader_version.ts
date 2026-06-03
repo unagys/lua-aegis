@@ -47,3 +47,22 @@ export const __FORMAT2_MIN_LOADER_VERSION: number = (() => {
     return Number.MAX_SAFE_INTEGER
   }
 })()
+
+// - per-script constant-weave (C1.a) gate. a loader is only allowed to receive a `g` (weave key)    - \\
+// - body if its baked loader_version >= this value (new enough to thread W into the wrapper). same   - \\
+// - rollout shape as format-2: written ON THE VPS after build-loader, gitignored, NEVER committed.   - \\
+// - MAX = fail-closed until the file is written → a woven script on an old loader gets OUTDATED_LOADER - \\
+// - (→ self-heal) instead of a broken 2-arg/1-arg arity kick.                                          - \\
+const __weave_min_lv_path = join(process.cwd(), 'core', 'loader', '.weave_min_loader_version')
+
+export const __WEAVE_MIN_LOADER_VERSION: number = (() => {
+  if (process.env.NODE_ENV !== 'production') return 0
+  try {
+    if (!existsSync(__weave_min_lv_path)) return Number.MAX_SAFE_INTEGER
+    const raw = readFileSync(__weave_min_lv_path, 'utf-8').trim()
+    const n   = parseInt(raw, 10)
+    return isNaN(n) ? Number.MAX_SAFE_INTEGER : n
+  } catch {
+    return Number.MAX_SAFE_INTEGER
+  }
+})()

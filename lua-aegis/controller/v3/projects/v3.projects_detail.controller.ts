@@ -6,6 +6,7 @@ import * as models                        from '@/models'
 import { __rl_api_public }               from '@/lib/constants'
 import * as env                           from '@/lib/env'
 import * as projects                      from '@core/database/dal/projects'
+import { weave_enabled }                  from '@core/loader/weave_flag'
 import { __invalidate_owner_project_caches } from '@/controller/v3/projects/v3.projects.controller'
 import { __default_settings }            from '@/models/db'
 import type { account_project }          from '@/models'
@@ -112,6 +113,7 @@ export async function handle_get_project(req: NextRequest, params: { project_uui
       fastmode            : sc.fast_mode,
       script_enabled      : sc.status === 'active',
       hardened            : (sc.obf_format ?? 1) >= 2,
+      needs_update        : weave_enabled() && (sc.obf_weave ?? false) === false,
       last_edit_un        : Math.floor(new Date(sc.updated_at).getTime() / 1000),
       created_at_unx      : Math.floor(new Date(sc.created_at).getTime() / 1000),
       auto_security_update: sc.auto_sec_update,

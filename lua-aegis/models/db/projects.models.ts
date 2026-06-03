@@ -62,6 +62,11 @@ export interface script_row {
   obf_format           : number
   obf_build            : string | null
   injection_id         : string | null
+  // - constant-weave (C1.a): obf_weave = the script's string literals are session-key WOVEN (wrapper - \\
+  // - carries a __uw decoder + sentinel; the loader supplies W via /start field g). weave_id = stable - \\
+  // - per-script label for W = HMAC(BS,'weavev1:'+weave_id). false/null = un-woven ("Need Update").    - \\
+  obf_weave            : boolean
+  weave_id             : string | null
   // - script-wide scheduled restart (independent of session count). per-session metadata.kick_at - \\
   // - is still written for runtime enforcement; this is the dashboard's source of truth.          - \\
   scheduled_restart_at : number | null

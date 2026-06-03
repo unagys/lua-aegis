@@ -347,6 +347,9 @@ export function ScriptDetailModal({ script, project_uuid, state }: script_detail
                       {script.hardened && (
                         <Chip color="success" variant="soft" size="sm">Hardened</Chip>
                       )}
+                      {script.needs_update && (
+                        <Chip color="danger" variant="soft" size="sm">Need Update</Chip>
+                      )}
                     </div>
                     <p className="mt-0.5 text-[12px] text-foreground/40 font-mono">
                       {fmt_version(script.version)}

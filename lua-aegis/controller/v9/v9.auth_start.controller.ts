@@ -14,11 +14,13 @@ import { send_ffa_exec_webhook,
 import { derive_cdn_key,
          derive_ffa_cdn_key,
          derive_inner_key,
-         derive_rekey_key }           from '@core/crypto/derive_key'
+         derive_rekey_key,
+         derive_weave_key }           from '@core/crypto/derive_key'
 import { derive_envelope_key }        from '@core/crypto/envelope'
 import { _derive_cdn_marker }         from '@core/loader/wrap_script'
 import { get_script_file_cached }     from '@core/storage/r2'
-import { __FORMAT2_MIN_LOADER_VERSION } from '@core/loader/loader_version'
+import { __FORMAT2_MIN_LOADER_VERSION,
+         __WEAVE_MIN_LOADER_VERSION }  from '@core/loader/loader_version'
 import * as v9                        from './_v9_envelope'
 import * as blacklist                 from '@core/blacklist/blacklist_config'
 import { check_rate_limit, rl_key_ip } from '@core/security/rateLimit'
@@ -76,6 +78,26 @@ async function __rekey_core(
 
 }
 
+// - constant-weave (C1.a): the per-session weave field `g`. when a script is WOVEN the loader needs   - \\
+// - the per-script key W to drive its __uw decoder. W = derive_weave_key(weave_id) is AK1-encrypted    - \\
+// - under the SAME per-session rk the format-2 reblob uses (HWID-bound, recomputed by the loader from  - \\
+// - the /init env key + canonical hwid, NEVER transmitted). un-woven scripts → null → no `g` → loader  - \\
+// - stays on the legacy 1-arg wrapper. mirrors __rekey_core's rk derivation exactly so the loader-side - \\
+// - rk matches. works for any obf_format (weave rides on rk, independent of the format-2 reblob).      - \\
+function __weave_field(
+  script_row  : { obf_weave?: boolean; weave_id?: string | null } | null,
+  session_id  : string,
+  session_hwid: string,
+  bs_secret   : string,
+): string | null {
+
+  if (!script_row?.obf_weave || !script_row.weave_id) return null
+  const W  = derive_weave_key(script_row.weave_id, bs_secret)
+  const rk = derive_rekey_key(derive_envelope_key(bs_secret, session_id, 'session'), session_hwid)
+  return ak1.ak1_encrypt_b64(W, rk)
+
+}
+
 /**
  * @description format-2 rollout guard. a re-keyed body can only be decoded by a loader new enough to run
  *   the per-session re-key path. if the session's loader (loader_version stashed at /init) is older than
@@ -90,19 +112,27 @@ async function __rekey_core(
  */
 function __format2_loader_guard(
   obf_format: number,
+  obf_weave : boolean,
   metadata  : Record<string, unknown> | null | undefined,
   opts      : v9.v9_parse_opts,
   ip_hash   : string,
   session_id: string,
 ): NextResponse | null {
 
-  // - fmt1 w/o rekey-flag = legacy cdn_key path → no reblob → no loader-version gate needed.        - \\
-  // - fmt2 always, OR fmt1 when rekey flag on → body ships re-keyed → loader MUST support reblob.    - \\
-  if (obf_format < 2 && !__fmt1_rekey_enabled()) return null
+  // - a body ships re-keyed when fmt2 (always) OR fmt1 w/ rekey-flag → loader must support reblob.  - \\
+  // - a body ships the weave key `g` when the script is WOVEN → loader must thread W. either one     - \\
+  // - needs a new-enough loader; gate against the highest applicable minimum, OUTDATED→self-heal so  - \\
+  // - a stale loader never gets an undecodable reblob or a broken arity-2 woven wrapper.             - \\
+  const __needs_reblob = obf_format >= 2 || __fmt1_rekey_enabled()
+  if (!__needs_reblob && !obf_weave) return null
+  const __min = Math.max(
+    __needs_reblob ? __FORMAT2_MIN_LOADER_VERSION : 0,
+    obf_weave      ? __WEAVE_MIN_LOADER_VERSION   : 0,
+  )
   const __session_lv = typeof metadata?.loader_version === 'number' ? metadata.loader_version as number : 0
-  if (__session_lv < __FORMAT2_MIN_LOADER_VERSION) {
+  if (__session_lv < __min) {
     return v9.v9_user_kick('outdated_loader', opts, ip_hash, 'OUTDATED_LOADER',
-      { session_id, reason: 'format2_needs_new_loader' })
+      { session_id, reason: obf_weave && !__needs_reblob ? 'weave_needs_new_loader' : 'format2_needs_new_loader' })
   }
   return null
 
@@ -239,7 +269,7 @@ export async function handle_v9_auth_start(
 
     // - format-2 rollout guard: a re-keyed FFA body needs a loader new enough to decode it. stale     - \\
     // - loader → OUTDATED_LOADER → self-heal (never an undecryptable blob).                            - \\
-    const __g_ffa = __format2_loader_guard(__script_ffa?.obf_format ?? 1, updated_ffa.metadata, opts, ip_hash, session_id)
+    const __g_ffa = __format2_loader_guard(__script_ffa?.obf_format ?? 1, __script_ffa?.obf_weave ?? false, updated_ffa.metadata, opts, ip_hash, session_id)
     if (__g_ffa) return __g_ffa
 
     // - bind (ip, hwid, executor) on top-level columns so heartbeat enforces the tuple. - \\
@@ -330,6 +360,9 @@ export async function handle_v9_auth_start(
     // - format-1 it's absent and the loader uses the cdn_key path. NEVER logged.                       - \\
     const __body_ffa: Record<string, unknown> = { k: ffa_cdn_key, w: __ws_token_ff, m: __ffa_marker }
     if (__reblob_ffa) __body_ffa.s = __reblob_ffa
+    // - g = per-session weave key W (woven scripts only). loader decrypts with the rk it recomputes. - \\
+    const __g_weave_ffa = __weave_field(__script_ffa, session_id, updated_ffa.hwid, __bs_secret)
+    if (__g_weave_ffa) __body_ffa.g = __g_weave_ffa
     return v9.seal_v9_response(
       __body_ffa,
       updated_ffa.key, envelope_key, hdrs,
@@ -435,7 +468,7 @@ export async function handle_v9_auth_start(
   const __script = await projects_dal.script_by_id(updated.script_uuid).catch(() => null)
 
   // - format-2 rollout guard (same as FFA branch): stale loader meeting a re-keyed body → OUTDATED kick. - \\
-  const __g_wl = __format2_loader_guard(__script?.obf_format ?? 1, updated.metadata, opts, ip_hash, session_id)
+  const __g_wl = __format2_loader_guard(__script?.obf_format ?? 1, __script?.obf_weave ?? false, updated.metadata, opts, ip_hash, session_id)
   if (__g_wl) return __g_wl
 
   const cdn_key  = __script?.ffa_mode
@@ -541,6 +574,9 @@ export async function handle_v9_auth_start(
   // - s = re-keyed body (format-2 only); absent for format-1. NEVER logged. - \\
   const __body_wl: Record<string, unknown> = { k: cdn_key, w: __ws_token, m: __wl_marker }
   if (__reblob_wl) __body_wl.s = __reblob_wl
+  // - g = per-session weave key W (woven scripts only). loader decrypts with the rk it recomputes. - \\
+  const __g_weave_wl = __weave_field(__script, session_id, updated.hwid, __bs_secret)
+  if (__g_weave_wl) __body_wl.g = __g_weave_wl
   return v9.seal_v9_response(
     __body_wl,
     updated.key, envelope_key, hdrs,
