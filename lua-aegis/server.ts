@@ -28,7 +28,6 @@ import * as rate_limit                from '@core/security/rateLimit'
 import { __EXEC_LOG_CHANNEL }         from '@core/cache/exec_log'
 import { account_by_id }             from '@core/database/dal/accounts'
 import { __OPERATOR_DISCORD_ID }     from '@/lib/constants'
-import * as env                      from '@/lib/env'
 import * as jose                     from 'jose'
 
 const __dev      = process.env.NODE_ENV !== 'production'
@@ -122,7 +121,9 @@ async function __verify_session_cookie(cookie_header: string | undefined): Promi
   const __token = __m?.[1]
   if (!__token) return null
   try {
-    const __secret    = new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
+    // - read JWT_SECRET directly from process.env — do NOT import @/lib/env here: it evaluates       - \\
+    // - build-time NEXT_PUBLIC_* vars at module load and throws in the custom server's runtime.       - \\
+    const __secret    = new TextEncoder().encode(process.env.JWT_SECRET ?? 'dev-secret-change-me')
     const { payload } = await jose.jwtVerify(decodeURIComponent(__token), __secret, { algorithms: ['HS256'] })
     return typeof payload.sub === 'string' && payload.sub.length > 0 ? payload.sub : null
   } catch {
