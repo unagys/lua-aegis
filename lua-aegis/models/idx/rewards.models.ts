@@ -61,6 +61,7 @@ export interface reward_settings {
   block_incognito       : boolean
   require_dc_oauth2     : boolean
   require_discord_server: boolean
+  require_server_tag    : boolean
   discord_server_id     : string | null
   discord_server_invite : string | null
   fingerprinting        : boolean
@@ -149,7 +150,12 @@ export interface reward_bootstrap_secret {
   // - this fetch — chicken-and-egg solved by reading NEXT_PUBLIC_TURNSTILE_SITE_KEY client-side. - \\
   require_dc_oauth2     : boolean
   require_discord_server: boolean
+  require_server_tag    : boolean
   discord_server_invite : string | null
+  // - gated guild identity resolved at bootstrap (cached 5min via fetch_guild_info) so the join   - \\
+  // - step shows the real server name + icon. null when no server gate or the Discord lookup fails. - \\
+  discord_server_name    : string | null
+  discord_server_icon_url: string | null
   fingerprinting        : boolean
   block_incognito       : boolean                                  // - client uses this to show the block modal proactively on mount - \\
   allow_extend          : boolean                                  // - reward.allow_extend → stacking on completion - \\
@@ -193,4 +199,16 @@ export interface reward_start_response {
 export interface reward_finish_response {
   script_key: string
   expires_at: number                                          // - unix seconds - \\
+}
+
+/**
+ * @description response for POST /api/v3/r/<slug>/m — the landing's lightweight gate probe. reports
+ *   per-requirement status from the cached check_guild_member / check_server_tag; `satisfied` is the
+ *   combined verdict the client uses to clear the gate. transport/Discord failures surface as an
+ *   err_response (DISCORD_SERVER_UNAVAILABLE) instead of a false negative.
+ */
+export interface reward_membership_response {
+  satisfied: boolean                                          // - all active requirements met - \\
+  member   : boolean                                          // - true when membership not required, else confirmed - \\
+  tag_ok   : boolean                                          // - true when tag not required, else confirmed - \\
 }

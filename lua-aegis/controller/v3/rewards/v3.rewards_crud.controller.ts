@@ -158,6 +158,7 @@ const __settings_schema = z.object({
   block_incognito       : z.boolean().optional(),
   require_dc_oauth2     : z.boolean().optional(),
   require_discord_server: z.boolean().optional(),
+  require_server_tag    : z.boolean().optional(),
   discord_server_id     : z.string().nullable().optional(),
   discord_server_invite : z.string().nullable().optional(),
   fingerprinting        : z.boolean().optional(),
@@ -277,6 +278,7 @@ function is_discord_reward_schema_error(e: unknown): boolean {
   ].filter(Boolean).join(' ').toLowerCase()
   return (
     (msg.includes('require_discord_server')
+      || msg.includes('require_server_tag')
       || msg.includes('discord_server_id')
       || msg.includes('discord_server_invite'))
     && (msg.includes('column')
@@ -351,6 +353,7 @@ export async function handle_reward_create(req: NextRequest, params: { uuid: str
     block_incognito        : true,
     require_dc_oauth2      : false,
     require_discord_server : false,
+    require_server_tag     : false,
     discord_server_id      : null,
     discord_server_invite  : null,
     fingerprinting         : false,
@@ -444,7 +447,12 @@ export async function handle_reward_update(
     const __body_server_invite = clean_optional_text(s.discord_server_invite)
     const __next_server_id     = s.discord_server_id     !== undefined ? __body_server_id     : r.discord_server_id
     const __next_server_invite = s.discord_server_invite !== undefined ? __body_server_invite : r.discord_server_invite
-    const __next_server_gate   = s.require_discord_server ?? r.require_discord_server
+    // - the server block (id + invite + connected guild) is required when EITHER requirement is on; - \\
+    // - the tag requirement reuses the same connected server, since you can only wear a tag of a    - \\
+    // - server you're in.                                                                            - \\
+    const __next_server_member = s.require_discord_server ?? r.require_discord_server
+    const __next_server_tag    = s.require_server_tag     ?? r.require_server_tag
+    const __next_server_gate   = __next_server_member || __next_server_tag
 
     if (__next_server_gate) {
       if (!__next_server_id || !__discord_snowflake_re.test(__next_server_id)) {
@@ -471,6 +479,7 @@ export async function handle_reward_update(
     if (s.block_incognito        !== undefined) patch.block_incognito        = s.block_incognito
     if (s.require_dc_oauth2      !== undefined) patch.require_dc_oauth2      = s.require_dc_oauth2
     if (s.require_discord_server !== undefined) patch.require_discord_server = s.require_discord_server
+    if (s.require_server_tag     !== undefined) patch.require_server_tag     = s.require_server_tag
     if (s.discord_server_id      !== undefined) patch.discord_server_id      = __body_server_id
     if (s.discord_server_invite  !== undefined) patch.discord_server_invite  = __body_server_invite
     if (s.fingerprinting         !== undefined) patch.fingerprinting         = s.fingerprinting

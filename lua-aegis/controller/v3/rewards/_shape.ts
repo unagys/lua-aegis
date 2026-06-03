@@ -34,6 +34,7 @@ export function shape_reward_settings(r: reward_row): reward_settings {
     block_incognito       : r.block_incognito,
     require_dc_oauth2     : r.require_dc_oauth2,
     require_discord_server: r.require_discord_server,
+    require_server_tag    : r.require_server_tag,
     discord_server_id     : r.discord_server_id,
     discord_server_invite : r.discord_server_invite,
     fingerprinting        : r.fingerprinting,

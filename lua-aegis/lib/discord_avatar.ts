@@ -27,6 +27,23 @@ export function discord_avatar_url(id: string, hash: string | null): string {
 }
 
 /**
+ * @description build the full Discord CDN URL for a guild's icon. animated icons are prefixed `a_`
+ *   and served as gif; others as png. returns null when the guild has no custom icon so the caller
+ *   can render a monogram fallback. single source of truth for the icon URL shape (the bots list,
+ *   the guild-resolve controller, and the reward bootstrap all call this).
+ * @param {string}        id    guild ID (snowflake string)
+ * @param {string | null} hash  bare icon hash from GET /guilds/{id}, or null
+ * @param {number}        size  square px (default 128)
+ * @returns {string | null}
+ */
+export function discord_guild_icon_url(id: string, hash: string | null, size: number = 128): string | null {
+
+  if (!hash) return null
+  return `https://cdn.discordapp.com/icons/${id}/${hash}.${hash.startsWith('a_') ? 'gif' : 'png'}?size=${size}`
+
+}
+
+/**
  * @description normalise a stored-avatar value that MIGHT be either a bare hash (legacy) or
  *   already a full URL (post-fix). returns null only when both id and value are missing — the
  *   caller can then decide to render a placeholder. idempotent: full URLs pass through unchanged.

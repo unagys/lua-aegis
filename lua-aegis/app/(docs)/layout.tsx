@@ -1,16 +1,13 @@
-// - route-group layout for /docs/*. server component — loads Geist Mono via next/font/google so the - \\
-// - @font-face rules are emitted at build time and the variable lands on a stable ancestor element.   - \\
-// - delegates to DocsShell (client) for chrome + theme provider.                                       - \\
-import { Geist_Mono } from 'next/font/google'
+// - route-group layout for /docs/*. server component — delegates to DocsShell (client) for chrome  - \\
+// - + theme provider. Geist Mono powers the docs code surface (--font-geist-mono, consumed in       - \\
+// - globals.css `.docs-root code/pre`).                                                              - \\
+// -                                                                                                   - \\
+// - self-hosted via the `geist` npm package, NOT next/font/google. the google variant fetches the    - \\
+// - woff2 from Google at BUILD time and bakes a `src: local(Arial)` fallback — so any build that      - \\
+// - can't reach Google (e.g. the VPS) silently renders code in Arial (a sans face). the `geist`       - \\
+// - package bundles the real woff2 + a monospace fallback chain, so code always stays monospace.      - \\
+import { GeistMono }  from 'geist/font/mono'
 import { DocsShell }  from '@/components/docs/docs_shell'
-
-// - Geist Mono → --font-geist-mono. applied to the wrapping div so every descendant inside the docs - \\
-// - surface can consume it via globals.css. swap display = font-display: swap (avoids FOIT).         - \\
-const __mono = Geist_Mono({
-  subsets : ['latin'],
-  variable: '--font-geist-mono',
-  display : 'swap',
-})
 
 export const metadata = {
   title      : 'Lua Aegis Docs',
@@ -19,7 +16,7 @@ export const metadata = {
 
 export default function DocsRouteLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className={__mono.variable}>
+    <div className={GeistMono.variable}>
       <DocsShell>{children}</DocsShell>
     </div>
   )

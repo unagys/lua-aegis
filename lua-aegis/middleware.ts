@@ -596,11 +596,12 @@ export async function middleware(req: NextRequest) {
     return NextResponse.next({ request: { headers: __req_headers } })
   }
 
-  // - loader-serve UA gate: a browser visiting /scripts/v4/loaders/<id>.lua won't have a roblox / -  \\
-  // - executor UA, so it has no business hitting the route handler. rewrite it to /forbidden so   - \\
-  // - the styled page from /app/forbidden renders WITHOUT changing the URL bar. executors / curl  - \\
-  // - / Roblox client (Accept != text/html) fall through to the route handler's plain text 403.    - \\
-  if (pathname.startsWith('/scripts/v4/loaders')) {
+  // - loader-serve UA gate: a browser visiting /scripts/v4/loaders/<id>.lua OR a /scripts/v4/req/* - \\
+  // - bootstrap module won't have a roblox / executor UA, so it has no business reading the source. - \\
+  // - rewrite it to /forbidden so the styled page from /app/forbidden renders WITHOUT changing the - \\
+  // - URL bar. executors / curl / Roblox client (Accept != text/html) fall through untouched —     - \\
+  // - game:HttpGet never sends `Accept: text/html`, so this can't false-block a real executor.     - \\
+  if (pathname.startsWith('/scripts/v4/loaders') || pathname.startsWith('/scripts/v4/req')) {
     const __accept = req.headers.get('accept') ?? ''
     if (__accept.includes('text/html')) {
       const __ua    = req.headers.get('user-agent') ?? ''
@@ -608,7 +609,15 @@ export async function middleware(req: NextRequest) {
       if (!__ua_ok) {
         const url = req.nextUrl.clone()
         url.pathname = '/forbidden'
-        return __finalize(NextResponse.rewrite(url))
+        const res = NextResponse.rewrite(url)
+        // - force no-store: the /req bootstrap paths sit in __LOADER_BOOTSTRAP_CACHEABLE, so       - \\
+        // - apply_cf_cache_headers SKIPS the no-store stamp for them. without this, the /forbidden - \\
+        // - page could get edge-cached UNDER the /req URL and then poison real executors. set it   - \\
+        // - here first — apply_cf_cache_headers returns the res untouched for cacheable paths.      - \\
+        res.headers.set('Cache-Control', 'no-store')
+        res.headers.set('CDN-Cache-Control', 'no-store')
+        res.headers.set('Cloudflare-CDN-Cache-Control', 'no-store')
+        return __finalize(res)
       }
     }
   }

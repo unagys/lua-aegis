@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse }          from 'next/server'
 import { createHash }                         from 'node:crypto'
+import { discord_guild_icon_url }             from '@/lib/discord_avatar'
 import * as jose                              from 'jose'
 import * as rate_limit                        from '@core/security/rateLimit'
 import * as middleware                        from '@core/security/requestGuard'
@@ -354,9 +355,7 @@ export async function handle_discord_bots(req: NextRequest): Promise<NextRespons
   const guilds: bot_entry[] = shared.map(g => {
     const my_row    = final_for_user.get(g.id) ?? null
     const conflict  = !my_row && conflict_map.get(g.id) != null
-    const icon_url  = g.icon
-      ? `https://cdn.discordapp.com/icons/${g.id}/${g.icon}.${g.icon.startsWith('a_') ? 'gif' : 'png'}?size=128`
-      : null
+    const icon_url  = discord_guild_icon_url(g.id, g.icon)
 
     return {
       guild_id      : g.id,

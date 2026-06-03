@@ -8,8 +8,10 @@ import './globals.css'
 // - global-error replaces the root layout entirely, so it must re-establish the font + globals. - \\
 const __font = localFont({
   src: [
-    { path: '../public/fonts/unica77.otf', weight: '300 500' },
-    { path: '../public/fonts/Unica77LLWeb-Medium.woff2', weight: '500 900' },
+    { path: '../public/fonts/goth/goth.woff2',            weight: '100 500', style: 'normal' },
+    { path: '../public/fonts/goth/goth-Italic.woff2',     weight: '100 500', style: 'italic' },
+    { path: '../public/fonts/goth/goth-Bold.woff2',       weight: '600 900', style: 'normal' },
+    { path: '../public/fonts/goth/goth-BoldItalic.woff2', weight: '600 900', style: 'italic' },
   ],
   variable: '--font-sans',
   display : 'swap',

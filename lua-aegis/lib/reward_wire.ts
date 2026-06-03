@@ -165,6 +165,7 @@ export const TAG_F   = 'rwd-f-v1'
 export const TAG_K   = 'rwd-k-v1'
 export const TAG_P   = 'rwd-p-v1'
 export const TAG_O_S = 'rwd-o-s-v1'
+export const TAG_M   = 'rwd-m-v1'
 
 // !!! DAILY-ROTATING FIELD NAMES !!! \\
 // - mirrors core/integrations/rewards/wire_crypto.ts. server + client compute the SAME 12-char  - \\

@@ -38,6 +38,7 @@ export interface reward_row {
   block_incognito        : boolean
   require_dc_oauth2      : boolean
   require_discord_server : boolean
+  require_server_tag     : boolean                                     // - migration 096: visitor must wear the server's Discord tag - \\
   discord_server_id      : string | null
   discord_server_invite  : string | null
   fingerprinting         : boolean

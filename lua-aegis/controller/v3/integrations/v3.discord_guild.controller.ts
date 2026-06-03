@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse }          from 'next/server'
 import * as jose                              from 'jose'
+import { discord_guild_icon_url }             from '@/lib/discord_avatar'
 import * as rate_limit                        from '@core/security/rateLimit'
 import * as middleware                        from '@core/security/requestGuard'
 import * as models                            from '@/models'
@@ -109,10 +110,7 @@ export async function handle_guild_detail(req: NextRequest, guild_id: string): P
     current_bio       : bot_app?.description ?? null,                  // - application description (global, set in Dev Portal) - \\
   } : null
 
-  // - guild icon URL: animated hashes are prefixed `a_` and served as gif; others as png. - \\
-  const guild_icon_url = guild_info?.icon
-    ? `https://cdn.discordapp.com/icons/${guild_info.id}/${guild_info.icon}.${guild_info.icon.startsWith('a_') ? 'gif' : 'png'}?size=128`
-    : null
+  const guild_icon_url = guild_info ? discord_guild_icon_url(guild_info.id, guild_info.icon) : null
 
   // - assignable-roles filter: Discord only lets a bot grant roles strictly below its own highest role  - \\
   // - position. find the bot's top position from its role IDs, then drop anything at-or-above it.       - \\

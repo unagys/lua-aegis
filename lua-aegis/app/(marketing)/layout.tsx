@@ -98,21 +98,23 @@ export const metadata: Metadata = {
 }
 
 
-// - load a single font file (Unica77LLWeb-Regular.woff) and bind it to every weight class so any   - \\
-// - font-medium / font-normal / font-light Tailwind class on this surface still resolves to this    - \\
-// - one face. weight: '100 900' tells next/font/local to use this single file regardless of the     - \\
-// - requested weight; the rendered glyphs are always the Regular cut. dashboard routes are          - \\
-// - unaffected — they keep using the global font from app/layout.tsx.                                - \\
-const __unica77_regular = localFont({
-  src    : '../../public/fonts/Unica77LLWeb-Regular.woff',
-  weight : '100 900',
+// - marketing surface font — Cursor Gothic (goth), same brand face as the rest of the app. four   - \\
+// - cuts so font-bold / italic render real glyphs. descendants also inherit the global --font-sans - \\
+// - (also goth) via globals.css; this className covers the wrapper itself.                          - \\
+const __goth = localFont({
+  src: [
+    { path: '../../public/fonts/goth/goth.woff2',            weight: '100 500', style: 'normal' },
+    { path: '../../public/fonts/goth/goth-Italic.woff2',     weight: '100 500', style: 'italic' },
+    { path: '../../public/fonts/goth/goth-Bold.woff2',       weight: '600 900', style: 'normal' },
+    { path: '../../public/fonts/goth/goth-BoldItalic.woff2', weight: '600 900', style: 'italic' },
+  ],
   display: 'swap',
 })
 
 export default function MarketingLayout({ children }: { children: React.ReactNode }) {
 
   return (
-    <div className={`${__unica77_regular.className} min-h-dvh bg-black text-white`}>
+    <div className={`${__goth.className} min-h-dvh bg-black text-white`}>
       <MarketingNavbar />
       <SmoothScrollProvider>
         {children}

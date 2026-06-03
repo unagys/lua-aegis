@@ -52,6 +52,59 @@ export async function check_guild_member(guild_id: string, user_id: string): Pro
 
 }
 
+// !!! SERVER TAG (primary_guild identity) !!! \\
+
+export type discord_tag_state = 'wearing' | 'not_wearing' | 'unavailable'
+
+const __tag_cache  = new Map<string, __cache_entry<discord_tag_state>>()
+const __tag_ttl_ms = 2 * 60 * 1000
+
+/**
+ * @description check whether a Discord user is currently wearing a specific server's tag — i.e. that
+ *   server is their `primary_guild` and the tag is enabled. reads GET /users/{id} (public profile,
+ *   includes primary_guild) with the bot token. wearing a tag implies membership, so this is a
+ *   stronger gate than check_guild_member. returns unavailable on token/API failure so callers fail
+ *   closed with a clear message.
+ * @param {string} guild_id
+ * @param {string} user_id
+ * @returns {Promise<discord_tag_state>}
+ */
+export async function check_server_tag(guild_id: string, user_id: string): Promise<discord_tag_state> {
+
+  const key    = `${guild_id}:${user_id}`
+  const now    = Date.now()
+  const cached = __tag_cache.get(key)
+  if (cached && cached.expires > now) return cached.data
+
+  const token = __pick_bot_token()
+  if (!token) return 'unavailable'
+
+  const res = await fetch(`https://discord.com/api/v10/users/${user_id}`, {
+    headers: { authorization: `Bot ${token}` },
+    cache  : 'no-store',
+  }).catch(() => null)
+
+  if (!res || !res.ok) {
+    __tag_cache.set(key, { data: 'unavailable', expires: now + 30 * 1000 })
+    return 'unavailable'
+  }
+
+  const body = await res.json().catch(() => null) as {
+    primary_guild?: { identity_guild_id?: string | null; identity_enabled?: boolean | null } | null
+  } | null
+
+  const pg      = body?.primary_guild
+  const wearing = !!pg && pg.identity_guild_id === guild_id && pg.identity_enabled === true
+  const state: discord_tag_state = wearing ? 'wearing' : 'not_wearing'
+
+  __tag_cache.set(key, {
+    data   : state,
+    expires: now + (wearing ? __tag_ttl_ms : 30 * 1000),
+  })
+  return state
+
+}
+
 // !!! CHANNELS !!! \\
 
 export interface discord_channel { id: string; name: string; type: number; position: number; parent_id: string | null }

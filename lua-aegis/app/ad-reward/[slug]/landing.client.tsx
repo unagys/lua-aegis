@@ -48,7 +48,10 @@ interface bootstrap_secret {
   total_checkpoints: number
   require_dc_oauth2: boolean
   require_discord_server: boolean
+  require_server_tag: boolean
   discord_server_invite: string | null
+  discord_server_name: string | null
+  discord_server_icon_url: string | null
   fingerprinting: boolean
   block_incognito: boolean
   allow_extend: boolean
@@ -66,7 +69,10 @@ interface bootstrap_data {
   total_checkpoints: number
   require_dc_oauth2: boolean
   require_discord_server: boolean
+  require_server_tag: boolean
   discord_server_invite: string | null
+  discord_server_name: string | null
+  discord_server_icon_url: string | null
   fingerprinting: boolean
   block_incognito: boolean
   allow_extend: boolean
@@ -338,6 +344,17 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
   // - fetch immediately and skip the verify gate.                                                 - \\
   const [loading, set_loading] = useState(false)
   const [starting, set_starting] = useState(false)
+  // - Discord server gate. server_ok flips true once /m confirms membership (on load for existing  - \\
+  // - members, on tab-return after Join, or via the manual button). just_verified shows the brief  - \\
+  // - "you're in" flash before the gate fades. verify_state drives the verify button + feedback.   - \\
+  const [server_ok, set_server_ok]         = useState(false)
+  const [just_verified, set_just_verified] = useState(false)
+  const [verify_state, set_verify_state]   = useState<'idle' | 'checking' | 'need_join' | 'need_tag' | 'unavailable'>('idle')
+  // - true once the first probe has resolved. gates the join prompt so existing members (the probe - \\
+  // - clears them on load) never flash the gate, and non-members see it only after the check runs. - \\
+  const [checked_once, set_checked_once]   = useState(false)
+  const verify_inflight = useRef(false)
+  const verify_last_ts  = useRef(0)
   const [keys, set_keys] = useState<stored_key[]>([])
   const [copied_k, set_copied_k] = useState<string | null>(null)
   const [now_s, set_now_s] = useState(() => Math.floor(Date.now() / 1000))
@@ -691,7 +708,10 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
           total_checkpoints: pol.total_checkpoints,
           require_dc_oauth2: pol.require_dc_oauth2,
           require_discord_server: pol.require_discord_server,
+          require_server_tag: pol.require_server_tag,
           discord_server_invite: pol.discord_server_invite,
+          discord_server_name: pol.discord_server_name,
+          discord_server_icon_url: pol.discord_server_icon_url,
           fingerprinting: pol.fingerprinting,
           block_incognito: pol.block_incognito,
           allow_extend: pol.allow_extend,
@@ -849,9 +869,26 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
   const cooldown_remaining = cooldown_until ? Math.max(0, cooldown_until - now_s) : 0
 
   // - derived auth state - \\
-  const needs_discord = (boot?.require_dc_oauth2 === true || boot?.require_discord_server === true) && !boot?.discord_user
+  const needs_discord = (boot?.require_dc_oauth2 === true || boot?.require_discord_server === true || boot?.require_server_tag === true) && !boot?.discord_user
   const signed_in = Boolean(boot?.discord_user)
-  const needs_server = boot?.require_discord_server === true
+  const needs_join = boot?.require_discord_server === true
+  const needs_tag  = boot?.require_server_tag === true
+  const needs_gate = needs_join || needs_tag
+  // - the dedicated Join step shows whenever a signed-in visitor still has an unmet server/tag    - \\
+  // - requirement. it also stays up briefly on just_verified so the "You're in" beat can play     - \\
+  // - before the panel auto-advances to the Get Key view.                                         - \\
+  const show_server_step = needs_gate && signed_in && (!server_ok || just_verified)
+  const __gate_srv = boot?.discord_server_name ?? 'the server'
+  const gate_title = needs_join && needs_tag ? `Join ${__gate_srv} & wear its tag`
+                   : needs_tag               ? `Wear ${__gate_srv}'s tag first`
+                   :                           `Join ${__gate_srv} first`
+  const gate_sub   = needs_join && needs_tag ? `Be a member of ${__gate_srv} and display its server tag to claim this reward.`
+                   : needs_tag               ? `Equip ${__gate_srv}'s server tag on your Discord profile to claim this reward.`
+                   :                           `You need to be a member of ${__gate_srv} to claim this reward.`
+  // - split the title around the server name so the server icon can sit inline right after it. - \\
+  const __gate_parts     = gate_title.split(__gate_srv)
+  const gate_title_lead  = __gate_parts[0]
+  const gate_title_trail = __gate_parts.slice(1).join(__gate_srv)
 
   // - time-of-day greeting (visitor local time, off the now_s tick). only rendered post-/b in the - \\
   // - signed-in header, so reading the clock can't cause an SSR/hydration mismatch. English-only.  - \\
@@ -1029,7 +1066,16 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
           return
         }
         if (json.code === 'DISCORD_SERVER_REQUIRED') {
-          set_err('Join the Discord server, then press Start again.')
+          // - membership lapsed (left the server after verifying) — re-show the gate, not a toast. - \\
+          set_server_ok(false)
+          set_verify_state('need_join')
+          set_starting(false)
+          return
+        }
+        if (json.code === 'DISCORD_TAG_REQUIRED') {
+          // - tag removed after verifying — re-show the gate asking them to re-equip it. - \\
+          set_server_ok(false)
+          set_verify_state('need_tag')
           set_starting(false)
           return
         }
@@ -1071,6 +1117,74 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
     }
 
   }, [slug_token, starting, boot, session])
+
+  // - lightweight membership probe for the server gate. fired once when a signed-in visitor lands  - \\
+  // - (covers existing members), again when they return to this tab after the Join link, and on    - \\
+  // - the manual "I've joined" click. auto-checks are debounced ~4s; manual bypasses the debounce.  - \\
+  // - UX-only — the real gate still runs server-side at /start, so this can't be spoofed to claim.  - \\
+  const check_membership = useCallback(async (opts?: { manual?: boolean; silent?: boolean }) => {
+
+    if (!session || (boot?.require_discord_server !== true && boot?.require_server_tag !== true)) return
+    if (verify_inflight.current) return
+    const nowt = Date.now()
+    if (!opts?.manual && nowt - verify_last_ts.current < 4000) return
+    verify_inflight.current = true
+    verify_last_ts.current  = nowt
+    set_verify_state('checking')
+    try {
+      const inner = await rw.reward_request<api_envelope<{ satisfied: boolean; member: boolean; tag_ok: boolean }>>(
+        `/api/v3/r/${slug_token}/m`,
+        'POST',
+        session,
+        rw.TAG_M,
+        {},
+      )
+      if (inner.success && inner.data?.satisfied) {
+        set_server_ok(true)
+        // - success flash only after an explicit attempt — the silent on-load probe clears the   - \\
+        // - gate for existing members without a celebration for something they didn't just do.   - \\
+        if (!opts?.silent) set_just_verified(true)
+        set_verify_state('idle')
+      } else if (inner.success) {
+        // - the on-load probe leaves the neutral prompt; an explicit attempt points at what's     - \\
+        // - missing: not a member → "join"; member but no tag → "equip the tag".                  - \\
+        const next = inner.data && inner.data.member === false ? 'need_join' : 'need_tag'
+        set_verify_state(opts?.silent ? 'idle' : next)
+      } else {
+        set_verify_state(opts?.silent ? 'idle' : 'unavailable')
+      }
+    } catch {
+      set_verify_state(opts?.silent ? 'idle' : 'unavailable')
+    } finally {
+      verify_inflight.current = false
+      set_checked_once(true)
+    }
+
+  }, [session, boot?.require_discord_server, boot?.require_server_tag, slug_token])
+
+  // - run the probe on load + on every tab-return until membership is confirmed. - \\
+  useEffect(() => {
+
+    if ((boot?.require_discord_server !== true && boot?.require_server_tag !== true) || !signed_in || server_ok || !session) return
+    void check_membership({ silent: true })
+    const on_visible = () => { if (document.visibilityState === 'visible') void check_membership() }
+    window.addEventListener('focus', on_visible)
+    document.addEventListener('visibilitychange', on_visible)
+    return () => {
+      window.removeEventListener('focus', on_visible)
+      document.removeEventListener('visibilitychange', on_visible)
+    }
+
+  }, [boot?.require_discord_server, signed_in, server_ok, session, check_membership])
+
+  // - clear the brief "you're in" success flash so the gate can fade out. - \\
+  useEffect(() => {
+
+    if (!just_verified) return
+    const t = window.setTimeout(() => set_just_verified(false), 1600)
+    return () => window.clearTimeout(t)
+
+  }, [just_verified])
 
   // - visitor logout: clear the Discord identity cookie server-side, then reload so /b re-runs - \\
   // - without the identity → the panel falls back to the sign-in state.                         - \\
@@ -1117,7 +1231,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
   return (
     <div
       className={`relative isolate h-dvh w-full overflow-hidden ${__scene_fallbk} text-white`}
-      style={{ '--font-sans': "'Avio Sans', ui-sans-serif, system-ui, sans-serif", fontSynthesis: 'none', letterSpacing: '-0.5px' } as React.CSSProperties}
+      style={{ '--font-sans': "'Cursor Gothic', ui-sans-serif, system-ui, sans-serif", fontSynthesis: 'none', letterSpacing: '-0.5px' } as React.CSSProperties}
     >
 
       {/* PHOTO BACKDROP — full-bleed, NO scrim (Figma keeps the photo bright). the LCP element; */}
@@ -1162,7 +1276,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
           {/* keyed by state so the panel slides in on each transition (e.g. verification → get key). */}
           <AnimatePresence mode="wait">
           <motion.div
-            key={not_found ? 'notfound' : legal_view ? `legal-${legal_view}` : flow_error ? 'flowerr' : checkpoint_done ? 'cpdone' : verify_open ? 'verify' : privacy_open ? 'privacy' : incognito_block_open ? 'incognito' : blocked ? 'block' : result_open ? 'result' : loading ? 'loading' : needs_discord ? 'signin' : 'main'}
+            key={not_found ? 'notfound' : legal_view ? `legal-${legal_view}` : flow_error ? 'flowerr' : checkpoint_done ? 'cpdone' : verify_open ? 'verify' : privacy_open ? 'privacy' : incognito_block_open ? 'incognito' : blocked ? 'block' : result_open ? 'result' : loading ? 'loading' : needs_discord ? 'signin' : show_server_step ? 'servergate' : 'main'}
             className="flex flex-1 min-h-0 flex-col"
             initial={reduce_motion ? { opacity: 0 } : { opacity: 0, x: 22, scale: 0.985 }}
             animate={reduce_motion ? { opacity: 1 } : { opacity: 1, x: 0, scale: 1 }}
@@ -1340,9 +1454,21 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
               <h1 className="text-[22px] sm:text-[27px] font-medium text-white">Sign in first</h1>
               <p className="mt-2 text-[15px] sm:text-[17px] text-white/50 max-w-[420px]">
                 {boot?.require_discord_server
-                  ? 'Sign in with Discord, then join the community server to claim this reward.'
+                  ? 'Two quick steps and the reward is yours.'
                   : 'You need to log in first to claim this reward.'}
               </p>
+              {boot?.require_discord_server && (
+                <div className="mt-4 space-y-2">
+                  <div className="flex items-center gap-2.5 text-[14px] sm:text-[15px] text-white/75">
+                    <span className="grid place-items-center w-5 h-5 rounded-full bg-white/15 text-[11px] font-medium text-white/90 shrink-0">1</span>
+                    Sign in with Discord
+                  </div>
+                  <div className="flex items-center gap-2.5 text-[14px] sm:text-[15px] text-white/40">
+                    <span className="grid place-items-center w-5 h-5 rounded-full bg-white/[0.08] text-[11px] font-medium text-white/50 shrink-0">2</span>
+                    Join {boot?.discord_server_name ?? 'the server'}
+                  </div>
+                </div>
+              )}
               <motion.a
                 href={boot?.oauth_start_url}
                 {...press}
@@ -1354,6 +1480,120 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
                 Sign in with Discord
               </motion.a>
               {err && <p className="mt-4 text-[13px] text-rose-300/80">{err}</p>}
+            </div>
+          ) : show_server_step ? (
+            <div className="flex-1 flex flex-col justify-center px-9 sm:px-14">
+              {server_ok ? (
+                /* success beat — same muted-circle check as checkpoint_done / result success; */
+                /* auto-advances to Get Key once just_verified clears (~1.6s).                  */
+                <>
+                  <div className="flex items-center justify-center w-12 h-12 rounded-full bg-white/10">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className="text-white/90" aria-hidden>
+                      <path d="M5 12.5l4.5 4.5L19 7.5" />
+                    </svg>
+                  </div>
+                  <h1 className="mt-4 text-[20px] sm:text-[24px] font-medium text-white tracking-[-1px]">You&apos;re in</h1>
+                  <p className="mt-2 text-[15px] sm:text-[17px] text-white/50 max-w-[420px]">Taking you to your key…</p>
+                </>
+              ) : !checked_once ? (
+                /* first silent membership probe still in flight — a brief beat so existing members */
+                /* never flash the Join step before the panel jumps straight to Get Key for them.  */
+                <div className="flex flex-col items-center justify-center gap-4 py-6">
+                  <DotLoader />
+                  <p className="text-[14px] text-white/45">Checking your membership…</p>
+                </div>
+              ) : (
+                /* the gate, promoted to a full panel step ahead of the Get Key view. */
+                <>
+                  {/* server icon sits inline right after the server name, sized to the heading text. */}
+                  <h1 className="text-[22px] sm:text-[27px] font-medium text-white tracking-[-1px]">
+                    {gate_title_lead}
+                    <span className="whitespace-nowrap">
+                      {__gate_srv}
+                      {boot?.discord_server_icon_url ? (
+                        <img
+                          src      ={boot.discord_server_icon_url}
+                          alt      =""
+                          aria-hidden
+                          className="inline-block align-[-0.15em] ml-2 h-[1em] w-[1em] rounded-md object-cover ring-1 ring-white/10"
+                        />
+                      ) : (
+                        <span className="inline-grid place-items-center align-[-0.15em] ml-2 h-[1em] w-[1em] rounded-md bg-white/10 text-[0.55em] font-medium text-white/80">
+                          {(boot?.discord_server_name ?? 'S').slice(0, 1).toUpperCase()}
+                        </span>
+                      )}
+                    </span>
+                    {gate_title_trail}
+                  </h1>
+                  <p className="mt-2 text-[15px] sm:text-[17px] text-white/50 max-w-[440px]">{gate_sub}</p>
+
+                  <div className="mt-7 flex flex-col sm:flex-row gap-2.5">
+                    {boot?.discord_server_invite && (
+                      <motion.a
+                        href     ={boot.discord_server_invite}
+                        target   ="_blank"
+                        rel      ="noopener noreferrer"
+                        {...press}
+                        className={`inline-flex items-center justify-center gap-2 rounded-full ${__btn_white} px-6 py-3 text-[15px] font-medium transition-colors ${__ease}`}
+                      >
+                        Join Server
+                        <ArrowRight size={15} color="currentColor" weight="Linear" aria-hidden />
+                      </motion.a>
+                    )}
+                    <button
+                      type     ="button"
+                      onClick  ={() => check_membership({ manual: true })}
+                      disabled ={verify_state === 'checking'}
+                      className={`inline-flex items-center justify-center gap-2 rounded-full bg-white/[0.08] text-white border border-white/10 hover:bg-white/[0.12] px-6 py-3 text-[15px] font-medium disabled:opacity-60 transition-colors ${__ease}`}
+                    >
+                      {verify_state === 'checking' ? (
+                        <>
+                          <span className="w-3.5 h-3.5 rounded-full border-2 border-white/30 border-t-white animate-spin" aria-hidden />
+                          Checking…
+                        </>
+                      ) : needs_tag && !needs_join ? "I've done it — verify" : "I've joined — verify"}
+                    </button>
+                  </div>
+
+                  <AnimatePresence mode="wait">
+                    {verify_state === 'need_join' && (
+                      <motion.p
+                        key       ="need_join"
+                        initial   ={{ opacity: 0, y: -3 }}
+                        animate   ={{ opacity: 1, y: 0 }}
+                        exit      ={{ opacity: 0 }}
+                        className ="mt-4 text-[13px] text-amber-300/85"
+                      >
+                        We don&apos;t see you in {boot?.discord_server_name ?? 'the server'} yet — make sure you joined, then verify again.
+                      </motion.p>
+                    )}
+                    {verify_state === 'need_tag' && (
+                      <motion.p
+                        key       ="need_tag"
+                        initial   ={{ opacity: 0, y: -3 }}
+                        animate   ={{ opacity: 1, y: 0 }}
+                        exit      ={{ opacity: 0 }}
+                        className ="mt-4 text-[13px] text-amber-300/85"
+                      >
+                        Not wearing {boot?.discord_server_name ?? 'the server'}&apos;s tag yet — equip it on your Discord profile, then verify again.
+                      </motion.p>
+                    )}
+                    {verify_state === 'unavailable' && (
+                      <motion.p
+                        key       ="unavail"
+                        initial   ={{ opacity: 0, y: -3 }}
+                        animate   ={{ opacity: 1, y: 0 }}
+                        exit      ={{ opacity: 0 }}
+                        className ="mt-4 text-[13px] text-rose-300/80"
+                      >
+                        Couldn&apos;t verify your membership right now. Try again in a moment.
+                      </motion.p>
+                    )}
+                  </AnimatePresence>
+
+                  {err && <p className="mt-4 text-[13px] text-rose-300/80">{err}</p>}
+                </>
+              )}
             </div>
           ) : (
             <>
@@ -1380,33 +1620,6 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
 
               {/* PANEL BODY — scrollable. nothing here uses backdrop-blur (scroll-repaint cost). */}
               <div className="relative z-10 flex-1 min-h-0 overflow-y-auto scrollbar-hide px-9 sm:px-14 py-6">
-
-                {needs_server && (
-                  <motion.div
-                    {...rise(0.03)}
-                    style={__squircle}
-                    className={`mb-4 rounded-2xl ${__glass_inset} px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3`}
-                  >
-                    <div className="min-w-0">
-                      <p className="text-[13px] text-white/85">Discord server required</p>
-                      <p className="mt-0.5 text-[12px] text-white/45">
-                        Join the community server before starting the reward.
-                      </p>
-                    </div>
-                    {boot?.discord_server_invite && (
-                      <motion.a
-                        href     ={boot.discord_server_invite}
-                        target   ="_blank"
-                        rel      ="noopener noreferrer"
-                        {...press}
-                        className={`inline-flex items-center justify-center gap-2 rounded-full ${__btn_white} px-4 py-2 text-[13px] font-medium transition-colors ${__ease}`}
-                      >
-                        Join Server
-                        <ArrowRight size={14} color="currentColor" weight="Linear" aria-hidden />
-                      </motion.a>
-                    )}
-                  </motion.div>
-                )}
 
                 {/* LOADING */}
                 {loading && (

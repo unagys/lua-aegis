@@ -30,7 +30,9 @@ import { hash_ip }                          from '@core/crypto/hash'
 import { get_provider_adapter }             from '@core/integrations/rewards'
 import { check_vpn, vpn_verdict }            from '@core/integrations/rewards/vpn_custom'
 import { verify_turnstile }                  from '@core/integrations/rewards/turnstile'
-import { check_guild_member }               from '@core/integrations/discord_guild'
+import { check_guild_member,
+         check_server_tag,
+         fetch_guild_info }                 from '@core/integrations/discord_guild'
 import { generate_hex_token,
          generate_script_key }              from '@core/integrations/rewards/key_gen'
 import { normalize_browser,
@@ -43,6 +45,7 @@ import type { reward_bootstrap_secret,
               reward_finish_response,
               reward_my_keys_entry }        from '@/models'
 import { encrypt_bootstrap }                 from '@/lib/bootstrap_crypto'
+import { discord_guild_icon_url }            from '@/lib/discord_avatar'
 import * as wire                             from '@core/integrations/rewards/wire_crypto'
 
 // - public flow controllers — no JWT cookie, no CSRF. each endpoint is gated through         - \\
@@ -355,11 +358,20 @@ export async function handle_bootstrap(req: NextRequest, params: { slug: string 
     }
   }
 
-  const [proj, total, discord] = await Promise.all([
+  const [proj, total, discord, ginfo] = await Promise.all([
     projects.project_by_id(r.project_id, r.owner_id).catch(() => null),
     reward_checkpoints.checkpoint_count(r.id),
     read_visitor_discord(req).catch(() => null),
+    // - gated guild identity (name + icon) for the landing's join step. cached 5min via         - \\
+    // - fetch_guild_info, so even high traffic hits Discord at most once per guild per window.   - \\
+    // - resolved in parallel here; null when there's no server gate or the lookup failed.        - \\
+    (r.require_discord_server || r.require_server_tag) && r.discord_server_id
+      ? fetch_guild_info(r.discord_server_id).catch(() => null)
+      : Promise.resolve(null),
   ])
+
+  const discord_server_name     = ginfo?.name ?? null
+  const discord_server_icon_url = ginfo ? discord_guild_icon_url(ginfo.id, ginfo.icon) : null
 
   // - encrypt every policy / display field so the wire response carries no readable hints about - \\
   // - the reward configuration. only Discord identity stays plaintext (visitor already saw it    - \\
@@ -377,9 +389,12 @@ export async function handle_bootstrap(req: NextRequest, params: { slug: string 
     reward_name           : r.name,
     project_name          : proj?.name ?? 'Unknown project',
     total_checkpoints     : total,
-    require_dc_oauth2     : r.require_dc_oauth2 || r.require_discord_server,
+    require_dc_oauth2     : r.require_dc_oauth2 || r.require_discord_server || r.require_server_tag,
     require_discord_server: r.require_discord_server,
+    require_server_tag    : r.require_server_tag,
     discord_server_invite : r.discord_server_invite,
+    discord_server_name,
+    discord_server_icon_url,
     fingerprinting        : r.fingerprinting,
     block_incognito       : r.block_incognito,
     allow_extend          : r.allow_extend,
@@ -456,7 +471,7 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
   // - Discord gates: OAuth establishes visitor identity; optional server gate then verifies       - \\
   // - current guild membership via the user-bot token before any click row is created.            - \\
   const discord = await read_visitor_discord(req).catch(() => null)
-  if ((r.require_dc_oauth2 || r.require_discord_server) && !discord) {
+  if ((r.require_dc_oauth2 || r.require_discord_server || r.require_server_tag) && !discord) {
     return enc(models.err_response('Sign in with Discord to continue', 'OAUTH_REQUIRED'), { status: 401 })
   }
   if (r.require_discord_server) {
@@ -471,6 +486,20 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
     }
     if (member_state !== 'member') {
       return enc(models.err_response('Discord server membership could not be verified', 'DISCORD_SERVER_UNAVAILABLE'), { status: 503 })
+    }
+  }
+  if (r.require_server_tag) {
+    if (!r.discord_server_id) {
+      return enc(models.err_response('Discord server gate is not configured', 'DISCORD_SERVER_UNAVAILABLE'), { status: 503 })
+    }
+    const tag_state = discord
+      ? await check_server_tag(r.discord_server_id, discord.discord_id).catch(() => 'unavailable' as const)
+      : 'not_wearing'
+    if (tag_state === 'not_wearing') {
+      return enc(models.err_response('Wear the Discord server tag to continue', 'DISCORD_TAG_REQUIRED'), { status: 403 })
+    }
+    if (tag_state !== 'wearing') {
+      return enc(models.err_response('Discord server tag could not be verified', 'DISCORD_SERVER_UNAVAILABLE'), { status: 503 })
     }
   }
 
@@ -1202,6 +1231,19 @@ export async function handle_finish(req: NextRequest, params: { slug: string }):
       }
     }
 
+    if (r.require_server_tag) {
+      if (!r.discord_server_id || !click.discord_user_id) {
+        return enc(models.err_response('Discord server gate is not configured', 'DISCORD_SERVER_UNAVAILABLE'), { status: 503 })
+      }
+      const tag_state = await check_server_tag(r.discord_server_id, click.discord_user_id).catch(() => 'unavailable' as const)
+      if (tag_state === 'not_wearing') {
+        return enc(models.err_response('Wear the Discord server tag to claim this key', 'DISCORD_TAG_REQUIRED'), { status: 403 })
+      }
+      if (tag_state !== 'wearing') {
+        return enc(models.err_response('Discord server tag could not be verified', 'DISCORD_SERVER_UNAVAILABLE'), { status: 503 })
+      }
+    }
+
     // - VELOCITY FLOOR: even when the provider has no anti-bypass, a bypasser can capture all the     - \\
     // - (start_token, finish_token) pairs from one legit run and then fire /ads/callback for each on  - \\
     // - subsequent runs without ever visiting the provider. they DID hit /s (so click_token is real)   - \\
@@ -1220,7 +1262,7 @@ export async function handle_finish(req: NextRequest, params: { slug: string }):
       const __rule       = blacklist_config.ad_velocity_rule()
       const __expires_at = new Date(Date.now() + __rule.seconds * 1000).toISOString()
       const __bl_targets : { kind: reward_blacklist_kind; value: string }[] = []
-      if ((r.require_dc_oauth2 || r.require_discord_server) && click.discord_user_id) {
+      if ((r.require_dc_oauth2 || r.require_discord_server || r.require_server_tag) && click.discord_user_id) {
         __bl_targets.push({ kind: 'discord', value: click.discord_user_id })
       } else {
         const __ip_hash = await hash_ip(middleware.get_client_ip(req), __SESSION_SECRET()).catch(() => null)
@@ -1437,6 +1479,60 @@ export async function handle_my_keys(req: NextRequest, params: { slug: string })
   }))
 
   return enc(models.ok_response({ keys }))
+
+}
+
+// !!! /m — membership re-check for the landing's join step !!! \\
+
+/**
+ * @description POST /api/v3/r/<slug>/m — lightweight "am I in the gated server yet?" probe. the
+ *   landing fires it on tab-return (window focus) and on the manual "I've joined" click. reuses the
+ *   already-cached check_guild_member so repeated calls are cheap. UX-only: the real gate still runs
+ *   at /start + /finish, so membership is always re-verified server-side before a key is issued.
+ * @param {NextRequest} req
+ * @param {{ slug: string }} params
+ * @returns {Promise<NextResponse>}
+ */
+export async function handle_membership(req: NextRequest, params: { slug: string }): Promise<NextResponse> {
+
+  const req_env = await wire.read_encrypted_request<Record<string, never>>(req, wire.TAG_M)
+  if (!req_env.ok) return req_env.err
+  const { session_key } = req_env
+  const enc = (payload: unknown, init?: ResponseInit) => wire.wrap_encrypted_response(payload, session_key, wire.TAG_M, init)
+
+  const r = await load_reward_or_404(params.slug)
+  if ('error' in r) return enc(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 })
+
+  // - no gate requirements → nothing to verify, report satisfied so the client just proceeds. - \\
+  const need_join = r.require_discord_server
+  const need_tag  = r.require_server_tag
+  if (!need_join && !need_tag) {
+    return enc(models.ok_response({ satisfied: true, member: true, tag_ok: true }))
+  }
+  if (!r.discord_server_id) {
+    return enc(models.err_response('Discord server gate is not configured', 'DISCORD_SERVER_UNAVAILABLE'), { status: 503 })
+  }
+
+  const discord = await read_visitor_discord(req).catch(() => null)
+  if (!discord) {
+    return enc(models.err_response('Sign in with Discord to continue', 'OAUTH_REQUIRED'), { status: 401 })
+  }
+
+  // - run the active checks in parallel. transport / Discord failure → unavailable (NOT a false   - \\
+  // - negative); the client shows "couldn't verify, try again" rather than telling them to re-do.  - \\
+  const [member_res, tag_res] = await Promise.all([
+    need_join ? check_guild_member(r.discord_server_id, discord.discord_id).catch(() => 'unavailable' as const) : Promise.resolve(null),
+    need_tag  ? check_server_tag(r.discord_server_id, discord.discord_id).catch(() => 'unavailable' as const)  : Promise.resolve(null),
+  ])
+  if (need_join && member_res !== 'member' && member_res !== 'not_member') {
+    return enc(models.err_response('Discord server membership could not be verified', 'DISCORD_SERVER_UNAVAILABLE'), { status: 503 })
+  }
+  if (need_tag && tag_res !== 'wearing' && tag_res !== 'not_wearing') {
+    return enc(models.err_response('Discord server tag could not be verified', 'DISCORD_SERVER_UNAVAILABLE'), { status: 503 })
+  }
+  const member = !need_join || member_res === 'member'
+  const tag_ok = !need_tag  || tag_res === 'wearing'
+  return enc(models.ok_response({ satisfied: member && tag_ok, member, tag_ok }))
 
 }
 
