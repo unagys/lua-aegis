@@ -30,6 +30,10 @@ const config: NextConfig = {
   // - repo root with no matching package.json; Next would otherwise infer that as the root and    - \\
   // - fail to resolve node_modules (tailwindcss / @solar-icons / etc.) from the wrong directory.  - \\
   turbopack                  : { root: path.resolve(__dirname) },
+  // - weave (C1.a): keep the tree-sitter parser packages EXTERNAL so the bundler never tries to     - \\
+  // - bundle their emscripten .wasm (web-tree-sitter loads it at runtime). they stay as node_modules - \\
+  // - requires; the .wasm files are shipped via outputFileTracingIncludes below.                      - \\
+  serverExternalPackages     : ['web-tree-sitter', 'tree-sitter-luau'],
   experimental: {
     serverActions: { allowedOrigins: __action_origins },
   },

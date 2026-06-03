@@ -19,6 +19,7 @@
 
 import { createHmac, randomBytes } from 'node:crypto'
 import { createRequire }           from 'node:module'
+import { dirname, join }           from 'node:path'
 import { Parser, Language }        from 'web-tree-sitter'
 
 export interface weave_result {
@@ -59,8 +60,11 @@ let __init_promise: Promise<Parser> | null = null
  */
 function _luau_wasm_path(): string {
 
+  // - resolve the package's package.json (a benign module) then sit the wasm next to it. resolving the - \\
+  // - .wasm directly makes Turbopack/webpack try to BUNDLE it as a module — it's a runtime-loaded     - \\
+  // - emscripten wasm (imports `env`) so the build fails with "Can't resolve 'env'".                   - \\
   const req = createRequire(import.meta.url)
-  return req.resolve('tree-sitter-luau/tree-sitter-luau.wasm')
+  return join(dirname(req.resolve('tree-sitter-luau/package.json')), 'tree-sitter-luau.wasm')
 
 }
 
