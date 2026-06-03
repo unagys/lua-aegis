@@ -589,8 +589,13 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
         __exec_ctx.discord_id = __user_row.discord_id ?? null
         __user_note      = __user_row.note ?? ''
         __total_sessions = (__user_row as { total_sessions?: number }).total_sessions ?? 0
-        const __profile  = await resolve_or_fetch_discord_profile(__user_row)
-        if (__profile?.username) __discord_username = __profile.username
+        // - PERF: never block auth on the Discord profile resolve — it hits the Discord API on the very - \\
+        // - first exec per user (~200-800ms). respond with the DB-cached username ("Unknown" only on    - \\
+        // - that first exec, the real name on every exec after) and run the resolve/refresh/write-back  - \\
+        // - in the BACKGROUND so the next exec reads it from DB. username is a display/macro feed —      - \\
+        // - never an auth decision, so deferring it changes nothing security-relevant.                   - \\
+        __discord_username = (__user_row as { discord_username?: string | null }).discord_username || 'Unknown'
+        void resolve_or_fetch_discord_profile(__user_row).catch(() => {})
 
         // - deferred HWID-reset alert fire. when a previous reset stashed the cleared hash on the    - \\
         // - user row, this is the rebind that completes the loop: fire the alert webhook with BOTH   - \\
