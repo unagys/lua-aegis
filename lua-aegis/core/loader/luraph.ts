@@ -94,7 +94,8 @@ async function __get_dal_mod(): Promise<DAL_module> {
 // -                                                                                                                        - \\
 // -   ENABLE_GC_FIXES = true — safer GC behavior across executor variants.                                                  - \\
 // -                                                                                                                          - \\
-// -   INTENSE_VM_STRUCTURE = true — more aggressive VM transformation. larger output but harder to devirtualize.             - \\
+// -   INTENSE_VM_STRUCTURE = false — was the ~13s exec-freeze biang (bigger blob → slower pure-Lua decrypt + loadstring).   - \\
+// -     off now for load speed; weave covers strings + format-2 + VM basics remain. flip back via LURAPH_OPTIONS if needed.  - \\
 // -                                                                                                                            - \\
 // -   VM_COMPRESSION = true — compresses bytecode tables; smaller wire size.                                                   - \\
 // -                                                                                                                              - \\
@@ -123,7 +124,12 @@ const __default_options: LuraphOptionList = {
   ENABLE_GC_FIXES          : true,
 
   // - obfuscation strength - \\
-  INTENSE_VM_STRUCTURE     : true,
+  // - INTENSE off (2026-06-04): per-step loader timing proved the ~13s "exec" freeze is the pure-Lua    - \\
+  // - AK1 decrypt + Luau loadstring of the big INTENSE blob (network was only ~1.5s). off → smaller     - \\
+  // - blob → far faster decrypt + loadstring. acceptable now: weave covers the STRING layer + VM basics - \\
+  // - + format-2 remain. trade: logic is easier to devirtualize. flip back via LURAPH_OPTIONS if leak   - \\
+  // - pressure outweighs load time. takes effect on the NEXT (re)obfuscation only.                       - \\
+  INTENSE_VM_STRUCTURE     : false,
   VM_COMPRESSION           : true,
 
   // - anti-debug - \\
