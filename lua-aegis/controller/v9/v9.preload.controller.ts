@@ -9,6 +9,7 @@ import * as middleware               from '@core/security/requestGuard'
 import * as ak1                      from '@core/crypto/ak1'
 import * as hash                     from '@core/crypto/hash'
 import * as audit                    from '@core/logger/audit'
+import * as exec_log                  from '@core/cache/exec_log'
 import * as projects_dal             from '@core/database/dal/projects'
 import { get_script_file_cached }    from '@core/storage/r2'
 import { derive_cdn_key,
@@ -163,6 +164,8 @@ export async function handle_v9_preload(req: NextRequest): Promise<NextResponse>
   if (!script_row)                    return __unauth('unknown', { stage: 'script_not_found', script_uuid })
   if (script_row.status !== 'active') {
     audit.audit_auth_failure({ reason: 'unknown', endpoint: 'v9.preload', ip_hash: __ip_hash, metadata: { stage: 'script_inactive', script_uuid } })
+    // - real player-facing kick card ("Script Disabled"). bypasses the v9 kick helpers, so log it here. - \\
+    exec_log.record_loader_kick({ kind: 'kick', message: 'Script Disabled', reason: 'script_inactive', endpoint: 'v9.preload', ip_hash: __ip_hash, script_uuid })
     return new NextResponse('! script_inactive', {
       status : 403,
       headers: { ...hdrs, ...__NO_CACHE_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' },

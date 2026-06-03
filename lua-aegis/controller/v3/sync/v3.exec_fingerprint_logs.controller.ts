@@ -7,8 +7,8 @@ import { __OPERATOR_DISCORD_ID }      from '@/lib/constants'
 
 /**
  * @description GET /api/v3/sync/executor-fingerprinting/logs — operator-only (single discord_id).
- *   returns every executor's recent exec-log entries grouped by `<name>-fingerprint` header,
- *   newest-first. polled by the dashboard for live auto-update.
+ *   returns { groups, errors, kicks }: exec entries grouped by `<name>-fingerprint` header, the flat
+ *   loader-error stream, and the Aegis kick-card log. all newest-first; live-pushed over WS + poll fallback.
  * @param {NextRequest} req
  * @returns {Promise<NextResponse>}
  */
@@ -24,13 +24,14 @@ export async function handle_exec_fingerprint_logs(req: NextRequest): Promise<Ne
     return NextResponse.json(models.err_response('Forbidden', 'FORBIDDEN'), { status: 403, headers: hdrs })
   }
 
-  const [groups, errors] = await Promise.all([
+  const [groups, errors, kicks] = await Promise.all([
     exec_log.read_grouped().catch(() => ({})),
     exec_log.read_loader_errors().catch(() => []),
+    exec_log.read_loader_kicks().catch(() => []),
   ])
 
   return NextResponse.json(
-    models.ok_response({ groups, errors }),
+    models.ok_response({ groups, errors, kicks }),
     { status: 200, headers: hdrs },
   )
 

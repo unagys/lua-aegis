@@ -184,6 +184,18 @@ export function v9_user_kick(
     script_uuid: typeof meta?.script_uuid === 'string' ? meta.script_uuid : undefined,
     detail     : user_message,
   })
+  // - kick-log: a real Aegis kick card the player saw (`! <message>`). message-centric operator view. - \\
+  exec_log.record_loader_kick({
+    kind       : 'kick',
+    message    : user_message,
+    reason,
+    endpoint   : opts.endpoint,
+    ip_hash,
+    key_prefix : opts.extra?.key_prefix,
+    session_id : opts.extra?.session_id,
+    hwid_hash  : typeof meta?.hwid_hash === 'string' ? meta.hwid_hash : undefined,
+    script_uuid: typeof meta?.script_uuid === 'string' ? meta.script_uuid : undefined,
+  })
 
   return new NextResponse(`! ${user_message}`, {
     status : 403,
@@ -313,6 +325,19 @@ export async function v9_tamper_kick(input: {
   exec_log.record_loader_error({
     endpoint   : opts.endpoint,
     reason     : `tamper:${__label}`,
+    ip_hash,
+    key_prefix : opts.extra?.key_prefix,
+    session_id : opts.extra?.session_id,
+    hwid_hash  : hwid_hash ?? undefined,
+    script_uuid: typeof meta?.script_uuid === 'string' ? meta.script_uuid : undefined,
+    detail     : __ban_reason,
+  })
+  // - kick-log: the exact tamper kick card the player saw (mirrors the `! Tampering detected...` body). - \\
+  exec_log.record_loader_kick({
+    kind       : 'tamper',
+    message    : `Tampering detected! ( type ${type_code} )`,
+    reason     : `tamper:${__label}`,
+    endpoint   : opts.endpoint,
     ip_hash,
     key_prefix : opts.extra?.key_prefix,
     session_id : opts.extra?.session_id,
