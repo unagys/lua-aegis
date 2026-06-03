@@ -3940,7 +3940,7 @@ lua_aegis.bootstrapper.steps = {
         lua_aegis.dev.log('exec', 'loadstring compiled OK, calling with cdn_key as proof token')
 
         -- - show done BEFORE pcall: user scripts yield indefinitely so pcall never returns - \\
-        lua_aegis.debug.edit(3, 3, string.format('Authenticated in %.2fs', os.clock() - ctx.auth_start_time), 'g')
+        lua_aegis.debug.edit(3, 3, string.format('Authenticated in %.2fs%s', os.clock() - ctx.auth_start_time, ctx.step_timings or ''), 'g')
         lua_aegis.dev.log('exec', string.format('authenticated in %.2fs — handing off to user script', os.clock() - ctx.auth_start_time))
 
         -- - flip auth phase OFF so subsequent kicks (heartbeat session expired, owner shutdown,    - \
@@ -4579,14 +4579,25 @@ lua_aegis.bootstrapper.run = function()
 
     lua_aegis.dev.log('hwid', 'local_hwid=' .. ctx.stdlib.tostring(ctx.local_hwid) .. ' pin=' .. ctx.stdlib.tostring(ctx.device_pin ~= nil))
 
-    -- - sync sebelum request sesi pertama: set __resolved_base_url + __clock_offset. never aborts. - \\
-    __sealed_sync_nodes(ctx)
+    -- - DIAG (temp): per-step wall-clock timing to locate the ~13s "Authenticating" freeze. each step's - \\
+    -- - duration accumulates into ctx.step_timings, shown in the "Authenticated in" message. REMOVE once - \\
+    -- - the slow step is found + fixed (it's a diagnostic, not a permanent feature).                     - \\
+    ctx.step_timings = ''
+    local function __timed(__label, __fn)
+        local __t0 = os.clock()
+        local __r  = __fn(ctx)
+        ctx.step_timings = ctx.step_timings .. ' ' .. __label .. '=' .. string.format('%.1f', os.clock() - __t0)
+        return __r
+    end
 
-    if not __sealed_cdn_preload(ctx)        then return end
-    if not __sealed_auth_init(ctx)          then return end
-    if not __sealed_build_session_info(ctx) then return end
-    if not __sealed_auth_start(ctx)         then return end
-    if not __sealed_execute_script(ctx)     then return end
+    -- - sync sebelum request sesi pertama: set __resolved_base_url + __clock_offset. never aborts. - \\
+    __timed('sync', __sealed_sync_nodes)
+
+    if not __timed('pl',    __sealed_cdn_preload)        then return end
+    if not __timed('init',  __sealed_auth_init)          then return end
+    if not __timed('sess',  __sealed_build_session_info) then return end
+    if not __timed('start', __sealed_auth_start)         then return end
+    if not __timed('exec',  __sealed_execute_script)     then return end
     __sealed_setup_heartbeat(ctx)
 
 end
