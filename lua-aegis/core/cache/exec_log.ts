@@ -40,7 +40,8 @@ export interface exec_log_ctx {
 
 const __CAP         = 1000                         // - entries kept per executor (rolling)              - \\
 const __HEADERS_KEY = 'execlog:headers'            // - SET of known executor keys                       - \\
-export const __EXEC_LOG_CHANNEL = 'execlog:new'    // - pub/sub channel for live operator-dashboard push - \\
+const __ERRLOG_KEY  = 'errlog:loader'              // - capped list of ALL v9 loader failures/kicks      - \\
+export const __EXEC_LOG_CHANNEL = 'execlog:new'    // - pub/sub channel (tagged kind: exec|error)        - \\
 
 function __key(executor: string): string {
 
@@ -74,8 +75,8 @@ export function record(entry: exec_log_entry): void {
       await __redis.lpush(__key(__executor), __payload)
       await __redis.ltrim(__key(__executor), 0, __CAP - 1)
       await __redis.sadd(__HEADERS_KEY, __executor)
-      // - live push to the operator dashboard WS (separate subscriber connection in server.ts). - \\
-      await __redis.publish(__EXEC_LOG_CHANNEL, __payload)
+      // - live push to the operator dashboard WS — tagged so the page routes exec vs error. - \\
+      await __redis.publish(__EXEC_LOG_CHANNEL, JSON.stringify({ kind: 'exec', entry: { ...entry, executor: __executor } }))
     } catch {
       // - non-fatal: a logging write must never affect auth. - \\
     }
@@ -151,6 +152,66 @@ export async function read_grouped(): Promise<Record<string, exec_log_entry[]>> 
     __out[__h] = __entries
   }))
 
+  return __out
+
+}
+
+// !!! LOADER ERROR LOG — every v9 failure / kick across init / start / heartbeat / script_serve !!! \\
+// - distinct from the per-executor exec log above: a flat, chronological list of EVERY auth failure   - \\
+// - or kick the loader hit, captured at the shared v9 failure helpers. operator-only dashboard.        - \\
+
+export interface loader_error_entry {
+  ts          : number
+  endpoint    : string                            // - 'v9.init' | 'v9.start' | 'v9.heartbeat' | 'v9.script_serve' - \\
+  reason      : string                            // - audit reason / tamper label                       - \\
+  ip_hash    ?: string
+  hwid_hash  ?: string
+  session_id ?: string
+  key_prefix ?: string
+  script_uuid?: string
+  detail     ?: string                            // - user-facing kick message / ban reason             - \\
+}
+
+/**
+ * @description append one loader failure/kick to the capped Redis list + live-push it (tagged 'error').
+ *   fire-and-forget, null-safe — must never affect the auth path.
+ * @param {Omit<loader_error_entry, 'ts'>} e
+ * @returns {void}
+ */
+export function record_loader_error(e: Omit<loader_error_entry, 'ts'>): void {
+
+  const __redis = get_redis()
+  if (!__redis) return
+
+  const __entry: loader_error_entry = { ts: Date.now(), ...e }
+  const __payload = JSON.stringify(__entry)
+
+  void (async () => {
+    try {
+      await __redis.lpush(__ERRLOG_KEY, __payload)
+      await __redis.ltrim(__ERRLOG_KEY, 0, __CAP - 1)
+      await __redis.publish(__EXEC_LOG_CHANNEL, JSON.stringify({ kind: 'error', entry: __entry }))
+    } catch {
+      // - non-fatal. - \\
+    }
+  })()
+
+}
+
+/**
+ * @description read the recent loader failures/kicks, newest-first. [] when Redis is unavailable.
+ * @returns {Promise<loader_error_entry[]>}
+ */
+export async function read_loader_errors(): Promise<loader_error_entry[]> {
+
+  const __redis = get_redis()
+  if (!__redis) return []
+
+  const __raw = await __redis.lrange(__ERRLOG_KEY, 0, __CAP - 1).catch(() => [] as string[])
+  const __out: loader_error_entry[] = []
+  for (const __s of __raw) {
+    try { __out.push(JSON.parse(__s) as loader_error_entry) } catch { /* skip corrupt - \\ */ }
+  }
   return __out
 
 }

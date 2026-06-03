@@ -106,6 +106,15 @@ export function v9_unauthorized(
 
   // - exec-log: emit a failure entry when auth_init supplied a context (no-op for other controllers). - \\
   if (opts.exec_ctx) exec_log.record_fail(opts.exec_ctx, reason)
+  exec_log.record_loader_error({
+    endpoint   : opts.endpoint,
+    reason,
+    ip_hash,
+    key_prefix : opts.extra?.key_prefix,
+    session_id : opts.extra?.session_id,
+    script_uuid: typeof meta?.script_uuid === 'string' ? meta.script_uuid : undefined,
+    detail     : typeof meta?.reason === 'string' ? meta.reason : undefined,
+  })
 
   return new NextResponse(__ERR_BODY, {
     status : 401,
@@ -165,6 +174,16 @@ export function v9_user_kick(
 
   // - exec-log: emit a failure entry when auth_init supplied a context (no-op for other controllers). - \\
   if (opts.exec_ctx) exec_log.record_fail(opts.exec_ctx, reason, user_message)
+  exec_log.record_loader_error({
+    endpoint   : opts.endpoint,
+    reason,
+    ip_hash,
+    key_prefix : opts.extra?.key_prefix,
+    session_id : opts.extra?.session_id,
+    hwid_hash  : typeof meta?.hwid_hash === 'string' ? meta.hwid_hash : undefined,
+    script_uuid: typeof meta?.script_uuid === 'string' ? meta.script_uuid : undefined,
+    detail     : user_message,
+  })
 
   return new NextResponse(`! ${user_message}`, {
     status : 403,
@@ -291,6 +310,16 @@ export async function v9_tamper_kick(input: {
 
   // - exec-log: emit a failure entry when auth_init supplied a context (no-op for other controllers). - \\
   if (opts.exec_ctx) exec_log.record_fail(opts.exec_ctx, __label, __ban_reason)
+  exec_log.record_loader_error({
+    endpoint   : opts.endpoint,
+    reason     : `tamper:${__label}`,
+    ip_hash,
+    key_prefix : opts.extra?.key_prefix,
+    session_id : opts.extra?.session_id,
+    hwid_hash  : hwid_hash ?? undefined,
+    script_uuid: typeof meta?.script_uuid === 'string' ? meta.script_uuid : undefined,
+    detail     : __ban_reason,
+  })
 
   // - fire-and-forget alert webhook. one site covers init / start / heartbeat / script_serve — all - \\
   // - four controllers route their tamper kicks through this function, so a single webhook fire    - \\
