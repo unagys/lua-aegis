@@ -291,6 +291,8 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
   const [discord_guilds, set_discord_guilds] = useState<discord_guild_option[]>([])
   const [guilds_loading, set_guilds_loading] = useState(false)
   const [guilds_error,   set_guilds_error]   = useState<string | null>(null)
+  // - owner's primary_guild (server tag), best-effort from /bots. { guild_id, tag } | null. - \\
+  const [owner_pg,       set_owner_pg]       = useState<{ guild_id: string; tag: string } | null>(null)
 
   const reveal_discord_gate = () => {
 
@@ -341,21 +343,24 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
         })
         const json = await res.json() as {
           success: boolean
-          data?: { guilds?: discord_guild_option[]; regrant_required?: boolean }
+          data?: { guilds?: discord_guild_option[]; regrant_required?: boolean; owner_primary_guild?: { guild_id: string; tag: string } | null }
           error?: string
         }
         if (cancelled) return
         if (!res.ok || !json.success) {
           set_guilds_error(json.error ?? 'Connected server list unavailable')
           set_discord_guilds([])
+          set_owner_pg(null)
           return
         }
         if (json.data?.regrant_required) {
           set_guilds_error('Sign in again from Discord integrations to load connected servers')
           set_discord_guilds([])
+          set_owner_pg(null)
           return
         }
         set_discord_guilds((json.data?.guilds ?? []).filter(g => g.status === 'bound'))
+        set_owner_pg(json.data?.owner_primary_guild ?? null)
       } catch {
         if (!cancelled) {
           set_guilds_error('Connected server list unavailable')
@@ -450,10 +455,17 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
   const invite_filled          = Boolean(settings.discord_server_invite?.trim())
   const invite_valid           = is_valid_invite(settings.discord_server_invite)
   const __srv_name             = selected_discord_guild?.guild_name ?? 'your server'
+  // - best-effort server tag: shown only when the owner is wearing the SELECTED server's tag (read   - \\
+  // - from their own primary_guild). Discord doesn't expose a guild's tag directly, so otherwise we   - \\
+  // - fall back to generic "the server tag".                                                          - \\
+  const __server_tag           = owner_pg && owner_pg.guild_id === settings.discord_server_id ? owner_pg.tag : null
+  const __tag_label            = __server_tag
+    ? <>the <span className="px-1 py-px rounded bg-[#5865F2]/15 text-[#a3acf8] text-[10px] font-medium align-middle">{__server_tag}</span> tag</>
+    : <>the server tag</>
   const gate_effect            = settings.require_server_tag && settings.require_discord_server
-    ? <>Claimers must be in <span className="text-foreground/70">{__srv_name}</span> and wear its server tag — verified when they claim.</>
+    ? <>Claimers must be in <span className="text-foreground/70">{__srv_name}</span> and wear {__tag_label} — verified when they claim.</>
     : settings.require_server_tag
-      ? <>Claimers must wear <span className="text-foreground/70">{__srv_name}</span>&rsquo;s server tag — verified when they claim.</>
+      ? <>Claimers must wear {__tag_label} — verified when they claim.</>
       : <>Claimers must be in <span className="text-foreground/70">{__srv_name}</span> — we verify membership when they claim.</>
 
   return (
@@ -748,8 +760,8 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
                                                   {(selected_discord_guild?.guild_name ?? 'S').slice(0, 1).toUpperCase()}
                                                 </span>
                                               )}
-                                              <div className="min-w-0 flex-1">
-                                                <p className="truncate text-[13px] text-foreground/85">
+                                              <div className="min-w-0 flex-1 flex flex-col gap-1">
+                                                <p className="truncate text-[13px] text-foreground/85 leading-tight">
                                                   {selected_discord_guild?.guild_name ?? (settings.discord_server_id ? 'Manual server' : 'Select a server')}
                                                 </p>
                                                 <span className="inline-flex items-center gap-1 text-[10px] text-emerald-400/85">
@@ -839,7 +851,7 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
                                           {settings.require_server_tag && (
                                             <div className="flex items-center gap-2 rounded-lg bg-[#5865F2]/[0.08] border border-[#5865F2]/20 px-3 py-2 text-[11px] text-foreground/60">
                                               <Tag size={12} color="currentColor" weight="Bold" className="text-[#8b95f5] shrink-0" />
-                                              Visitors equip {__srv_name}&rsquo;s tag on their Discord profile — checked at claim.
+                                              Visitors equip {__tag_label} on their Discord profile — checked at claim.
                                             </div>
                                           )}
 

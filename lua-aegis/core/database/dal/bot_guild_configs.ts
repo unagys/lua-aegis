@@ -181,3 +181,24 @@ export async function bot_guild_configs_by_account(account_id: string): Promise<
   return ((data as __raw_row[] | null) ?? []).map(__collapse_row)
 
 }
+
+/**
+ * @description batch-fetch config rows for a set of Discord guild IDs in ONE query — replaces N+1
+ *   per-guild `bot_guild_config_get` lookups. only existing rows are returned; a guild_id absent from
+ *   the result is treated as unbound by callers. empty input short-circuits to [].
+ * @param {string[]} guild_ids
+ * @returns {Promise<bot_guild_config_row[]>}
+ */
+export async function bot_guild_configs_by_guild_ids(guild_ids: string[]): Promise<bot_guild_config_row[]> {
+
+  if (guild_ids.length === 0) return []
+
+  const { data, error } = await get_supabase()
+    .from('bot_guild_configs')
+    .select('*')
+    .in('guild_id', guild_ids)
+
+  if (error) throw error
+  return ((data as __raw_row[] | null) ?? []).map(__collapse_row)
+
+}

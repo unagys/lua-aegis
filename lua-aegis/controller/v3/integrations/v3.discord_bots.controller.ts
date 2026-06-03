@@ -8,6 +8,7 @@ import * as models                            from '@/models'
 import * as env                               from '@/lib/env'
 import { __rl_api_public }                    from '@/lib/constants'
 import { bot_guild_configs_by_account,
+         bot_guild_configs_by_guild_ids,
          bot_guild_config_upsert,
          type bot_guild_config_row }          from '@core/database/dal/bot_guild_configs'
 import { account_by_id }                       from '@core/database/dal/accounts'
@@ -25,7 +26,7 @@ interface bot_guild_meta { id: string; name: string; icon: string | null }
 
 let   __bot_guilds_cache    : Map<string, bot_guild_meta> | null = null
 let   __bot_guilds_expires  : number                              = 0
-const __bot_guilds_ttl_ms   = 30 * 1000                            // - 30s; was 5min, but new invites need to land quickly - \\
+const __bot_guilds_ttl_ms   = 5 * 60 * 1000                        // - 5min; the explicit Rescan button (force_fresh) busts it for just-invited servers - \\
 const __bot_guilds_max_pages = 10                                  // - hard cap = 2000 guilds total - \\
 
 /**
@@ -158,6 +159,55 @@ async function __fetch_user_guilds(account_id: string, access_token: string): Pr
 
 }
 
+// !!! OWNER PRIMARY GUILD (server tag) — best-effort, dashboard caption only !!! \\
+// - Discord exposes a server's tag ONLY via a user's `primary_guild.tag` (not the guild object). so   - \\
+// - to label the tag in the config UI we read the OWNER's own primary_guild: if they happen to wear   - \\
+// - their server's tag, we surface it. otherwise null → UI falls back to generic "the server tag".    - \\
+// - needs the `identify` scope; degrades to null on any failure. cached 60s per account.              - \\
+
+interface owner_primary_guild { guild_id: string; tag: string }
+interface __opg_cache_entry { value: owner_primary_guild | null; expires: number }
+const __opg_cache  = new Map<string, __opg_cache_entry>()
+const __opg_ttl_ms = 60 * 1000
+
+/**
+ * @description fetch the calling owner's `primary_guild` (identity) via their Discord OAuth token and
+ *   return { guild_id, tag } only when they are actively wearing a server tag. best-effort: any failure
+ *   (missing scope, 4xx/5xx, network) resolves to null so the caller never blocks on it. cached 60s.
+ * @param {string} account_id - cache key
+ * @param {string} access_token
+ * @returns {Promise<owner_primary_guild | null>}
+ */
+async function __fetch_owner_primary_guild(account_id: string, access_token: string): Promise<owner_primary_guild | null> {
+
+  const now    = Date.now()
+  const cached = __opg_cache.get(account_id)
+  if (cached && cached.expires > now) return cached.value
+
+  let value: owner_primary_guild | null = null
+  try {
+    const res = await fetch('https://discord.com/api/v10/users/@me', {
+      headers: { authorization: `Bearer ${access_token}` },
+      cache  : 'no-store',
+    })
+    if (res.ok) {
+      const body = await res.json().catch(() => null) as {
+        primary_guild?: { identity_guild_id?: string | null; identity_enabled?: boolean | null; tag?: string | null } | null
+      } | null
+      const pg = body?.primary_guild
+      if (pg && pg.identity_enabled === true && pg.identity_guild_id && pg.tag) {
+        value = { guild_id: pg.identity_guild_id, tag: pg.tag }
+      }
+    }
+  } catch {
+    value = null
+  }
+
+  __opg_cache.set(account_id, { value, expires: now + __opg_ttl_ms })
+  return value
+
+}
+
 // !!! MANAGE_GUILD PERMISSION FILTER !!! \\
 
 const __MANAGE_GUILD = 1n << 5n     // - Discord permission flag 0x20 - \\
@@ -277,12 +327,16 @@ export async function handle_discord_bots(req: NextRequest): Promise<NextRespons
   // - it on the explicit Rescan button so a user who just invited the bot sees it without waiting   - \\
   // - 30s for the cache to expire.                                                                    - \\
   const force_fresh = req.nextUrl.searchParams.get('rescan') === '1'
-  if (force_fresh) __user_guilds_cache.delete(account_id)
+  if (force_fresh) {
+    __user_guilds_cache.delete(account_id)
+    __opg_cache.delete(account_id)
+  }
 
-  // - fetch user's guilds via OAuth + bot's guilds in parallel - \\
-  const [user_guilds_result, bot_guilds] = await Promise.all([
+  // - fetch user's guilds via OAuth + bot's guilds + owner's primary_guild (tag) in parallel - \\
+  const [user_guilds_result, bot_guilds, owner_pg] = await Promise.all([
     __fetch_user_guilds(account_id, user_token.access_token),
     __load_bot_guilds(force_fresh),
+    __fetch_owner_primary_guild(account_id, user_token.access_token),
   ])
 
   // - 401/403 from Discord = token actually rejected; regrant flow legit. - \\
@@ -320,14 +374,17 @@ export async function handle_discord_bots(req: NextRequest): Promise<NextRespons
   }
   const existing_for_user = new Map(existing_rows.map(r => [r.guild_id, r]))
 
-  // - for guilds NOT in user's bindings, check if anyone ELSE binds them (conflict detection). - \\
-  // - cheap: one row lookup per non-bound guild via the existing bot_guild_config_get helper.   - \\
-  const { bot_guild_config_get } = await import('@core/database/dal/bot_guild_configs')
-  const conflict_check = await Promise.all(
-    shared.filter(g => !existing_for_user.has(g.id))
-          .map(async g => ({ guild_id: g.id, row: await bot_guild_config_get(g.id).catch(() => null) })),
-  )
-  const conflict_map = new Map(conflict_check.map(c => [c.guild_id, c.row]))
+  // - for guilds NOT in user's bindings, check if anyone ELSE binds them (conflict detection).     - \\
+  // - ONE batched `WHERE guild_id IN (...)` query instead of N per-guild lookups. a guild_id absent - \\
+  // - from the result has no row at all = truly unbound.                                            - \\
+  const __unbound_ids = shared.filter(g => !existing_for_user.has(g.id)).map(g => g.id)
+  let conflict_rows: bot_guild_config_row[] = []
+  try {
+    conflict_rows = await bot_guild_configs_by_guild_ids(__unbound_ids)
+  } catch (e) {
+    console.log('[ - DISCORD_BOTS - ] conflict batch fetch failed:', (e as Error).message)
+  }
+  const conflict_map = new Map(conflict_rows.map(r => [r.guild_id, r]))
 
   // - auto-bind: guilds where user is admin + bot present + no existing row at all - \\
   const to_bind = shared.filter(g => {
@@ -342,12 +399,15 @@ export async function handle_discord_bots(req: NextRequest): Promise<NextRespons
     })),
   )
 
-  // - re-fetch bindings now that auto-bind has run (to surface freshly-bound rows with timestamps) - \\
-  let final_rows: bot_guild_config_row[]
-  try {
-    final_rows = await bot_guild_configs_by_account(account_id)
-  } catch {
-    final_rows = existing_rows
+  // - re-fetch bindings ONLY if auto-bind actually wrote something. the common warm path (every shared - \\
+  // - guild already bound → to_bind empty) reuses existing_rows and skips a second full account query.  - \\
+  let final_rows: bot_guild_config_row[] = existing_rows
+  if (to_bind.length > 0) {
+    try {
+      final_rows = await bot_guild_configs_by_account(account_id)
+    } catch {
+      final_rows = existing_rows
+    }
   }
   const final_for_user = new Map(final_rows.map(r => [r.guild_id, r]))
 
@@ -373,6 +433,9 @@ export async function handle_discord_bots(req: NextRequest): Promise<NextRespons
       bot_application_id,
       guilds,
       regrant_required: false,
+      // - { guild_id, tag } when the owner is wearing a server tag, else null. UI matches guild_id - \\
+      // - against the selected server to decide whether to show the real tag or generic copy.       - \\
+      owner_primary_guild: owner_pg,
     }),
     { status: 200, headers: hdrs },
   )
