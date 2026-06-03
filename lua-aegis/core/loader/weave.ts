@@ -18,8 +18,7 @@
 // - interpolation are left untouched (safe) — a follow-up.                                               - \\
 
 import { createHmac, randomBytes } from 'node:crypto'
-import { createRequire }           from 'node:module'
-import { dirname, join }           from 'node:path'
+import { join }                    from 'node:path'
 import { Parser, Language }        from 'web-tree-sitter'
 
 export interface weave_result {
@@ -60,11 +59,12 @@ let __init_promise: Promise<Parser> | null = null
  */
 function _luau_wasm_path(): string {
 
-  // - resolve the package's package.json (a benign module) then sit the wasm next to it. resolving the - \\
-  // - .wasm directly makes Turbopack/webpack try to BUNDLE it as a module — it's a runtime-loaded     - \\
-  // - emscripten wasm (imports `env`) so the build fails with "Can't resolve 'env'".                   - \\
-  const req = createRequire(import.meta.url)
-  return join(dirname(req.resolve('tree-sitter-luau/package.json')), 'tree-sitter-luau.wasm')
+  // - resolve at RUNTIME from cwd/node_modules — NOT require.resolve(): the Next bundler rewrites a    - \\
+  // - require.resolve() call into a NUMERIC webpack module id, so dirname()/join() received a number   - \\
+  // - and threw "path must be string" → 500 on every weave. plain process.cwd()+join has no resolve,   - \\
+  // - so the bundler can't touch it. the server runs from the repo root (non-standalone) with          - \\
+  // - node_modules present, so this path is correct.                                                    - \\
+  return join(process.cwd(), 'node_modules', 'tree-sitter-luau', 'tree-sitter-luau.wasm')
 
 }
 
