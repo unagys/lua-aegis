@@ -79,3 +79,24 @@ export function derive_rekey_key(session_env_key: string, hwid: string): string 
   return createHmac('sha256', __key).update('rkv1:' + hwid).digest('hex').slice(0, 32)
 
 }
+
+/**
+ * @description derive the per-script constant-weave key W. stable per script (the woven blob is static
+ *   at rest like the obfuscated blob), but it NEVER travels the wire in the clear — at /start the server
+ *   sends it as `g = ak1_encrypt_b64(W, rk)`, bound to the live session via the per-session rk. the
+ *   loader recovers W with the rk it recomputes locally, then feeds it to the wrapper's __uw shim so the
+ *   woven literals decode. a dumped/env-logged copy without a live /start has no W → literals stay garbage.
+ *
+ *   returns the FULL 64-char hex digest (not sliced) so the loader's `hmac_sha256.hex` treats it as a
+ *   hex key and hex-decodes it to 32 key bytes — matching how the TS keystream keys HMAC. a 32-char key
+ *   would instead be taken as raw bytes by the loader and the keystreams would diverge.
+ *
+ * @param {string} label  - stable per-script label (the script UUID / scripts.id)
+ * @param {string} secret - BOOTSTRAP_SECRET env var
+ * @returns {string} 64-char hex weave key W
+ */
+export function derive_weave_key(label: string, secret: string): string {
+
+  return createHmac('sha256', secret).update('weavev1:' + label).digest('hex')
+
+}
