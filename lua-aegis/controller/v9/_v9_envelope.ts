@@ -12,6 +12,7 @@ import * as projects_dal           from '@core/database/dal/projects'
 import { send_tamper_alert_webhook } from '@core/webhooks/discord_alert_webhook'
 import * as blacklist             from '@core/blacklist/blacklist_config'
 import * as env                    from '@/lib/env'
+import * as exec_log               from '@core/cache/exec_log'
 
 // - shared v9 request/response wrapping. each controller calls parse_v9_request to get a verified  - \\
 // - body OR a 401 NextResponse to return immediately. seal_v9_response builds the AK1+envelope     - \\
@@ -54,6 +55,10 @@ export interface v9_parse_opts {
   rate_hdrs    : Record<string, string>             // - to be merged into any error response                    - \\
   // - extra fields surfaced into the audit failure entry (key prefix, session_id) - \\
   extra       ?: { key_prefix?: string; session_id?: string }
+  // - OPTIONAL exec-log context. ONLY auth_init sets this; when present, every failure helper below   - \\
+  // - emits a /sync/executor-fingerprinting log entry. mutable — the controller updates its fields    - \\
+  // - (hwid_hash, script_id, loader_version) as identity resolves; helpers read the latest values.    - \\
+  exec_ctx    ?: exec_log.exec_log_ctx
 }
 
 // !!! GENERIC ERROR HELPER !!! \\
@@ -98,6 +103,9 @@ export function v9_unauthorized(
     session_id: opts.extra?.session_id,
     metadata  : meta,
   })
+
+  // - exec-log: emit a failure entry when auth_init supplied a context (no-op for other controllers). - \\
+  if (opts.exec_ctx) exec_log.record_fail(opts.exec_ctx, reason)
 
   return new NextResponse(__ERR_BODY, {
     status : 401,
@@ -154,6 +162,9 @@ export function v9_user_kick(
     session_id: opts.extra?.session_id,
     metadata  : meta,
   })
+
+  // - exec-log: emit a failure entry when auth_init supplied a context (no-op for other controllers). - \\
+  if (opts.exec_ctx) exec_log.record_fail(opts.exec_ctx, reason, user_message)
 
   return new NextResponse(`! ${user_message}`, {
     status : 403,
@@ -277,6 +288,9 @@ export async function v9_tamper_kick(input: {
       ...(meta ?? {}),
     },
   })
+
+  // - exec-log: emit a failure entry when auth_init supplied a context (no-op for other controllers). - \\
+  if (opts.exec_ctx) exec_log.record_fail(opts.exec_ctx, __label, __ban_reason)
 
   // - fire-and-forget alert webhook. one site covers init / start / heartbeat / script_serve — all - \\
   // - four controllers route their tamper kicks through this function, so a single webhook fire    - \\

@@ -21,6 +21,7 @@ import { __auth_key_len,
 import { __MIN_LOADER_VERSION }       from '@core/loader/loader_version'
 import * as env                       from '@/lib/env'
 import * as blacklist                 from '@core/blacklist/blacklist_config'
+import * as exec_log                  from '@core/cache/exec_log'
 
 // - v9 nonce TTLs. >= 5min so a captured envelope cannot be replayed during the timestamp tolerance - \\
 // - window even if the original request's session has long since expired.                            - \\
@@ -158,6 +159,11 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
   const __bs_secret    = env.req_secret_strict('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
   const envelope_key   = createHmac('sha256', __bs_secret).update('bsdata-master-v1').digest('hex')
 
+  // - exec-log context for /sync/executor-fingerprinting/logs. mutable: filled in as identity        - \\
+  // - resolves below; the shared v9 failure helpers emit a 'fail' entry, success sites call record_ok. - \\
+  // - ONLY auth_init populates this, so no other v9 controller logs here.                              - \\
+  const __exec_ctx: exec_log.exec_log_ctx = { executor: null }
+
   const opts: v9.v9_parse_opts = {
     endpoint    : 'v9.init',
     scope       : 'init',
@@ -165,6 +171,7 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
     nonce_ttl_s : __nonce_ttl_init_s,
     rate_hdrs   : hdrs,
     extra       : { key_prefix: k.slice(0, 12) },
+    exec_ctx    : __exec_ctx,
   }
 
   // - parse + verify envelope, consume nonce. on any failure returns pre-built 401 — EXCEPT a forged - \\
@@ -220,6 +227,7 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
   // - device sends a different pin (or none) → mismatch → kick still fires. lock intact, drift gone.    - \\
   const __sec      = env.session_secret()
   const __exec_fp  = middleware.get_executor_fingerprint(req)
+  __exec_ctx.executor = __exec_fp?.header_name ?? null
   // - accept body.h ONLY when it's the canonical sha256-hex shape (what the loader stored from a prior - \\
   // - __hwid). anything else is ignored so a malformed pin can't poison the binding.                   - \\
   const __pin      = (typeof body.h === 'string' && /^[0-9a-f]{64}$/.test(body.h)) ? body.h : null
@@ -242,6 +250,13 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
   // -                 feature) — no regression. '?' sentinel when no header (pre-existing behaviour).    - \\
   const hwid        = __pin ?? await hash.hash_hwid(__exec_fp!.fingerprint, __sec)
   const hwid_device = await hash.hash_hwid(__exec_fp?.fingerprint ?? '?', __sec)
+
+  // - exec-log: identity resolved — fill the context so every failure/success below logs richly. - \\
+  __exec_ctx.hwid_hash      = hwid
+  __exec_ctx.ip_hash        = ip_hash
+  __exec_ctx.script_id      = script_uuid
+  __exec_ctx.loader_version = __loader_ver
+  if (__roblox_uname) __exec_ctx.roblox_user = __roblox_uname
 
   const script_row = await projects_dal.script_by_id(script_uuid).catch(() => null)
 
@@ -357,6 +372,7 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
         __envelope_key    : __session_env_key_ffa,
       }
 
+      exec_log.record_ok(__exec_ctx)
       return v9.seal_v9_response(ffa_payload, k, envelope_key, hdrs)
     }
 
@@ -626,6 +642,7 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
     __envelope_key    : __session_env_key,
   }
 
+  exec_log.record_ok(__exec_ctx)
   return v9.seal_v9_response(payload, k, envelope_key, hdrs)
 
 }

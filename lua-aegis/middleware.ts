@@ -85,7 +85,7 @@ function __subdomain_for(host: string): 'api' | 'ads' | 'loader' | 'docs' | 'sdk
 }
 
 // - protected route patterns - \\
-const __protected_prefixes = ['/scripts', '/dashboard', '/keys', '/analytics', '/api/v3']
+const __protected_prefixes = ['/scripts', '/dashboard', '/keys', '/analytics', '/sync', '/api/v3']
 // - M-4 fix: /terms, /privacy-policy, /cookies added so middleware runs on them — earns the CSP +    - \\
 // - HSTS + X-Frame-Options headers (clickjacking shield) the rest of the site already has. matcher    - \\
 // - extended below in the same direction.                                                              - \\
@@ -744,6 +744,7 @@ export const config = {
     '/scripts/:path*',
     '/keys/:path*',
     '/analytics/:path*',
+    '/sync/:path*',                       // - operator-only exec-fingerprint logs dashboard (cookie-auth) - \\
     '/ad-reward/:path*',                  // - public reward landing + done pages (allowlisted via __public_paths) - \\
     '/ads/:path*',                        // - opaque /ads/callback/<...>/<...> + /ads/postback/<...> (public)     - \\
     '/api/v3/:path*',

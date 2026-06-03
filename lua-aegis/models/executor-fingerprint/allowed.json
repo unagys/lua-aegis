@@ -21,6 +21,7 @@
     { "name": "Wave",          "header": "wave-fingerprint"          },
     { "name": "Xeno",          "header": "xeno-fingerprint"          },
     { "name": "YuBX",          "header": "yubx-fingerprint"          },
-    { "name": "Generic",       "header": "executor-fingerprint"      }
+    { "name": "Generic",       "header": "executor-fingerprint"      },
+    { "name": "Madium",        "header": "madium-fingerprint"        }
   ]
 }
