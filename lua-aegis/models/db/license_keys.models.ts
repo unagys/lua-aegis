@@ -10,6 +10,7 @@ export interface key_lookup_result {
   label         : string
   status        : key_status
   hwid          : string | null
+  discord_id    : string | null   // - resolved user's discord id (null for unclaimed/unused-key path) - \\
   total_exec    : number
   key_expire    : number | null   // - unix seconds; null = permanent - \\
   ban_reason    : string | null

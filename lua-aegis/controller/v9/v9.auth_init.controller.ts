@@ -393,6 +393,10 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
 
   const key_row = resolved.result
 
+  // - exec-log: discord resolved here (rides along the key lookup, no extra query) so the banned/  - \\
+  // - expired/binding/cloned kicks below all log it — not just the success path at L585.            - \\
+  __exec_ctx.discord_id = key_row.discord_id
+
   if (key_row.status === 'banned') {
     const __ban_reason = key_row.ban_reason ?? 'No reason provided'
     const __ban_days   = key_row.ban_until
