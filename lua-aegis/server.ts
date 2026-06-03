@@ -9,7 +9,7 @@
 import { createServer }              from 'node:http'
 import { parse }                     from 'node:url'
 import { timingSafeEqual }           from 'node:crypto'
-import { WebSocketServer }           from 'ws'
+import { WebSocketServer, type WebSocket as WS } from 'ws'
 import next                          from 'next'
 import * as sessions_dal             from '@core/database/dal/sessions'
 import * as outbound                 from '@core/database/dal/outbound_messages'
@@ -22,8 +22,14 @@ import {
   update_last_pong,
 }                                    from '@core/realtime/ws_registry'
 import { ak1_decrypt }               from '@core/crypto/ak1'
-import { get_redis }                 from '@core/cache/redis'
+import { get_redis,
+         get_redis_subscriber }      from '@core/cache/redis'
 import * as rate_limit                from '@core/security/rateLimit'
+import { __EXEC_LOG_CHANNEL }         from '@core/cache/exec_log'
+import { account_by_id }             from '@core/database/dal/accounts'
+import { __OPERATOR_DISCORD_ID }     from '@/lib/constants'
+import * as env                      from '@/lib/env'
+import * as jose                     from 'jose'
 
 const __dev      = process.env.NODE_ENV !== 'production'
 const __port     = Number(process.env.PORT ?? 3000)
@@ -98,6 +104,55 @@ function __ws_get_fails(session_id: string, ip: string): { count: number; reset_
 
 }
 
+// !!! OPERATOR EXEC-LOG CHANNEL — cookie-authed, READ-ONLY live push (separate from the loader WS) !!! \\
+// - connected operator dashboard sockets. broadcast target for every published exec-log entry.        - \\
+const __exec_log_sockets    = new Set<WS>()
+let   __exec_log_sub_started = false
+
+/**
+ * @description verify the dashboard session cookie from a raw upgrade request (no NextRequest here).
+ *   parses `__atmc__sess__` out of the Cookie header + jose.jwtVerify. mirrors core/security/cookie_session.
+ * @param {string | undefined} cookie_header
+ * @returns {Promise<string | null>} account id (sub) or null
+ */
+async function __verify_session_cookie(cookie_header: string | undefined): Promise<string | null> {
+
+  if (!cookie_header) return null
+  const __m     = /(?:^|;\s*)__atmc__sess__=([^;]+)/.exec(cookie_header)
+  const __token = __m?.[1]
+  if (!__token) return null
+  try {
+    const __secret    = new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
+    const { payload } = await jose.jwtVerify(decodeURIComponent(__token), __secret, { algorithms: ['HS256'] })
+    return typeof payload.sub === 'string' && payload.sub.length > 0 ? payload.sub : null
+  } catch {
+    return null
+  }
+
+}
+
+/**
+ * @description start the Redis subscriber ONCE; broadcast every published exec-log entry to connected
+ *   operator sockets. no-op when Redis is absent (the page falls back to polling).
+ * @returns {void}
+ */
+function __ensure_exec_log_subscriber(): void {
+
+  if (__exec_log_sub_started) return
+  const __sub = get_redis_subscriber()
+  if (!__sub) return
+  __exec_log_sub_started = true
+  __sub.subscribe(__EXEC_LOG_CHANNEL).catch((e: Error) => console.log('[ - SERVER - ] execlog subscribe failed:', e.message))
+  __sub.on('message', (_channel: string, payload: string) => {
+    for (const __ws of __exec_log_sockets) {
+      if (__ws.readyState === __ws.OPEN) {
+        try { __ws.send(payload) } catch { /* drop dead socket */ }
+      }
+    }
+  })
+
+}
+
 async function __boot() {
 
   const __next_app = next({ dev: __dev, hostname: __hostname, port: __port })
@@ -123,6 +178,33 @@ async function __boot() {
   __http.on('upgrade', (req, socket, head) => {
 
     const __url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`)
+
+    // - operator exec-log channel: cookie-authed (NOT ws_token), READ-ONLY push. handled here, before - \\
+    // - the loader-session match below. verify cookie + operator discord_id inline (WS upgrades bypass  - \\
+    // - middleware). reuses a per-IP upgrade rate-limit.                                                 - \\
+    if (__url.pathname === '/ws/exec-logs') {
+      const __xff_e = req.headers['x-forwarded-for']
+      const __ip_e  = typeof __xff_e === 'string' && __xff_e.length > 0
+                        ? (__xff_e.split(',')[0]?.trim() ?? req.socket.remoteAddress ?? 'unknown')
+                        : (req.socket.remoteAddress ?? 'unknown')
+      if (!rate_limit.check_rate_limit(`ws_execlog:${__ip_e}`, 60_000, 10).allowed) { socket.destroy(); return }
+      void (async () => {
+        try {
+          const __sub_id = await __verify_session_cookie(req.headers.cookie)
+          if (!__sub_id) { socket.destroy(); return }
+          const __acct = await account_by_id(__sub_id).catch(() => null)
+          if (!__acct || __acct.discord_id !== __OPERATOR_DISCORD_ID) { socket.destroy(); return }
+          __wss.handleUpgrade(req, socket, head, (ws) => {
+            __exec_log_sockets.add(ws)
+            ws.on('close', () => __exec_log_sockets.delete(ws))
+            ws.on('error', () => __exec_log_sockets.delete(ws))
+            ws.on('message', () => { /* read-only channel — ignore all inbound frames */ })
+            __ensure_exec_log_subscriber()
+          })
+        } catch { try { socket.destroy() } catch { /* drop */ } }
+      })()
+      return
+    }
 
     // - only our routes match `/ws/session/<uuid>`; every other upgrade (HMR, on-demand entries, - \\
     // - turbopack, etc) MUST be forwarded to Next.js's own handler or the dev runtime breaks.    - \\

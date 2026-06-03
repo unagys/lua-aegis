@@ -12,6 +12,8 @@ export interface nav_item {
   icon          : (active: boolean) => React.ReactNode
   section_title?: string
   exact        ?: boolean
+  // - operator-only items are filtered out unless the logged-in discord_id === __OPERATOR_DISCORD_ID. - \\
+  operator_only?: boolean
 }
 
 export const __nav_items: nav_item[] = [
@@ -52,6 +54,14 @@ export const __nav_items: nav_item[] = [
     section_title: 'Personal',
     exact        : false,
     icon         : (a) => <Settings      size={16} color={a ? '#fff' : 'rgba(255,255,255,0.35)'} weight="Bold" />,
+  },
+  {
+    href         : '/sync/executor-fingerprinting/logs',
+    label        : 'Logs',
+    section_title: 'Operator',
+    exact        : false,
+    operator_only: true,
+    icon         : (a) => <History       size={16} color={a ? '#fff' : 'rgba(255,255,255,0.35)'} weight="Bold" />,
   },
 ]
 

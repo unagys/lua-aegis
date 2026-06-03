@@ -227,7 +227,17 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
   // - device sends a different pin (or none) → mismatch → kick still fires. lock intact, drift gone.    - \\
   const __sec      = env.session_secret()
   const __exec_fp  = middleware.get_executor_fingerprint(req)
-  __exec_ctx.executor = __exec_fp?.header_name ?? null
+  if (__exec_fp) {
+    __exec_ctx.executor = __exec_fp.header_name
+  } else {
+    // - no allowlisted header → record the raw unknown `<name>-fingerprint` (bounded) under the fixed - \\
+    // - 'unregistered' group so the operator can discover new executors worth registering.            - \\
+    const __unknown_fp = middleware.get_unknown_fingerprint_header(req)
+    if (__unknown_fp) {
+      __exec_ctx.executor            = 'unregistered'
+      __exec_ctx.unregistered_header = __unknown_fp
+    }
+  }
   // - accept body.h ONLY when it's the canonical sha256-hex shape (what the loader stored from a prior - \\
   // - __hwid). anything else is ignored so a malformed pin can't poison the binding.                   - \\
   const __pin      = (typeof body.h === 'string' && /^[0-9a-f]{64}$/.test(body.h)) ? body.h : null
@@ -256,9 +266,9 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
   __exec_ctx.ip_hash        = ip_hash
   __exec_ctx.script_id      = script_uuid
   __exec_ctx.loader_version = __loader_ver
-  if (__roblox_uname) __exec_ctx.roblox_user = __roblox_uname
 
   const script_row = await projects_dal.script_by_id(script_uuid).catch(() => null)
+  __exec_ctx.script_name = script_row?.name
 
   // - M-7 fix: tamper-report branch moved BELOW the HWID binding check (see line ~424). previously - \\
   // - it fired here, before resolve_key + HWID verify — a stolen user_key could DoS the owner with  - \\
@@ -572,6 +582,7 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
       const __user_row = await users_dal.user_by_id(resolved.user_id)
       if (__user_row) {
         __discord_id     = __user_row.discord_id ?? ''
+        __exec_ctx.discord_id = __user_row.discord_id ?? null
         __user_note      = __user_row.note ?? ''
         __total_sessions = (__user_row as { total_sessions?: number }).total_sessions ?? 0
         const __profile  = await resolve_or_fetch_discord_profile(__user_row)

@@ -9,6 +9,7 @@ import { HamburgerMenu }              from '@solar-icons/react'
 import { cn }                         from '@/lib/utils'
 import { __nav_items,
          type nav_item }              from '@/lib/nav_items'
+import { __OPERATOR_DISCORD_ID }      from '@/lib/constants'
 import { useResolvedNav,
          type resolved_sub_item }     from '@/lib/use_resolved_nav'
 import { useSession,
@@ -156,14 +157,17 @@ function ProfileHero() {
  */
 function SidebarInner() {
 
-  const nav = useResolvedNav()
+  const nav      = useResolvedNav()
+  const { user } = useSession()
+  // - hide operator-only items (e.g. exec-logs) from everyone but the operator discord_id. - \\
+  const __items  = __nav_items.filter(i => !i.operator_only || user?.discord_id === __OPERATOR_DISCORD_ID)
 
   return (
     <aside className="hidden sm:flex flex-col w-52 shrink-0 sticky top-24 gap-0.5">
 
       <ProfileHero />
 
-      {__nav_items.map((item, idx) => {
+      {__items.map((item, idx) => {
         const active = nav.is_active(item)
         const subs   = nav.sub_items(item.href)
         return (

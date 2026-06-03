@@ -15,8 +15,10 @@ export interface exec_log_entry {
   code          ?: string                         // - audit reason label on failure (e.g. 'outdated_loader') - \\
   reason        ?: string                         // - human detail / user-facing message               - \\
   hwid_hash     ?: string
-  roblox_user   ?: string
   script_id     ?: string
+  discord_id    ?: string | null
+  script_name   ?: string
+  unregistered_header?: string
   ip_hash       ?: string
   loader_version?: number
 }
@@ -28,14 +30,17 @@ export interface exec_log_entry {
 export interface exec_log_ctx {
   executor       : string | null                  // - resolved header name; null → 'no-fingerprint'    - \\
   hwid_hash     ?: string
-  roblox_user   ?: string
   script_id     ?: string
+  discord_id    ?: string | null
+  script_name   ?: string
+  unregistered_header?: string
   ip_hash       ?: string
   loader_version?: number
 }
 
 const __CAP         = 1000                         // - entries kept per executor (rolling)              - \\
 const __HEADERS_KEY = 'execlog:headers'            // - SET of known executor keys                       - \\
+export const __EXEC_LOG_CHANNEL = 'execlog:new'    // - pub/sub channel for live operator-dashboard push - \\
 
 function __key(executor: string): string {
 
@@ -69,6 +74,8 @@ export function record(entry: exec_log_entry): void {
       await __redis.lpush(__key(__executor), __payload)
       await __redis.ltrim(__key(__executor), 0, __CAP - 1)
       await __redis.sadd(__HEADERS_KEY, __executor)
+      // - live push to the operator dashboard WS (separate subscriber connection in server.ts). - \\
+      await __redis.publish(__EXEC_LOG_CHANNEL, __payload)
     } catch {
       // - non-fatal: a logging write must never affect auth. - \\
     }
@@ -87,9 +94,10 @@ export function record_ok(ctx: exec_log_ctx): void {
     ts            : Date.now(),
     executor      : __norm(ctx.executor),
     outcome       : 'ok',
-    hwid_hash     : ctx.hwid_hash,
-    roblox_user   : ctx.roblox_user,
-    script_id     : ctx.script_id,
+    hwid_hash     : ctx.hwid_hash,    script_id     : ctx.script_id,
+    discord_id    : ctx.discord_id,
+    script_name   : ctx.script_name,
+    unregistered_header: ctx.unregistered_header,
     ip_hash       : ctx.ip_hash,
     loader_version: ctx.loader_version,
   })
@@ -111,9 +119,10 @@ export function record_fail(ctx: exec_log_ctx, code: string, reason?: string): v
     outcome       : 'fail',
     code,
     reason,
-    hwid_hash     : ctx.hwid_hash,
-    roblox_user   : ctx.roblox_user,
-    script_id     : ctx.script_id,
+    hwid_hash     : ctx.hwid_hash,    script_id     : ctx.script_id,
+    discord_id    : ctx.discord_id,
+    script_name   : ctx.script_name,
+    unregistered_header: ctx.unregistered_header,
     ip_hash       : ctx.ip_hash,
     loader_version: ctx.loader_version,
   })

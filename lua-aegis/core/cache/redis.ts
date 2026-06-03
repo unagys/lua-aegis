@@ -60,6 +60,36 @@ export function get_redis(): Redis | null {
 
 }
 
+let __subscriber     : Redis | null = null
+let __sub_initialized: boolean       = false
+
+/**
+ * @description return a DEDICATED subscriber connection (ioredis puts a connection into subscriber
+ *   mode on subscribe(), after which it can't run normal commands — so the command singleton from
+ *   get_redis() can't be reused). lazy, null-safe: null when Redis is disabled. used by the custom
+ *   server's operator exec-log channel.
+ * @returns {Redis | null}
+ */
+export function get_redis_subscriber(): Redis | null {
+
+  if (__sub_initialized) return __subscriber
+
+  __sub_initialized = true
+  const __base = get_redis()
+  if (!__base) return null
+
+  try {
+    __subscriber = __base.duplicate()
+    __subscriber.on('error', (err) => console.log('[ - REDIS - ] subscriber error:', err.message))
+    return __subscriber
+  } catch (e) {
+    console.log('[ - REDIS - ] subscriber init failed:', (e as Error).message)
+    __subscriber = null
+    return null
+  }
+
+}
+
 /**
  * @description close the Redis client. used by tests + process shutdown hooks. safe to call when
  *   client is already null / disconnected.
@@ -67,6 +97,11 @@ export function get_redis(): Redis | null {
  */
 export async function close_redis(): Promise<void> {
 
+  if (__subscriber) {
+    try { await __subscriber.quit() } catch { /* swallow */ }
+    __subscriber      = null
+    __sub_initialized = false
+  }
   if (!__client) return
   try { await __client.quit() } catch { /* swallow — best-effort */ }
   __client      = null

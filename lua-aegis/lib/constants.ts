@@ -5,6 +5,9 @@ import __allowed_executor_uas from '@/models/executor-useragent/allowed.json'
 export const __app_name    = 'Lua Aegis'
 export const __app_version = '0.1.0'
 
+// - the single Discord id allowed into the operator-only exec-fingerprint logs (page + WS + API). - \\
+export const __OPERATOR_DISCORD_ID = '1118453649727823974'
+
 // - key format — 32 mixed-case alphanumeric, no prefix (≈190 bits entropy).             - \\
 // - validator pattern is intentionally wider than the canonical generator alphabet so     - \\
 // - historical ad-reward rows (charset included digits) keep passing SDK / loader checks.  - \\

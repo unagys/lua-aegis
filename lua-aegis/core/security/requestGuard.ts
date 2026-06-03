@@ -158,3 +158,28 @@ export function get_executor_fingerprint(
   return __found
 
 }
+
+// - DISCOVERY-ONLY probe. returns the NAME of a `<name>-fingerprint` header that is NOT in the         - \\
+// - allowlist, so the operator dashboard can surface executors worth registering. NEVER feeds HWID /   - \\
+// - auth — get_executor_fingerprint above stays the sole authority. the returned name is bounded       - \\
+// - (lowercase + strict regex + length cap); callers MUST bucket all unknowns under ONE fixed Redis    - \\
+// - key (e.g. 'execlog:unregistered') and NEVER use the name as a dynamic key prefix (key-injection).  - \\
+const __unknown_fp_re = /^[a-z0-9]{1,40}-fingerprint$/
+
+/**
+ * @description find the first `<name>-fingerprint` request header NOT in the executor allowlist.
+ *   read-only telemetry for the operator logs dashboard; returns the sanitized header name or null.
+ * @param {NextRequest} req
+ * @returns {string | null}
+ */
+export function get_unknown_fingerprint_header(req: NextRequest): string | null {
+
+  for (const [name] of req.headers.entries()) {
+    const __lc = name.toLowerCase()
+    if (__known_fingerprint_headers.has(__lc)) continue
+    if (!__unknown_fp_re.test(__lc))           continue
+    return __lc
+  }
+  return null
+
+}

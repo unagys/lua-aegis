@@ -13,6 +13,7 @@ import { AegisLogo }                 from '@/components/icons/aegis_logo'
 import { __nav_items,
          __resource_items,
          type nav_item }             from '@/lib/nav_items'
+import { __OPERATOR_DISCORD_ID }     from '@/lib/constants'
 import { useResolvedNav,
          type resolved_sub_item }    from '@/lib/use_resolved_nav'
 import { cn }                        from '@/lib/utils'
@@ -173,7 +174,7 @@ function DashboardMobileDrawerInner({
       {/* - BODY — scrollable nav + resources, nested stagger. Settings is now a regular nav row with - */}
       {/* - its 5 sub-tabs expanded inline when active (mirrors the desktop sidebar's parented layout).  - */}
       <motion.div variants={__panel_group} className="flex-1 min-h-0 overflow-y-auto scrollbar-hide mt-7 flex flex-col gap-0.5">
-        {__nav_items.map((item, idx) => (
+        {__nav_items.filter(i => !i.operator_only || user?.discord_id === __OPERATOR_DISCORD_ID).map((item, idx) => (
           <Fragment key={item.href}>
             {item.section_title && (
               <motion.p
