@@ -29,6 +29,25 @@ export interface weave_result {
   reason    ?: string    // - why weaving was skipped (when did_weave=false) - \\
 }
 
+// - sentinel plaintext for the wrapper's W-validity check. baked into the wrapper as a known answer; - \\
+// - the wrapper runs `__uw(sentinel) == this` → mismatch (no/wrong W) → kick. the value isn't secret  - \\
+// - (it's right there in the wrapper) — the security is W, which the attacker can't reproduce offline. - \\
+const __SENTINEL_PLAINTEXT = 'AEGIS_OK'
+
+/**
+ * @description build the per-script sentinel: `__uw(salt, ct)` must decode to __SENTINEL_PLAINTEXT
+ *   under the live session's W. the wrapper bakes the check `if __uw(salt,ct) ~= 'AEGIS_OK' then K()`.
+ *   deterministic (not heuristic) → a legit session always passes; only an offline/no-W run fails.
+ * @param {string} weave_key_hex - 64-char hex weave key W for this script
+ * @returns {{ salt: string; ct: string; plaintext: string }} sentinel salt + ct + the expected plaintext
+ */
+export function make_sentinel(weave_key_hex: string): { salt: string; ct: string; plaintext: string } {
+
+  const { salt, ct } = _weave_bytes(Buffer.from(__SENTINEL_PLAINTEXT, 'utf8'), weave_key_hex)
+  return { salt, ct, plaintext: __SENTINEL_PLAINTEXT }
+
+}
+
 // - lazy singletons: web-tree-sitter init + the Luau grammar load happen once per process. - \\
 let __luau_parser: Parser | null = null
 let __init_promise: Promise<Parser> | null = null

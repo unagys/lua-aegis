@@ -466,9 +466,11 @@ export async function script_set_wrap_artifacts(
       obfuscated_file_path: null,
       obfuscated_file_size: null,
       // - reset format tags too: a re-wrap invalidates the old obfuscated artifact, so until the   - \\
-      // - obfuscation step re-runs the script is treated as legacy (format 1, no inner key).        - \\
+      // - obfuscation step re-runs the script is treated as legacy (format 1, no inner key, un-woven). - \\
       obf_format          : 1,
       obf_build           : null,
+      obf_weave           : false,
+      weave_id            : null,
     })
     .eq('id',         script_id)
     .eq('project_id', project_id)
@@ -505,6 +507,8 @@ export async function script_set_obfuscated_artifacts(
     obfuscated_file_size: number
     obf_format         ?: number
     obf_build          ?: string | null
+    obf_weave          ?: boolean
+    weave_id           ?: string | null
   },
 ): Promise<script_row> {
 

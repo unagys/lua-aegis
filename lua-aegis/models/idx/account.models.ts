@@ -42,6 +42,8 @@ export interface account_project_script {
   // - hardened = per-session re-keyed inner core (obf_format 2); a dumped body is inert without a - \\
   // - live session. false = legacy blob (re-upload to harden).                                     - \\
   hardened            : boolean
+  // - needs_update = weave feature is live but this script isn't woven yet (re-upload to protect). - \\
+  needs_update        : boolean
   last_edit_un        : number
   created_at_unx      : number
   auto_security_update: boolean

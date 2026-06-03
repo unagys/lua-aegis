@@ -178,7 +178,9 @@ if (!__luraph_src.includes("LUA_AEGIS_OBF_FORMAT2 === '1'") || !__luraph_src.inc
 }
 
 const __wrap_src = readFileSync(join(__root, 'core/loader/wrap_script.ts'), 'utf-8')
-if (!__wrap_src.includes("('#', ...) ~= 1") || !__wrap_src.includes("#_arg ~= 32") || !__wrap_src.includes("'^[0-9a-f]+$'")) {
+// - arity is now ${__arity} (== '1' un-woven for backward-compat, == '2' woven). verify both the gate - \\
+// - and the integrity of __arity itself so the check can't be neutered into an always-pass.            - \\
+if (!__wrap_src.includes("('#', ...) ~= ${__arity}") || !__wrap_src.includes("__weave ? '2' : '1'") || !__wrap_src.includes("#_arg ~= 32") || !__wrap_src.includes("'^[0-9a-f]+$'")) {
   __failures.push({ rule: 'wrapper_cdn_key_gate', detail: 'wrap_script_static must keep arity, 32-char key, and lowercase hex cdn_key gates' })
 }
 if (!__wrap_src.includes("ENV INJECTION") || !__wrap_src.includes("_G['${injection_id}'] ~= nil")) {

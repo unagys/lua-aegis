@@ -68,6 +68,7 @@ function map_to_project(p: account_project): project_list_item {
         : '—',
       ffa_mode       : s.freeforall,
       hardened       : s.hardened,
+      needs_update   : s.needs_update,
       dev_consoles   : s.devconsoles,
       heartbeat      : s.heartbeat,
       fast_mode      : s.fastmode,
@@ -707,6 +708,9 @@ export default function ScriptsPage() {
                                 <ScriptStatusChip status={script.status} />
                                 {script.hardened && (
                                   <Chip color="success" variant="soft" size="sm">Hardened</Chip>
+                                )}
+                                {script.needs_update && (
+                                  <Chip color="danger" variant="soft" size="sm">Need Update</Chip>
                                 )}
                               </div>
                             </Table.Cell>

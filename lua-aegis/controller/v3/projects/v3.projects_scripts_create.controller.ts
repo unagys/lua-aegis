@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse }      from 'next/server'
-import { createHash }                     from 'node:crypto'
+import { createHash, randomBytes }        from 'node:crypto'
 import * as jose                          from 'jose'
 import * as rate_limit                    from '@core/security/rateLimit'
 import * as middleware                    from '@core/security/requestGuard'
@@ -11,6 +11,9 @@ import * as account_registry              from '@core/database/dal/account_regis
 import { plan_allows_ffa }                from '@/lib/plan_limits'
 import * as plan_enforcement              from '@core/security/plan_enforcement'
 import { wrap_script_static }            from '@core/loader/wrap_script'
+import { weave_source, make_sentinel }   from '@core/loader/weave'
+import { weave_enabled }                 from '@core/loader/weave_flag'
+import { derive_weave_key }              from '@core/crypto/derive_key'
 import { obfuscate_and_store,
          obfuscate_error_response }      from '@core/loader/luraph'
 import { account_details_cache_invalidate } from '@core/cache/account_details_cache'
@@ -131,6 +134,8 @@ export async function handle_create_script(
     wrapped_size  : number
     wrapped_sha   : string
     injection_id  : string
+    obf_weave     : boolean
+    weave_id      : string | null
   } | null = null
 
   if (file_entry && file_entry.size > 0) {
@@ -157,10 +162,29 @@ export async function handle_create_script(
       return NextResponse.json(models.err_response('Empty script cannot be uploaded.', 'BAD_REQUEST'), { status: 400, headers: hdrs })
     }
 
+    // - constant-weave (C1.a): when LUA_AEGIS_WEAVE is on, transform the source's string literals    - \\
+    // - into session-key __uw(...) calls BEFORE wrapping + bake a sentinel the wrapper verifies. a    - \\
+    // - script tree-sitter can't parse cleanly is left un-woven (obf_weave=false → "Need Update").    - \\
+    let __src_to_wrap = raw_text
+    let __obf_weave   = false
+    let __weave_id: string | null = null
+    let __sentinel: { salt: string; ct: string; plaintext: string } | undefined
+    if (weave_enabled()) {
+      const __wid = randomBytes(16).toString('hex')
+      const __W   = derive_weave_key(__wid, env.req_secret_strict('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap'))
+      const __wv  = await weave_source(raw_text, __W)
+      if (__wv.did_weave) {
+        __src_to_wrap = __wv.woven
+        __obf_weave   = true
+        __weave_id    = __wid
+        __sentinel    = make_sentinel(__W)
+      }
+    }
+
     let wrapped_text: string
     let injection_id: string
     try {
-      ({ wrapped: wrapped_text, injection_id } = wrap_script_static(raw_text))
+      ({ wrapped: wrapped_text, injection_id } = wrap_script_static(__src_to_wrap, __sentinel))
     } catch (e) {
       console.log('[ - CREATE SCRIPT - ] wrap_script_static threw:', (e as Error).message)
       return NextResponse.json(models.err_response('Failed to wrap script', 'INTERNAL'), { status: 500, headers: hdrs })
@@ -176,6 +200,8 @@ export async function handle_create_script(
       wrapped_size  : wrapped_buf.length,
       wrapped_sha   : createHash('sha256').update(wrapped_buf).digest('hex'),
       injection_id  ,
+      obf_weave     : __obf_weave,
+      weave_id      : __weave_id,
     }
   }
 
@@ -203,6 +229,8 @@ export async function handle_create_script(
       obf_format           : 1,
       obf_build            : null,
       injection_id         : null,
+      obf_weave            : false,
+      weave_id             : null,
       scheduled_restart_at : null,
       scheduled_restart_key: null,
       total_executions     : 0,
@@ -222,7 +250,10 @@ export async function handle_create_script(
       await projects.script_delete(row.id, project.id).catch(() => {})
       return plan_enforcement.plan_limit_response('Monthly obfuscation limit reached for your plan. Upgrade or wait for the reset.', hdrs)
     }
-    const __obf = await obfuscate_and_store(project.id, row.id, __wrap_artifacts.wrapped_text)
+    const __obf = await obfuscate_and_store(project.id, row.id, __wrap_artifacts.wrapped_text, {
+      obf_weave: __wrap_artifacts.obf_weave,
+      weave_id : __wrap_artifacts.weave_id,
+    })
     if (!__obf.ok) {
       await plan_enforcement.refund_obfuscation(owner_id)
       await projects.script_delete(row.id, project.id).catch(() => {})

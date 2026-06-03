@@ -354,6 +354,7 @@ export async function obfuscate_and_store(
   project_id  : string,
   script_id   : string,
   wrapped_text: string,
+  weave      ?: { obf_weave: boolean; weave_id: string | null },
 ): Promise<obfuscate_store_result> {
 
   const __started = Date.now()
@@ -401,6 +402,8 @@ export async function obfuscate_and_store(
       obfuscated_file_size: obf_buf.length,
       obf_format          : __obf_format,
       obf_build           : __obf_build,
+      obf_weave           : weave?.obf_weave ?? false,
+      weave_id            : weave?.weave_id  ?? null,
     })
     console.log(`[ - LURAPH SYNC - ] ${script_id} done (${Date.now() - __started}ms) → ${obf_key} [fmt${__obf_format}]`)
     return { ok: true, key: obf_key, size: obf_buf.length }

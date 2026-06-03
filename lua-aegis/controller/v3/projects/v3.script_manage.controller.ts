@@ -17,6 +17,10 @@ import { z }                          from 'zod'
 import { script_cache_invalidate }    from '@core/cache/script_cache'
 import { account_details_cache_invalidate } from '@core/cache/account_details_cache'
 import { wrap_script_static }        from '@core/loader/wrap_script'
+import { weave_source, make_sentinel } from '@core/loader/weave'
+import { weave_enabled }             from '@core/loader/weave_flag'
+import { derive_weave_key }          from '@core/crypto/derive_key'
+import { randomBytes }               from 'node:crypto'
 import { obfuscate_and_store,
          obfuscate_error_response }   from '@core/loader/luraph'
 import { invalidate_bootstrap_cache } from '@/controller/v4/v4.loader_serve.controller'
@@ -287,9 +291,27 @@ export async function handle_patch_script(
         return NextResponse.json(models.err_response('Empty script cannot be uploaded.', 'BAD_REQUEST'), { status: 400, headers: hdrs })
       }
 
+      // - constant-weave (C1.a): weave the source's string literals + bake a sentinel before wrapping - \\
+      // - when LUA_AEGIS_WEAVE is on. un-parseable (Luau) → left un-woven (obf_weave=false → badge).    - \\
+      let __src_to_wrap = raw_text
+      let __obf_weave   = false
+      let __weave_id: string | null = null
+      let __sentinel: { salt: string; ct: string; plaintext: string } | undefined
+      if (weave_enabled()) {
+        const __wid = randomBytes(16).toString('hex')
+        const __W   = derive_weave_key(__wid, env.req_secret_strict('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap'))
+        const __wv  = await weave_source(raw_text, __W)
+        if (__wv.did_weave) {
+          __src_to_wrap = __wv.woven
+          __obf_weave   = true
+          __weave_id    = __wid
+          __sentinel    = make_sentinel(__W)
+        }
+      }
+
       let wrapped_text: string
       try {
-        ({ wrapped: wrapped_text } = wrap_script_static(raw_text))
+        ({ wrapped: wrapped_text } = wrap_script_static(__src_to_wrap, __sentinel))
       } catch (e) {
         console.log('[ - PATCH SCRIPT - ] wrap_script_static threw:', (e as Error).message)
         return NextResponse.json(models.err_response('Failed to wrap script', 'INTERNAL'), { status: 500, headers: hdrs })
@@ -304,7 +326,10 @@ export async function handle_patch_script(
       if (!await plan_enforcement.try_consume_obfuscation(owner_id)) {
         return plan_enforcement.plan_limit_response('Monthly obfuscation limit reached for your plan. Upgrade or wait for the reset.', hdrs)
       }
-      const __obf = await obfuscate_and_store(project.id, script_uuid, wrapped_text)
+      const __obf = await obfuscate_and_store(project.id, script_uuid, wrapped_text, {
+        obf_weave: __obf_weave,
+        weave_id : __weave_id,
+      })
       if (!__obf.ok) {
         await plan_enforcement.refund_obfuscation(owner_id)
         console.error(`[ - PATCH SCRIPT - ] obfuscation failed, update not applied: ${__obf.error}`)

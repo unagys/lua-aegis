@@ -3744,11 +3744,16 @@ lua_aegis.bootstrapper.steps = {
         -- - the loader decrypts it with rk it recomputes locally from session_envelope_key + local_hwid  - \\
         -- - (rk never travels the wire). absent → legacy format-1 → use cdn_blob + cdn_key as before.     - \\
         local __reblob = stdlib.type(start_response.s) == 'string' and start_response.s or nil
+        -- - g = per-session weave key W (audit C1.a), AK1-encrypted under the SAME rk as `s`. present only - \\
+        -- - for WOVEN scripts. decrypted in __execute_script (where rk is computed) → feeds the wrapper's  - \\
+        -- - __uw decoder so the woven literals resolve. absent → un-woven legacy 1-arg path.               - \\
+        local __weave_g = stdlib.type(start_response.g) == 'string' and start_response.g or nil
 
         ctx.cdn_key    = __cdn_key
         ctx.ws_token   = __ws_token
         ctx.cdn_marker = __cdn_marker
         ctx.reblob     = __reblob
+        ctx.weave_g    = __weave_g
 
         -- - stash onto session.info so wrap_script's stage E can verify it. lua_aegis.session.info     - \
         -- - was populated in __build_session_info BEFORE __auth_start runs, so we just patch the field. - \
@@ -3767,6 +3772,50 @@ lua_aegis.bootstrapper.steps = {
     __execute_script = function(ctx)
 
         local stdlib = ctx.stdlib
+
+        -- - weave (audit C1.a): build the woven-literal decoder __uw(salt, ct) for this session's key W. - \\
+        -- - keystream = HMAC-SHA256(W, salt..':'..block) blocks (hex→bytes) XOR base64url(ct). MEMOIZED   - \\
+        -- - per (salt,ct) so a literal in a hot loop decodes ONCE — no per-frame HMAC, no CPU spike.      - \\
+        -- - newcclosure hides W in an upvalue. matches the server weaver (core/loader/weave.ts) byte-for- - \\
+        -- - byte: same key bytes (64-hex W hex-decoded both sides), same message, same base64url.         - \\
+        local function __build_uw(__W)
+            local __cache = {}
+            local __hmac  = lua_aegis.hmac_sha256.hex
+            local __b64d  = lua_aegis.base64.decode_url
+            local __bxor  = bit32.bxor
+            local __schar = string.char
+            local __sbyte = string.byte
+            local __tonum = stdlib.tonumber or tonumber
+            local function __hx(__h)
+                local __o = {}
+                for __i = 1, #__h, 2 do __o[#__o + 1] = __schar(__tonum(__h:sub(__i, __i + 1), 16) or 0) end
+                return table.concat(__o)
+            end
+            local function __uw(__salt, __ct)
+                local __k = __salt .. ':' .. __ct
+                local __c = __cache[__k]
+                if __c ~= nil then return __c end
+                local __data = __b64d(__ct)
+                if not __data then return '' end
+                local __n  = #__data
+                local __ks = ''
+                local __b  = 0
+                while #__ks < __n do
+                    __ks = __ks .. __hx(__hmac(__W, __salt .. ':' .. __b))
+                    __b  = __b + 1
+                end
+                local __out = {}
+                for __i = 1, __n do __out[__i] = __schar(__bxor(__sbyte(__data, __i), __sbyte(__ks, __i))) end
+                local __res = table.concat(__out)
+                __cache[__k] = __res
+                return __res
+            end
+            if stdlib.type(__sealed_newcclosure) == 'function' then
+                local __ok, __w = stdlib.pcall(__sealed_newcclosure, __uw)
+                if __ok and stdlib.type(__w) == 'function' then return __w end
+            end
+            return __uw
+        end
 
         -- - bump the progress bar before the pre-exec anti-tamper sweep + cdn blob decrypt. covers   - \\
         -- - the second visible chunk of the 67% → 100% gap so the user sees movement instead of a    - \\
@@ -3801,9 +3850,15 @@ lua_aegis.bootstrapper.steps = {
         -- - but never transmitted. wrong/absent rk → ak1.decrypt_b64 returns nil → script can't run. a   - \\
         -- - dumped CORE / preload blob is inert because no one can produce rk without a live /start. for  - \\
         -- - legacy format-1 scripts ctx.reblob is nil → decrypt the preload blob with cdn_key as before.  - \\
+        -- - compute the per-session rk ONCE if either the format-2 reblob or the weave key `g` needs it.  - \\
+        -- - rk = hmac(session_envelope_key, 'rkv1:'+local_hwid)[:32] — identical to the server, never sent. - \\
+        local __rk
+        if ctx.reblob or ctx.weave_g then
+            __rk = lua_aegis.hmac_sha256.hex(ctx.session_envelope_key, 'rkv1:' .. stdlib.tostring(ctx.local_hwid)):sub(1, 32)
+        end
+
         local __decrypt_blob, __decrypt_key
         if ctx.reblob then
-            local __rk = lua_aegis.hmac_sha256.hex(ctx.session_envelope_key, 'rkv1:' .. stdlib.tostring(ctx.local_hwid)):sub(1, 32)
             __decrypt_blob, __decrypt_key = ctx.reblob, __rk
         else
             __decrypt_blob, __decrypt_key = ctx.cdn_blob, ctx.cdn_key
@@ -3813,6 +3868,15 @@ lua_aegis.bootstrapper.steps = {
             lua_aegis.dev.log('cdn', 'FATAL: cdn decrypt failed')
             __sealed_kick_by_key('script_load_failed')
             return false
+        end
+
+        -- - weave (audit C1.a): decrypt the per-session weave key W (field g) with rk, build the __uw     - \\
+        -- - decoder the wrapper takes as its 2nd vararg. absent g / failed decrypt → nil → loader hands   - \\
+        -- - off the legacy 1-arg form (un-woven scripts unaffected; backward-compat).                     - \\
+        local __uw_fn
+        if ctx.weave_g and __rk then
+            local __W = lua_aegis.ak1.decrypt_b64(ctx.weave_g, __rk)
+            if __W and #__W == 64 then __uw_fn = __build_uw(__W) end
         end
 
         -- - destructive defense: kill any loadstring hook before script source touches it - \
@@ -3891,7 +3955,14 @@ lua_aegis.bootstrapper.steps = {
         -- - the script yields forever. cdn_key passes as the first arg; the newcclosure wrap on      - \\
         -- - __script_function above is preserved (same ref handed off).                              - \\
         lua_aegis.dev.log('exec', 'spawning user script on its own thread (errors surface to console)')
-        task.spawn(__script_function, ctx.cdn_key)
+        -- - conditional-W: woven scripts get __uw as a 2nd arg (the wrapper expects arity 2 + injects it - \\
+        -- - so the woven literals decode). un-woven scripts get the legacy single cdn_key arg — the old   - \\
+        -- - 1-arg wrapper's arity check stays satisfied, so a stale woven/un-woven mix never false-kicks.  - \\
+        if __uw_fn then
+            task.spawn(__script_function, ctx.cdn_key, __uw_fn)
+        else
+            task.spawn(__script_function, ctx.cdn_key)
+        end
 
         return true
 

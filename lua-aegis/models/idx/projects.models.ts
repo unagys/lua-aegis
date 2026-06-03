@@ -18,6 +18,8 @@ export interface project_script_item {
   auto_sec_update: boolean
   // - hardened = per-session re-keyed delivery; a dumped body is inert without a live session.   - \\
   hardened       ?: boolean
+  // - needs_update = weave feature live but script un-woven → re-upload to protect its strings.  - \\
+  needs_update   ?: boolean
   project_uuid_raw: string
 }
 
