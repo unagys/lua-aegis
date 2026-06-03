@@ -174,14 +174,19 @@ export function v9_user_kick(
 
   // - exec-log: emit a failure entry when auth_init supplied a context (no-op for other controllers). - \\
   if (opts.exec_ctx) exec_log.record_fail(opts.exec_ctx, reason, user_message)
+  // - enrich from exec_ctx (the SAME resolved identity the exec-log uses) so HWID/Discord columns aren't - \\
+  // - blank when the kick site didn't thread meta. session_id stays empty pre-/start (no session yet).   - \\
+  const __hwid    = (typeof meta?.hwid_hash  === 'string' ? meta.hwid_hash  : undefined) ?? opts.exec_ctx?.hwid_hash
+  const __script  =  typeof meta?.script_uuid === 'string' ? meta.script_uuid : undefined
+  const __discord =  opts.exec_ctx?.discord_id ?? undefined
   exec_log.record_loader_error({
     endpoint   : opts.endpoint,
     reason,
     ip_hash,
     key_prefix : opts.extra?.key_prefix,
     session_id : opts.extra?.session_id,
-    hwid_hash  : typeof meta?.hwid_hash === 'string' ? meta.hwid_hash : undefined,
-    script_uuid: typeof meta?.script_uuid === 'string' ? meta.script_uuid : undefined,
+    hwid_hash  : __hwid,
+    script_uuid: __script,
     detail     : user_message,
   })
   // - kick-log: a real Aegis kick card the player saw (`! <message>`). message-centric operator view. - \\
@@ -193,8 +198,9 @@ export function v9_user_kick(
     ip_hash,
     key_prefix : opts.extra?.key_prefix,
     session_id : opts.extra?.session_id,
-    hwid_hash  : typeof meta?.hwid_hash === 'string' ? meta.hwid_hash : undefined,
-    script_uuid: typeof meta?.script_uuid === 'string' ? meta.script_uuid : undefined,
+    hwid_hash  : __hwid,
+    discord_id : __discord,
+    script_uuid: __script,
   })
 
   return new NextResponse(`! ${user_message}`, {
@@ -322,14 +328,18 @@ export async function v9_tamper_kick(input: {
 
   // - exec-log: emit a failure entry when auth_init supplied a context (no-op for other controllers). - \\
   if (opts.exec_ctx) exec_log.record_fail(opts.exec_ctx, __label, __ban_reason)
+  // - prefer the explicit tamper hwid, fall back to exec_ctx; discord from exec_ctx (resolved user). - \\
+  const __t_hwid    = (hwid_hash ?? undefined) ?? opts.exec_ctx?.hwid_hash
+  const __t_script  =  typeof meta?.script_uuid === 'string' ? meta.script_uuid : undefined
+  const __t_discord =  opts.exec_ctx?.discord_id ?? undefined
   exec_log.record_loader_error({
     endpoint   : opts.endpoint,
     reason     : `tamper:${__label}`,
     ip_hash,
     key_prefix : opts.extra?.key_prefix,
     session_id : opts.extra?.session_id,
-    hwid_hash  : hwid_hash ?? undefined,
-    script_uuid: typeof meta?.script_uuid === 'string' ? meta.script_uuid : undefined,
+    hwid_hash  : __t_hwid,
+    script_uuid: __t_script,
     detail     : __ban_reason,
   })
   // - kick-log: the exact tamper kick card the player saw (mirrors the `! Tampering detected...` body). - \\
@@ -341,8 +351,9 @@ export async function v9_tamper_kick(input: {
     ip_hash,
     key_prefix : opts.extra?.key_prefix,
     session_id : opts.extra?.session_id,
-    hwid_hash  : hwid_hash ?? undefined,
-    script_uuid: typeof meta?.script_uuid === 'string' ? meta.script_uuid : undefined,
+    hwid_hash  : __t_hwid,
+    discord_id : __t_discord,
+    script_uuid: __t_script,
     detail     : __ban_reason,
   })
 

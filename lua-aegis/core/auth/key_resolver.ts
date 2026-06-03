@@ -154,6 +154,7 @@ function __from_user_row(u: users_dal.user_row, s: __script_meta): key_lookup_re
     label         : u.key_note ?? '',
     status        : __mapped,
     hwid          : u.fingerprint ?? null,
+    discord_id    : u.discord_id ?? null,
     total_exec    : u.total_executions,
     key_expire    : u.key_expire ?? null,
     ban_reason    : u.ban_reason ?? null,
@@ -183,6 +184,7 @@ function __from_unused_row(k: unused_keys.unused_key_row, s: __script_meta, expi
     label         : k.key_note,
     status        : (expired ? 'expired' : 'active') as key_status,
     hwid          : null,
+    discord_id    : null,                                 // - unclaimed key: no bound discord yet - \\
     total_exec    : 0,
     key_expire    : k.key_expire ?? null,
     ban_reason    : null,
