@@ -84,6 +84,40 @@ function fmt_kb(bytes: number): string {
 
 }
 
+// - "Jun 5, 2026 · 12:31 AM" — human build headline (the epoch version reads better as a date). - \\
+function fmt_build(ms: number): string {
+
+  try {
+    const d    = new Date(ms)
+    const date = d.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+    const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+    return `${date} · ${time}`
+  } catch { return String(ms) }
+
+}
+
+// - coarse relative time for the live stat ("just now" / "12 min ago" / "3 hours ago"). - \\
+function fmt_relative(ms: number): string {
+
+  const diff = Date.now() - ms
+  if (diff < 45_000) return 'just now'
+  const mins = Math.round(diff / 60_000)
+  if (mins < 60) return `${mins} min ago`
+  const hours = Math.round(diff / 3_600_000)
+  if (hours < 24) return `${hours} ${hours === 1 ? 'hour' : 'hours'} ago`
+  const days = Math.round(diff / 86_400_000)
+  return `${days} ${days === 1 ? 'day' : 'days'} ago`
+
+}
+
+// - auto-builds save the note as "build <ISO>" which just echoes the build time → treat as no note. - \\
+function is_auto_note(note?: string): boolean {
+
+  if (!note) return false
+  return /^build \d{4}-\d{2}-\d{2}T/.test(note.trim())
+
+}
+
 // - dashboard-style section heading (mirrors system / exec-logs operator pages). - \\
 function SectionHeader({ icon, title, right }: { icon: React.ReactNode; title: string; right?: React.ReactNode }) {
 
@@ -275,7 +309,8 @@ export default function LoaderPage() {
 
   const open_detail = useCallback((b: loader_build) => {
     set_detail(b)
-    set_note_draft(b.note ?? '')
+    // - auto-ISO notes are display-noise; seed the editor blank so a real note replaces it. - \\
+    set_note_draft(is_auto_note(b.note) ? '' : (b.note ?? ''))
     __detail_modal.open()
   }, [__detail_modal])
 
@@ -349,21 +384,44 @@ export default function LoaderPage() {
       <Card>
         <Card.Header>
           <Card.Title style={{ letterSpacing: '-0.3px' }}>Versions</Card.Title>
-          <Card.Description className="mt-0.5">
-            Live: <span key={live_version ?? 'none'} className="t-text-swap-in tabular-nums text-foreground/70">{live_version ?? '—'}</span>
-            {' · '}min-version gate: <span className="tabular-nums text-foreground/70">{status?.min_version ?? '—'}</span>
-            {flash !== null && (
-              <span className="ml-2 inline-flex items-center gap-1 text-emerald-300/90"><SuccessCheck /> v{flash} is now live</span>
-            )}
-          </Card.Description>
         </Card.Header>
         <Card.Content className="p-0">
+
+          {/* live + min-version gate — labeled stats (replaces the old bare-text subtitle) */}
+          <div className="mx-4 mt-4 mb-3 flex flex-col gap-2.5 sm:flex-row">
+            <div className="flex-1 rounded-xl border border-white/[0.07] bg-white/[0.025] px-3.5 py-2.5">
+              <div className="flex items-center gap-1.5 text-[11px] text-foreground/40">
+                <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.6)]" />
+                Live
+                {flash !== null && (
+                  <span className="ml-auto inline-flex items-center gap-1 text-emerald-300/90"><SuccessCheck /> v{flash} now live</span>
+                )}
+              </div>
+              <div className="mt-1 text-[13.5px] tabular-nums text-foreground/80">
+                {live_version != null
+                  ? <span key={live_version} className="t-text-swap-in">v{live_version}</span>
+                  : '—'}
+              </div>
+              <div className="mt-0.5 text-[11px] text-foreground/40">
+                {status?.live
+                  ? `built ${fmt_relative(status.live.created_at)} · ${fmt_kb(status.live.size_bytes)}`
+                  : 'no build live'}
+              </div>
+            </div>
+            <div className="flex-1 rounded-xl border border-white/[0.07] bg-white/[0.025] px-3.5 py-2.5">
+              <div className="text-[11px] text-foreground/40">Min-version gate</div>
+              <div className="mt-1 text-[13.5px] tabular-nums text-foreground/80">
+                {status?.min_version != null ? `≥ v${status.min_version}` : '—'}
+              </div>
+              <div className="mt-0.5 text-[11px] text-foreground/40">older loaders are locked out</div>
+            </div>
+          </div>
 
           {status?.pending && (
             <div className="mx-4 mb-3 flex items-center gap-3 rounded-xl border border-amber-400/25 bg-amber-400/[0.06] px-4 py-3">
               <DangerTriangle size={18} color="#fbbf24" weight="Bold" />
               <div className="flex-1 text-[13px]">
-                <span className="text-amber-200/90">A new loader version (v{status.pending.version}) is pending.</span>
+                <span className="text-amber-200/90">v{status.pending.version} is built and pending.</span>
                 <span className="text-foreground/50"> Not live yet.</span>
               </div>
               <Button size="sm" variant="primary" isDisabled={busy === `promote:${status.pending.version}`} onPress={() => void make_live('promote', status!.pending!.version)}>
@@ -379,11 +437,11 @@ export default function LoaderPage() {
           ) : (
             <Table>
               <Table.ScrollContainer>
-                <Table.Content aria-label="Loader builds" className="min-w-[680px] whitespace-nowrap">
+                <Table.Content aria-label="Loader builds" className="min-w-[560px] whitespace-nowrap">
                   <Table.Header>
-                    <Table.Column id="status">{''}</Table.Column>
-                    <Table.Column id="version" isRowHeader>Loader version</Table.Column>
-                    <Table.Column id="size">Size</Table.Column>
+                    <Table.Column id="status">Status</Table.Column>
+                    <Table.Column id="version" isRowHeader>Build</Table.Column>
+                    <Table.Column id="size" className="text-right">Size</Table.Column>
                     <Table.Column id="note">Note</Table.Column>
                     <Table.Column id="actions">{''}</Table.Column>
                   </Table.Header>
@@ -397,12 +455,12 @@ export default function LoaderPage() {
                         </Table.Cell>
                         <Table.Cell>
                           <div className="flex flex-col">
-                            <span className="tabular-nums text-foreground/80">{b.version}</span>
-                            <span className="text-[11px] text-foreground/35">Build at {fmt_ts(b.created_at)}</span>
+                            <span className="text-foreground/80">{fmt_build(b.created_at)}</span>
+                            <span className="tabular-nums text-[11px] text-foreground/35">v{b.version}</span>
                           </div>
                         </Table.Cell>
-                        <Table.Cell><span className="tabular-nums text-foreground/55">{fmt_kb(b.size_bytes)}</span></Table.Cell>
-                        <Table.Cell><span className="text-foreground/60">{b.note || '—'}</span></Table.Cell>
+                        <Table.Cell className="text-right"><span className="tabular-nums text-foreground/55">{fmt_kb(b.size_bytes)}</span></Table.Cell>
+                        <Table.Cell><span className="text-foreground/60">{is_auto_note(b.note) ? '—' : (b.note || '—')}</span></Table.Cell>
                         <Table.Cell>
                           <Button isIconOnly size="sm" variant="ghost" aria-label="Details" onPress={() => open_detail(b)}>
                             <PenNewSquare size={15} color="rgba(255,255,255,0.55)" />
@@ -450,25 +508,27 @@ export default function LoaderPage() {
             </Switch>
           </div>
 
-          <div className="space-y-1.5">
-            <label className="text-[12px] text-foreground/50">Script IDs (comma-separated)</label>
-            <Input
-              value      ={scripts_text}
-              onChange   ={e => { set_scripts_text((e as React.ChangeEvent<HTMLInputElement>).target.value); set_scope_dirty(true) }}
-              placeholder="script-uuid-1, script-uuid-2"
-              aria-label ="Script IDs"
-              className  ="w-full bg-white/[0.06] hover:bg-white/[0.08]"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <label className="text-[12px] text-foreground/50">Key IDs (comma-separated)</label>
-            <Input
-              value      ={keys_text}
-              onChange   ={e => { set_keys_text((e as React.ChangeEvent<HTMLInputElement>).target.value); set_scope_dirty(true) }}
-              placeholder="key-id-1, key-id-2"
-              aria-label ="Key IDs"
-              className  ="w-full bg-white/[0.06] hover:bg-white/[0.08]"
-            />
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <label className="text-[12px] text-foreground/50">Script IDs (comma-separated)</label>
+              <Input
+                value      ={scripts_text}
+                onChange   ={e => { set_scripts_text((e as React.ChangeEvent<HTMLInputElement>).target.value); set_scope_dirty(true) }}
+                placeholder="script-uuid-1, script-uuid-2"
+                aria-label ="Script IDs"
+                className  ="w-full bg-white/[0.06] hover:bg-white/[0.08]"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-[12px] text-foreground/50">Key IDs (comma-separated)</label>
+              <Input
+                value      ={keys_text}
+                onChange   ={e => { set_keys_text((e as React.ChangeEvent<HTMLInputElement>).target.value); set_scope_dirty(true) }}
+                placeholder="key-id-1, key-id-2"
+                aria-label ="Key IDs"
+                className  ="w-full bg-white/[0.06] hover:bg-white/[0.08]"
+              />
+            </div>
           </div>
           {scope_dirty && (
             <div className="flex justify-end">
