@@ -6,7 +6,6 @@ import * as session_store            from '@core/security/session_store'
 import * as sessions_dal             from '@core/database/dal/sessions'
 import * as outbound                 from '@core/database/dal/outbound_messages'
 import * as ws_registry              from '@core/realtime/ws_registry'
-import * as exec_log                 from '@core/cache/exec_log'
 import { derive_envelope_key }       from '@core/crypto/envelope'
 import * as v9                       from './_v9_envelope'
 import * as blacklist               from '@core/blacklist/blacklist_config'
@@ -21,18 +20,18 @@ const __nonce_ttl_heartbeat_s = 90
 // !!! v9 HEARTBEAT BODY SHAPE !!! \\
 
 interface v9_heartbeat_body {
-  // - the loader-side hwid hash (re-hashed by client from executor fingerprint). server compares       - \\
-  // - against the bound_hwid_hash stamped at /v9/start. envelope HMAC alone proves session_id          - \\
-  // - possession, but the binding check defeats session-token theft to a different machine.            - \\
+  // - loader still sends its hwid hash, but the server no longer checks it here. kept on the wire   - \\
+  // - for back-compat; HWID is gated only at /v9/init (recoverable via reset), not on every beat.   - \\
   hwid : string
 }
 
 /**
  * @description GET /api/v9/heartbeat?session_id=<uuid> — v9 signed heartbeat.
  *   wire: ?session_id=<uuid>&t=<ak1+envelope({hwid})>
- *   verifies envelope, consumes nonce, checks (ip_hash, hwid_hash) tuple against the binding written
- *   at /v9/start. mismatch → force-expire session + 401 + audit. matches v8's scheduled-shutdown
- *   metadata.kick_at handling so /actions still works against v9 sessions.
+ *   verifies envelope + consumes single-use nonce (proves session ownership), then refreshes the
+ *   session TTL and drains outbound toasts. does NOT check HWID/IP binding — users multi-instance +
+ *   reset HWID legitimately, so drift is not tamper. mirrors v8 scheduled-shutdown metadata.kick_at
+ *   handling so /actions still works against v9 sessions.
  * @param {NextRequest} req
  * @returns {Promise<NextResponse>}
  */
@@ -88,64 +87,10 @@ export async function handle_v9_heartbeat(req: NextRequest): Promise<NextRespons
     }
     return parsed.response
   }
-  const { body, ip_hash } = parsed
+  const { ip_hash } = parsed
 
-  // - M-6 fix: enforce exact shape on body.hwid. server canonical hash is sha256-hex (64 lowercase   - \\
-  // - hex chars); FFA sessions can carry literal 'ffa' when raw hwid was '?'. anything else is a      - \\
-  // - malformed/injected value → schema reject. previously length 4..256 accepted arbitrary strings,   - \\
-  // - giving a stolen-credential attacker freedom to craft body.hwid matching the server's bound hash.  - \\
-  if (typeof body.hwid !== 'string') {
-    return v9.v9_unauthorized('schema', opts, ip_hash, { reason: 'hwid_format' })
-  }
-  const __is_ffa_hwid = body.hwid === 'ffa'
-  const __is_hex64    = /^[0-9a-f]{64}$/.test(body.hwid)
-  if (!__is_ffa_hwid && !__is_hex64) {
-    return v9.v9_unauthorized('schema', opts, ip_hash, { reason: 'hwid_format' })
-  }
-
-  // - reconstruct the hwid hash to probe binding with. two paths because the loader's heartbeat body  - \\
-  // - carries the SERVER'S CANONICAL HASH (init_response.__hwid), not the raw fingerprint — so:        - \\
-  // -   header present  → hash(raw fingerprint) (mirrors /init + /start binding write)                  - \\
-  // -   header missing  → body.hwid is already the canonical hash; compare directly without re-hashing  - \\
-  // - the previous code unconditionally re-hashed body.hwid when the header was missing, producing       - \\
-  // - hash(hash(original)) which NEVER matched the bound hash → forced every heartbeat into the          - \\
-  // - tamper-3 path on executors that don't inject the fingerprint header on every GET.                   - \\
-  const __exec_fp  = middleware.get_executor_fingerprint(req)
-  const probe_hwid = __exec_fp
-    ? await hash.hash_hwid(__exec_fp.fingerprint, __sec)
-    : body.hwid
-
-  // !!! BINDING (HWID enforcement REMOVED) !!! \\
-  // - HWID re-check at heartbeat was removed. executor fingerprints drift between requests on some   - \\
-  // - executors (Delta etc) — /v9/start already TOLERATES this and commits whatever it sees, so       - \\
-  // - re-enforcing the bound HWID every ~20s permanently banned legitimate users (tamper type 3) on a - \\
-  // - benign drift. the envelope HMAC + single-use nonce already prove session ownership; and when no  - \\
-  // - fingerprint header is injected the heartbeat body.hwid is attacker-supplied anyway, so the check - \\
-  // - added little real security while generating false-positive permanent bans. HWID is still gated   - \\
-  // - at /v9/init (kick is recoverable via reset). here: never ban, never kill on HWID/IP drift.        - \\
-  const __binding = await sessions_dal.session_check_binding(
-    session_id,
-    __raw_session.project_id ?? '',
-    { ip_hash, hwid_hash: probe_hwid },
-  ).catch(() => 'not_found' as const)
-
-  if (__binding === 'not_found') {
-    return v9.v9_unauthorized('session_not_found', opts, ip_hash, { session_id })
-  }
-  if (__binding === 'mismatch' || __binding === 'ip_changed') {
-    // - HWID and/or IP drifted. both benign now: HWID drift = unstable executor fingerprint; IP drift = - \\
-    // - mobile / DHCP / VPN roaming. audit-only, then refresh the bound IP so the same roam doesn't      - \\
-    // - re-audit on every subsequent beat. bound HWID is intentionally left as-is (no longer enforced).  - \\
-    audit.audit_auth_failure({ reason: __binding === 'mismatch' ? 'binding_mismatch' : 'ip_roamed', endpoint: 'v9.heartbeat', ip_hash, session_id })
-    exec_log.record_loader_error({ endpoint: 'v9.heartbeat', reason: __binding === 'mismatch' ? 'binding_mismatch' : 'ip_roamed', ip_hash, session_id, new_hwid_hash: probe_hwid, detail: 'binding drift (audit-only, not enforced)' })
-    await sessions_dal.session_update_bound_ip(session_id, __raw_session.project_id ?? '', ip_hash).catch(() => {})
-  }
-  if (__binding === 'unbound') {
-    // - v9 endpoint hit a session that was created without bindings (shouldn't happen post-migration  - \\
-    // - 034 + post-deploy of v9.start). audit + accept; if it persists we have a bug.                  - \\
-    audit.audit_auth_failure({ reason: 'binding_unbound', endpoint: 'v9.heartbeat', ip_hash, session_id })
-    exec_log.record_loader_error({ endpoint: 'v9.heartbeat', reason: 'binding_unbound', ip_hash, session_id, detail: 'session created without binding' })
-  }
+  // - heartbeat intentionally does NOT check HWID/IP binding. users run multi-instance + reset HWID,   - \\
+  // - so drift here is normal, not tamper. session ownership is proven by envelope HMAC + nonce.       - \\
 
   // !!! SCHEDULED-KICK GATE (mirrors v8.heartbeat.controller.ts) !!! \\
   // - already-expired guard: force_expire (below) doesn't clear metadata.kick_at, so without this    - \\
