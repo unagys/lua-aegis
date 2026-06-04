@@ -1642,7 +1642,12 @@ lua_aegis.security.anti_tamper = function()
         local __hit
         __hit = __scan(lua_aegis.stdlib,      'stdlib')      ; if __hit then return false, 'isfunctionhooked:' .. __hit end
         __hit = __scan(lua_aegis.ak1,         'ak1')         ; if __hit then return false, 'isfunctionhooked:' .. __hit end
-        __hit = __scan(lua_aegis.http,        'http')        ; if __hit then return false, 'isfunctionhooked:' .. __hit end
+        -- - lua_aegis.http.* SKIPPED (like http_request above): every http.* wraps the executor's      - \\
+        -- - `request`, which our OWN anti-HttpSpy hooks/restores/clones (reflexive-clone trick). on a    - \\
+        -- - 2nd concurrent execute that leaves request-derived fns reported "hooked" by isfunctionhooked - \\
+        -- - → false tamper (confirmed live: `isfunctionhooked:http.post` on double-execute). request-    - \\
+        -- - hook is already neutered by anti-HttpSpy + all http payloads are AK1 E2E-encrypted, so a     - \\
+        -- - hooked http.* sees only ciphertext — dropping it from this scan is net-neutral.              - \\
         __hit = __scan(lua_aegis.json,        'json')        ; if __hit then return false, 'isfunctionhooked:' .. __hit end
         __hit = __scan(lua_aegis.envelope,    'envelope')    ; if __hit then return false, 'isfunctionhooked:' .. __hit end
         __hit = __scan(lua_aegis.hmac_sha256, 'hmac_sha256') ; if __hit then return false, 'isfunctionhooked:' .. __hit end
