@@ -549,7 +549,12 @@ lua_aegis.base64.decode_url = function(encoded_string)
     end
 
     local raw_bytes = table.concat(output)
-    return raw_bytes:sub(1, #raw_bytes - padding_length)
+    -- - strip the trailing bytes produced by the '=' chars we padded with. that count is (4-rem)%4,    - \\
+    -- - NOT the remainder itself: for len%4==3 we added ONE '=' (1 byte to strip), but stripping the    - \\
+    -- - remainder (3) over-trimmed 2 good bytes → corrupted any base64url whose byte-length%3==2 (incl. - \\
+    -- - the 8-byte weave sentinel). AK1 hid this via its own length field; __uw decodes raw so it bit.   - \\
+    local __strip = (4 - padding_length) % 4
+    return raw_bytes:sub(1, #raw_bytes - __strip)
 
 end
 
@@ -2260,10 +2265,15 @@ lua_aegis.security.anti_tamper = function()
 
     -- - base64.decode_url round-trip — known-vector test. "aegis_test" base64url-encodes to        - \
     -- - "YWVnaXNfdGVzdA". if our base64 path is hooked or its dependencies (bit32) are mangled,     - \
-    -- - the decoded output will diverge.                                                             - \
+    -- - the decoded output will diverge. SECOND vector "weave_ok" (8 bytes, byte-len%3==2 → enc     - \
+    -- - len%4==3, ONE '=' pad) guards the weave decode path specifically: an off-by-one in the      - \
+    -- - pad-strip count truncates exactly this length class (the 8-byte weave sentinel), so this    - \
+    -- - vector trips at boot if that ever regresses instead of silently kicking woven scripts.       - \
     do
         local __b64_decoded = lua_aegis.base64.decode_url('YWVnaXNfdGVzdA')
         if __b64_decoded ~= 'aegis_test' then return false, 'base64_roundtrip_broken' end
+        local __b64_decoded2 = lua_aegis.base64.decode_url('d2VhdmVfb2s')
+        if __b64_decoded2 ~= 'weave_ok' then return false, 'base64_pad_strip_broken' end
     end
 
     -- - JSON round-trip — encode an object, decode it, verify every field survived. catches hooks - \
@@ -3940,7 +3950,7 @@ lua_aegis.bootstrapper.steps = {
         lua_aegis.dev.log('exec', 'loadstring compiled OK, calling with cdn_key as proof token')
 
         -- - show done BEFORE pcall: user scripts yield indefinitely so pcall never returns - \\
-        lua_aegis.debug.edit(3, 3, string.format('Authenticated in %.2fs%s', os.clock() - ctx.auth_start_time, ctx.step_timings or ''), 'g')
+        lua_aegis.debug.edit(3, 3, string.format('Authenticated in %.2fs', os.clock() - ctx.auth_start_time), 'g')
         lua_aegis.dev.log('exec', string.format('authenticated in %.2fs — handing off to user script', os.clock() - ctx.auth_start_time))
 
         -- - flip auth phase OFF so subsequent kicks (heartbeat session expired, owner shutdown,    - \
@@ -4579,25 +4589,14 @@ lua_aegis.bootstrapper.run = function()
 
     lua_aegis.dev.log('hwid', 'local_hwid=' .. ctx.stdlib.tostring(ctx.local_hwid) .. ' pin=' .. ctx.stdlib.tostring(ctx.device_pin ~= nil))
 
-    -- - DIAG (temp): per-step wall-clock timing to locate the ~13s "Authenticating" freeze. each step's - \\
-    -- - duration accumulates into ctx.step_timings, shown in the "Authenticated in" message. REMOVE once - \\
-    -- - the slow step is found + fixed (it's a diagnostic, not a permanent feature).                     - \\
-    ctx.step_timings = ''
-    local function __timed(__label, __fn)
-        local __t0 = os.clock()
-        local __r  = __fn(ctx)
-        ctx.step_timings = ctx.step_timings .. ' ' .. __label .. '=' .. string.format('%.1f', os.clock() - __t0)
-        return __r
-    end
-
     -- - sync sebelum request sesi pertama: set __resolved_base_url + __clock_offset. never aborts. - \\
-    __timed('sync', __sealed_sync_nodes)
+    __sealed_sync_nodes(ctx)
 
-    if not __timed('pl',    __sealed_cdn_preload)        then return end
-    if not __timed('init',  __sealed_auth_init)          then return end
-    if not __timed('sess',  __sealed_build_session_info) then return end
-    if not __timed('start', __sealed_auth_start)         then return end
-    if not __timed('exec',  __sealed_execute_script)     then return end
+    if not __sealed_cdn_preload(ctx)        then return end
+    if not __sealed_auth_init(ctx)          then return end
+    if not __sealed_build_session_info(ctx) then return end
+    if not __sealed_auth_start(ctx)         then return end
+    if not __sealed_execute_script(ctx)     then return end
     __sealed_setup_heartbeat(ctx)
 
 end
