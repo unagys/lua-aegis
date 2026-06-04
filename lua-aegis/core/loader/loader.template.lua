@@ -3889,18 +3889,6 @@ lua_aegis.bootstrapper.steps = {
             if __W and #__W == 64 then __uw_fn = __build_uw(__W) end
         end
 
-        -- - weave (audit C1.a): make the __uw decoder reachable from the woven body by LEXICAL scope,    - \\
-        -- - NOT env injection. the wrapper's setfenv(1,...) ran inside a pcall'd anon (set that closure's - \\
-        -- - env, never the chunk), and setfenv/getgenv injection is unreliable under executor + Luraph   - \\
-        -- - sandboxing → the body saw `__uw`=nil → "attempt to call a nil value". prepend a chunk-level   - \\
-        -- - `local __uw` bound to the 2nd vararg: loadstring compiles this decl + the body as ONE chunk,  - \\
-        -- - so the body's `__uw("salt","ct")` binds to it at COMPILE time (immune to any env quirk). the  - \\
-        -- - wrapper still reads `...` for cdn_key + the arity==2 check (varargs persist). woven only;     - \\
-        -- - un-woven __script_source is untouched (byte-identical to before).                              - \\
-        if __uw_fn then
-            __script_source = 'local _,__uw=...\n' .. __script_source
-        end
-
         -- - destructive defense: kill any loadstring hook before script source touches it - \
         -- - last line of defense: even if every detection layer missed, the dumper is now broken - \
         -- - runs for FFA too now; dev_mode still bypasses via gated_unhook_loaders (executor hooks    - \
@@ -3918,8 +3906,10 @@ lua_aegis.bootstrapper.steps = {
 
         -- - frame-gap check (runs BEFORE the GC sweep). tolerance >4 absorbs one legit stalled frame; - \\
         -- - a deliberate cross-coroutine yield mid-loadstring burns many more. dev_mode/FFA skip via   - \\
-        -- - the __frame_t0=nil short-circuit.                                                          - \\
-        if __frame_t0 and stdlib.type(__sealed_frame_snapshot) == 'function' then
+        -- - the __frame_t0=nil short-circuit. WOVEN scripts skip it too (not __uw_fn): a yield-dump of  - \\
+        -- - a woven body is already inert offline (no session W → __uw decodes garbage), so the heuristic - \\
+        -- - is redundant here — and the larger woven source makes the window noisier (false-kick risk).  - \\
+        if __frame_t0 and not __uw_fn and stdlib.type(__sealed_frame_snapshot) == 'function' then
             local __frame_gap = __sealed_frame_snapshot() - __frame_t0
             if __frame_gap > 4 then
                 lua_aegis.dev.log('security', 'FATAL frame_gap=' .. stdlib.tostring(__frame_gap) .. ' (>4 frames — suspect yield-based dump)')
@@ -3976,6 +3966,19 @@ lua_aegis.bootstrapper.steps = {
         -- - the loader thread is never crashed and never blocks; heartbeat keeps running even when   - \\
         -- - the script yields forever. cdn_key passes as the first arg; the newcclosure wrap on      - \\
         -- - __script_function above is preserved (same ref handed off).                              - \\
+        -- - weave (audit C1.a): the woven body's `__uw("salt","ct")` calls run INSIDE the Luraph VM and  - \\
+        -- - resolve __uw as a GLOBAL — the SAME way the body resolves game/workspace/task (which work). a  - \\
+        -- - chunk-fn setfenv and an outer lexical local both miss the Luraph VM's _ENV; MUTATING the shared - \\
+        -- - executor global table the VM reads from does reach it. publish the decoder there before spawn. - \\
+        -- - the wrapper's sentinel still uses the local UW vararg, so it's unaffected. woven only.          - \\
+        if __uw_fn then
+            stdlib.pcall(function()
+                local __g = (stdlib.type(getgenv) == 'function') and getgenv() or _G
+                __g['__uw'] = __uw_fn
+            end)
+            stdlib.pcall(function() _G['__uw'] = __uw_fn end)
+        end
+
         lua_aegis.dev.log('exec', 'spawning user script on its own thread (errors surface to console)')
         -- - conditional-W: woven scripts get __uw as a 2nd arg (the wrapper expects arity 2 + injects it - \\
         -- - so the woven literals decode). un-woven scripts get the legacy single cdn_key arg — the old   - \\
