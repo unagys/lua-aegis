@@ -20,7 +20,16 @@ import {
   notify_shutdown,
   notify_ping,
   update_last_pong,
+  ws_count,
 }                                    from '@core/realtime/ws_registry'
+import {
+  record_request,
+  record_http,
+  push_console,
+  push_sample,
+  read_history,
+  read_console,
+}                                    from '@core/observability/runtime_stats'
 import { ak1_decrypt }               from '@core/crypto/ak1'
 import { get_redis,
          get_redis_subscriber }      from '@core/cache/redis'
@@ -154,7 +163,62 @@ function __ensure_exec_log_subscriber(): void {
 
 }
 
+// !!! OPERATOR SYSTEM CHANNEL — cookie-authed, READ-ONLY live push of runtime metrics + console !!! \\
+// - server.ts is the SOLE writer of these stats (RPS counter + console patch + metric sampler all   - \\
+// - live in THIS process), so we broadcast straight to connected operator sockets — no Redis pub/sub - \\
+// - needed (unlike the exec-log channel whose writers sit in separate Next route bundles).            - \\
+const __system_sockets = new Set<WS>()
+
+// - console lines buffered + flushed every 250ms so a chatty process doesn't spam every socket per   - \\
+// - line. only filled while at least one operator is watching (push_console still rings regardless).  - \\
+let __console_buf: unknown[] = []
+
+/**
+ * @description fan a JSON payload out to every connected System-tab socket. dead sockets skipped.
+ * @param {string} payload
+ * @returns {void}
+ */
+function __broadcast_system(payload: string): void {
+
+  for (const __ws of __system_sockets) {
+    if (__ws.readyState === __ws.OPEN) {
+      try { __ws.send(payload) } catch { /* drop dead socket */ }
+    }
+  }
+
+}
+
+/**
+ * @description patch console.log/warn/error so every line ALSO lands in the runtime ring (operator
+ *   console viewer) + the live WS buffer. originals still fire so stdout / pm2 logs are unchanged.
+ *   must never throw or recurse — no console.* call inside the capture path.
+ * @returns {void}
+ */
+function __install_console_capture(): void {
+
+  const __orig_log   = console.log.bind(console)
+  const __orig_warn  = console.warn.bind(console)
+  const __orig_error = console.error.bind(console)
+
+  const __cap = (level: 'log' | 'warn' | 'error', orig: (...a: unknown[]) => void) =>
+    (...args: unknown[]): void => {
+      orig(...args)
+      try {
+        const __line = push_console(level, args)
+        if (__system_sockets.size > 0) __console_buf.push(__line)
+      } catch { /* logging capture must never break logging */ }
+    }
+
+  console.log   = __cap('log',   __orig_log)
+  console.warn  = __cap('warn',  __orig_warn)
+  console.error = __cap('error', __orig_error)
+
+}
+
 async function __boot() {
+
+  // - install console capture FIRST so even Next's prepare()/boot logs land in the operator viewer. - \\
+  __install_console_capture()
 
   const __next_app = next({ dev: __dev, hostname: __hostname, port: __port })
   const __handle   = __next_app.getRequestHandler()
@@ -170,6 +234,19 @@ async function __boot() {
   // - parse(req.url, true) is required so Next.js sees query params + dynamic segments. - \\
   // - without it API routes mounted under /api/* may 404 in dev mode.                    - \\
   const __http = createServer((req, res) => {
+    // - operator System tab: RPS counter + per-response analytics (top API / status / region). - \\
+    record_request()
+    const __req_t0 = Date.now()
+    res.on('finish', () => {
+      try {
+        const __xff = req.headers['x-forwarded-for']
+        const __ip  = (typeof __xff === 'string' ? (__xff.split(',')[0] ?? '').trim() : '')
+                      || (typeof req.headers['cf-connecting-ip'] === 'string' ? req.headers['cf-connecting-ip'] : '')
+                      || req.socket.remoteAddress || ''
+        const __cc  = req.headers['cf-ipcountry'] || req.headers['x-vercel-ip-country'] || req.headers['x-country-code'] || ''
+        record_http(req.method ?? 'GET', req.url ?? '/', res.statusCode, typeof __cc === 'string' ? __cc : '', __ip, Date.now() - __req_t0)
+      } catch { /* analytics must never affect a response */ }
+    })
     const __parsed_url = parse(req.url ?? '/', true)
     void __handle(req, res, __parsed_url)
   })
@@ -201,6 +278,34 @@ async function __boot() {
             ws.on('error', () => __exec_log_sockets.delete(ws))
             ws.on('message', () => { /* read-only channel — ignore all inbound frames */ })
             __ensure_exec_log_subscriber()
+          })
+        } catch { try { socket.destroy() } catch { /* drop */ } }
+      })()
+      return
+    }
+
+    // - operator System-tab channel: cookie-authed (NOT ws_token), READ-ONLY push of runtime    - \\
+    // - metrics + console. same gate as /ws/exec-logs. server.ts broadcasts to these directly.   - \\
+    if (__url.pathname === '/ws/system') {
+      const __xff_s = req.headers['x-forwarded-for']
+      const __ip_s  = typeof __xff_s === 'string' && __xff_s.length > 0
+                        ? (__xff_s.split(',')[0]?.trim() ?? req.socket.remoteAddress ?? 'unknown')
+                        : (req.socket.remoteAddress ?? 'unknown')
+      if (!rate_limit.check_rate_limit(`ws_system:${__ip_s}`, 60_000, 10).allowed) { socket.destroy(); return }
+      void (async () => {
+        try {
+          const __sub_id = await __verify_session_cookie(req.headers.cookie)
+          if (!__sub_id) { socket.destroy(); return }
+          const __acct = await account_by_id(__sub_id).catch(() => null)
+          if (!__acct || __acct.discord_id !== __OPERATOR_DISCORD_ID) { socket.destroy(); return }
+          __wss.handleUpgrade(req, socket, head, (ws) => {
+            __system_sockets.add(ws)
+            ws.on('close', () => __system_sockets.delete(ws))
+            ws.on('error', () => __system_sockets.delete(ws))
+            ws.on('message', () => { /* read-only channel — ignore all inbound frames */ })
+            // - snapshot awal: history + console terakhir biar tab langsung keisi tanpa nunggu REST. - \\
+            try { ws.send(JSON.stringify({ type: 'snapshot', history: read_history(), console: read_console(500) })) }
+            catch { /* drop */ }
           })
         } catch { try { socket.destroy() } catch { /* drop */ } }
       })()
@@ -484,6 +589,29 @@ async function __boot() {
       console.log(`[ - MEMORY - ] rss=${__mb(m.rss)}MB heapUsed=${__mb(m.heapUsed)}MB heapTotal=${__mb(m.heapTotal)}MB external=${__mb(m.external)}MB arrayBuffers=${__mb(m.arrayBuffers)}MB`)
     }, __MEM_SNAPSHOT_INTERVAL_MS)
   }
+
+  // - operator System tab: 2s metric sampler → in-memory history ring + live WS push. separate from - \\
+  // - the 60s stdout snapshot above (that stays for pm2-logs trend diagnosis). .unref() so it never   - \\
+  // - holds the process open past shutdown.                                                            - \\
+  const __SYS_SAMPLE_MS = 2000
+  const __sys_sampler = setInterval(() => {
+    try {
+      const __sample = push_sample(ws_count())
+      if (__system_sockets.size > 0) __broadcast_system(JSON.stringify({ type: 'metrics', sample: __sample }))
+    } catch { /* best-effort — never crash the server over a metric */ }
+  }, __SYS_SAMPLE_MS)
+  if (typeof __sys_sampler.unref === 'function') __sys_sampler.unref()
+
+  // - flush buffered console lines to watching operators every 250ms (coalesced). the buffer only   - \\
+  // - fills while someone is connected (see __install_console_capture), so this is a no-op otherwise. - \\
+  const __CONSOLE_FLUSH_MS = 250
+  const __console_flusher = setInterval(() => {
+    if (__console_buf.length === 0) return
+    const __lines = __console_buf
+    __console_buf = []
+    if (__system_sockets.size > 0) __broadcast_system(JSON.stringify({ type: 'console', lines: __lines }))
+  }, __CONSOLE_FLUSH_MS)
+  if (typeof __console_flusher.unref === 'function') __console_flusher.unref()
 
   // - on-demand heap dump via `kill -USR2 <pid>`. Node's standard mechanism — writes a              - \\
   // - .heapsnapshot file load-able di Chrome DevTools Memory tab. 2 snapshot diff (baseline +       - \\

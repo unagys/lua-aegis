@@ -106,6 +106,17 @@ export function has_socket(session_id: string): boolean {
 }
 
 /**
+ * @description jumlah WS loader yang lagi live (TCP-open count — gak ngecek app-level pong).
+ *   buat operator System tab; baca langsung dari globalThis map, null-safe pas registry kosong.
+ * @returns {number}
+ */
+export function ws_count(): number {
+
+  return globalThis.__aegis_ws_sockets?.size ?? 0
+
+}
+
+/**
  * @description record an application-level pong from the loader. called by server.ts inside the
  *   per-socket message handler whenever a decrypted envelope of `type:'pong'` arrives.
  * @param {string} session_id

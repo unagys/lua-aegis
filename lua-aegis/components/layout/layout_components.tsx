@@ -687,7 +687,7 @@ const __DEV_TOPBAR_HIDDEN_PREFIXES = ['/', '/rewards-flow', '/ad-reward', '/term
 // - dashboard routes get the left full-height mobile drawer (DashboardMobileDrawer); everything    - \\
 // - else keeps the bottom-sheet. /project is intentionally excluded — those pages own their mobile - \\
 // - config + nav, so they stay on the bottom-sheet path.                                            - \\
-const __DASHBOARD_DRAWER_PREFIXES = ['/dashboard', '/scripts', '/users', '/rewards', '/keys', '/analytics', '/settings', '/integrations', '/project']
+const __DASHBOARD_DRAWER_PREFIXES = ['/dashboard', '/scripts', '/users', '/rewards', '/keys', '/analytics', '/settings', '/integrations', '/project', '/sync']
 
 export function Topbar({
   nav_state,

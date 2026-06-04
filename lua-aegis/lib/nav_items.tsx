@@ -4,7 +4,7 @@ import { Widget, FolderWithFiles,
          UserRounded, Gift,
          LinkCircle, Settings,
          Notebook, PenNewSquare,
-         History }                  from '@solar-icons/react'
+         History, Pulse2 }          from '@solar-icons/react'
 
 export interface nav_item {
   href          : string
@@ -62,6 +62,13 @@ export const __nav_items: nav_item[] = [
     exact        : false,
     operator_only: true,
     icon         : (a) => <History       size={16} color={a ? '#fff' : 'rgba(255,255,255,0.35)'} weight="Bold" />,
+  },
+  {
+    href         : '/sync/system',
+    label        : 'System',
+    exact        : false,
+    operator_only: true,
+    icon         : (a) => <Pulse2        size={16} color={a ? '#fff' : 'rgba(255,255,255,0.35)'} weight="Bold" />,
   },
 ]
 

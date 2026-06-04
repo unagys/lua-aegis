@@ -213,6 +213,19 @@
   --check-ease-rotate     : cubic-bezier(0.22, 1, 0.36, 1);
   --check-ease-bob        : cubic-bezier(0.34, 1.35, 0.64, 1);
   --check-ease-path       : cubic-bezier(0.22, 1, 0.36, 1);
+  /* number pop-in (rolling digits) */
+  --digit-dur             : 500ms;
+  --digit-distance        : 8px;
+  --digit-stagger         : 70ms;
+  --digit-blur            : 2px;
+  --digit-ease            : cubic-bezier(0.34, 1.45, 0.64, 1);
+  --digit-dir-x           : 0;
+  --digit-dir-y           : 1;
+  /* console log line enter (new log slides up) */
+  --logline-dur           : 260ms;
+  --logline-distance      : 6px;
+  --logline-blur          : 1.5px;
+  --logline-ease          : cubic-bezier(0.22, 1, 0.36, 1);
   /* panel reveal */
   --panel-open-dur        : 400ms;
   --panel-close-dur       : 350ms;
@@ -380,6 +393,70 @@
   .t-success-check svg path { animation: none !important; stroke-dashoffset: 0 !important; }
 }
 
+/* - transitions.dev number pop-in: a changed digit re-enters with a slide+blur. used by the     - */
+/* - System tab stat cards via <AnimatedNumber> — only remounted (changed) digits replay, so a    - */
+/* - steady number stays put. direction (--digit-dir-y) is set inline per value: -1 on a rise      - */
+/* - (digit drops down into place), +1 on a fall (rises up).                                        - */
+@keyframes t-digit-pop-in {
+  0% {
+    transform: translate(
+      calc(var(--digit-distance) * var(--digit-dir-x)),
+      calc(var(--digit-distance) * var(--digit-dir-y))
+    );
+    opacity: 0;
+    filter: blur(var(--digit-blur));
+  }
+  100% { transform: translate(0, 0); opacity: 1; filter: blur(0); }
+}
+
+.t-digit-group {
+  display: inline-flex;
+  align-items: baseline;
+}
+.t-digit {
+  display: inline-block;
+  will-change: transform, opacity, filter;
+}
+.t-digit-group.is-animating .t-digit {
+  animation: t-digit-pop-in var(--digit-dur) var(--digit-ease) both;
+}
+.t-digit-group.is-animating .t-digit[data-stagger="1"] {
+  animation-delay: var(--digit-stagger);
+}
+.t-digit-group.is-animating .t-digit[data-stagger="2"] {
+  animation-delay: calc(var(--digit-stagger) * 2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .t-digit-group .t-digit { animation: none !important; }
+}
+
+/* - console log line enter: a newly-streamed log row slides up + fades + un-blurs once on mount.   - */
+/* - only fresh (streamed) lines get .t-logline — bulk snapshot/REST loads don't, so steady history  - */
+/* - doesn't flash. runs once per element (CSS animation doesn't restart on re-render).               - */
+@keyframes t-logline-in {
+  0%   { transform: translateY(var(--logline-distance)); opacity: 0; filter: blur(var(--logline-blur)); }
+  100% { transform: translateY(0);                       opacity: 1; filter: blur(0); }
+}
+.t-logline {
+  animation: t-logline-in var(--logline-dur) var(--logline-ease) both;
+  will-change: transform, opacity, filter;
+}
+@media (prefers-reduced-motion: reduce) {
+  .t-logline { animation: none !important; }
+}
+
+/* - "N new logs" pill that surfaces in the console when streamed lines arrive while scrolled up. - */
+/* - rises + fades in. centering is handled by a flex wrapper, so the keyframe is Y-only.          - */
+@keyframes t-pill-in {
+  0%   { transform: translateY(8px); opacity: 0; }
+  100% { transform: translateY(0);   opacity: 1; }
+}
+.t-newpill { animation: t-pill-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .t-newpill { animation: none !important; }
+}
+
 /* - reward key rows: staggered rise-in. nth-child delays cascade the rows; the entrance plays    - */
 /* - once on insert (a CSS animation doesn't restart on re-render), so the per-second countdown    - */
 /* - tick never re-triggers it. cap at 7 — deeper rows share the last delay.                        - */
@@ -446,6 +523,14 @@
 .docs-root samp,
 .docs-root .font-mono,
 .docs-root .font-mono * {
+  font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+}
+
+/* - operator System console: Geist Mono on the log viewer + ALL descendants (beats the global       - */
+/* - `* { font-family: var(--font-sans) }` goth rule). --font-geist-mono comes from the route layout - */
+/* - app/(dashboard)/sync/system/layout.tsx via GeistMono.variable.                                   - */
+.console-mono,
+.console-mono * {
   font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
 }
 

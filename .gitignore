@@ -23,3 +23,6 @@ backups/
 
 # brainstorming visual companion
 .superpowers/
+
+# - claude code skills — keep local, jangan di-ship ke github (kebanyakan bundled JS) - \\
+.github/skills/
