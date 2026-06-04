@@ -37,6 +37,8 @@ interface loader_error_entry {
   reason      : string
   ip_hash    ?: string
   hwid_hash  ?: string
+  prev_hwid_hash?: string
+  new_hwid_hash ?: string
   session_id ?: string
   key_prefix ?: string
   script_uuid?: string
@@ -51,6 +53,8 @@ interface loader_kick_entry {
   endpoint    : string
   ip_hash    ?: string
   hwid_hash  ?: string
+  prev_hwid_hash?: string
+  new_hwid_hash ?: string
   session_id ?: string
   discord_id ?: string | null
   key_prefix ?: string
@@ -487,6 +491,8 @@ export default function ExecFingerprintLogsPage() {
             ['Detail',     sel_err.detail],
             ['Script ID',  sel_err.script_uuid],
             ['HWID',       sel_err.hwid_hash],
+            ['HWID before', sel_err.prev_hwid_hash],
+            ['HWID after',  sel_err.new_hwid_hash],
             ['IP hash',    sel_err.ip_hash],
             ['Session',    sel_err.session_id],
             ['Key prefix', sel_err.key_prefix],
@@ -507,6 +513,8 @@ export default function ExecFingerprintLogsPage() {
             ['Discord ID', sel_kick.discord_id],
             ['Script ID',  sel_kick.script_uuid],
             ['HWID',       sel_kick.hwid_hash],
+            ['HWID before', sel_kick.prev_hwid_hash],
+            ['HWID after',  sel_kick.new_hwid_hash],
             ['IP hash',    sel_kick.ip_hash],
             ['Session',    sel_kick.session_id],
             ['Key prefix', sel_kick.key_prefix],

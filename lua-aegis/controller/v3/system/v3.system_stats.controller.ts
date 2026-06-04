@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import * as os                       from 'node:os'
 import { readFileSync }              from 'node:fs'
 import { accept_either_auth }        from '@core/security/accept_either_auth'
-import { account_by_id }             from '@core/database/dal/accounts'
+import { account_by_id, account_by_api_key } from '@core/database/dal/accounts'
 import { get_redis }                 from '@core/cache/redis'
 import { ws_count }                  from '@core/realtime/ws_registry'
 import {
@@ -96,6 +96,14 @@ async function __ping_node(base: string): Promise<node_status> {
 
 }
 
+// - mask an api key for display: first 4 + bullets + last 4. owner (discord id) is resolved - \\
+// - separately via account_by_api_key; the raw key never leaves the server.                  - \\
+function __mask_key(k: string): string {
+
+  return k.length <= 10 ? '••••' : `${k.slice(0, 4)}••••${k.slice(-4)}`
+
+}
+
 /**
  * @description GET /api/v3/system/stats — operator-only (single discord_id). returns the full
  *   runtime picture: { live, history, rps_series, console, nodes, redis, db }. all newest-last
@@ -154,6 +162,25 @@ export async function handle_system_stats(req: NextRequest): Promise<NextRespons
     sys_free_mb : __mb(__mem_available_bytes()),
   }
 
+  // - request analytics: resolve top api keys → owner (discord id) + mask; the raw token never - \\
+  // - leaves the server. each lookup best-effort (unknown / rotated token → owner null).        - \\
+  const __http_raw = read_http()
+  const __api_keys = await Promise.all(__http_raw.top_keys_raw.map(async __k => {
+    const __acc = await account_by_api_key(__k.key).catch(() => null)
+    return { key: __mask_key(__k.key), owner: __acc?.discord_id ?? null, count: __k.count }
+  }))
+  const __requests = {
+    total       : __http_raw.total,
+    errors      : __http_raw.errors,
+    since       : __http_raw.since,
+    top_paths   : __http_raw.top_paths,
+    statuses    : __http_raw.statuses,
+    regions     : __http_raw.regions,
+    methods     : __http_raw.methods,
+    top_uas     : __http_raw.top_uas,
+    top_api_keys: __api_keys,
+  }
+
   return NextResponse.json(
     models.ok_response({
       live      : __live,
@@ -163,7 +190,7 @@ export async function handle_system_stats(req: NextRequest): Promise<NextRespons
       nodes     : __nodes,
       redis     : __redis_status,
       db        : { ok: true, latency_ms: __db_ms },
-      requests  : read_http(),
+      requests  : __requests,
     }),
     { status: 200, headers: hdrs },
   )

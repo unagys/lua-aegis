@@ -256,7 +256,9 @@ export function RegionMap({ data }: region_map_props) {
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <span className="text-base leading-none">{find_opt(label.alpha2)?.flag ?? '📍'}</span>
-                <Card.Title style={{ letterSpacing: '-0.3px' }}>{label.name}</Card.Title>
+                <Card.Title style={{ letterSpacing: '-0.3px' }}>
+                  <span key={label.name} className="t-text-swap-in">{label.name}</span>
+                </Card.Title>
               </div>
               <Card.Description className="mt-0.5">
                 {label.count > 0
@@ -268,7 +270,9 @@ export function RegionMap({ data }: region_map_props) {
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <Earth size={15} color="rgba(255,255,255,0.4)" />
-                <Card.Title style={{ letterSpacing: '-0.3px' }}>Top Region</Card.Title>
+                <Card.Title style={{ letterSpacing: '-0.3px' }}>
+                  <span key="top-region" className="t-text-swap-in">Top Region</span>
+                </Card.Title>
               </div>
               <Card.Description className="mt-0.5">Visitors by country / region</Card.Description>
             </div>

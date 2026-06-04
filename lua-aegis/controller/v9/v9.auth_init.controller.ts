@@ -450,7 +450,8 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
       }
       return v9.v9_user_kick('hwid_mismatch', opts, ip_hash,
         'HWID Mismatch, this key is bound to a different device.',
-        { key_id: key_row.id, script_uuid, source: resolved.source })
+        { key_id: key_row.id, script_uuid, source: resolved.source,
+          prev_hwid_hash: key_row.hwid, new_hwid_hash: hwid })
     } else {
       // - key.hwid was non-null AND matches probed hwid: binding proven, tamper signals trusted. - \\
       __binding_proven = true

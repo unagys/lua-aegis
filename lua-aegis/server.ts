@@ -169,9 +169,21 @@ function __ensure_exec_log_subscriber(): void {
 // - needed (unlike the exec-log channel whose writers sit in separate Next route bundles).            - \\
 const __system_sockets = new Set<WS>()
 
-// - console lines buffered + flushed every 250ms so a chatty process doesn't spam every socket per   - \\
-// - line. only filled while at least one operator is watching (push_console still rings regardless).  - \\
+// - console lines micro-batched and flushed at the END of the current event-loop tick (setImmediate) - \\
+// - so the operator console is effectively REALTIME (no fixed delay) while a synchronous burst still   - \\
+// - coalesces into one frame. only filled while an operator is watching.                                - \\
 let __console_buf: unknown[] = []
+let __console_flush_scheduled = false
+
+function __flush_console(): void {
+
+  __console_flush_scheduled = false
+  if (__console_buf.length === 0) return
+  const __lines = __console_buf
+  __console_buf = []
+  if (__system_sockets.size > 0) __broadcast_system(JSON.stringify({ type: 'console', lines: __lines }))
+
+}
 
 /**
  * @description fan a JSON payload out to every connected System-tab socket. dead sockets skipped.
@@ -205,7 +217,10 @@ function __install_console_capture(): void {
       orig(...args)
       try {
         const __line = push_console(level, args)
-        if (__system_sockets.size > 0) __console_buf.push(__line)
+        if (__system_sockets.size > 0) {
+          __console_buf.push(__line)
+          if (!__console_flush_scheduled) { __console_flush_scheduled = true; setImmediate(__flush_console) }
+        }
       } catch { /* logging capture must never break logging */ }
     }
 
@@ -244,7 +259,10 @@ async function __boot() {
                       || (typeof req.headers['cf-connecting-ip'] === 'string' ? req.headers['cf-connecting-ip'] : '')
                       || req.socket.remoteAddress || ''
         const __cc  = req.headers['cf-ipcountry'] || req.headers['x-vercel-ip-country'] || req.headers['x-country-code'] || ''
-        record_http(req.method ?? 'GET', req.url ?? '/', res.statusCode, typeof __cc === 'string' ? __cc : '', __ip, Date.now() - __req_t0)
+        const __ua  = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : ''
+        const __auth = req.headers['authorization']
+        const __key  = (typeof __auth === 'string' && __auth.toLowerCase().startsWith('bearer ')) ? __auth.slice(7).trim() : ''
+        record_http(req.method ?? 'GET', req.url ?? '/', res.statusCode, typeof __cc === 'string' ? __cc : '', __ip, Date.now() - __req_t0, __ua, __key)
       } catch { /* analytics must never affect a response */ }
     })
     const __parsed_url = parse(req.url ?? '/', true)
@@ -602,16 +620,8 @@ async function __boot() {
   }, __SYS_SAMPLE_MS)
   if (typeof __sys_sampler.unref === 'function') __sys_sampler.unref()
 
-  // - flush buffered console lines to watching operators every 250ms (coalesced). the buffer only   - \\
-  // - fills while someone is connected (see __install_console_capture), so this is a no-op otherwise. - \\
-  const __CONSOLE_FLUSH_MS = 250
-  const __console_flusher = setInterval(() => {
-    if (__console_buf.length === 0) return
-    const __lines = __console_buf
-    __console_buf = []
-    if (__system_sockets.size > 0) __broadcast_system(JSON.stringify({ type: 'console', lines: __lines }))
-  }, __CONSOLE_FLUSH_MS)
-  if (typeof __console_flusher.unref === 'function') __console_flusher.unref()
+  // - console flushing is setImmediate-driven (see __flush_console at module scope) — realtime, no - \\
+  // - fixed-interval timer.                                                                          - \\
 
   // - on-demand heap dump via `kill -USR2 <pid>`. Node's standard mechanism — writes a              - \\
   // - .heapsnapshot file load-able di Chrome DevTools Memory tab. 2 snapshot diff (baseline +       - \\

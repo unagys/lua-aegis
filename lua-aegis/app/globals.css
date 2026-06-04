@@ -273,6 +273,20 @@
   transition: none;
 }
 
+/* - text swap (enter-only, React key-remount variant — same pattern as t-digit/t-logline).      - */
+/* - used for the live region-name label in RegionMap: new name blurs/slides in when it changes.  - */
+@keyframes t-text-swap-in {
+  from { transform: translateY(var(--text-swap-translate-y)); filter: blur(var(--text-swap-blur)); opacity: 0; }
+  to   { transform: translateY(0);                            filter: blur(0);                     opacity: 1; }
+}
+.t-text-swap-in {
+  display  : inline-block;
+  animation: t-text-swap-in var(--text-swap-dur) var(--text-swap-ease) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .t-text-swap-in { animation: none !important; }
+}
+
 /* - icon swap: cross-fade two icons in the same grid slot - */
 .t-icon-swap {
   position: relative;

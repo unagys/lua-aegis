@@ -24,5 +24,10 @@ backups/
 # brainstorming visual companion
 .superpowers/
 
-# - claude code skills — keep local, jangan di-ship ke github (kebanyakan bundled JS) - \\
+# - ai agent skills — keep local, jangan di-ship ke github (kebanyakan bundled JS) - \\
+# - file tetap ada di disk → claude/cursor/dll masih baca lokal, cuma gak ke-upload - \\
 .github/skills/
+.claude/skills/
+.agents/skills/
+.cursor/skills/
+.trae/skills/

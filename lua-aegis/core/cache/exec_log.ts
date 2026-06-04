@@ -167,6 +167,8 @@ export interface loader_error_entry {
   reason      : string                            // - audit reason / tamper label                       - \\
   ip_hash    ?: string
   hwid_hash  ?: string
+  prev_hwid_hash?: string                         // - hwid mismatch: HWID bound BEFORE this attempt      - \\
+  new_hwid_hash ?: string                         // - hwid mismatch: HWID presented in this attempt      - \\
   session_id ?: string
   key_prefix ?: string
   script_uuid?: string
@@ -231,6 +233,8 @@ export interface loader_kick_entry {
   endpoint    : string
   ip_hash    ?: string
   hwid_hash  ?: string
+  prev_hwid_hash?: string                         // - hwid mismatch: HWID bound BEFORE this attempt      - \\
+  new_hwid_hash ?: string                         // - hwid mismatch: HWID presented in this attempt      - \\
   session_id ?: string
   discord_id ?: string | null
   key_prefix ?: string

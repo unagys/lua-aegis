@@ -40,6 +40,8 @@ interface http_agg {
   statuses: Map<number, number>
   regions : Map<string, http_region_stat>
   methods : Map<string, number>
+  uas     : Map<string, number>
+  keys    : Map<string, number>
   total   : number
   errors  : number
   since   : number
@@ -245,22 +247,38 @@ export interface http_top_path    { path: string; count: number; err: number; av
 export interface http_status_stat { code: number; count: number }
 export interface http_region_count{ region: string; count: number; reqs: number }
 export interface http_method_stat { method: string; count: number }
+export interface http_ua_stat     { ua: string; count: number }
+export interface http_key_raw     { key: string; count: number }
 export interface http_snapshot {
-  total    : number
-  errors   : number
-  since    : number
-  top_paths: http_top_path[]
-  statuses : http_status_stat[]
-  regions  : http_region_count[]
-  methods  : http_method_stat[]
+  total       : number
+  errors      : number
+  since        : number
+  top_paths   : http_top_path[]
+  statuses    : http_status_stat[]
+  regions     : http_region_count[]
+  methods     : http_method_stat[]
+  top_uas     : http_ua_stat[]
+  top_keys_raw: http_key_raw[]
 }
 
 const __HTTP_PATH_CAP      = 500                   // - distinct normalized paths kept (evict smallest) - \\
 const __HTTP_REGION_IP_CAP = 5000                  // - max unique-IP hashes kept per region (bound mem) - \\
+const __HTTP_UA_CAP        = 300                   // - distinct user-agents kept                        - \\
+const __HTTP_KEY_CAP       = 200                   // - distinct api keys kept                           - \\
+
+// - evict the lowest-count entry from a string→number map when it's at cap (bound memory). - \\
+function __evict_min(m: Map<string, number>): void {
+
+  let __k: string | null = null
+  let __c = Infinity
+  for (const [__kk, __vv] of m) { if (__vv < __c) { __c = __vv; __k = __kk } }
+  if (__k) m.delete(__k)
+
+}
 
 function __empty_http(): http_agg {
 
-  return { paths: new Map(), statuses: new Map(), regions: new Map(), methods: new Map(), total: 0, errors: 0, since: Date.now() }
+  return { paths: new Map(), statuses: new Map(), regions: new Map(), methods: new Map(), uas: new Map(), keys: new Map(), total: 0, errors: 0, since: Date.now() }
 
 }
 
@@ -308,7 +326,7 @@ function __norm_path(raw: string): string {
  * @param {number} ms - request duration
  * @returns {void}
  */
-export function record_http(method: string, path: string, status: number, country: string, ip: string, ms: number): void {
+export function record_http(method: string, path: string, status: number, country: string, ip: string, ms: number, ua: string, api_key: string): void {
 
   const __h     = __state().http
   const __is_err = status >= 400
@@ -344,6 +362,17 @@ export function record_http(method: string, path: string, status: number, countr
     if (ip && __rs.users.size < __HTTP_REGION_IP_CAP) __rs.users.add(__ip_hash(ip))
   }
 
+  if (ua) {
+    const __u = ua.length > 180 ? ua.slice(0, 180) : ua
+    if (!__h.uas.has(__u) && __h.uas.size >= __HTTP_UA_CAP) __evict_min(__h.uas)
+    __h.uas.set(__u, (__h.uas.get(__u) ?? 0) + 1)
+  }
+
+  if (api_key) {
+    if (!__h.keys.has(api_key) && __h.keys.size >= __HTTP_KEY_CAP) __evict_min(__h.keys)
+    __h.keys.set(api_key, (__h.keys.get(api_key) ?? 0) + 1)
+  }
+
 }
 
 /**
@@ -373,9 +402,20 @@ export function read_http(): http_snapshot {
     .map(([method, count]) => ({ method, count }))
     .sort((a, b) => b.count - a.count)
 
+  const __top_uas = [...__h.uas.entries()]
+    .map(([ua, count]) => ({ ua, count }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 15)
+
+  const __top_keys_raw = [...__h.keys.entries()]
+    .map(([key, count]) => ({ key, count }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 12)
+
   return {
     total: __h.total, errors: __h.errors, since: __h.since,
     top_paths: __top_paths, statuses: __statuses, regions: __regions, methods: __methods,
+    top_uas: __top_uas, top_keys_raw: __top_keys_raw,
   }
 
 }

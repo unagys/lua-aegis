@@ -18,7 +18,7 @@ import { ProgressBar }                  from '@hui-component/progress'
 import {
   Pulse2, CpuBolt, ServerSquare, Bolt, Global,
   Magnifer, TrashBinMinimalistic, AltArrowDown,
-  CheckCircle, CloseCircle,
+  CheckCircle, CloseCircle, DangerTriangle, Command,
 }                                       from '@solar-icons/react'
 import { cn }                           from '@/lib/utils'
 import { RegionMap }                    from '@/app/(dashboard)/rewards/elements/region_map'
@@ -81,14 +81,18 @@ interface http_top_path    { path: string; count: number; err: number; avg_ms: n
 interface http_status_stat { code: number; count: number }
 interface http_region_count{ region: string; count: number; reqs: number }
 interface http_method_stat { method: string; count: number }
+interface http_ua_stat     { ua: string; count: number }
+interface http_api_key_stat{ key: string; owner: string | null; count: number }
 interface http_snapshot {
-  total    : number
-  errors   : number
-  since    : number
-  top_paths: http_top_path[]
-  statuses : http_status_stat[]
-  regions  : http_region_count[]
-  methods  : http_method_stat[]
+  total       : number
+  errors      : number
+  since       : number
+  top_paths   : http_top_path[]
+  statuses    : http_status_stat[]
+  regions     : http_region_count[]
+  methods     : http_method_stat[]
+  top_uas     : http_ua_stat[]
+  top_api_keys: http_api_key_stat[]
 }
 
 interface stats_payload {
@@ -190,35 +194,48 @@ function fmt_num(n: number | null | undefined): string {
 }
 
 /**
- * @description color a status code by class: 2xx emerald, 3xx blue, 4xx amber, 5xx rose.
+ * @description color a status code by class: 2xx blue, 3xx amber, 4xx pink, 5xx violet.
  * @param {number} code
  * @returns {string}
  */
 function status_color(code: number): string {
 
-  if (code >= 500) return '#fb7185'
-  if (code >= 400) return '#fbbf24'
-  if (code >= 300) return '#60a5fa'
-  return '#34d399'
+  if (code >= 500) return '#a78bfa'
+  if (code >= 400) return '#f472b6'
+  if (code >= 300) return '#fbbf24'
+  return '#3b82f6'
 
 }
 
-// - summary tile for the Requests tab (label + big value + sub). tone colors the value. - \\
-function ReqStat({ label, value, sub, tone }: {
-  label: string
-  value: string
-  sub  ?: string
-  tone ?: 'ok' | 'bad' | 'warn'
+// - summary tile for the Requests tab — mirrors the metrics StatCard (icon + label + ANIMATED   - \\
+// - rolling value + unit + sub) but WITHOUT the sparkline footer. tone colors the value.          - \\
+function ReqStat({ icon, label, value, unit, decimals, sub, tone }: {
+  icon     : React.ReactNode
+  label    : string
+  value    : number | null
+  unit    ?: string
+  decimals?: number
+  sub     ?: string
+  tone    ?: 'ok' | 'bad' | 'warn'
 }) {
 
   const __c = tone === 'bad' ? 'text-rose-400' : tone === 'warn' ? 'text-amber-300' : 'text-foreground'
 
   return (
-    <Card>
-      <Card.Content className="px-3.5 py-3">
-        <span className="text-[12px] text-foreground/40">{label}</span>
-        <div className={cn('mt-0.5 text-[1.5rem] font-medium tracking-tight tabular-nums', __c)}>{value}</div>
-        {sub && <span className="text-[11px] text-foreground/35 tabular-nums">{sub}</span>}
+    <Card className="relative overflow-hidden">
+      <Card.Content className="p-0">
+        <div className="flex flex-col gap-1 px-3.5 pt-3 pb-3">
+          <span className="flex items-center gap-1.5 text-[12px] text-foreground/40 min-w-0">
+            {icon}<span className="truncate">{label}</span>
+          </span>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="flex items-baseline gap-1 whitespace-nowrap">
+              <AnimatedNumber value={value} decimals={decimals} className={cn('text-[1.7rem] font-medium tracking-tight tabular-nums', __c)} />
+              {unit && <span className="text-[13px] text-foreground/40">{unit}</span>}
+            </span>
+            {sub && <span className="shrink-0 text-[11px] text-foreground/40 tabular-nums">{sub}</span>}
+          </div>
+        </div>
       </Card.Content>
     </Card>
   )
@@ -859,25 +876,17 @@ export default function SystemPage() {
           <div className="pt-5 space-y-5">
 
             <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
-              <ReqStat label="Total requests" value={fmt_num(__total)} sub={`since ${fmt_uptime(__since_s)}`} />
-              <ReqStat label="Error rate"     value={`${__rate.toFixed(1)}%`} sub={`${fmt_num(__errs)} errors`} tone={__rate >= 5 ? 'bad' : __rate > 0 ? 'warn' : 'ok'} />
-              <ReqStat label="Active users"   value={fmt_num(__region_users)} sub={`${(__r?.regions ?? []).length} regions`} />
-              <ReqStat label="Endpoints"      value={fmt_num((__r?.top_paths ?? []).length)} sub="tracked" />
+              <ReqStat icon={<Bolt size={13} color="#10b981" />}                     label="Total requests" value={__total} sub={`since ${fmt_uptime(__since_s)}`} />
+              <ReqStat icon={<DangerTriangle size={13} color="#fbbf24" weight="Bold" />} label="Error rate" value={__rate} decimals={1} unit="%" sub={`${fmt_num(__errs)} errors`} tone={__rate >= 5 ? 'bad' : __rate > 0 ? 'warn' : 'ok'} />
+              <ReqStat icon={<Global size={13} color="#3b82f6" />}                   label="Active users"   value={__region_users} sub={`${(__r?.regions ?? []).length} regions`} />
+              <ReqStat icon={<ServerSquare size={13} color="#8b5cf6" />}             label="Endpoints"      value={(__r?.top_paths ?? []).length} sub="tracked" />
             </div>
 
-            {/* active users by region — globe (same as reward top-region) */}
+            {/* region map — RegionMap renders its OWN Card.Header (Top Region / Visitors by  */}
+            {/* country / region) + Card.Content; parent only supplies the <Card> shell so the  */}
+            {/* header isn't doubled. matches the rewards-page usage.                            */}
             <Card>
-              <Card.Header>
-                <Card.Title style={{ letterSpacing: '-0.3px' }}>Active users by region</Card.Title>
-                <Card.Description className="mt-0.5">Approx unique visitors per country since uptime</Card.Description>
-              </Card.Header>
-              <Card.Content>
-                {(__r?.regions ?? []).length === 0 ? (
-                  <p className="py-12 text-center text-[14px] text-foreground/40">No region data yet (needs Cloudflare country headers).</p>
-                ) : (
-                  <RegionMap data={(__r?.regions ?? []).map(x => ({ region: x.region, count: x.count }))} />
-                )}
-              </Card.Content>
+              <RegionMap data={(__r?.regions ?? []).map(x => ({ region: x.region, count: x.count }))} />
             </Card>
 
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
@@ -925,13 +934,24 @@ export default function SystemPage() {
                   <Card.Description className="mt-0.5">Response classes + top codes (404, 403, …)</Card.Description>
                 </Card.Header>
                 <Card.Content className="space-y-4">
-                  <div className="grid grid-cols-4 gap-2">
-                    {__classes.map(({ c, count }) => (
-                      <div key={c} className="rounded-lg bg-white/[0.03] px-2.5 py-2 text-center">
-                        <div className="text-[1.1rem] font-medium tabular-nums" style={{ color: status_color(c * 100) }}>{fmt_num(count)}</div>
-                        <div className="text-[11px] text-foreground/40">{c}xx</div>
-                      </div>
-                    ))}
+                  <div className="space-y-2.5">
+                    <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-white/[0.05]">
+                      {(() => {
+                        const __ct = __classes.reduce((a, b) => a + b.count, 0) || 1
+                        return __classes.filter(d => d.count > 0).map(d => (
+                          <div key={d.c} style={{ width: `${(d.count / __ct) * 100}%`, background: status_color(d.c * 100) }} />
+                        ))
+                      })()}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                      {__classes.map(d => (
+                        <span key={d.c} className="inline-flex items-center gap-1.5 text-[13px]">
+                          <span className="size-2.5 rounded-full" style={{ background: status_color(d.c * 100) }} />
+                          <span className="text-foreground/45">{d.c}xx</span>
+                          <span className="font-medium tabular-nums text-foreground/80">{fmt_num(d.count)}</span>
+                        </span>
+                      ))}
+                    </div>
                   </div>
                   <div className="space-y-2">
                     {(__r?.statuses ?? []).length === 0
@@ -949,20 +969,103 @@ export default function SystemPage() {
 
             </div>
 
-            {/* methods — others */}
-            <Card>
-              <Card.Header>
-                <Card.Title style={{ letterSpacing: '-0.3px' }}>Methods</Card.Title>
-                <Card.Description className="mt-0.5">Request verb mix</Card.Description>
-              </Card.Header>
-              <Card.Content className="space-y-2">
-                {(__r?.methods ?? []).length === 0
-                  ? <p className="py-4 text-center text-[14px] text-foreground/40">—</p>
-                  : (__r?.methods ?? []).map(m => (
-                      <BarRow key={m.method} label={<span className="font-mono">{m.method}</span>} count={m.count} max={__method_max} color="#8b5cf6" />
-                    ))}
-              </Card.Content>
-            </Card>
+            {/* user agents + api keys */}
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+              <Card>
+                <Card.Header>
+                  <Card.Title style={{ letterSpacing: '-0.3px' }}>Top user agents</Card.Title>
+                  <Card.Description className="mt-0.5">Clients / executors by request volume</Card.Description>
+                </Card.Header>
+                <Card.Content>
+                  {(__r?.top_uas ?? []).length === 0 ? (
+                    <p className="py-8 text-center text-[14px] text-foreground/40">No user agents captured yet.</p>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {(__r?.top_uas ?? []).slice(0, 10).map((u, i) => (
+                        <div key={i} className="flex items-center gap-3">
+                          <span className="flex-1 truncate font-mono text-[12px] text-foreground/70" title={u.ua}>{u.ua}</span>
+                          <span className="shrink-0 text-[12px] tabular-nums text-foreground/55">{fmt_num(u.count)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </Card.Content>
+              </Card>
+
+              <Card>
+                <Card.Header>
+                  <Card.Title style={{ letterSpacing: '-0.3px' }}>Top API keys</Card.Title>
+                  <Card.Description className="mt-0.5">Bearer keys by volume (masked) + owner</Card.Description>
+                </Card.Header>
+                <Card.Content>
+                  {(__r?.top_api_keys ?? []).length === 0 ? (
+                    <p className="py-8 text-center text-[14px] text-foreground/40">No API-key traffic captured yet.</p>
+                  ) : (
+                    <Table>
+                      <Table.ScrollContainer>
+                        <Table.Content aria-label="Top API keys" className="min-w-[360px]">
+                          <Table.Header>
+                            <Table.Column id="key" isRowHeader>Key</Table.Column>
+                            <Table.Column id="owner">Owner</Table.Column>
+                            <Table.Column id="count">Reqs</Table.Column>
+                          </Table.Header>
+                          <Table.Body>
+                            {(__r?.top_api_keys ?? []).map((k, i) => (
+                              <Table.Row id={`${k.key}-${i}`} key={`${k.key}-${i}`}>
+                                <Table.Cell><span className="font-mono text-[12px] text-foreground/75">{k.key}</span></Table.Cell>
+                                <Table.Cell><span className="font-mono text-[12px] text-foreground/55">{k.owner ?? '—'}</span></Table.Cell>
+                                <Table.Cell><span className="tabular-nums text-foreground/70">{fmt_num(k.count)}</span></Table.Cell>
+                              </Table.Row>
+                            ))}
+                          </Table.Body>
+                        </Table.Content>
+                      </Table.ScrollContainer>
+                    </Table>
+                  )}
+                </Card.Content>
+              </Card>
+            </div>
+
+            {/* slowest endpoints + methods */}
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+              <Card>
+                <Card.Header>
+                  <Card.Title style={{ letterSpacing: '-0.3px' }}>Slowest endpoints</Card.Title>
+                  <Card.Description className="mt-0.5">Highest average latency (≥5 reqs)</Card.Description>
+                </Card.Header>
+                <Card.Content>
+                  {(() => {
+                    const __slow = [...(__r?.top_paths ?? [])].filter(p => p.count >= 5).sort((a, b) => b.avg_ms - a.avg_ms).slice(0, 10)
+                    return __slow.length === 0 ? (
+                      <p className="py-8 text-center text-[14px] text-foreground/40">Not enough data yet.</p>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {__slow.map((p, i) => (
+                          <div key={i} className="flex items-center gap-3">
+                            <span className="flex-1 truncate font-mono text-[12px] text-foreground/70" title={p.path}>{p.path}</span>
+                            <span className="shrink-0 text-[12px] tabular-nums text-amber-300/90">{p.avg_ms} ms</span>
+                          </div>
+                        ))}
+                      </div>
+                    )
+                  })()}
+                </Card.Content>
+              </Card>
+
+              <Card>
+                <Card.Header>
+                  <Card.Title style={{ letterSpacing: '-0.3px' }}>Methods</Card.Title>
+                  <Card.Description className="mt-0.5">Request verb mix</Card.Description>
+                </Card.Header>
+                <Card.Content className="space-y-2">
+                  {(__r?.methods ?? []).length === 0
+                    ? <p className="py-4 text-center text-[14px] text-foreground/40">—</p>
+                    : (__r?.methods ?? []).map(m => (
+                        <BarRow key={m.method} label={<span className="font-mono">{m.method}</span>} count={m.count} max={__method_max} color="#8b5cf6" />
+                      ))}
+                </Card.Content>
+              </Card>
+            </div>
 
           </div>
         )
@@ -1073,10 +1176,7 @@ export default function SystemPage() {
               size     ={30}
               className="console-mono h-[60vh] text-[12px] leading-relaxed"
             >
-              {__view_lines.length === 0 ? (
-                <p className="py-8 text-center text-foreground/40">No console output captured yet.</p>
-              ) : (
-                __view_lines.map(l => (
+              {__view_lines.map(l => (
                   <div
                     key      ={l.__k}
                     className={cn('flex gap-2 px-3 py-0.5 hover:bg-white/[0.02]', l.__fresh && 't-logline')}
@@ -1093,9 +1193,20 @@ export default function SystemPage() {
                       ))}
                     </span>
                   </div>
-                ))
-              )}
+                ))}
             </ScrollShadow>
+
+            {__view_lines.length === 0 && (
+              <div
+                className="pointer-events-none absolute inset-x-0 top-0 px-3.5 pt-3.5"
+                style={{ fontFamily: 'var(--font-sans)' }}
+              >
+                <div className="flex flex-col items-start gap-2 text-foreground/40">
+                  <Command size={26} weight="Linear" color="rgba(255,255,255,0.4)" />
+                  <p className="text-[14px]">No console output captured yet.</p>
+                </div>
+              </div>
+            )}
 
             {unseen > 0 && (
               <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">

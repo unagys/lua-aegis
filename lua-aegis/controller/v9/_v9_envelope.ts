@@ -179,28 +179,35 @@ export function v9_user_kick(
   const __hwid    = (typeof meta?.hwid_hash  === 'string' ? meta.hwid_hash  : undefined) ?? opts.exec_ctx?.hwid_hash
   const __script  =  typeof meta?.script_uuid === 'string' ? meta.script_uuid : undefined
   const __discord =  opts.exec_ctx?.discord_id ?? undefined
+  // - hwid mismatch only: the bound (before) + presented (after) HWID hashes, threaded from the call site. - \\
+  const __prev_hwid = typeof meta?.prev_hwid_hash === 'string' ? meta.prev_hwid_hash : undefined
+  const __new_hwid  = typeof meta?.new_hwid_hash  === 'string' ? meta.new_hwid_hash  : undefined
   exec_log.record_loader_error({
-    endpoint   : opts.endpoint,
+    endpoint     : opts.endpoint,
     reason,
     ip_hash,
-    key_prefix : opts.extra?.key_prefix,
-    session_id : opts.extra?.session_id,
-    hwid_hash  : __hwid,
-    script_uuid: __script,
-    detail     : user_message,
+    key_prefix   : opts.extra?.key_prefix,
+    session_id   : opts.extra?.session_id,
+    hwid_hash    : __hwid,
+    prev_hwid_hash: __prev_hwid,
+    new_hwid_hash : __new_hwid,
+    script_uuid  : __script,
+    detail       : user_message,
   })
   // - kick-log: a real Aegis kick card the player saw (`! <message>`). message-centric operator view. - \\
   exec_log.record_loader_kick({
-    kind       : 'kick',
-    message    : user_message,
+    kind         : 'kick',
+    message      : user_message,
     reason,
-    endpoint   : opts.endpoint,
+    endpoint     : opts.endpoint,
     ip_hash,
-    key_prefix : opts.extra?.key_prefix,
-    session_id : opts.extra?.session_id,
-    hwid_hash  : __hwid,
-    discord_id : __discord,
-    script_uuid: __script,
+    key_prefix   : opts.extra?.key_prefix,
+    session_id   : opts.extra?.session_id,
+    hwid_hash    : __hwid,
+    prev_hwid_hash: __prev_hwid,
+    new_hwid_hash : __new_hwid,
+    discord_id   : __discord,
+    script_uuid  : __script,
   })
 
   return new NextResponse(`! ${user_message}`, {
