@@ -32,6 +32,23 @@ const __HOST_DOCS     = __host_from(env.docs_url)
 const __HOST_SDK      = __host_from(env.sdk_url)
 const __HOST_REDIRECT = __host_from(env.redirect_url)
 
+// - regional auth-node hosts (from AUTH_NODES, e.g. sg1-auth.luaegis.net). these serve ONLY the     - \\
+// - loader's v9 auth surface — dashboard, marketing, /api/v3, login etc. all 404 here. derived from  - \\
+// - the same AUTH_NODES list /server/sync advertises, so there's a single source of truth. a node    - \\
+// - host that collides with another subdomain (api/ads/loader/app/…) is dropped — that subdomain's   - \\
+// - broader rules win, and we only lock down hosts dedicated to auth nodes.                           - \\
+const __strip_port = (s: string) => s.split(':')[0]
+const __KNOWN_SUBDOMAIN_HOSTS = new Set(
+  [env.api_url, env.ads_url, env.loader_url, env.docs_url, env.sdk_url, env.redirect_url, env.app_url]
+    .map(u => __strip_port(__host_from(u)))
+    .filter(Boolean),
+)
+const __AUTH_HOSTS = new Set(
+  env.auth_nodes
+    .map(u => __strip_port(__host_from(u)))
+    .filter(h => h && !__KNOWN_SUBDOMAIN_HOSTS.has(h) && h !== 'www.luaegis.net'),
+)
+
 // - regex matchers per subdomain. dev path resolution is identical across hosts so these all run    - \\
 // - against the same routes. matchers err on the side of permissive: missing match = 404 in prod.   - \\
 const __is_loader_path = (p: string): boolean =>
@@ -48,6 +65,18 @@ const __is_ads_path = (p: string): boolean =>
 // - api subdomain owns /api/v3/* EXCEPT /api/v3/r/* (reward public, lives on ads.luaegis.net). - \\
 const __is_api_path = (p: string): boolean =>
   p.startsWith('/api/v3/') && !p.startsWith('/api/v3/r/')
+
+// - auth subdomain (regional auth node) owns exactly what the loader fetches against a resolved node: - \\
+// -   /api/v9/*           — v9 auth flow (init/start/heartbeat/pl/proxy/script_serve)                 - \\
+// -   /scripts/v4/req/*   — bootstrap modules the loader re-fetches from the resolved node            - \\
+// -   /ws/session/*       — heartbeat WebSocket upgrade                                                - \\
+// -   /server/sync        — node list + clock skew (entry point to node selection)                    - \\
+// - nothing else (dashboard / marketing / /api/v3 / login) is reachable on an auth host.              - \\
+const __is_auth_path = (p: string): boolean =>
+  p.startsWith('/api/v9/')         ||
+  p.startsWith('/scripts/v4/req/') ||
+  p.startsWith('/ws/session/')     ||
+  p === '/server/sync'
 
 // - docs subdomain owns the public documentation site rooted at /docs. - \\
 const __is_docs_path = (p: string): boolean =>
@@ -70,9 +99,11 @@ const __is_main_path = (p: string): boolean =>
 
 // - is the request's Host one of the recognised subdomains? unknown hosts (e.g. preview deploys, - \\
 // - direct-IP probes) are passed through without filtering so we don't 404 on legitimate test traffic. - \\
-function __subdomain_for(host: string): 'api' | 'ads' | 'loader' | 'docs' | 'sdk' | 'redirect' | 'main' | 'unknown' {
+function __subdomain_for(host: string): 'api' | 'ads' | 'loader' | 'docs' | 'sdk' | 'redirect' | 'auth' | 'main' | 'unknown' {
   const __h = host.toLowerCase().split(':')[0]
   const __strip = (s: string) => s.split(':')[0]
+  // - auth nodes checked first: a dedicated regional-auth host must never fall through to 'main'. - \\
+  if (__AUTH_HOSTS.has(__h))            return 'auth'
   if (__h === __strip(__HOST_API))      return 'api'
   if (__h === __strip(__HOST_ADS))      return 'ads'
   if (__h === __strip(__HOST_LOADER))   return 'loader'
@@ -372,7 +403,7 @@ function apply_cf_cache_headers(res: NextResponse, pathname: string): NextRespon
  * @param {'api' | 'ads' | 'loader' | 'main' | 'unknown'} sub
  * @returns {void}
  */
-function __apply_cors_headers(res: NextResponse, req: NextRequest, sub: 'api' | 'ads' | 'loader' | 'docs' | 'sdk' | 'redirect' | 'main' | 'unknown'): void {
+function __apply_cors_headers(res: NextResponse, req: NextRequest, sub: 'api' | 'ads' | 'loader' | 'docs' | 'sdk' | 'redirect' | 'auth' | 'main' | 'unknown'): void {
 
   if (sub !== 'api') return
   const __origin = req.headers.get('origin') ?? ''
@@ -544,6 +575,7 @@ export async function middleware(req: NextRequest) {
     if (__sub === 'docs'     && !__is_docs_path(pathname))     return new NextResponse('Not Found', { status: 404 })
     if (__sub === 'sdk'      && !__is_sdk_path(pathname))      return new NextResponse('Not Found', { status: 404 })
     if (__sub === 'redirect' && !__is_redirect_path(pathname)) return new NextResponse('Not Found', { status: 404 })
+    if (__sub === 'auth'     && !__is_auth_path(pathname))     return new NextResponse('Not Found', { status: 404 })
     if (__sub === 'main'     && !__is_main_path(pathname))     return new NextResponse('Not Found', { status: 404 })
 
     // - CORS preflight on the api subdomain. dashboard JS at luaegis.net does cross-origin fetch to - \\

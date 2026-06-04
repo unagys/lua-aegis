@@ -889,7 +889,10 @@ export default function SystemPage() {
               <RegionMap data={(__r?.regions ?? []).map(x => ({ region: x.region, count: x.count }))} />
             </Card>
 
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+            {/* requests detail — masonry (CSS multicol): cards flow into 2 columns and pack   */}
+            {/* tight top-to-bottom, so a short card's leftover space is filled by the next      */}
+            {/* card instead of stretching. break-inside-avoid keeps each card whole.            */}
+            <div className="columns-1 xl:columns-2 gap-3 [&>*]:mb-3 [&>*]:break-inside-avoid">
 
               {/* top endpoints */}
               <Card>
@@ -967,10 +970,6 @@ export default function SystemPage() {
                 </Card.Content>
               </Card>
 
-            </div>
-
-            {/* user agents + api keys */}
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
               <Card>
                 <Card.Header>
                   <Card.Title style={{ letterSpacing: '-0.3px' }}>Top user agents</Card.Title>
@@ -1024,10 +1023,6 @@ export default function SystemPage() {
                   )}
                 </Card.Content>
               </Card>
-            </div>
-
-            {/* slowest endpoints + methods */}
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
               <Card>
                 <Card.Header>
                   <Card.Title style={{ letterSpacing: '-0.3px' }}>Slowest endpoints</Card.Title>
