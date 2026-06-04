@@ -1626,7 +1626,13 @@ lua_aegis.security.anti_tamper = function()
     if __sealed_isfunctionhooked then
         local function __scan(__tbl, __label)
             for __k, __v in stdlib.pairs(__tbl) do
-                if stdlib.type(__v) == 'function' then
+                -- - skip loadstring/load: the loader ITSELF restorefunction()s them in unhook_loaders     - \\
+                -- - before every execute. many executors keep a fn MARKED "hooked" after any hook/restore - \\
+                -- - call, even once behaviour is back to pristine → isfunctionhooked(loadstring) returns   - \\
+                -- - true on the 2nd execute (or after a prior run in the same session) → false tamper-5.   - \\
+                -- - that's the "double execute / random" kick. loadstring-hook stays covered by            - \\
+                -- - unhook_loaders + loadstring_probe + the frame-gap, so dropping it here is net-neutral.  - \\
+                if stdlib.type(__v) == 'function' and __k ~= 'loadstring' and __k ~= 'load' then
                     local __ok, __hooked = stdlib.pcall(__sealed_isfunctionhooked, __v)
                     if __ok and __hooked == true then return __label .. '.' .. __k end
                 end
@@ -2655,7 +2661,18 @@ do
         if not stdlib.rawequal(lua_aegis.security.anti_tamper, __snap_wrapped_anti_tamper) then
             return false, 'identity:anti_tamper_swapped'
         end
-        return __snap_orig_gated()
+        local __g_ok, __g_reason = __snap_orig_gated()
+        -- - TEMP DIAG (remove after root-cause): surface the exact anti_tamper reason to the executor    - \\
+        -- - console via warn() — NOT gated on dev_mode (dev_mode bypasses anti_tamper entirely, so the   - \\
+        -- - normal dev.log path can never show a real tamper). reason strings carry no secrets. lets a    - \\
+        -- - double-execute / random false-tamper be root-caused live. delete this block once identified.  - \\
+        if not __g_ok then
+            stdlib.pcall(function()
+                local __w = stdlib.rawget(_G, 'warn') or print
+                __w('[aegis-diag] tamper=' .. stdlib.tostring(__g_reason))
+            end)
+        end
+        return __g_ok, __g_reason
     end
 
 end
@@ -3966,11 +3983,10 @@ lua_aegis.bootstrapper.steps = {
         -- - the loader thread is never crashed and never blocks; heartbeat keeps running even when   - \\
         -- - the script yields forever. cdn_key passes as the first arg; the newcclosure wrap on      - \\
         -- - __script_function above is preserved (same ref handed off).                              - \\
-        -- - weave (audit C1.a): the woven body's `__uw("salt","ct")` calls run INSIDE the Luraph VM and  - \\
-        -- - resolve __uw as a GLOBAL — the SAME way the body resolves game/workspace/task (which work). a  - \\
-        -- - chunk-fn setfenv and an outer lexical local both miss the Luraph VM's _ENV; MUTATING the shared - \\
-        -- - executor global table the VM reads from does reach it. publish the decoder there before spawn. - \\
-        -- - the wrapper's sentinel still uses the local UW vararg, so it's unaffected. woven only.          - \\
+        -- - weave (audit C1.a): TEMP — publish __uw to getgenv for the woven body (Luraph dynamic env).  - \\
+        -- - KNOWN security hole (env logger can read getgenv().__uw) — kept ONLY for this diagnostic pass - \\
+        -- - so woven scripts still run while we root-cause the double-execute tamper. REPLACE with the     - \\
+        -- - secure chunk-local delivery (wrap_script_static `local __uw`) + re-upload in the final pass.   - \\
         if __uw_fn then
             stdlib.pcall(function()
                 local __g = (stdlib.type(getgenv) == 'function') and getgenv() or _G
