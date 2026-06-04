@@ -3935,6 +3935,28 @@ lua_aegis.bootstrapper.steps = {
             return false
         end
 
+        -- - weave (audit C1.a): expose the __uw decoder to the woven body. the wrapper's own setfenv(1, - \\
+        -- - ...) runs INSIDE a pcall'd anon, so it sets THAT closure's env (level 1), never the chunk —  - \\
+        -- - the body's free `__uw("salt","ct")` then resolves to a nil global → "attempt to call a nil    - \\
+        -- - value". fix it loader-side: put __uw on the chunk FUNCTION's env (scoped table, real globals  - \\
+        -- - fall through __index). MUST run before the newcclosure wrap below (can't setfenv a C closure). - \\
+        -- - fall back to the executor global table (getgenv/_G) if setfenv is unavailable. only when woven - \\
+        -- - (__uw_fn present) — un-woven scripts are byte-identical to before.                              - \\
+        if __uw_fn then
+            local __uw_env_set = false
+            if stdlib.type(setfenv) == 'function' and stdlib.type(getfenv) == 'function' then
+                __uw_env_set = stdlib.pcall(function()
+                    setfenv(__script_function, stdlib.setmetatable({ ['__uw'] = __uw_fn }, { __index = getfenv(__script_function) }))
+                end)
+            end
+            if not __uw_env_set then
+                stdlib.pcall(function()
+                    local __g = (stdlib.type(getgenv) == 'function') and getgenv() or _G
+                    __g['__uw'] = __uw_fn
+                end)
+            end
+        end
+
         -- - newcclosure wrap the loaded user script: kills debug.getproto / debug.getconstants /       - \\
         -- - debug.getupvalues introspection on it. attacker can't enumerate nested fns or extract       - \\
         -- - constant string literals from the user script chunk. uses __sealed_newcclosure (mutation-   - \\
