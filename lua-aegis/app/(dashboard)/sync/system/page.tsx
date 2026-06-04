@@ -928,7 +928,7 @@ export default function SystemPage() {
               </Card>
 
               {/* status codes — API analytics */}
-              <Card>
+              <Card className="self-start">
                 <Card.Header>
                   <Card.Title style={{ letterSpacing: '-0.3px' }}>Status codes</Card.Title>
                   <Card.Description className="mt-0.5">Response classes + top codes (404, 403, …)</Card.Description>
@@ -1198,11 +1198,11 @@ export default function SystemPage() {
 
             {__view_lines.length === 0 && (
               <div
-                className="pointer-events-none absolute inset-x-0 top-0 px-3.5 pt-3.5"
+                className="pointer-events-none absolute inset-0 grid place-items-center"
                 style={{ fontFamily: 'var(--font-sans)' }}
               >
                 <div className="flex flex-col items-start gap-2 text-foreground/40">
-                  <Command size={26} weight="Linear" color="rgba(255,255,255,0.4)" />
+                  <Command size={28} weight="Linear" color="rgba(255,255,255,0.4)" />
                   <p className="text-[14px]">No console output captured yet.</p>
                 </div>
               </div>
