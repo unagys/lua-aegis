@@ -6,6 +6,7 @@ import * as session_store            from '@core/security/session_store'
 import * as sessions_dal             from '@core/database/dal/sessions'
 import * as outbound                 from '@core/database/dal/outbound_messages'
 import * as ws_registry              from '@core/realtime/ws_registry'
+import * as exec_log                 from '@core/cache/exec_log'
 import { derive_envelope_key }       from '@core/crypto/envelope'
 import * as v9                       from './_v9_envelope'
 import * as blacklist               from '@core/blacklist/blacklist_config'
@@ -136,12 +137,14 @@ export async function handle_v9_heartbeat(req: NextRequest): Promise<NextRespons
     // - mobile / DHCP / VPN roaming. audit-only, then refresh the bound IP so the same roam doesn't      - \\
     // - re-audit on every subsequent beat. bound HWID is intentionally left as-is (no longer enforced).  - \\
     audit.audit_auth_failure({ reason: __binding === 'mismatch' ? 'binding_mismatch' : 'ip_roamed', endpoint: 'v9.heartbeat', ip_hash, session_id })
+    exec_log.record_loader_error({ endpoint: 'v9.heartbeat', reason: __binding === 'mismatch' ? 'binding_mismatch' : 'ip_roamed', ip_hash, session_id, new_hwid_hash: probe_hwid, detail: 'binding drift (audit-only, not enforced)' })
     await sessions_dal.session_update_bound_ip(session_id, __raw_session.project_id ?? '', ip_hash).catch(() => {})
   }
   if (__binding === 'unbound') {
     // - v9 endpoint hit a session that was created without bindings (shouldn't happen post-migration  - \\
     // - 034 + post-deploy of v9.start). audit + accept; if it persists we have a bug.                  - \\
     audit.audit_auth_failure({ reason: 'binding_unbound', endpoint: 'v9.heartbeat', ip_hash, session_id })
+    exec_log.record_loader_error({ endpoint: 'v9.heartbeat', reason: 'binding_unbound', ip_hash, session_id, detail: 'session created without binding' })
   }
 
   // !!! SCHEDULED-KICK GATE (mirrors v8.heartbeat.controller.ts) !!! \\

@@ -4,6 +4,7 @@ import * as middleware                from '@core/security/requestGuard'
 import * as ak1                       from '@core/crypto/ak1'
 import * as hash                      from '@core/crypto/hash'
 import * as audit                     from '@core/logger/audit'
+import * as exec_log                  from '@core/cache/exec_log'
 import * as session_store             from '@core/security/session_store'
 import * as sessions_dal              from '@core/database/dal/sessions'
 import * as activity_dal              from '@core/database/dal/activity'
@@ -214,6 +215,7 @@ export async function handle_v9_auth_start(
     const __rl_start = check_rate_limit(rl_key_ip('v9.start', ip), __START_RATE_WINDOW_MS, __START_RATE_MAX_IP)
     if (!__rl_start.allowed) {
       audit.audit_auth_failure({ reason: 'rate_limit_key', endpoint: 'v9.start', ip_hash: __ip_hash, metadata: { stage: 'rate_limit' } })
+      exec_log.record_loader_error({ endpoint: 'v9.start', reason: 'rate_limit', ip_hash: __ip_hash, detail: 'per-IP velocity guard (429)' })
       return new NextResponse('! rate_limit', { status: 429, headers: { ...__NO_CACHE_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' } })
     }
   }

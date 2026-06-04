@@ -1231,6 +1231,54 @@ lua_aegis.http = {}
 -- - buat nilai yang dikirim ke server biar tahan clock skew. offset 0 sampai __sync_nodes jalan.  - \\
 lua_aegis.server_time = function() return os.time() + __clock_offset end
 
+-- - operator testing-mode (server-gated via /init __testing_mode): stream verbose loader-flow lines to - \\
+-- - the operator console via POST /api/v9/tlog. fire-and-forget + pcall'd + gated on __testing_emit, so - \\
+-- - a normal session (flag stays false) does ZERO extra work / network. non-secret text; plain JSON.   - \\
+-- - calls lua_aegis.http_request directly (NOT a new lua_aegis.http.* member) so anti_tamper's member   - \\
+-- - scan is unaffected.                                                                                  - \\
+local __testing_emit    = false
+local __testing_session = ''
+local __testing_buf     = {}
+local __TESTING_BUF_MAX = 60
+
+local function __tlog_post(lines)
+    task.spawn(function()
+        lua_aegis.stdlib.pcall(function()
+            lua_aegis.http_request({
+                Url     = __resolved_base_url .. '/api/v9/tlog',
+                Method  = 'POST',
+                Headers = { ['Content-Type'] = 'application/json' },
+                Body    = lua_aegis.json.encode({ session_id = __testing_session, lines = lines }),
+            })
+        end)
+    end)
+end
+
+-- - emit a verbose line. BEFORE /init reveals testing-mode we don't yet know if this session is in   - \\
+-- - scope, so we BUFFER (capped). a normal session never flushes it (zero network); a testing session - \\
+-- - flushes the buffer when __arm_testing fires, so the console shows the full flow from step 1.        - \\
+local function __emit_test(level, tag, msg)
+    local __line = { level = level, tag = tag, message = msg }
+    if __testing_emit then
+        __tlog_post({ __line })
+    elseif #__testing_buf < __TESTING_BUF_MAX then
+        __testing_buf[#__testing_buf + 1] = __line
+    end
+end
+
+-- - called once /init reveals __testing_mode: arm (or discard the buffer when off) + flush the      - \\
+-- - pre-/init lines in one batch. live emits thereafter.                                             - \\
+local function __arm_testing(session_id, on)
+    __testing_session = session_id or ''
+    if not on then __testing_buf = {} return end
+    __testing_emit = true
+    if #__testing_buf > 0 then
+        local __batch = __testing_buf
+        __testing_buf = {}
+        __tlog_post(__batch)
+    end
+end
+
 lua_aegis.http.get_encrypted = function(url, key)
 
     local request_success, request_response = lua_aegis.stdlib.pcall(lua_aegis.http_request, {
@@ -2469,6 +2517,22 @@ lua_aegis.security.kick_by_key = function(key, desc_override)
     __maybe_edit_auth_failed_badge()
 
     local entry = lua_aegis.kick_message[key]
+
+    -- - operator telemetry: report EVERY local kick (code + message) so the dashboard log captures   - \
+    -- - kicks the loader decided itself (invalid_key, bootstrap_missing, connection_failed, ...). fire- \
+    -- - and-forget, pcall-wrapped — never blocks the kick. skip 'anti_tamper' (already reported via    - \
+    -- - __send_tamper_report(5) → avoid a double entry). guarded so an ultra-early kick (before the     - \
+    -- - bootstrapper is built) just no-ops instead of erroring.                                          - \
+    if key ~= 'anti_tamper' then
+        pcall(function()
+            local __br = lua_aegis.bootstrapper
+            if __br and type(__br.__send_kick_report) == 'function' then
+                local __msg = desc_override or (type(entry) == 'table' and entry.desc) or ''
+                __br.__send_kick_report(key, __msg)
+            end
+        end)
+    end
+
     if type(entry) ~= 'table' then
         return lua_aegis.security.kick('Error', 'An unexpected error occurred. Please re-execute the script.')
     end
@@ -2921,6 +2985,87 @@ if type(__sealed_newcclosure) == 'function' then
     end
 end
 
+-- - __send_kick_report — telemetry sibling of __send_tamper_report. fire-and-forget /v9/init      - \
+-- - carrying a `kr` field (reason code + kick-card message) instead of `tamper`. server LOGS it to - \
+-- - the operator dashboard WITHOUT banning, so kicks the loader decides locally (invalid_key,       - \
+-- - bootstrap_missing, connection_failed, script_load_failed, ...) still surface in the log. wire    - \
+-- - shape is indistinguishable from a real /init to anyone who can't decrypt the AK1+envelope wrap.   - \
+-- - all errors swallowed via pcall — a report failure must NEVER block the kick it's reporting.        - \
+lua_aegis.bootstrapper.__send_kick_report = function(reason_code, message, user_key_override)
+
+    pcall(function()
+
+        local stdlib = lua_aegis.stdlib
+        local config = lua_aegis.config
+
+        -- - resolve a key for the AK1 wrap (same precedence as __send_tamper_report). - \
+        local __k
+        if stdlib.type(user_key_override) == 'string' and #user_key_override == config.key_length then
+            __k = user_key_override
+        elseif stdlib.type(script_key) == 'string' and #script_key == config.key_length then
+            __k = script_key
+        else
+            local hex = '0123456789abcdef'
+            local parts = {}
+            for i = 1, 32 do
+                local pos = stdlib.math.random(1, 16)
+                parts[i] = hex:sub(pos, pos)
+            end
+            __k = stdlib.table.concat(parts)
+        end
+
+        local __hwid = (lua_aegis.hwid and lua_aegis.hwid.get) and lua_aegis.hwid.get() or '?'
+        local __exec = (identifyexecutor and identifyexecutor()) or 'Unknown'
+        local __sid  = (lua_aegis_bsdata_snapshot and lua_aegis_bsdata_snapshot[13]) or '00000000-0000-0000-0000-000000000000'
+        local __pid  = stdlib.tostring(game.PlaceId or 0)
+
+        local __player_name = 'Unknown'
+        stdlib.pcall(function()
+            local __n = lua_aegis.services and lua_aegis.services.player and lua_aegis.services.player.Name
+            if stdlib.type(__n) == 'string' and #__n > 0 then __player_name = __n end
+        end)
+
+        -- - sanitize + cap so the report stays small (server re-slices c→64 / m→300). - \
+        local __code = stdlib.type(reason_code) == 'string' and reason_code:sub(1, 64) or 'unknown'
+        local __msg  = stdlib.type(message)     == 'string' and message:sub(1, 200)    or ''
+
+        local __body = {
+            p  = __sid .. '|' .. __pid,
+            h  = __hwid,
+            d  = __exec,
+            r  = 'XX',
+            v  = stdlib.tostring(config.version or '0'):gsub('%.', ''),
+            u  = __player_name,
+            kr = { c = __code, m = __msg },
+        }
+
+        local __envelope_str = lua_aegis._bs_seal(__body)
+        local __token        = lua_aegis.ak1.encrypt(__envelope_str, __k)
+        local __url          = stdlib.string.format(
+            '%s/api/v9/auth/init?t=%s&k=%s',
+            __sealed_base_url, __token, __k
+        )
+
+        lua_aegis.stdlib.pcall(lua_aegis.http_request, {
+            Url    = __url,
+            Method = 'GET',
+        })
+
+    end)
+
+end
+
+-- !!! newcclosure wrap __send_kick_report — same protection as __send_tamper_report !!! \\
+if type(__sealed_newcclosure) == 'function' then
+    local __orig = lua_aegis.bootstrapper.__send_kick_report
+    if type(__orig) == 'function' then
+        local __ok, __new = pcall(__sealed_newcclosure, __orig)
+        if __ok and type(__new) == 'function' then
+            lua_aegis.bootstrapper.__send_kick_report = __new
+        end
+    end
+end
+
 --#endregion ═══════════════════════════════════════════════════════════════════════════════
 --#region ══╗ Init Macros ╔═════════════════════════════════════════════════════════════════
 -- - LGS macros — single place that wires every `LGS_*` global the user script can read.        - \\
@@ -2961,6 +3106,10 @@ lua_aegis.bootstrapper.init_macros = function(ctx)
     -- - so we don't pay UserGameSettings I/O twice; fall back to a fresh call if missing.       - \
     LGS_SessionID         = ctx.session_id
     LGS_CurrentHWID       = ctx.local_hwid or lua_aegis.hwid.get()
+
+    -- - operator testing-mode: arm (+ flush pre-/init buffer) when the server flagged this session. - \
+    __arm_testing(ctx.session_id, init_response.__testing_mode == true)
+    __emit_test('info', 'init', 'auth complete · ' .. stdlib.tostring(LGS_ScriptName or '') .. ' · region=' .. stdlib.tostring(init_response.__region or '?'))
 
     -- - aliases for back-compat (older scripts use the longer names) - \
     LGS_LinkedDiscordID   = LGS_DiscordID
@@ -3861,9 +4010,11 @@ lua_aegis.bootstrapper.steps = {
         local __script_source = lua_aegis.ak1.decrypt_b64(__decrypt_blob, __decrypt_key)
         if not __script_source then
             lua_aegis.dev.log('cdn', 'FATAL: cdn decrypt failed')
+            __emit_test('error', 'decrypt', 'cdn decrypt failed')
             __sealed_kick_by_key('script_load_failed')
             return false
         end
+        __emit_test('info', 'execute', 'script decrypted (' .. lua_aegis.stdlib.tostring(#__script_source) .. ' bytes) · executing')
 
         -- - weave (audit C1.a): decrypt the per-session weave key W (field g) with rk, build the __uw     - \\
         -- - decoder the wrapper takes as its 2nd vararg. absent g / failed decrypt → nil → loader hands   - \\
@@ -4568,8 +4719,11 @@ lua_aegis.bootstrapper.run = function()
     }
 
     if not __sealed_validate_bsdata(ctx)   then return end
+    __emit_test('info', 'flow', 'bsdata validated')
     if not __sealed_resolve_user_key(ctx)  then return end
+    __emit_test('info', 'flow', 'user key resolved' .. (ctx.is_ffa_mode and ' (ffa)' or ''))
     if not __sealed_anti_tamper_gate(ctx)  then return end
+    __emit_test('info', 'tamper', 'anti-tamper passed')
 
     -- - prep state shared across the remaining steps. computed AFTER anti-tamper so a hooked - \
     -- - environment can never see these intermediate values.                                  - \
@@ -4590,13 +4744,17 @@ lua_aegis.bootstrapper.run = function()
 
     -- - sync sebelum request sesi pertama: set __resolved_base_url + __clock_offset. never aborts. - \\
     __sealed_sync_nodes(ctx)
+    __emit_test('info', 'flow', 'node sync done · base=' .. ctx.stdlib.tostring(__resolved_base_url))
 
     if not __sealed_cdn_preload(ctx)        then return end
+    __emit_test('info', 'flow', 'cdn preload fetched')
     if not __sealed_auth_init(ctx)          then return end
     if not __sealed_build_session_info(ctx) then return end
     if not __sealed_auth_start(ctx)         then return end
+    __emit_test('info', 'flow', '/start ok · session active')
     if not __sealed_execute_script(ctx)     then return end
     __sealed_setup_heartbeat(ctx)
+    __emit_test('info', 'flow', 'heartbeat started · run complete')
 
 end
 

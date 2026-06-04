@@ -11,6 +11,7 @@ import type { WebSocket }      from 'ws'
 import * as outbound           from '@core/database/dal/outbound_messages'
 import * as sessions_dal       from '@core/database/dal/sessions'
 import { ak1_encrypt }         from '@core/crypto/ak1'
+import { record_ws_event }     from '@core/cache/exec_log'
 
 // - per-session WS plus the ak1 user_key so outgoing frames can be encrypted on the same wire - \\
 // - cipher the loader uses for /init and /start payloads. last_pong_at tracks the most recent  - \\
@@ -188,6 +189,13 @@ export function notify_ping(session_id: string): boolean {
 
 }
 
+// - extract the kick-card title from a `{t,d}` JSON payload for the WS event-log detail. - \\
+function __kick_title(payload: string): string {
+
+  try { const __o = JSON.parse(payload) as { t?: unknown }; return typeof __o?.t === 'string' ? __o.t : '' } catch { return '' }
+
+}
+
 /**
  * @description push final shutdown notification + close the socket with a "kick" code.
  *   the loader's OnClose handler treats code 4001 as "shutdown by owner" and calls security.kick
@@ -200,6 +208,7 @@ export async function notify_shutdown(
 
   session_id      : string,
   fallback_payload: string,
+  reason          : string = 'owner_shutdown',
 
 ): Promise<boolean> {
 
@@ -215,6 +224,7 @@ export async function notify_shutdown(
 
   if (!__live || __live.ws.readyState !== __live.ws.OPEN) {
     console.log(`[ - WS_REGISTRY - ] kick miss session=${session_id} (live=${__map.size})`)
+    record_ws_event({ event: 'kick', reason, session_id, detail: __kick_title(fallback_payload) })
     return false
   }
 
@@ -223,6 +233,7 @@ export async function notify_shutdown(
   const __chosen = __msgs[0] ?? fallback_payload
 
   console.log(`[ - WS_REGISTRY - ] kick session=${session_id} drained=${__msgs.length}`)
+  record_ws_event({ event: 'kick', reason, session_id, detail: __kick_title(__chosen) })
   try { __live.ws.send(__seal(__live.key, 'kick', __chosen)) } catch { /* drop */ }
   try { __live.ws.close(4001, 'session_terminated') }         catch { /* drop */ }
 

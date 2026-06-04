@@ -135,7 +135,10 @@ function ProfileHero() {
           {user.username}
         </p>
         <div className="flex items-center gap-2 mt-1.5">
-          <Chip variant="soft" size="sm">{get_plan(user)}</Chip>
+          {user.handle && user.handle !== user.username && (
+            <span className="text-[13px] text-white/40 truncate min-w-0">{user.handle}</span>
+          )}
+          <Chip variant="soft" size="sm" className="shrink-0">{get_plan(user)}</Chip>
         </div>
       </div>
     </Link>

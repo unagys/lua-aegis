@@ -285,3 +285,142 @@ export async function read_loader_kicks(): Promise<loader_kick_entry[]> {
   return __out
 
 }
+
+// !!! WEBSOCKET / SESSION EVENT LOG — connect / disconnect / kick / reject across the WS lifecycle !!! \\
+// - distinct from the loader-error/kick logs (HTTP auth events): this captures the REALTIME WS session - \\
+// - lifecycle (server.ts + ws_registry) — who connected, who dropped (+ close code), who got kicked     - \\
+// - (+ why), and which upgrade attempts were rejected. operator-only; tagged kind:'ws' on the channel.   - \\
+
+export interface ws_event_entry {
+  ts         : number
+  event      : 'connect' | 'disconnect' | 'kick' | 'reject'   // - coarse lifecycle bucket            - \\
+  reason     : string                                         // - close_1006 | ws_token_mismatch | …  - \\
+  session_id?: string
+  ip_hash   ?: string
+  code      ?: number                                         // - WS close code (disconnect)          - \\
+  detail    ?: string
+}
+
+const __WSLOG_KEY = 'wslog:loader'                 // - capped list of WS lifecycle events - \\
+
+/**
+ * @description append one WS lifecycle event to the capped Redis list + live-push it (tagged 'ws').
+ *   fire-and-forget, null-safe — must never affect the WS path.
+ * @param {Omit<ws_event_entry, 'ts'>} e
+ * @returns {void}
+ */
+export function record_ws_event(e: Omit<ws_event_entry, 'ts'>): void {
+
+  const __redis = get_redis()
+  if (!__redis) return
+
+  const __entry: ws_event_entry = { ts: Date.now(), ...e }
+  const __payload = JSON.stringify(__entry)
+
+  void (async () => {
+    try {
+      await __redis.lpush(__WSLOG_KEY, __payload)
+      await __redis.ltrim(__WSLOG_KEY, 0, __CAP - 1)
+      await __redis.publish(__EXEC_LOG_CHANNEL, JSON.stringify({ kind: 'ws', entry: __entry }))
+    } catch {
+      // - non-fatal. - \\
+    }
+  })()
+
+}
+
+/**
+ * @description read the recent WS lifecycle events, newest-first. [] when Redis is unavailable.
+ * @returns {Promise<ws_event_entry[]>}
+ */
+export async function read_ws_events(): Promise<ws_event_entry[]> {
+
+  const __redis = get_redis()
+  if (!__redis) return []
+
+  const __raw = await __redis.lrange(__WSLOG_KEY, 0, __CAP - 1).catch(() => [] as string[])
+  const __out: ws_event_entry[] = []
+  for (const __s of __raw) {
+    try { __out.push(JSON.parse(__s) as ws_event_entry) } catch { /* skip corrupt - \\ */ }
+  }
+  return __out
+
+}
+
+// !!! TESTING-MODE VERBOSE LOG — opt-in loader flow / anti-tamper / init-result lines for the Loader tab !!! \\
+// - only written when an operator has testing mode ON and the session is in scope (see core/cache/        - \\
+// - loader_testing.ts). a SEPARATE capped stream so a verbose burst can't evict the normal exec/error/    - \\
+// - kick logs. tagged kind:'test' on the shared channel so the operator dashboard routes it to the console. - \\
+
+export interface test_log_entry {
+  ts         : number
+  session_id?: string
+  discord_id?: string | null
+  level      : 'info' | 'warn' | 'error'
+  tag        : string                             // - coarse stage: 'init' | 'anti_tamper' | 'flow' | 'decrypt' | … - \\
+  message    : string
+}
+
+const __TESTLOG_KEY = 'testlog:loader'             // - capped list of verbose testing-mode lines - \\
+const __TEST_CAP    = 500
+
+/**
+ * @description append one verbose testing-mode line to its capped Redis list + live-push it (tagged
+ *   'test'). fire-and-forget, null-safe — must never affect the auth path.
+ * @param {Omit<test_log_entry, 'ts'>} e
+ * @returns {void}
+ */
+export function record_test(e: Omit<test_log_entry, 'ts'>): void {
+
+  const __redis = get_redis()
+  if (!__redis) return
+
+  const __entry: test_log_entry = { ts: Date.now(), ...e }
+  const __payload = JSON.stringify(__entry)
+
+  void (async () => {
+    try {
+      await __redis.lpush(__TESTLOG_KEY, __payload)
+      await __redis.ltrim(__TESTLOG_KEY, 0, __TEST_CAP - 1)
+      await __redis.publish(__EXEC_LOG_CHANNEL, JSON.stringify({ kind: 'test', entry: __entry }))
+    } catch {
+      // - non-fatal. - \\
+    }
+  })()
+
+}
+
+/**
+ * @description read the recent testing-mode lines, newest-first. [] when Redis is unavailable.
+ * @returns {Promise<test_log_entry[]>}
+ */
+export async function read_test(): Promise<test_log_entry[]> {
+
+  const __redis = get_redis()
+  if (!__redis) return []
+
+  const __raw = await __redis.lrange(__TESTLOG_KEY, 0, __TEST_CAP - 1).catch(() => [] as string[])
+  const __out: test_log_entry[] = []
+  for (const __s of __raw) {
+    try { __out.push(JSON.parse(__s) as test_log_entry) } catch { /* skip corrupt - \\ */ }
+  }
+  return __out
+
+}
+
+/**
+ * @description flush the testing-mode stream + notify watchers (tagged 'test_clear'). no-op without Redis.
+ * @returns {Promise<void>}
+ */
+export async function clear_test(): Promise<void> {
+
+  const __redis = get_redis()
+  if (!__redis) return
+  try {
+    await __redis.del(__TESTLOG_KEY)
+    await __redis.publish(__EXEC_LOG_CHANNEL, JSON.stringify({ kind: 'test_clear' }))
+  } catch {
+    // - non-fatal. - \\
+  }
+
+}

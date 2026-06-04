@@ -8,7 +8,7 @@
 
 import { createServer }              from 'node:http'
 import { parse }                     from 'node:url'
-import { timingSafeEqual }           from 'node:crypto'
+import { timingSafeEqual, createHash } from 'node:crypto'
 import { WebSocketServer, type WebSocket as WS } from 'ws'
 import next                          from 'next'
 import * as sessions_dal             from '@core/database/dal/sessions'
@@ -34,10 +34,18 @@ import { ak1_decrypt }               from '@core/crypto/ak1'
 import { get_redis,
          get_redis_subscriber }      from '@core/cache/redis'
 import * as rate_limit                from '@core/security/rateLimit'
-import { __EXEC_LOG_CHANNEL }         from '@core/cache/exec_log'
+import { __EXEC_LOG_CHANNEL,
+         record_ws_event }           from '@core/cache/exec_log'
 import { account_by_id }             from '@core/database/dal/accounts'
 import { __OPERATOR_DISCORD_ID }     from '@/lib/constants'
 import * as jose                     from 'jose'
+
+// - short stable hash of a client IP for the WS event log (never store raw IPs). - \\
+function __wsip_hash(ip: string): string {
+
+  try { return createHash('sha256').update(ip).digest('hex').slice(0, 16) } catch { return '' }
+
+}
 
 const __dev      = process.env.NODE_ENV !== 'production'
 const __port     = Number(process.env.PORT ?? 3000)
@@ -363,6 +371,7 @@ async function __boot() {
     const __existing_fail = __ws_get_fails(__session_id, __ip)
     if (__existing_fail && __existing_fail.count >= __WS_FAIL_THRESHOLD && __existing_fail.reset_at > Date.now()) {
       console.log(`[ - SERVER - ] WS upgrade rejected: session ${__session_id} burned brute-force budget (${__existing_fail.count} fails)`)
+      record_ws_event({ event: 'reject', reason: 'ws_brute_force', session_id: __session_id, ip_hash: __wsip_hash(__ip), detail: `${__existing_fail.count} failed token validations` })
       // - fire-and-forget force-expire so a leaked session_id is unusable until the loader re-auths. - \\
       void (async () => {
         try {
@@ -392,10 +401,12 @@ async function __boot() {
         const __row = await sessions_dal.session_get(__session_id)
         if (!__row) {
           console.log(`[ - SERVER - ] WS upgrade rejected: session ${__session_id} not found / expired`)
+          record_ws_event({ event: 'reject', reason: 'ws_no_session', session_id: __session_id, ip_hash: __wsip_hash(__ip) })
           socket.destroy(); return
         }
         if (!__row.started) {
           console.log(`[ - SERVER - ] WS upgrade rejected: session ${__session_id} exists but not started`)
+          record_ws_event({ event: 'reject', reason: 'ws_not_started', session_id: __session_id, ip_hash: __wsip_hash(__ip) })
           socket.destroy(); return
         }
 
@@ -404,6 +415,7 @@ async function __boot() {
         const __key      = typeof __meta.key      === 'string' ? __meta.key      : null
         if (!__expected) {
           console.log(`[ - SERVER - ] WS upgrade rejected: session ${__session_id} has no ws_token in metadata (re-execute the loader to issue one)`)
+          record_ws_event({ event: 'reject', reason: 'ws_no_token', session_id: __session_id, ip_hash: __wsip_hash(__ip) })
           socket.destroy(); return
         }
         // - SECURITY: timingSafeEqual avoids byte-by-byte early-exit timing leaks that `!==` has  - \\
@@ -414,6 +426,7 @@ async function __boot() {
         if (__exp_buf.length !== __tok_buf.length || !timingSafeEqual(__exp_buf, __tok_buf)) {
           const __fails = __ws_record_fail(__session_id, __ip)
           console.log(`[ - SERVER - ] WS upgrade rejected: token mismatch for session ${__session_id} (expected_prefix=${__expected.slice(0,6)}… got_prefix=${__token.slice(0,6)}…) fails=${__fails}`)
+          record_ws_event({ event: 'reject', reason: 'ws_token_mismatch', session_id: __session_id, ip_hash: __wsip_hash(__ip), detail: `attempt ${__fails}` })
           socket.destroy(); return
         }
         // - successful token validation: clear the (session, ip) fail counter so a legit reconnect - \\
@@ -425,6 +438,7 @@ async function __boot() {
         }
 
         console.log(`[ - SERVER - ] WS upgrade accepted session=${__session_id}`)
+        record_ws_event({ event: 'connect', reason: 'ws_open', session_id: __session_id, ip_hash: __wsip_hash(__ip) })
 
         // - captured at accept time — available in the 25s tick if the session is force-expired - \\
         const __connect_project_id = __row.project_id ?? null
@@ -434,7 +448,14 @@ async function __boot() {
 
           register_socket(__session_id, ws, __key)
 
-          ws.on('close', () => unregister_socket(__session_id))
+          ws.on('close', (__code) => {
+            // - log genuine client disconnects; skip our own deliberate kick(4001)/replace(4000) so a - \\
+            // - kick isn't double-logged (notify_shutdown already records the kick).                    - \\
+            if (__code !== 4000 && __code !== 4001) {
+              record_ws_event({ event: 'disconnect', reason: `close_${__code}`, session_id: __session_id, ip_hash: __wsip_hash(__ip), code: __code })
+            }
+            unregister_socket(__session_id)
+          })
           ws.on('error', () => unregister_socket(__session_id))
 
           // - inbound WS frames from the loader. expected types:                                  - \\
@@ -466,7 +487,7 @@ async function __boot() {
                   } catch (e) {
                     console.log(`[ - SERVER - ] sessionkill: delete failed for ${__session_id}:`, (e as Error).message)
                   }
-                  try { await notify_shutdown(__session_id, '') } catch { /* registry may already be empty */ }
+                  try { await notify_shutdown(__session_id, '', 'sessionkill') } catch { /* registry may already be empty */ }
                   try { ws.close() } catch { /* best-effort */ }
                 })()
                 console.log(`[ - SERVER - ] sessionkill received → row deleted session=${__session_id}`)
@@ -521,7 +542,7 @@ async function __boot() {
                       payload   : __payload,
                     })
                   } catch { /* non-fatal */ }
-                  await notify_shutdown(__session_id, __payload)
+                  await notify_shutdown(__session_id, __payload, 'session_expired')
                   clearInterval(__ping_iv)
                   return
                 }
@@ -546,7 +567,7 @@ async function __boot() {
                     })
                   } catch { /* non-fatal */ }
 
-                  await notify_shutdown(__session_id, __payload)
+                  await notify_shutdown(__session_id, __payload, 'scheduled_shutdown')
 
                   if (__row.project_id) {
                     await sessions_dal.session_force_expire(__session_id, __row.project_id).catch(() => false)

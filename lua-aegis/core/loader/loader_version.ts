@@ -13,23 +13,33 @@ const __min_lv_path = join(process.cwd(), 'core', 'loader', '.min_loader_version
 // - .min_loader_version; NEVER committed (a dev-written value would brick prod).                     - \\
 const __format2_min_lv_path = join(process.cwd(), 'core', 'loader', '.format2_min_loader_version')
 
-// - unix-seconds timestamp baked by build_loader.ts. loaders with lv < this value get kicked.   - \\
-// - defaults to 0 (accept all) until first build-loader run writes the file.                     - \\
-export const __MIN_LOADER_VERSION: number = (() => {
-  // - DEV: the luaegisinit route serves the plain template with loader_version forced to 0          - \\
-  // - ("accepts all loaders"). a leftover .min_loader_version from a local build-loader run would    - \\
-  // - then reject EVERY dev loader (0 < stamp) → OUTDATED_LOADER self-DoS. mirror the serve side:     - \\
-  // - dev accepts all. prod still reads the file — the gate is a prod-only anti-rollback mechanism.   - \\
+// - unix-seconds timestamp baked by build_loader.ts. loaders with lv < this value get kicked.        - \\
+// - RUNTIME-READ (TTL-cached): an operator "promote" rewrites .min_loader_version at runtime, so the - \\
+// - gate must re-read it WITHOUT a server restart (the old module-init const went stale until reload). - \\
+// - DEV always returns 0 — the luaegisinit route serves the plain template with loader_version forced - \\
+// - to 0 ("accept all"); reading a leftover .min_loader_version locally would OUTDATED_LOADER-self-DoS. - \\
+// - prod reads the file (anti-rollback gate). 5s cache keeps the hot /init path off the disk.           - \\
+let   __min_lv_cache: { value: number; at: number } | null = null
+const __MIN_LV_TTL_MS = 5_000
+
+export function read_min_loader_version(): number {
+
   if (process.env.NODE_ENV !== 'production') return 0
+
+  const __now = Date.now()
+  if (__min_lv_cache && __now - __min_lv_cache.at < __MIN_LV_TTL_MS) return __min_lv_cache.value
+
+  let __v = 0
   try {
-    if (!existsSync(__min_lv_path)) return 0
-    const raw = readFileSync(__min_lv_path, 'utf-8').trim()
-    const n   = parseInt(raw, 10)
-    return isNaN(n) ? 0 : n
-  } catch {
-    return 0
-  }
-})()
+    if (existsSync(__min_lv_path)) {
+      const n = parseInt(readFileSync(__min_lv_path, 'utf-8').trim(), 10)
+      __v = isNaN(n) ? 0 : n
+    }
+  } catch { __v = 0 }
+  __min_lv_cache = { value: __v, at: __now }
+  return __v
+
+}
 
 // - minimum loader_version allowed to receive a format-2 (re-keyed) body. MAX = fail-closed until - \\
 // - the rollout writes the file on the VPS.                                                       - \\

@@ -1,35 +1,44 @@
 'use client'
 
-import { useState }    from 'react'
-import { Pagination }  from '@hui-component/pagination'
-import { Table }       from '@hui-component/table'
+import { useState, useCallback } from 'react'
+import { Pagination }       from '@hui-component/pagination'
+import { Table }            from '@hui-component/table'
+import { Select, ListBox }  from '@hui-component/select'
 
-// - small reusable client-side pagination for the operator log tables. footer only renders when the   - \\
-// - row count exceeds the page size (default 100), so short lists stay clean. mirrors the established  - \\
-// - pattern in app/(dashboard)/users/page.tsx (get_page_list + Pagination.Summary/Content/Prev/Next).   - \\
+// - small reusable client-side pagination for the operator log tables. the footer carries a            - \\
+// - rows-per-page selector (15/25/50/100) + page nav, and hides entirely for lists that fit in the     - \\
+// - smallest page size. mirrors the established Select pattern in app/(dashboard)/users/page.tsx.       - \\
 
-const __PAGE_SIZE = 100
+// - rows-per-page options for the footer selector. the first entry is the default page size. - \\
+const __PAGE_SIZE_OPTIONS = [15, 25, 50, 100]
+const __DEFAULT_PAGE_SIZE = __PAGE_SIZE_OPTIONS[0]
 
 export interface paged<T> {
-  page_rows  : T[]
-  page       : number
-  set_page   : (n: number) => void
-  total_pages: number
-  from       : number
-  to         : number
-  total      : number
+  page_rows    : T[]
+  page         : number
+  set_page     : (n: number) => void
+  total_pages  : number
+  from         : number
+  to           : number
+  total        : number
+  page_size    : number
+  set_page_size: (n: number) => void
 }
 
 /**
  * @description slice an array into a stable current page. page auto-clamps when rows shrink (no effect
  *   needed), so callers can feed a live-growing list safely.
  * @param {T[]} rows
- * @param {number} [page_size]
+ * @param {number} [initial_size] initial rows-per-page; the user can change it via the footer selector
  * @returns {paged<T>}
  */
-export function use_pagination<T>(rows: T[], page_size: number = __PAGE_SIZE): paged<T> {
+export function use_pagination<T>(rows: T[], initial_size: number = __DEFAULT_PAGE_SIZE): paged<T> {
 
-  const [raw_page, set_page] = useState(1)
+  const [page_size, __set_page_size] = useState(initial_size)
+  const [raw_page,  set_page]        = useState(1)
+
+  // - changing rows-per-page snaps back to page 1 (standard table behavior) - \\
+  const set_page_size = useCallback((n: number) => { __set_page_size(n); set_page(1) }, [])
 
   const total       = rows.length
   const total_pages = Math.max(1, Math.ceil(total / page_size))
@@ -39,7 +48,7 @@ export function use_pagination<T>(rows: T[], page_size: number = __PAGE_SIZE): p
   const from        = total === 0 ? 0 : start + 1
   const to          = Math.min(start + page_size, total)
 
-  return { page_rows, page, set_page, total_pages, from, to, total }
+  return { page_rows, page, set_page, total_pages, from, to, total, page_size, set_page_size }
 
 }
 
@@ -62,48 +71,79 @@ interface LogPaginationProps {
 }
 
 /**
- * @description the `Table.Footer` pagination strip. renders nothing for single-page lists, so callers
- *   can always mount it and it self-hides under the >100-row threshold.
+ * @description the `Table.Footer` strip: a rows-per-page selector + page nav. hides entirely for lists
+ *   that fit in the smallest page size, so callers can always mount it. the page nav only renders once
+ *   the chosen page size yields more than one page.
  * @param {LogPaginationProps} props
  * @returns {JSX.Element | null}
  */
 export function LogPagination({ state }: LogPaginationProps) {
 
-  const { page, set_page, total_pages, from, to, total } = state
-  if (total_pages <= 1) return null
+  const { page, set_page, total_pages, from, to, total, page_size, set_page_size } = state
+
+  // - hide the whole strip for lists short enough to fit in the smallest page size - \\
+  if (total <= __PAGE_SIZE_OPTIONS[0]) return null
 
   return (
     <Table.Footer>
-      <Pagination size="sm">
-        <Pagination.Summary>{from} to {to} of {total} results</Pagination.Summary>
-        <Pagination.Content>
-          <Pagination.Item>
-            <Pagination.Previous isDisabled={page === 1} onPress={() => set_page(page - 1)}>
-              <Pagination.PreviousIcon />
-              Prev
-            </Pagination.Previous>
-          </Pagination.Item>
+      <div className="flex w-full flex-wrap items-center justify-between gap-3">
 
-          {__page_list(page, total_pages).map((__p, __i) =>
-            __p === 'ellipsis' ? (
-              <Pagination.Item key={`ellipsis-${__i}`}>
-                <Pagination.Ellipsis />
+        {/* - rows-per-page selector - */}
+        <Select
+          aria-label       ="Rows per page"
+          selectedKey      ={String(page_size)}
+          onSelectionChange={key => { if (key) set_page_size(Number(key)) }}
+          className="w-32 min-w-0"
+        >
+          <Select.Trigger className="bg-white/[0.06] hover:bg-white/[0.09] whitespace-nowrap">
+            <Select.Value />
+            <Select.Indicator />
+          </Select.Trigger>
+          <Select.Popover>
+            <ListBox>
+              {__PAGE_SIZE_OPTIONS.map(n => (
+                <ListBox.Item key={n} id={String(n)} textValue={`${n} / page`}>
+                  {n} / page <ListBox.ItemIndicator />
+                </ListBox.Item>
+              ))}
+            </ListBox>
+          </Select.Popover>
+        </Select>
+
+        <Pagination size="sm">
+          <Pagination.Summary>{from} to {to} of {total} results</Pagination.Summary>
+          {total_pages > 1 && (
+            <Pagination.Content>
+              <Pagination.Item>
+                <Pagination.Previous isDisabled={page === 1} onPress={() => set_page(page - 1)}>
+                  <Pagination.PreviousIcon />
+                  Prev
+                </Pagination.Previous>
               </Pagination.Item>
-            ) : (
-              <Pagination.Item key={__p}>
-                <Pagination.Link isActive={__p === page} onPress={() => set_page(__p)}>{__p}</Pagination.Link>
+
+              {__page_list(page, total_pages).map((__p, __i) =>
+                __p === 'ellipsis' ? (
+                  <Pagination.Item key={`ellipsis-${__i}`}>
+                    <Pagination.Ellipsis />
+                  </Pagination.Item>
+                ) : (
+                  <Pagination.Item key={__p}>
+                    <Pagination.Link isActive={__p === page} onPress={() => set_page(__p)}>{__p}</Pagination.Link>
+                  </Pagination.Item>
+                ),
+              )}
+
+              <Pagination.Item>
+                <Pagination.Next isDisabled={page === total_pages} onPress={() => set_page(page + 1)}>
+                  Next
+                  <Pagination.NextIcon />
+                </Pagination.Next>
               </Pagination.Item>
-            ),
+            </Pagination.Content>
           )}
+        </Pagination>
 
-          <Pagination.Item>
-            <Pagination.Next isDisabled={page === total_pages} onPress={() => set_page(page + 1)}>
-              Next
-              <Pagination.NextIcon />
-            </Pagination.Next>
-          </Pagination.Item>
-        </Pagination.Content>
-      </Pagination>
+      </div>
     </Table.Footer>
   )
 

@@ -38,6 +38,7 @@ export interface whitelist_init_response {
   __is_whitelisted   : boolean         // - true when key resolved from users table, false for FFA - \\
   __total_sessions   : number          // - per-user session counter; 0 for FFA (no user_id)       - \\
   __script_executions: number          // - per-script execution counter from scripts table        - \\
+  __testing_mode    ?: boolean         // - operator testing-mode: when true the loader streams verbose flow to /api/v9/tlog - \\
 }
 
 export interface whitelist_start_response {

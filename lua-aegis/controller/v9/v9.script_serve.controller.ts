@@ -9,6 +9,7 @@ import * as session_store            from '@core/security/session_store'
 import * as sessions_dal             from '@core/database/dal/sessions'
 import * as hash                     from '@core/crypto/hash'
 import * as audit                    from '@core/logger/audit'
+import * as exec_log                 from '@core/cache/exec_log'
 import * as projects_dal             from '@core/database/dal/projects'
 import { get_script_file_cached }    from '@core/storage/r2'
 import { derive_envelope_key }       from '@core/crypto/envelope'
@@ -101,11 +102,13 @@ export async function handle_v9_script_serve(
   }
   if (__binding === 'unbound' || __binding === 'mismatch') {
     audit.audit_auth_failure({ reason: __binding === 'mismatch' ? 'binding_mismatch' : 'binding_unbound', endpoint: 'v9.script_serve', ip_hash, session_id })
+    exec_log.record_loader_error({ endpoint: 'v9.script_serve', reason: __binding === 'mismatch' ? 'binding_mismatch' : 'binding_unbound', ip_hash, session_id, new_hwid_hash: probe_hwid, detail: 'script serve blocked — session expired' })
     if (session.project_id) await sessions_dal.session_force_expire(session_id, session.project_id).catch(() => {})
     return v9.v9_unauthorized('session_not_found', opts, ip_hash, { session_id, binding: __binding })
   }
   if (__binding === 'ip_changed') {
     audit.audit_auth_failure({ reason: 'ip_roamed', endpoint: 'v9.script_serve', ip_hash, session_id })
+    exec_log.record_loader_error({ endpoint: 'v9.script_serve', reason: 'ip_roamed', ip_hash, session_id, detail: 'ip roamed (audit-only)' })
   }
 
   const script_row = await projects_dal.script_by_id(session.script_uuid).catch(() => null)

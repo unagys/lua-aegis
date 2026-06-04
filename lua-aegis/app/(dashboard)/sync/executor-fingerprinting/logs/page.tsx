@@ -62,6 +62,16 @@ interface loader_kick_entry {
   detail     ?: string
 }
 
+interface ws_event_entry {
+  ts         : number
+  event      : 'connect' | 'disconnect' | 'kick' | 'reject'
+  reason     : string
+  session_id?: string
+  ip_hash   ?: string
+  code      ?: number
+  detail    ?: string
+}
+
 const __POLL_MS = 3000
 const __CAP     = 1000          // - client-side cap (mirrors the server LTRIM) - \\
 
@@ -88,6 +98,37 @@ const __CODE_LABELS: Record<string, { label: string; color: chip_color }> = {
   ip_roamed        : { label: 'IP Roamed',       color: 'default' },
   binding_mismatch : { label: 'Binding',         color: 'default' },
   binding_unbound  : { label: 'Unbound',         color: 'default' },
+  ws_brute_force    : { label: 'Brute Force',     color: 'danger'  },
+  ws_token_mismatch : { label: 'Bad Token',       color: 'danger'  },
+  ws_no_session     : { label: 'No Session',      color: 'default' },
+  ws_not_started    : { label: 'Not Started',     color: 'default' },
+  ws_no_token       : { label: 'No Token',        color: 'default' },
+  ws_open           : { label: 'Connected',       color: 'success' },
+  owner_shutdown    : { label: 'Owner Shutdown',  color: 'warning' },
+  sessionkill       : { label: 'Player Left',     color: 'default' },
+  scheduled_shutdown: { label: 'Scheduled',       color: 'warning' },
+  // - loader-local kicks reported via /api/v9/auth/init (endpoint v9.loader_kick). these are decided - \\
+  // - by the loader itself, then mirrored to the log so the operator sees 100% of kick reasons.        - \\
+  bootstrap_missing : { label: 'Launch Error',    color: 'danger'  },
+  bootstrap_expired : { label: 'Token Expired',   color: 'warning' },
+  invalid_key       : { label: 'Key Read Error',  color: 'danger'  },
+  invalid_key_format: { label: 'Bad Key Format',  color: 'danger'  },
+  auth_init_failed  : { label: 'Auth Failed',     color: 'danger'  },
+  auth_start_failed : { label: 'Auth Failed',     color: 'danger'  },
+  access_denied     : { label: 'Access Denied',   color: 'danger'  },
+  script_fetch_failed:{ label: 'Fetch Failed',    color: 'danger'  },
+  script_load_failed: { label: 'Load Failed',     color: 'danger'  },
+  script_exec_failed: { label: 'Exec Failed',     color: 'danger'  },
+  client_error      : { label: 'Connection Lost', color: 'warning' },
+  connection_failed : { label: 'Connection Failed', color: 'danger' },
+  script_restarted  : { label: 'Restarted',       color: 'default' },
+  not_found         : { label: 'Not Found',       color: 'danger'  },
+  no_file           : { label: 'No File',         color: 'danger'  },
+  expired           : { label: 'Token Expired',   color: 'warning' },
+  bad_request       : { label: 'Bad Request',     color: 'default' },
+  forbidden         : { label: 'Forbidden',       color: 'danger'  },
+  internal          : { label: 'Server Error',    color: 'danger'  },
+  anti_tamper       : { label: 'Tamper',          color: 'danger'  },
   unknown          : { label: 'Unknown',         color: 'default' },
 }
 
@@ -95,6 +136,7 @@ function __code_meta(code: string | null | undefined): { label: string; color: c
 
   if (!code) return { label: 'Unknown', color: 'default' }
   if (code.startsWith('tamper:')) return { label: 'Tamper', color: 'danger' }
+  if (code.startsWith('close_'))  return { label: 'Disconnect', color: 'default' }
   return __CODE_LABELS[code] ?? { label: code, color: 'default' }
 
 }
@@ -259,6 +301,52 @@ const KickTable = memo(function KickTable({ rows, onSelect }: { rows: loader_kic
 
 })
 
+// ───────── websocket / session event table (flat, own pagination) ───────── \\
+const __ws_event_color: Record<string, chip_color> = {
+  connect: 'success', disconnect: 'default', kick: 'warning', reject: 'danger',
+}
+
+const WsTable = memo(function WsTable({ rows, onSelect }: { rows: ws_event_entry[]; onSelect: (e: ws_event_entry) => void }) {
+
+  const pg = use_pagination(rows)
+
+  return (
+    <Table>
+      <Table.ScrollContainer>
+        <Table.Content aria-label="WebSocket events" className="min-w-[720px] whitespace-nowrap">
+          <Table.Header>
+            <Table.Column id="event" isRowHeader>Event</Table.Column>
+            <Table.Column id="reason">Reason</Table.Column>
+            <Table.Column id="date">Date</Table.Column>
+            <Table.Column id="session">Session</Table.Column>
+            <Table.Column id="ip">IP</Table.Column>
+            <Table.Column id="detail">Detail</Table.Column>
+            <Table.Column id="actions">{''}</Table.Column>
+          </Table.Header>
+          <Table.Body>
+            {pg.page_rows.map((e, i) => {
+              const __meta = __code_meta(e.reason)
+              return (
+                <Table.Row id={`${e.ts}-${i}`} key={`${e.ts}-${i}`}>
+                  <Table.Cell><Chip size="sm" variant="soft" color={__ws_event_color[e.event] ?? 'default'}>{e.event}</Chip></Table.Cell>
+                  <Table.Cell><Chip size="sm" variant="soft" color={__meta.color}>{__meta.label}</Chip></Table.Cell>
+                  <Table.Cell><span className="tabular-nums text-foreground/55">{fmt_ts(e.ts)}</span></Table.Cell>
+                  <Table.Cell><span className="font-mono text-foreground/40">{trunc(e.session_id, 8)}</span></Table.Cell>
+                  <Table.Cell><span className="font-mono text-foreground/40">{trunc(e.ip_hash, 8)}</span></Table.Cell>
+                  <Table.Cell><span className="text-foreground/55">{e.detail || '—'}</span></Table.Cell>
+                  <Table.Cell><Button size="sm" variant="ghost" onPress={() => onSelect(e)}>Details</Button></Table.Cell>
+                </Table.Row>
+              )
+            })}
+          </Table.Body>
+        </Table.Content>
+      </Table.ScrollContainer>
+      <LogPagination state={pg} />
+    </Table>
+  )
+
+})
+
 // - shared key/value modal body — filters out empty fields. - \\
 function DetailRows({ rows }: { rows: [string, unknown][] }) {
 
@@ -287,9 +375,12 @@ export default function ExecFingerprintLogsPage() {
   const [selected,  set_selected]  = useState<exec_entry | null>(null)
   const [sel_err,   set_sel_err]   = useState<loader_error_entry | null>(null)
   const [sel_kick,  set_sel_kick]  = useState<loader_kick_entry | null>(null)
+  const [ws_events, set_ws_events] = useState<ws_event_entry[]>([])
+  const [sel_ws,    set_sel_ws]    = useState<ws_event_entry | null>(null)
   const __modal      = useOverlayState()
   const __err_modal  = useOverlayState()
   const __kick_modal = useOverlayState()
+  const __ws_modal   = useOverlayState()
   const __poll_ref   = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const load = useCallback(async () => {
@@ -299,13 +390,14 @@ export default function ExecFingerprintLogsPage() {
       if (res.status === 403) { set_forbidden(true); return }
       const json = await res.json() as {
         success?: boolean
-        data?   : { groups?: Record<string, exec_entry[]>; errors?: loader_error_entry[]; kicks?: loader_kick_entry[] }
+        data?   : { groups?: Record<string, exec_entry[]>; errors?: loader_error_entry[]; kicks?: loader_kick_entry[]; ws_events?: ws_event_entry[] }
         error?  : string
       }
       if (!res.ok || !json.success || !json.data) { set_error(json.error ?? 'Failed to load'); return }
       set_groups(json.data.groups ?? {})
       set_errors(json.data.errors ?? [])
       set_kicks(json.data.kicks ?? [])
+      set_ws_events(json.data.ws_events ?? [])
       set_error(null)
     } catch {
       set_error('Network error')
@@ -329,6 +421,12 @@ export default function ExecFingerprintLogsPage() {
   const push_kick = useCallback((e: loader_kick_entry) => {
 
     set_kicks(prev => [e, ...prev].slice(0, __CAP))
+
+  }, [])
+
+  const push_ws = useCallback((e: ws_event_entry) => {
+
+    set_ws_events(prev => [e, ...prev].slice(0, __CAP))
 
   }, [])
 
@@ -360,6 +458,7 @@ export default function ExecFingerprintLogsPage() {
           if (__msg.kind === 'exec'  && __msg.entry) push_entry(__msg.entry as exec_entry)
           if (__msg.kind === 'error' && __msg.entry) push_error(__msg.entry as loader_error_entry)
           if (__msg.kind === 'kick'  && __msg.entry) push_kick(__msg.entry as loader_kick_entry)
+          if (__msg.kind === 'ws'    && __msg.entry) push_ws(__msg.entry as ws_event_entry)
         } catch { /* drop */ }
       }
       __ws.onopen    = () => stop_poll()
@@ -375,11 +474,15 @@ export default function ExecFingerprintLogsPage() {
       try { __ws?.close() } catch { /* */ }
     }
 
-  }, [load, push_entry, push_error, push_kick, start_poll, stop_poll])
+  }, [load, push_entry, push_error, push_kick, push_ws, start_poll, stop_poll])
 
   const open_exec = useCallback((e: exec_entry)         => { set_selected(e); __modal.open() },      [__modal])
   const open_err  = useCallback((e: loader_error_entry) => { set_sel_err(e);  __err_modal.open() },  [__err_modal])
   const open_kick = useCallback((e: loader_kick_entry)  => { set_sel_kick(e); __kick_modal.open() }, [__kick_modal])
+  const open_ws   = useCallback((e: ws_event_entry)     => { set_sel_ws(e);   __ws_modal.open() },   [__ws_modal])
+
+  // - tamper events = the kick stream filtered to genuine Aegis tamper kicks (kind 'tamper'). - \\
+  const tampers = useMemo(() => kicks.filter(k => k.kind === 'tamper'), [kicks])
 
   const group_list = useMemo(() => Object.entries(groups)
     .map(([header, entries]) => ({ header, entries }))
@@ -461,6 +564,34 @@ export default function ExecFingerprintLogsPage() {
         )}
       </section>
 
+      {/* ───────── SECTION 4: tamper detected (filtered kick stream, kind 'tamper') ───────── */}
+      <section className="space-y-4">
+        <SectionHeader
+          icon ={<DangerTriangle size={18} color="#f87171" weight="Bold" />}
+          title="Tamper detected"
+          count={tampers.length}
+        />
+        {tampers.length === 0 ? (
+          <p className="py-8 text-center text-[14px] text-foreground/40">No tamper events detected.</p>
+        ) : (
+          <KickTable rows={tampers} onSelect={open_kick} />
+        )}
+      </section>
+
+      {/* ───────── SECTION 5: websocket / session lifecycle events ───────── */}
+      <section className="space-y-4">
+        <SectionHeader
+          icon ={<History size={18} color="rgba(255,255,255,0.5)" weight="Bold" />}
+          title="WebSocket / session events"
+          count={ws_events.length}
+        />
+        {ws_events.length === 0 ? (
+          <p className="py-8 text-center text-[14px] text-foreground/40">No WebSocket events logged yet.</p>
+        ) : (
+          <WsTable rows={ws_events} onSelect={open_ws} />
+        )}
+      </section>
+
       {/* exec detail modal */}
       <AppModal state={__modal} title="Execution detail" size="lg" footer={<Button slot="close" variant="secondary">Close</Button>}>
         {selected && (
@@ -518,6 +649,21 @@ export default function ExecFingerprintLogsPage() {
             ['IP hash',    sel_kick.ip_hash],
             ['Session',    sel_kick.session_id],
             ['Key prefix', sel_kick.key_prefix],
+          ]} />
+        )}
+      </AppModal>
+
+      {/* websocket event detail modal */}
+      <AppModal state={__ws_modal} title="WebSocket event detail" size="lg" footer={<Button slot="close" variant="secondary">Close</Button>}>
+        {sel_ws && (
+          <DetailRows rows={[
+            ['Event',      sel_ws.event],
+            ['Reason',     sel_ws.reason],
+            ['Date',       fmt_ts(sel_ws.ts)],
+            ['Close code', sel_ws.code],
+            ['Detail',     sel_ws.detail],
+            ['Session',    sel_ws.session_id],
+            ['IP hash',    sel_ws.ip_hash],
           ]} />
         )}
       </AppModal>

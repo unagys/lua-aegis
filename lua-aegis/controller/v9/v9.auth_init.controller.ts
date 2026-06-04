@@ -18,10 +18,11 @@ import { send_hwid_reset_alert_webhook } from '@core/webhooks/discord_alert_webh
 import { __auth_key_len,
          __auth_uuid_re,
          __auth_pre_session_ttl_s }   from '@/lib/constants'
-import { __MIN_LOADER_VERSION }       from '@core/loader/loader_version'
+import { read_min_loader_version }    from '@core/loader/loader_version'
 import * as env                       from '@/lib/env'
 import * as blacklist                 from '@core/blacklist/blacklist_config'
 import * as exec_log                  from '@core/cache/exec_log'
+import * as loader_testing            from '@core/cache/loader_testing'
 
 // - v9 nonce TTLs. >= 5min so a captured envelope cannot be replayed during the timestamp tolerance - \\
 // - window even if the original request's session has long since expired.                            - \\
@@ -52,6 +53,9 @@ interface v9_init_body {
   tamper?: number             // - LOADER-SIDE TAMPER REPORT (4=bsdata hmac fail, 5=anti-tamper hook). - \\
                               // - presence of this field reroutes the request from normal /init to    - \\
                               // - the tamper-ban path. opaque on the wire (envelope-encrypted).        - \\
+  kr     ?: { c: string; m?: string } // - LOADER-REPORTED KICK (telemetry only): c=reason code,      - \\
+                              // - m=kick-card message. fired fire-and-forget for EVERY local kick so    - \\
+                              // - the operator log sees kicks the server never decided. never bans.     - \\
 }
 
 // - sanitize the loader-supplied username before storing/displaying. roblox usernames are 3-20 - \\
@@ -197,7 +201,7 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
   // - __MIN_LOADER_VERSION = 0 (default) means all loaders are accepted until build-loader writes    - \\
   // - core/loader/.min_loader_version. plain text body OUTDATED_LOADER so the loader can detect it. - \\
   const __loader_ver = typeof body.lv === 'number' ? body.lv : 0
-  if (__loader_ver < __MIN_LOADER_VERSION) {
+  if (__loader_ver < read_min_loader_version()) {
     return v9.v9_user_kick('outdated_loader', opts, ip_hash,
       'OUTDATED_LOADER',
       { script_uuid: body.p.split('|')[0], lv: __loader_ver })
@@ -269,6 +273,28 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
 
   const script_row = await projects_dal.script_by_id(script_uuid).catch(() => null)
   __exec_ctx.script_name = script_row?.name
+
+  // !!! LOADER-REPORTED KICK (kr) — telemetry only, never bans !!! \\
+  // - the loader fires a fire-and-forget report for EVERY kick it raises locally (invalid_key,         - \\
+  // - bootstrap_missing, outdated_loader, script_fetch_failed, connection_failed, client_error, ...) so - \\
+  // - the operator log captures kicks the SERVER never decided. this is NOT an auth attempt: log it +   - \\
+  // - return benign, skip the whole init flow. no ban — a stolen key could only spam noise, and the     - \\
+  // - /init rate-limit already caps that. c/m sanitized (slice) to block log-injection.                 - \\
+  if (body.kr && typeof body.kr === 'object' && typeof body.kr.c === 'string') {
+    exec_log.record_loader_kick({
+      kind       : 'kick',
+      endpoint   : 'v9.loader_kick',
+      reason     : body.kr.c.slice(0, 64),
+      message    : typeof body.kr.m === 'string' ? body.kr.m.slice(0, 300) : '',
+      ip_hash,
+      hwid_hash  : hwid,
+      script_uuid,
+      discord_id : __exec_ctx.discord_id ?? null,
+      key_prefix : k.slice(0, 12),
+      detail     : 'reported by loader',
+    })
+    return new NextResponse('ok', { status: 200, headers: hdrs })
+  }
 
   // - M-7 fix: tamper-report branch moved BELOW the HWID binding check (see line ~424). previously - \\
   // - it fired here, before resolve_key + HWID verify — a stolen user_key could DoS the owner with  - \\
@@ -353,6 +379,9 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
       // - issue the per-session envelope key the loader uses for /v9/start, /v9/heartbeat, etc. - \\
       const __session_env_key_ffa = derive_envelope_key(__bs_secret, session_id, 'session')
 
+      // - operator testing-mode: FFA has no user_id (operator scope N/A) — matches only a marked script_id. - \\
+      const __testing_ffa = await loader_testing.should_emit_testing({ discord_id: null, script_id: script_uuid, key_id: null })
+
       const ffa_payload: whitelist_init_response & { __envelope_key: string } = {
         __status          : 'ok',
         __session_token   : session_id,
@@ -378,11 +407,15 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
         __is_whitelisted   : false,
         __total_sessions   : 0,
         __script_executions: (script_row as { total_executions?: number }).total_executions ?? 0,
+        __testing_mode     : __testing_ffa,
         // - v9: per-session envelope key. NEVER logged. loader stores in upvalue + drops global ref. - \\
         __envelope_key    : __session_env_key_ffa,
       }
 
       exec_log.record_ok(__exec_ctx)
+      if (__testing_ffa) {
+        exec_log.record_test({ session_id, level: 'info', tag: 'init', message: `ffa init ok · script=${script_row.name} · hwid=${hwid_ffa.slice(0, 12)} · region=${__ip_country.toUpperCase()}` })
+      }
       return v9.seal_v9_response(ffa_payload, k, envelope_key, hdrs)
     }
 
@@ -634,6 +667,9 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
 
   const __session_env_key = derive_envelope_key(__bs_secret, session_id, 'session')
 
+  // - operator testing-mode: stream verbose flow when it's the operator's own session OR a marked script/key. - \\
+  const __testing_wl = await loader_testing.should_emit_testing({ discord_id: __discord_id || null, script_id: script_uuid, key_id: key_row.id })
+
   const payload: whitelist_init_response & { __envelope_key: string } = {
     __status          : 'ok',
     __session_token   : session_id,
@@ -659,11 +695,15 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
     __is_whitelisted   : resolved.source === 'users',
     __total_sessions   : __total_sessions,
     __script_executions: (script_row as { total_executions?: number } | null)?.total_executions ?? 0,
+    __testing_mode     : __testing_wl,
     // - v9: per-session envelope key. loader uses this for /v9/start onwards. NEVER logged. - \\
     __envelope_key    : __session_env_key,
   }
 
   exec_log.record_ok(__exec_ctx)
+  if (__testing_wl) {
+    exec_log.record_test({ session_id, discord_id: __discord_id || null, level: 'info', tag: 'init', message: `whitelist init ok · key=${key_row.label} · hwid=${hwid.slice(0, 12)} · region=${__ip_country.toUpperCase()}` })
+  }
   return v9.seal_v9_response(payload, k, envelope_key, hdrs)
 
 }

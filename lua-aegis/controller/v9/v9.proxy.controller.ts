@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import * as middleware               from '@core/security/requestGuard'
 import * as hash                     from '@core/crypto/hash'
+import * as exec_log                 from '@core/cache/exec_log'
 import * as sessions_dal             from '@core/database/dal/sessions'
 import { check_rate_limit,
          rate_limit_headers,
@@ -218,6 +219,7 @@ export async function handle_v9_proxy(req: NextRequest): Promise<NextResponse> {
   // - per-IP rate gate (cheapest, runs before any decrypt / DB work). - \\
   const __rl_ip = check_rate_limit(rl_key_ip('v9.proxy', ip), __PROXY_RATE_WINDOW_MS, __PROXY_RATE_MAX_IP)
   if (!__rl_ip.allowed) {
+    exec_log.record_loader_error({ endpoint: 'v9.proxy', reason: 'rate_limit', detail: 'per-IP throttle (429)' })
     return v9.v9_rate_limited(rate_limit_headers(__PROXY_RATE_MAX_IP, __rl_ip.remaining, __rl_ip.reset_ms))
   }
 

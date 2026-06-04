@@ -85,6 +85,7 @@ export async function handle_v9_preload(req: NextRequest): Promise<NextResponse>
   const __rl = check_rate_limit(rl_key_ip('v9.pl', ip), __PL_RATE_WINDOW_MS, __PL_RATE_MAX)
   if (!__rl.allowed) {
     audit.audit_auth_failure({ reason: 'unknown', endpoint: 'v9.preload', ip_hash: __ip_hash, metadata: { stage: 'rate_limit' } })
+    exec_log.record_loader_error({ endpoint: 'v9.preload', reason: 'rate_limit', ip_hash: __ip_hash, detail: 'per-IP throttle (429)' })
     return new NextResponse('! rate_limit', { status: 429, headers: { ...__NO_CACHE_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' } })
   }
 
