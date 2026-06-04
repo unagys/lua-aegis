@@ -1599,60 +1599,23 @@ lua_aegis.security.anti_tamper = function()
             return false, 'isfunctionhooked_hash_mismatch'
         end
     end
-    -- - (b) behavioral self-probe: hook a throwaway function and confirm isfunctionhooked reports true.  - \\
-    -- -     catches the case where oth.hook hides the ref change from getfunctionhash but the fn still    - \\
-    -- -     lies. silently skipped on executors without hookfunction (we have no way to install a probe). - \\
-    if stdlib.type(__sealed_hookfunction) == 'function' and __sealed_isfunctionhooked then
-        local function __probe_target() end
-        local __unhook = nil
-        local __h_ok = stdlib.pcall(function()
-            __unhook = __sealed_hookfunction(__probe_target, function() end)
-        end)
-        if __h_ok then
-            local __r_ok, __r = stdlib.pcall(__sealed_isfunctionhooked, __probe_target)
-            if stdlib.type(__unhook) == 'function' then stdlib.pcall(__unhook, __probe_target) end
-            if not __r_ok or __r ~= true then
-                return false, 'isfunctionhooked_self_lies'
-            end
-        end
-    end
+    -- - (b) behavioral self-probe REMOVED: it INSTALLED a real hookfunction on a throwaway target every  - \\
+    -- - anti_tamper call. on a 2nd CONCURRENT execute (double-execute mid-auth) two instances install/    - \\
+    -- - remove hooks at the same time → the executor's hook bookkeeping desyncs → isfunctionhooked starts - \\
+    -- - mis-reporting (the very thing that made the module scan below false-fire). the hash check (a)     - \\
+    -- - above already catches isfunctionhooked being swapped/hooked without touching global hook state.   - \\
 
-    -- !!! per-fn hook detection via executor's isfunctionhooked (uses sealed local) !!! \
-    -- - direct executor report: this fn is hooked? we trust the executor's view. silently       - \
-    -- - skipped if executor doesn't expose isfunctionhooked. uses __sealed_isfunctionhooked      - \
-    -- - upvalue (NOT lua_aegis.exec_api.isfunctionhooked) so attacker can't disable detection.   - \
-    -- - checks stdlib snapshots AND our own crypto/http/json modules. does NOT check              - \
-    -- - lua_aegis.http_request (executor's `request`, may be a hooked wrapper internally → FP).    - \
-    if __sealed_isfunctionhooked then
-        local function __scan(__tbl, __label)
-            for __k, __v in stdlib.pairs(__tbl) do
-                -- - skip loadstring/load: the loader ITSELF restorefunction()s them in unhook_loaders     - \\
-                -- - before every execute. many executors keep a fn MARKED "hooked" after any hook/restore - \\
-                -- - call, even once behaviour is back to pristine → isfunctionhooked(loadstring) returns   - \\
-                -- - true on the 2nd execute (or after a prior run in the same session) → false tamper-5.   - \\
-                -- - that's the "double execute / random" kick. loadstring-hook stays covered by            - \\
-                -- - unhook_loaders + loadstring_probe + the frame-gap, so dropping it here is net-neutral.  - \\
-                if stdlib.type(__v) == 'function' and __k ~= 'loadstring' and __k ~= 'load' then
-                    local __ok, __hooked = stdlib.pcall(__sealed_isfunctionhooked, __v)
-                    if __ok and __hooked == true then return __label .. '.' .. __k end
-                end
-            end
-            return nil
-        end
-        local __hit
-        __hit = __scan(lua_aegis.stdlib,      'stdlib')      ; if __hit then return false, 'isfunctionhooked:' .. __hit end
-        __hit = __scan(lua_aegis.ak1,         'ak1')         ; if __hit then return false, 'isfunctionhooked:' .. __hit end
-        -- - lua_aegis.http.* SKIPPED (like http_request above): every http.* wraps the executor's      - \\
-        -- - `request`, which our OWN anti-HttpSpy hooks/restores/clones (reflexive-clone trick). on a    - \\
-        -- - 2nd concurrent execute that leaves request-derived fns reported "hooked" by isfunctionhooked - \\
-        -- - → false tamper (confirmed live: `isfunctionhooked:http.post` on double-execute). request-    - \\
-        -- - hook is already neutered by anti-HttpSpy + all http payloads are AK1 E2E-encrypted, so a     - \\
-        -- - hooked http.* sees only ciphertext — dropping it from this scan is net-neutral.              - \\
-        __hit = __scan(lua_aegis.json,        'json')        ; if __hit then return false, 'isfunctionhooked:' .. __hit end
-        __hit = __scan(lua_aegis.envelope,    'envelope')    ; if __hit then return false, 'isfunctionhooked:' .. __hit end
-        __hit = __scan(lua_aegis.hmac_sha256, 'hmac_sha256') ; if __hit then return false, 'isfunctionhooked:' .. __hit end
-        __hit = __scan(lua_aegis.base64,      'base64')      ; if __hit then return false, 'isfunctionhooked:' .. __hit end
-    end
+    -- !!! per-fn isfunctionhooked MODULE SCAN — REMOVED (concurrency false-positive) !!! \\
+    -- - this scanned isfunctionhooked() over every lua_aegis.{stdlib,ak1,http,json,envelope,...} fn and  - \\
+    -- - tamper-banned on any "hooked" report. under CONCURRENT execution (double-execute / re-execute    - \\
+    -- - mid-auth), the executor's isfunctionhooked intermittently reports un-hooked lua_aegis closures as - \\
+    -- - hooked — RANDOMLY across functions (confirmed live on ONE repro: `isfunctionhooked:http.post`,    - \\
+    -- - then `isfunctionhooked:envelope.open` after http was excluded). per-fn exclusion is whack-a-mole, - \\
+    -- - so the whole scan is dropped. it caught only reference-PRESERVING hookfunction on a lua_aegis fn; - \\
+    -- - that residual is covered elsewhere: those fns are LOCAL + Luraph-obfuscated + sealed (hard to     - \\
+    -- - reference), reference SWAPS are caught by the rawequal identity checks below + in the gated wrap, - \\
+    -- - the execute-time wrapper re-checks isfunctionhooked on stdlib (L8-L10), and http payloads are AK1 - \\
+    -- - E2E-encrypted. isfunctionhooked self-integrity (hash check (a) above) is kept — it needs no hook. - \\
 
     -- - per-fn getfunctionhash check dihapus: false-pos di bawah Luraph (stdlib VM-managed   - \
     -- - balikin hash inkonsisten antar-beat → false tamper-5 ban user sah). hookfunction       - \
