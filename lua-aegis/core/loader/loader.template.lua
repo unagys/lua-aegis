@@ -3889,6 +3889,18 @@ lua_aegis.bootstrapper.steps = {
             if __W and #__W == 64 then __uw_fn = __build_uw(__W) end
         end
 
+        -- - weave (audit C1.a): make the __uw decoder reachable from the woven body by LEXICAL scope,    - \\
+        -- - NOT env injection. the wrapper's setfenv(1,...) ran inside a pcall'd anon (set that closure's - \\
+        -- - env, never the chunk), and setfenv/getgenv injection is unreliable under executor + Luraph   - \\
+        -- - sandboxing → the body saw `__uw`=nil → "attempt to call a nil value". prepend a chunk-level   - \\
+        -- - `local __uw` bound to the 2nd vararg: loadstring compiles this decl + the body as ONE chunk,  - \\
+        -- - so the body's `__uw("salt","ct")` binds to it at COMPILE time (immune to any env quirk). the  - \\
+        -- - wrapper still reads `...` for cdn_key + the arity==2 check (varargs persist). woven only;     - \\
+        -- - un-woven __script_source is untouched (byte-identical to before).                              - \\
+        if __uw_fn then
+            __script_source = 'local _,__uw=...\n' .. __script_source
+        end
+
         -- - destructive defense: kill any loadstring hook before script source touches it - \
         -- - last line of defense: even if every detection layer missed, the dumper is now broken - \
         -- - runs for FFA too now; dev_mode still bypasses via gated_unhook_loaders (executor hooks    - \
@@ -3933,28 +3945,6 @@ lua_aegis.bootstrapper.steps = {
             -- - loadstring failed → COMPILE error, not exec. surface as "Load Failed" not "Execution Failed". - \
             __sealed_kick_by_key('script_load_failed')
             return false
-        end
-
-        -- - weave (audit C1.a): expose the __uw decoder to the woven body. the wrapper's own setfenv(1, - \\
-        -- - ...) runs INSIDE a pcall'd anon, so it sets THAT closure's env (level 1), never the chunk —  - \\
-        -- - the body's free `__uw("salt","ct")` then resolves to a nil global → "attempt to call a nil    - \\
-        -- - value". fix it loader-side: put __uw on the chunk FUNCTION's env (scoped table, real globals  - \\
-        -- - fall through __index). MUST run before the newcclosure wrap below (can't setfenv a C closure). - \\
-        -- - fall back to the executor global table (getgenv/_G) if setfenv is unavailable. only when woven - \\
-        -- - (__uw_fn present) — un-woven scripts are byte-identical to before.                              - \\
-        if __uw_fn then
-            local __uw_env_set = false
-            if stdlib.type(setfenv) == 'function' and stdlib.type(getfenv) == 'function' then
-                __uw_env_set = stdlib.pcall(function()
-                    setfenv(__script_function, stdlib.setmetatable({ ['__uw'] = __uw_fn }, { __index = getfenv(__script_function) }))
-                end)
-            end
-            if not __uw_env_set then
-                stdlib.pcall(function()
-                    local __g = (stdlib.type(getgenv) == 'function') and getgenv() or _G
-                    __g['__uw'] = __uw_fn
-                end)
-            end
         end
 
         -- - newcclosure wrap the loaded user script: kills debug.getproto / debug.getconstants /       - \\
