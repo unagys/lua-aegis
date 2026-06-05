@@ -7,6 +7,8 @@ import * as projects_dal                   from '@core/database/dal/projects'
 import { build_bootstrap }                from '@core/loader/build_bootstrap'
 import { __loader_allowed_ua_patterns }   from '@/lib/constants'
 import { env }                            from '@/lib/env'
+import { is_dev_enabled }                 from '@core/cache/loader_dev'
+import { verify_dev_token }               from '@core/auth/dev_loader_token'
 
 // - standard UUID format: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx - \\
 const __uuid_re = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -91,8 +93,13 @@ export async function handle_loader_serve(
   // - cache fast-path: skip the DB read + build_bootstrap CPU work when we already have a fresh     - \\
   // - bootstrap for this script_id. the rate-limit + UA gates above always run, so per-IP abuse is   - \\
   // - still bounded.                                                                                  - \\
+  // - DEV LOADER routing flag: an operator dev snippet hits this with ?dev=1&t=<token>. it must NOT use - \\
+  // - the shared bootstrap cache (per-token, low-volume, and caching it would pollute what normal users  - \\
+  // - get). resolved below, after the script row is fetched.                                              - \\
+  const __want_dev = req.nextUrl.searchParams.get('dev') === '1' && !!req.nextUrl.searchParams.get('t')
+
   const __now_ms = Date.now()
-  const __cached = __bootstrap_cache.get(script_id)
+  const __cached = __want_dev ? undefined : __bootstrap_cache.get(script_id)
   if (__cached && __now_ms < __cached.expires_at) {
     return new NextResponse(__cached.src, {
       status : 200,
@@ -116,27 +123,49 @@ export async function handle_loader_serve(
     return new NextResponse('-- not_found\n', { status: 404, headers: hdrs })
   }
 
-  // - build _bsdata0 bootstrap - \\
+  // - shared bootstrap params. PR-2: app_url = loader_url (loader.luaegis.net in prod) so              - \\
+  // - /scripts/v4/req/* + /api/v9/* hit the loader subdomain directly; legacy luaegis.net hits get     - \\
+  // - 301'd by middleware.                                                                              - \\
+  const __bs_params = {
+    script_uuid       : script_row.id,
+    project_id        : script_row.project_id,
+    app_url           : env.loader_url,
+    version           : script_row.version,
+    heartbeat_interval: script_row.heartbeat ? 20 : 0,
+    script_name       : script_row.name,
+    flags_src         : {
+      ffa_mode       : script_row.ffa_mode,
+      dev_consoles   : script_row.dev_consoles,
+      heartbeat      : script_row.heartbeat,
+      fast_mode      : script_row.fast_mode,
+      auto_sec_update: script_row.auto_sec_update,
+    },
+  }
+
+  // - DEV path: dev mode ON + valid operator token → serve a bootstrap whose init-fetch points at the  - \\
+  // - custom-obf dev artifact (luaegisdev.luau). NOT cached. invalid/expired token falls through to the - \\
+  // - normal loader below (no signal, no leak).                                                          - \\
+  if (__want_dev) {
+    const __dev_t  = req.nextUrl.searchParams.get('t') as string
+    const __dev_ok = (await is_dev_enabled().catch(() => false)) && verify_dev_token(__dev_t).ok
+    if (__dev_ok) {
+      try {
+        const __dev_src = build_bootstrap({ ...__bs_params, dev_token: __dev_t })
+        return new NextResponse(__dev_src, {
+          status : 200,
+          headers: { ...hdrs, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+        })
+      } catch (e) {
+        console.log('[ - V4 LOADER SERVE - ] dev build_bootstrap failed:', (e as Error).message)
+        return new NextResponse('-- build_failed\n', { status: 500, headers: hdrs })
+      }
+    }
+  }
+
+  // - build _bsdata0 bootstrap (normal) - \\
   let bootstrap_src: string
   try {
-    bootstrap_src = build_bootstrap({
-      script_uuid       : script_row.id,
-      project_id        : script_row.project_id,
-      // - PR-2: bootstrap uses loader_url (loader.luaegis.net in prod) for /scripts/v4/req/* fetches - \\
-      // - + all /api/v9/* calls. legacy deployed loaders hitting luaegis.net/scripts/v4/* get 301'd  - \\
-      // - to loader.* by middleware; new bootstraps point there directly.                            - \\
-      app_url           : env.loader_url,
-      version           : script_row.version,
-      heartbeat_interval: script_row.heartbeat ? 20 : 0,
-      script_name       : script_row.name,
-      flags_src         : {
-        ffa_mode       : script_row.ffa_mode,
-        dev_consoles   : script_row.dev_consoles,
-        heartbeat      : script_row.heartbeat,
-        fast_mode      : script_row.fast_mode,
-        auto_sec_update: script_row.auto_sec_update,
-      },
-    })
+    bootstrap_src = build_bootstrap(__bs_params)
   } catch (e) {
     console.log('[ - V4 LOADER SERVE - ] build_bootstrap failed:', (e as Error).message)
     return new NextResponse('-- build_failed\n', { status: 500, headers: hdrs })

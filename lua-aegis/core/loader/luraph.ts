@@ -212,6 +212,47 @@ export function is_luraph_enabled(): boolean {
 
 }
 
+// - one obfuscation option as advertised by a Luraph node (mirror of the SDK's LuraphOptionInfo shape). - \\
+// - the dev-mode Luraph modal renders these dynamically: DROPDOWN → Select(choices), CHECKBOX → Switch,  - \\
+// - tier badge (PREMIUM_ONLY), and dependency-driven enable/disable.                                     - \\
+export interface luraph_node_option {
+  name         : string
+  description  : string
+  tier         : string
+  type         : string
+  choices      : string[]
+  required     : boolean
+  dependencies?: Record<string, string[]>
+}
+
+export type luraph_nodes_result =
+  | { ok: true ; recommendedId: string; options: Record<string, luraph_node_option>; defaults: LuraphOptionList }
+  | { ok: false; error: string }
+
+/**
+ * @description fetch the recommended Luraph node's live option surface (the canonical list the dev-mode
+ *   modal renders) plus our verified default option set for prefill. soft-fail (never throws).
+ * @returns {Promise<luraph_nodes_result>}
+ */
+export async function get_luraph_node_options(): Promise<luraph_nodes_result> {
+
+  if (!is_luraph_enabled()) return { ok: false, error: 'luraph_disabled' }
+
+  const client = __get_client()
+  if (!client) return { ok: false, error: 'luraph_no_api_key' }
+
+  try {
+    const { nodes, recommendedId } = await client.getNodes()
+    const node_id = process.env.LURAPH_NODE_ID || recommendedId
+    if (!node_id || !nodes[node_id]) return { ok: false, error: 'luraph_no_node' }
+    const __node = nodes[node_id] as unknown as { options: Record<string, luraph_node_option> }
+    return { ok: true, recommendedId: node_id, options: __node.options, defaults: { ...__default_options } }
+  } catch (e) {
+    return { ok: false, error: (e as Error).message || 'luraph_exception' }
+  }
+
+}
+
 export type obfuscate_result =
   | { ok: true ; data: string }
   | { ok: false; error: string }

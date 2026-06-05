@@ -173,6 +173,24 @@ export function get_status(): loader_status {
 }
 
 /**
+ * @description read an archived build's artifact bytes (loader_builds/<version>/). returns null if the
+ *   build isn't archived. used to serve a dev-STAGED (un-released) build via the dev loader route.
+ * @param {number} version
+ * @returns {string | null}
+ */
+export function read_build(version: number): string | null {
+
+  try {
+    const __p = __build_artifact(version)
+    if (!existsSync(__p)) return null
+    return readFileSync(__p, 'utf-8')
+  } catch {
+    return null
+  }
+
+}
+
+/**
  * @description promote a build to live: copy its archived artifact over the live slot, write
  *   .min_loader_version, mark it 'live', and demote any other 'live'/'pending' rows to 'archived'.
  *   used for both "update now" (promote pending) and "revert" (promote an older build).
