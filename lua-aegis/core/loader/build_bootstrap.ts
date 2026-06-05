@@ -260,8 +260,11 @@ export function build_bootstrap(params: {
   // - quoted-string form, byte-identical to legacy. the HMAC canonical (__slots below) is UNCHANGED  - \\
   // - either form — it signs the DECODED value, and the loader's __bs_dec decodes byte-arrays back   - \\
   // - before canonicalizing, so the signature matches.                                                - \\
-  const __v2    = bootstrap_v2_enabled()
-  const __srepr = (s: string): string => __v2 ? _lua_bytes(s) : `"${_lua_escape(s)}"`
+  // - dev bootstrap selalu emit v2 (_7sync + byte-array) biar operator verif chain v2 di dev dulu - \\
+  // - sebelum flip LUA_AEGIS_BOOTSTRAP_V2 prod-wide. prod normal tetep gated flag (off → legacy). - \\
+  const __is_dev_bs = typeof params.dev_token === 'string' && params.dev_token.length > 0
+  const __v2        = __is_dev_bs || bootstrap_v2_enabled()
+  const __srepr     = (s: string): string => __v2 ? _lua_bytes(s) : `"${_lua_escape(s)}"`
 
   const __bsdata_lua_repr: (string | number)[] = [
     seed,
@@ -348,7 +351,6 @@ export function build_bootstrap(params: {
   // - no key embed — user sets script_key global before loadstring; FFA generates key in luaegisinit - \\
   // - DEV: when a dev_token is passed (operator dev snippet via v4 ?dev=1&t=), the bootstrap fetches  - \\
   // - the custom-obf dev artifact (luaegisdev.luau, dev-flag + token gated) instead of the normal init. - \\
-  const __is_dev_bs     = typeof params.dev_token === 'string' && params.dev_token.length > 0
   const luaegisinit_url = __is_dev_bs
     ? app_url + '/scripts/v4/req/luaegisdev.luau?t=' + params.dev_token
     : app_url + '/scripts/v4/req/luaegisinit.luau'
