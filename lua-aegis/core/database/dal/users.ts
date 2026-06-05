@@ -1021,6 +1021,34 @@ export async function user_track_roblox_uid(user_id: string, uid: string): Promi
 }
 
 /**
+ * @description cap-aware atomic check-AND-register of a Roblox UserId (closes the rbx_account_limit
+ *   TOCTOU). the RPC row-locks the user, appends the uid only when not already present AND under the
+ *   cap, and returns the resulting count — or -1 when rejected (over cap, uid not already registered).
+ *   p_limit <= 0 means unlimited (always registers). on RPC error returns 0 (fail-open: never blocks
+ *   auth on a DB hiccup).
+ * @param {string} user_id
+ * @param {string} uid   - roblox player UserId as a string
+ * @param {number} limit - rbx_account_limit (0/negative = unlimited)
+ * @returns {Promise<number>} resulting uid count, or -1 if rejected for exceeding the cap
+ */
+export async function user_try_track_roblox_uid(user_id: string, uid: string, limit: number): Promise<number> {
+
+  if (!uid) return 0
+
+  const { data, error } = await get_supabase().rpc('user_try_track_roblox_uid', {
+    p_user_id: user_id,
+    p_uid    : uid,
+    p_limit  : limit,
+  })
+  if (error) {
+    console.log('[ - USERS DAL - ] user_try_track_roblox_uid failed:', error.message, '| uid:', user_id)
+    return 0
+  }
+  return typeof data === 'number' ? data : 0
+
+}
+
+/**
  * @description bind / refresh HWID. when fingerprint=null → status='reset' + last_reset stamped.
  * @param {string} user_id
  * @param {string | null} fingerprint

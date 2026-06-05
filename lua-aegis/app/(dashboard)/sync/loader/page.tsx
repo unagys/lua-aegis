@@ -494,42 +494,52 @@ export default function LoaderPage() {
           </Switch>
         </Card.Header>
 
-        <Card.Content className="space-y-4">
+        <Card.Content className="space-y-3">
 
-          {/* scope — flat (no nested frame) */}
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-[13px] text-foreground/80">My own sessions (operator)</span>
-            <Switch
-              isSelected ={!!testing?.operator_sessions}
-              isDisabled ={busy === 'testing'}
-              onChange   ={sel => void toggle_testing({ operator_sessions: sel })}
-            >
-              <Switch.Control><Switch.Thumb /></Switch.Control>
-            </Switch>
-          </div>
+          {/* scope controls as one iOS inset group — top + bottom round, middles square, hairline-split */}
+          <div className="rounded-xl border border-separator bg-white/[0.02] overflow-hidden divide-y divide-separator">
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <label className="text-[12px] text-foreground/50">Script IDs (comma-separated)</label>
+            <div className="flex items-center justify-between gap-3 px-3.5 py-3">
+              <span className="text-[13px] text-foreground/80">My own sessions (operator)</span>
+              <Switch
+                isSelected ={!!testing?.operator_sessions}
+                isDisabled ={busy === 'testing'}
+                onChange   ={sel => void toggle_testing({ operator_sessions: sel })}
+              >
+                <Switch.Control><Switch.Thumb /></Switch.Control>
+              </Switch>
+            </div>
+
+            <div className="flex items-center gap-3 px-3.5 py-2.5">
+              <label htmlFor="scope-script-ids" className="shrink-0 w-[78px] text-[12px] text-foreground/50">Script IDs</label>
               <Input
+                id         ="scope-script-ids"
                 value      ={scripts_text}
                 onChange   ={e => { set_scripts_text((e as React.ChangeEvent<HTMLInputElement>).target.value); set_scope_dirty(true) }}
                 placeholder="script-uuid-1, script-uuid-2"
                 aria-label ="Script IDs"
-                className  ="w-full bg-white/[0.06] hover:bg-white/[0.08]"
+                className  ="flex-1 min-w-0 bg-transparent border-0 shadow-none text-[13px] focus-within:bg-white/[0.04] rounded-md transition-colors"
               />
             </div>
-            <div className="space-y-1.5">
-              <label className="text-[12px] text-foreground/50">Key IDs (comma-separated)</label>
+
+            <div className="flex items-center gap-3 px-3.5 py-2.5">
+              <label htmlFor="scope-key-ids" className="shrink-0 w-[78px] text-[12px] text-foreground/50">Key IDs</label>
               <Input
+                id         ="scope-key-ids"
                 value      ={keys_text}
                 onChange   ={e => { set_keys_text((e as React.ChangeEvent<HTMLInputElement>).target.value); set_scope_dirty(true) }}
                 placeholder="key-id-1, key-id-2"
                 aria-label ="Key IDs"
-                className  ="w-full bg-white/[0.06] hover:bg-white/[0.08]"
+                className  ="flex-1 min-w-0 bg-transparent border-0 shadow-none text-[13px] focus-within:bg-white/[0.04] rounded-md transition-colors"
               />
             </div>
+
           </div>
+
+          <p className="px-1 text-[11px] text-foreground/35">
+            Comma-separated. Only these sessions stream to the console; everyone else is unaffected.
+          </p>
+
           {scope_dirty && (
             <div className="flex justify-end">
               <Button size="sm" variant="secondary" isDisabled={busy === 'scope'} onPress={() => save_scope()}>

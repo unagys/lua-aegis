@@ -34,9 +34,17 @@ export type validate_result =
  *
  * @param {string} wrapped         - the wrap_script_static output
  * @param {string} raw_user_source - the original user source (pre-wrap), used to extract context
+ * @param {number} [header_lines]  - wrapped-output lines before the user source, from
+ *                                    wrap_script_static's return. defaults to the fixed
+ *                                    __wrap_header_lines baseline (un-woven). pass the dynamic value
+ *                                    so the translation stays exact for woven / polymorphic wrappers.
  * @returns {validate_result} `{ ok: true }` or full diagnostics with user_source_line
  */
-export function validate_wrapped(wrapped: string, raw_user_source: string): validate_result {
+export function validate_wrapped(
+  wrapped         : string,
+  raw_user_source : string,
+  header_lines     : number = __wrap_header_lines,
+): validate_result {
 
   try {
     luaparse.parse(wrapped, { luaVersion: '5.1' })
@@ -50,7 +58,7 @@ export function validate_wrapped(wrapped: string, raw_user_source: string): vali
     // - translate back to the user source position. clamp to 1 so we never return 0/negative if the - \\
     // - error happens to be inside the header (should not occur normally — if it does, the template - \\
     // - has a bug).                                                                                  - \\
-    const user_source_line = Math.max(1, wrapped_line - __wrap_header_lines)
+    const user_source_line = Math.max(1, wrapped_line - header_lines)
 
     return {
       ok               : false,

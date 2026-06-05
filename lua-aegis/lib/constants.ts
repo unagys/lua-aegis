@@ -95,6 +95,13 @@ export const __rl_heartbeat  = __rl_loader
 // - heartbeat session extension on each valid keepalive - \\
 export const __hb_extend_s = 60
 
+// - heartbeat nonce is NOT strictly single-use: Roblox's HTTP layer (and Cloudflare) retries a      - \\
+// - timed-out GET with the SAME token, so the retry carries the same nonce. single-use turned that   - \\
+// - benign retry into a 'nonce_replay' → instant "Connection Lost" false-kick. allow up to 6 uses    - \\
+// - per nonce to absorb realistic retry storms while still bounding replay. heartbeat-only: replaying - \\
+// - a beat just refreshes TTL / drains toasts — init/start/proxy stay strictly single-use.            - \\
+export const __heartbeat_nonce_max_uses = 6
+
 // - cdn preload — bootstrap TTL (3 hours). per-IP rate limit uses __rl_loader (120/min unified) - \\
 export const __bootstrap_ttl_s = 3 * 60 * 60
 export const __rl_preload      = __rl_loader
