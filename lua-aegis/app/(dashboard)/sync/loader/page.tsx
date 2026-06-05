@@ -16,6 +16,8 @@ import {
   Magnifer, TrashBinMinimalistic, AltArrowDown, Command,
 }                                     from '@solar-icons/react'
 import { cn, csrf_fetch }             from '@/lib/utils'
+import { DevLuraphModal }             from '@/components/features/dev_luraph_modal'
+import { CopyButton }                 from '@/components/docs/copy_button'
 
 // - operator-only "Loader" tab. frame mirrors the other dashboard pages (SectionHeader + HeroUI Card). - \\
 // -   1. versions — HeroUI Table, [Current] badge, per-row Details (pencil) modal: note + target URL    - \\
@@ -25,6 +27,7 @@ import { cn, csrf_fetch }             from '@/lib/utils'
 // - transitions.dev: success-check on a build going live + t-logline on streamed console lines.          - \\
 
 const __TARGET_API_URL = 'https://luaegis.net'   // - display-only; the build_loader hardcoded base_url - \\
+const __LOADER_BASE     = 'https://loader.luaegis.net'   // - dev snippet base (loader subdomain) - \\
 
 type loader_build_status = 'pending' | 'live' | 'archived'
 
@@ -49,6 +52,22 @@ interface testing_config {
   operator_sessions: boolean
   script_ids       : string[]
   key_ids          : string[]
+}
+
+type luraph_opt_value = string | boolean
+
+interface dev_config {
+  enabled       : boolean
+  roblox_ids    : string[]
+  script_ids    : string[]
+  key_ids       : string[]
+  luraph_options: Record<string, luraph_opt_value>
+}
+
+interface dev_build_info {
+  exists: boolean
+  mtime : number | null
+  size  : number | null
 }
 
 interface test_log_entry {
@@ -81,6 +100,13 @@ function fmt_clock(ms: number): string {
 function fmt_kb(bytes: number): string {
 
   return `${(bytes / 1024).toFixed(1)} KB`
+
+}
+
+// - parse a comma-separated id input into a clean string[] (trim + drop empties). - \\
+function parse_csv(s: string): string[] {
+
+  return s.split(',').map(x => x.trim()).filter(Boolean)
 
 }
 
@@ -159,6 +185,10 @@ const __status_color: Record<loader_build_status, 'success' | 'warning' | 'defau
   live: 'success', pending: 'warning', archived: 'default',
 }
 
+const __status_label: Record<loader_build_status, string> = {
+  live: 'Current', pending: 'On Pending', archived: 'Archived',
+}
+
 export default function LoaderPage() {
 
   const [status,    set_status]    = useState<loader_status | null>(null)
@@ -174,6 +204,15 @@ export default function LoaderPage() {
   const [keys_text,    set_keys_text]    = useState('')
   const [scope_dirty,  set_scope_dirty]  = useState(false)
 
+  // - development-mode state (dev config + custom-obf dev build + allowlist inputs + generated snippet). - \\
+  const [dev,         set_dev]         = useState<dev_config | null>(null)
+  const [dev_build,   set_dev_build]   = useState<dev_build_info | null>(null)
+  const [dev_roblox,  set_dev_roblox]  = useState('')
+  const [dev_scripts, set_dev_scripts] = useState('')
+  const [dev_keys,    set_dev_keys]    = useState('')
+  const [dev_dirty,   set_dev_dirty]   = useState(false)
+  const [dev_snippet, set_dev_snippet] = useState<string | null>(null)
+
   // - per-version Details modal state - \\
   const [detail,     set_detail]     = useState<loader_build | null>(null)
   const [note_draft, set_note_draft] = useState('')
@@ -185,6 +224,7 @@ export default function LoaderPage() {
 
   const __pending_modal = useOverlayState()
   const __detail_modal  = useOverlayState()
+  const __luraph_modal  = useOverlayState()
   const __seen_pending  = useRef<number | null>(null)
   const __ws_open_ref   = useRef(false)
   const __seq           = useRef(0)
@@ -198,13 +238,15 @@ export default function LoaderPage() {
       if (res.status === 403) { set_forbidden(true); return }
       const json = await res.json() as {
         success?: boolean
-        data?   : { status: loader_status | null; testing: testing_config | null; test_logs: test_log_entry[] }
+        data?   : { status: loader_status | null; testing: testing_config | null; test_logs: test_log_entry[]; dev: dev_config | null; dev_build: dev_build_info | null }
         error?  : string
       }
       if (!res.ok || !json.success || !json.data) { set_error(json.error ?? 'Failed to load'); return }
 
       set_status(json.data.status)
       set_testing(json.data.testing)
+      set_dev(json.data.dev)
+      set_dev_build(json.data.dev_build)
       // - test_logs come newest-first; the console renders chronologically (newest at the bottom). - \\
       if (!__ws_open_ref.current) {
         const __chron = [...json.data.test_logs].reverse().slice(-__CONSOLE_CAP)
@@ -214,12 +256,17 @@ export default function LoaderPage() {
         set_scripts_text(json.data.testing.script_ids.join(', '))
         set_keys_text(json.data.testing.key_ids.join(', '))
       }
+      if (!dev_dirty && json.data.dev) {
+        set_dev_roblox(json.data.dev.roblox_ids.join(', '))
+        set_dev_scripts(json.data.dev.script_ids.join(', '))
+        set_dev_keys(json.data.dev.key_ids.join(', '))
+      }
       set_error(null)
     } catch {
       set_error('Network error')
     }
 
-  }, [scope_dirty])
+  }, [scope_dirty, dev_dirty])
 
   useEffect(() => {
 
@@ -302,10 +349,41 @@ export default function LoaderPage() {
   const clear_console  = useCallback(() => { void do_action('clear', { action: 'testing-clear' }).then(() => { set_logs([]); set_unseen(0) }) }, [do_action])
 
   const save_scope = useCallback(() => {
-    const script_ids = scripts_text.split(',').map(s => s.trim()).filter(Boolean)
-    const key_ids    = keys_text.split(',').map(s => s.trim()).filter(Boolean)
+    const script_ids = parse_csv(scripts_text)
+    const key_ids    = parse_csv(keys_text)
     void do_action('scope', { action: 'testing-config', script_ids, key_ids }).then(ok => { if (ok) set_scope_dirty(false) })
   }, [scripts_text, keys_text, do_action])
+
+  // - development mode actions - \\
+  const toggle_dev = useCallback((patch: Partial<dev_config>) => do_action('dev', { action: 'dev-config', ...patch }), [do_action])
+
+  const save_dev_scope = useCallback(() => {
+    const roblox_ids = parse_csv(dev_roblox)
+    const script_ids = parse_csv(dev_scripts)
+    const key_ids    = parse_csv(dev_keys)
+    void do_action('dev-scope', { action: 'dev-config', roblox_ids, script_ids, key_ids }).then(ok => { if (ok) set_dev_dirty(false) })
+  }, [dev_roblox, dev_scripts, dev_keys, do_action])
+
+  const save_luraph = useCallback((opts: Record<string, luraph_opt_value>) => { void do_action('luraph', { action: 'dev-config', luraph_options: opts }) }, [do_action])
+
+  const build_dev = useCallback(() => do_action('dev-build', { action: 'dev-build' }), [do_action])
+
+  const gen_dev_token = useCallback(async () => {
+    set_busy('dev-token')
+    set_error(null)
+    try {
+      const res  = await csrf_fetch('/api/v3/sync/loader', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'dev-token' }) })
+      const json = await res.json() as { success?: boolean; data?: { token: string }; error?: string }
+      if (!res.ok || !json.success || !json.data) { set_error(json.error ?? 'Failed to generate token'); return }
+      const sid = dev?.script_ids[0] ?? ''
+      set_dev_snippet(`loadstring(game:HttpGet("${__LOADER_BASE}/scripts/v4/loaders/${sid}.lua?dev=1&t=${json.data.token}"))("YOUR_SCRIPT_KEY")`)
+    } catch {
+      set_error('Network error')
+    } finally {
+      set_busy(null)
+    }
+  }, [dev])
+
 
   const open_detail = useCallback((b: loader_build) => {
     set_detail(b)
@@ -418,11 +496,11 @@ export default function LoaderPage() {
           </div>
 
           {status?.pending && (
-            <div className="mx-4 mb-3 flex items-center gap-3 rounded-xl border border-amber-400/25 bg-amber-400/[0.06] px-4 py-3">
+            <div className="mb-3 flex items-center gap-3 rounded-2xl border border-amber-400/30 bg-amber-400/[0.12] px-5 py-3">
               <DangerTriangle size={18} color="#fbbf24" weight="Bold" />
               <div className="flex-1 text-[13px]">
                 <span className="text-amber-200/90">v{status.pending.version} is built and pending.</span>
-                <span className="text-foreground/50"> Not live yet.</span>
+                <span className="text-foreground/55"> Not live yet.</span>
               </div>
               <Button size="sm" variant="primary" isDisabled={busy === `promote:${status.pending.version}`} onPress={() => void make_live('promote', status!.pending!.version)}>
                 {busy === `promote:${status.pending.version}` ? 'Updating…' : 'Update now'}
@@ -449,9 +527,7 @@ export default function LoaderPage() {
                     {status.versions.map(b => (
                       <Table.Row id={String(b.version)} key={b.version}>
                         <Table.Cell>
-                          {b.status === 'live'
-                            ? <Chip size="sm" variant="soft" color="success">Current</Chip>
-                            : <Chip size="sm" variant="soft" color={__status_color[b.status]}>{b.status}</Chip>}
+                          <Chip size="sm" variant="soft" color={__status_color[b.status]}>{__status_label[b.status]}</Chip>
                         </Table.Cell>
                         <Table.Cell>
                           <div className="flex flex-col">
@@ -541,6 +617,112 @@ export default function LoaderPage() {
         </Card.Content>
       </Card>
 
+      {/* ───────── CARD 2.5: development mode ───────── */}
+      <Card>
+        <Card.Header className="flex flex-row items-start justify-between gap-4">
+          <div>
+            <Card.Title style={{ letterSpacing: '-0.3px' }}>Development mode</Card.Title>
+            <Card.Description className="mt-0.5 max-w-xl">
+              Admin-only. Serves a custom-obfuscated dev loader (your Luraph settings) to the allowlisted target with full verbose telemetry. When off, the dev loader returns 404.
+            </Card.Description>
+          </div>
+          <Switch
+            isSelected ={!!dev?.enabled}
+            isDisabled ={busy === 'dev'}
+            onChange   ={sel => void toggle_dev({ enabled: sel })}
+          >
+            <Switch.Control><Switch.Thumb /></Switch.Control>
+          </Switch>
+        </Card.Header>
+
+        <Card.Content className="space-y-4">
+
+          {/* allowlist target — script AND key required; roblox-id optional (empty = any) */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="space-y-1.5">
+              <label className="text-[12px] text-foreground/50">Script IDs (comma-separated)</label>
+              <Input
+                value      ={dev_scripts}
+                onChange   ={e => { set_dev_scripts((e as React.ChangeEvent<HTMLInputElement>).target.value); set_dev_dirty(true) }}
+                placeholder="script-uuid"
+                aria-label ="Dev script IDs"
+                className  ="w-full bg-white/[0.06] hover:bg-white/[0.08]"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-[12px] text-foreground/50">Key IDs (comma-separated)</label>
+              <Input
+                value      ={dev_keys}
+                onChange   ={e => { set_dev_keys((e as React.ChangeEvent<HTMLInputElement>).target.value); set_dev_dirty(true) }}
+                placeholder="key-id"
+                aria-label ="Dev key IDs"
+                className  ="w-full bg-white/[0.06] hover:bg-white/[0.08]"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-[12px] text-foreground/50">Roblox user IDs (optional)</label>
+              <Input
+                value      ={dev_roblox}
+                onChange   ={e => { set_dev_roblox((e as React.ChangeEvent<HTMLInputElement>).target.value); set_dev_dirty(true) }}
+                placeholder="empty = any"
+                aria-label ="Dev roblox user IDs"
+                className  ="w-full bg-white/[0.06] hover:bg-white/[0.08]"
+              />
+            </div>
+          </div>
+          {dev_dirty && (
+            <div className="flex justify-end">
+              <Button size="sm" variant="secondary" isDisabled={busy === 'dev-scope'} onPress={() => save_dev_scope()}>
+                {busy === 'dev-scope' ? 'Saving…' : 'Save allowlist'}
+              </Button>
+            </div>
+          )}
+
+          {/* luraph settings + build */}
+          <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-4">
+            <Button size="sm" variant="secondary" onPress={() => __luraph_modal.open()}>
+              <Command size={14} weight="Linear" color="rgba(255,255,255,0.55)" />
+              <span>Luraph settings</span>
+            </Button>
+            <Button size="sm" variant="secondary" isDisabled={busy === 'dev-build'} onPress={() => void build_dev()}>
+              {busy === 'dev-build' ? 'Building…' : 'Build dev loader'}
+            </Button>
+            <span className="text-[12px] text-foreground/40">
+              {dev_build?.exists && dev_build.mtime != null
+                ? `dev build ${fmt_relative(dev_build.mtime)} · ${fmt_kb(dev_build.size ?? 0)}`
+                : 'no dev build yet'}
+            </span>
+          </div>
+
+          {/* dev loader snippet */}
+          <div className="space-y-1.5 border-t border-white/[0.06] pt-4">
+            <div className="flex items-center justify-between">
+              <label className="text-[12px] text-foreground/50">Dev loader snippet</label>
+              <Button
+                size      ="sm"
+                variant   ="secondary"
+                isDisabled={busy === 'dev-token' || !dev?.enabled || !dev?.script_ids?.length}
+                onPress   ={() => void gen_dev_token()}
+              >
+                {busy === 'dev-token' ? 'Generating…' : 'Generate'}
+              </Button>
+            </div>
+            {dev_snippet ? (
+              <div className="space-y-1.5">
+                <div className="rounded-xl bg-white/[0.04] px-3 py-2 font-mono text-[11px] break-all text-foreground/70">{dev_snippet}</div>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-[11px] text-foreground/35">Replace YOUR_SCRIPT_KEY with the test key. Token expires in 1 hour.</span>
+                  <CopyButton text={dev_snippet} variant="dark" />
+                </div>
+              </div>
+            ) : (
+              <p className="text-[11px] text-foreground/35">Enable dev mode + set a script, then generate a one-hour admin snippet to run the custom-obf loader.</p>
+            )}
+          </div>
+
+        </Card.Content>
+      </Card>
+
       {/* ───────── CARD 3: testing console (own frame) ───────── */}
       <Card>
         <Card.Header>
@@ -620,7 +802,7 @@ export default function LoaderPage() {
               <div className="pointer-events-none absolute inset-0 grid place-items-center" style={{ fontFamily: 'var(--font-sans)' }}>
                 <div className="flex flex-col items-center gap-2 text-foreground/40">
                   <Command size={28} weight="Linear" color="rgba(255,255,255,0.4)" />
-                  <p className="text-[14px]">{testing?.enabled ? 'Waiting for in-scope loader sessions…' : 'Testing mode is off.'}</p>
+                  <p className="text-[14px]">{(testing?.enabled || dev?.enabled) ? 'Waiting for in-scope loader sessions…' : 'Testing & development mode are off.'}</p>
                 </div>
               </div>
             )}
@@ -731,6 +913,14 @@ export default function LoaderPage() {
           </div>
         )}
       </AppModal>
+
+      {/* ───────── Luraph settings modal (development mode) ───────── */}
+      <DevLuraphModal
+        state ={__luraph_modal}
+        value ={dev?.luraph_options ?? {}}
+        busy  ={busy === 'luraph'}
+        onSave={save_luraph}
+      />
 
     </div>
   )

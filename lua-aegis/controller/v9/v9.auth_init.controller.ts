@@ -23,6 +23,7 @@ import * as env                       from '@/lib/env'
 import * as blacklist                 from '@core/blacklist/blacklist_config'
 import * as exec_log                  from '@core/cache/exec_log'
 import * as loader_testing            from '@core/cache/loader_testing'
+import * as loader_dev                from '@core/cache/loader_dev'
 
 // - v9 nonce TTLs. >= 5min so a captured envelope cannot be replayed during the timestamp tolerance - \\
 // - window even if the original request's session has long since expired.                            - \\
@@ -56,6 +57,8 @@ interface v9_init_body {
   kr     ?: { c: string; m?: string } // - LOADER-REPORTED KICK (telemetry only): c=reason code,      - \\
                               // - m=kick-card message. fired fire-and-forget for EVERY local kick so    - \\
                               // - the operator log sees kicks the server never decided. never bans.     - \\
+  ru    ?: string | number    // - DATA-ONLY: Roblox UserId (LocalPlayer.UserId). used only for the      - \\
+                              // - development-mode roblox-id allowlist (soft-filter). absent on old loaders. - \\
 }
 
 // - sanitize the loader-supplied username before storing/displaying. roblox usernames are 3-20 - \\
@@ -215,6 +218,7 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
   if (!/^\d{1,20}$/.test(place_id))       return v9.v9_unauthorized('schema', opts, ip_hash, { reason: 'place_id_format' })
 
   const __roblox_uname = __safe_username(body.u)                       // - data-only label, may be null - \\
+  const __roblox_userid = typeof body.ru === 'string' || typeof body.ru === 'number' ? String(body.ru) : null  // - data-only; dev-mode allowlist (soft) - \\
 
   const __iso2_re    = /^[A-Z]{2}$/
   const __ip_country = __iso2_re.test((body.r ?? '').toUpperCase())
@@ -382,7 +386,7 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
       // - operator testing-mode: FFA has no user_id (operator scope N/A) — matches only a marked script_id. - \\
       const __testing_ffa = await loader_testing.should_emit_testing({ discord_id: null, script_id: script_uuid, key_id: null })
 
-      const ffa_payload: whitelist_init_response & { __envelope_key: string } = {
+      const ffa_payload: whitelist_init_response & { __envelope_key: string; __dev_mode: boolean } = {
         __status          : 'ok',
         __session_token   : session_id,
         __hwid            : hwid_ffa,
@@ -408,6 +412,7 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
         __total_sessions   : 0,
         __script_executions: (script_row as { total_executions?: number }).total_executions ?? 0,
         __testing_mode     : __testing_ffa,
+        __dev_mode         : false,   // - dev mode is operator-only; FFA has no operator discord → never dev - \\
         // - v9: per-session envelope key. NEVER logged. loader stores in upvalue + drops global ref. - \\
         __envelope_key    : __session_env_key_ffa,
       }
@@ -668,9 +673,15 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
   const __session_env_key = derive_envelope_key(__bs_secret, session_id, 'session')
 
   // - operator testing-mode: stream verbose flow when it's the operator's own session OR a marked script/key. - \\
-  const __testing_wl = await loader_testing.should_emit_testing({ discord_id: __discord_id || null, script_id: script_uuid, key_id: key_row.id })
+  // - both reads are independent + cached (3s TTL); resolve together to save a serialized RTT on the   - \\
+  // - cache-miss tick (matches the GET handler's Promise.all pattern).                                  - \\
+  const [__testing_wl, __dev_cfg] = await Promise.all([
+    loader_testing.should_emit_testing({ discord_id: __discord_id || null, script_id: script_uuid, key_id: key_row.id }),
+    loader_dev.get_dev_config(),
+  ])
+  const __dev_wl = loader_dev.is_dev_session_allowed(__dev_cfg, { discord_id: __discord_id || null, script_id: script_uuid, key_id: key_row.id, roblox_id: __roblox_userid })
 
-  const payload: whitelist_init_response & { __envelope_key: string } = {
+  const payload: whitelist_init_response & { __envelope_key: string; __dev_mode: boolean } = {
     __status          : 'ok',
     __session_token   : session_id,
     __hwid            : hwid,
@@ -696,6 +707,7 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
     __total_sessions   : __total_sessions,
     __script_executions: (script_row as { total_executions?: number } | null)?.total_executions ?? 0,
     __testing_mode     : __testing_wl,
+    __dev_mode         : __dev_wl,
     // - v9: per-session envelope key. loader uses this for /v9/start onwards. NEVER logged. - \\
     __envelope_key    : __session_env_key,
   }

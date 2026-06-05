@@ -3107,8 +3107,11 @@ lua_aegis.bootstrapper.init_macros = function(ctx)
     LGS_SessionID         = ctx.session_id
     LGS_CurrentHWID       = ctx.local_hwid or lua_aegis.hwid.get()
 
-    -- - operator testing-mode: arm (+ flush pre-/init buffer) when the server flagged this session. - \
-    __arm_testing(ctx.session_id, init_response.__testing_mode == true)
+    -- - operator testing/dev mode: arm (+ flush pre-/init buffer) when the server flagged this session - \
+    -- - (testing OR dev). dev mode = operator + AND-allowlist; arms the same verbose stream as testing.  - \
+    local __dev_on = init_response.__dev_mode
+    __arm_testing(ctx.session_id, init_response.__testing_mode == true or __dev_on == true)
+    if __dev_on == true then __emit_test('info', 'dev', 'development mode armed · custom-obf dev loader · verbose telemetry on') end
     __emit_test('info', 'init', 'auth complete · ' .. stdlib.tostring(LGS_ScriptName or '') .. ' · region=' .. stdlib.tostring(init_response.__region or '?'))
 
     -- - aliases for back-compat (older scripts use the longer names) - \
@@ -3581,6 +3584,12 @@ lua_aegis.bootstrapper.steps = {
             local __n = lua_aegis.services.player.Name
             if stdlib.type(__n) == 'string' and #__n > 0 then __player_name = __n end
         end)
+        -- - ru = roblox UserId; data-only, used only for the dev-mode roblox-id allowlist (soft-filter). - \\
+        local __player_userid = 0
+        stdlib.pcall(function()
+            local __uid = lua_aegis.services.player.UserId
+            if stdlib.type(__uid) == 'number' then __player_userid = __uid end
+        end)
         -- - j = game.JobId — Roblox server-instance UUID, sent for execution-log webhooks. empty in - \\
         -- - Studio testing (game.JobId=""), which the server maps to "unknown" in the Discord payload. - \\
         -- - h = PINNED-HWID: the stored device pin (canonical __hwid from a prior run). server uses it - \\
@@ -3593,6 +3602,7 @@ lua_aegis.bootstrapper.steps = {
             r  = __player_region,
             v  = version_nodots,
             u  = __player_name,
+            ru = stdlib.tostring(__player_userid),
             j  = stdlib.tostring(game.JobId or ''),
             lv = config.loader_version,
         }

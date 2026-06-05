@@ -180,6 +180,7 @@ export function build_bootstrap(params: {
     fast_mode      : boolean
     auto_sec_update: boolean
   }
+  dev_token         ?: string
 }): string {
 
   const { script_uuid, project_id, app_url, version, heartbeat_interval, flags_src } = params
@@ -317,7 +318,12 @@ export function build_bootstrap(params: {
   ].join(',') + `,__script_name="${_lua_escape(script_name)}"`
 
   // - no key embed — user sets script_key global before loadstring; FFA generates key in luaegisinit - \\
-  const luaegisinit_url = app_url + '/scripts/v4/req/luaegisinit.luau'
+  // - DEV: when a dev_token is passed (operator dev snippet via v4 ?dev=1&t=), the bootstrap fetches  - \\
+  // - the custom-obf dev artifact (luaegisdev.luau, dev-flag + token gated) instead of the normal init. - \\
+  const __is_dev_bs     = typeof params.dev_token === 'string' && params.dev_token.length > 0
+  const luaegisinit_url = __is_dev_bs
+    ? app_url + '/scripts/v4/req/luaegisdev.luau?t=' + params.dev_token
+    : app_url + '/scripts/v4/req/luaegisinit.luau'
 
   // - assemble final bootstrap lines - \\
   // - cache layout: __lgcache8/bsloader/<template_hash>.lua  (folder, in executor workspace).         - \\
@@ -411,7 +417,30 @@ export function build_bootstrap(params: {
     `error(${_vsc}(${_cc('[ae] init load failed')}))`,
   ]
 
+  // - DEV bootstrap body: minimal fetch-and-run, NO on-disk cache — so each dev execute pulls the      - \\
+  // - freshly rebuilt dev artifact (the operator iterates on Luraph options and must never hit a stale  - \\
+  // - cached copy, AND the dev fetch must not share the prod cache file). mirrors the existing fetch    - \\
+  // - path's invocation so the init runs identically.                                                   - \\
+  const __dev_body: string[] = [
+    `local ${_vsc}=string.char`,
+    `local ${_vbx}=bit32.bxor`,
+    `local ${_vty},${_vpc},${_vls}=type,pcall,loadstring`,
+    `local ${_vfnt}=${_vsc}(${_cc('function')})`,
+    `local ${_vstt}=${_vsc}(${_cc('string')})`,
+    `local ${_vmk}={${_url_mask.join(',')}}`,
+    `local ${_veu}={${_url_enc.join(',')}}`,
+    `local ${_vdu}={}`,
+    `for ${_vi}=1,#${_veu} do ${_vdu}[${_vi}]=${_vbx}(${_veu}[${_vi}],${_vmk}[((${_vi}-1)%#${_vmk})+1]) end`,
+    `local ${_vgm}=game`,
+    `local ${_vhg}=${_vgm}.HttpGet`,
+    `local ${_vr}`,
+    `${_vpc}(function()${_vr}=${_vhg}(${_vgm},${_vsc}(table.unpack(${_vdu})))end)`,
+    `if ${_vty}(${_vr})==${_vstt} and #${_vr}>0x7D0 then local ${_vfn2};${_vpc}(function()${_vfn2}=${_vls}(${_vr})end);if ${_vty}(${_vfn2})==${_vfnt} then return ${_vfn2}() end end`,
+    `error(${_vsc}(${_cc('[ae] dev init load failed')}))`,
+  ]
+
   // - line 1: bsdata; line 2: entire body as one line inside a closure - \\
-  return `_bsdata0={${bsdata}};\nreturn (function(...)${body.join(';')} end)()`
+  const __body_lines = __is_dev_bs ? __dev_body : body
+  return `_bsdata0={${bsdata}};\nreturn (function(...)${__body_lines.join(';')} end)()`
 
 }

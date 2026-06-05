@@ -33,6 +33,7 @@ const __builds_dir   = join(__loader_dir, 'loader_builds')
 const __manifest     = join(__builds_dir, 'manifest.json')
 const __live_artifact = join(__loader_dir, 'loader.obfuscated.luau')
 const __min_lv_path  = join(__loader_dir, '.min_loader_version')
+const __dev_artifact = join(__loader_dir, 'loader.dev.obfuscated.luau')
 
 function __build_artifact(version: number): string {
 
@@ -168,6 +169,29 @@ export function get_status(): loader_status {
     pending    : __versions.find(b => b.status === 'pending') ?? null,
     min_version: read_min_version(),
     versions   : __versions,
+  }
+
+}
+
+export interface dev_build_info {
+  exists: boolean
+  mtime : number | null
+  size  : number | null
+}
+
+/**
+ * @description stat the dev loader artifact (built by `build_loader.ts --dev`, served at
+ *   /scripts/v4/req/luaegisdev.luau). the dashboard uses mtime to show when dev was last built. dev has
+ *   no manifest/promote — it's a throwaway experiment artifact — so its status is just file presence.
+ * @returns {dev_build_info}
+ */
+export function get_dev_build_info(): dev_build_info {
+
+  try {
+    const __st = statSync(__dev_artifact)
+    return { exists: true, mtime: __st.mtimeMs, size: __st.size }
+  } catch {
+    return { exists: false, mtime: null, size: null }
   }
 
 }
