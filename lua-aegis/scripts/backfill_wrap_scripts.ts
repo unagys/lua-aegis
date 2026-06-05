@@ -179,12 +179,12 @@ async function __process_row(row: { id: string; project_id: string; name: string
     const raw_buf  = Buffer.from(raw_text, 'utf-8')
 
     // - wrap - \\
-    const { wrapped, injection_id } = wrap_script_static(raw_text)
-    const wrapped_buf               = Buffer.from(wrapped, 'utf-8')
+    const { wrapped, injection_id, header_lines } = wrap_script_static(raw_text)
+    const wrapped_buf                             = Buffer.from(wrapped, 'utf-8')
 
     // - validate. on failure, log + skip — this script will keep returning script_not_wrapped to    - \\
     // - the loader until the owner re-uploads with valid source.                                     - \\
-    const validation = validate_wrapped(wrapped, raw_text)
+    const validation = validate_wrapped(wrapped, raw_text, header_lines)
     if (!validation.ok) {
       console.error(
         `[ - BACKFILL - ] [SKIP] ${row.id} (${row.name}): ` +

@@ -62,11 +62,12 @@ export async function handle_v9_script_serve(
 
   const opts: v9.v9_parse_opts = {
     endpoint    : 'v9.script_serve',
-    scope       : 'heartbeat',                           // - reuse heartbeat scope; nonces are isolated by  - \\
-                                                          // - DB row anyway, but using a shared scope keeps   - \\
-                                                          // - the schema simple. cross-endpoint replay still  - \\
-                                                          // - blocked because each nonce can only be consumed  - \\
-                                                          // - once.                                            - \\
+    scope       : 'heartbeat',                           // - SHARE the heartbeat nonce bucket so a nonce      - \\
+                                                          // - can't be replayed across heartbeat<->serve. the - \\
+                                                          // - 6-use retry tolerance is gated on endpoint       - \\
+                                                          // - ('v9.heartbeat') in _v9_envelope, so serve stays - \\
+                                                          // - strictly SINGLE-USE → a heartbeat-consumed nonce - \\
+                                                          // - can't be replayed here to pull the script.       - \\
     envelope_key,
     nonce_ttl_s : __nonce_ttl_serve_s,
     rate_hdrs   : hdrs,

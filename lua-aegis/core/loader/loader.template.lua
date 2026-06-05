@@ -136,6 +136,14 @@ lua_aegis.config = {
     key_length         = 32,
     dev_mode           = false,  -- - true = skip anti_tamper / unhook / WebSocket + rconsole tracing (server auth still runs). MUST be false in prod. - \\
 
+    -- - weave (P0.2) env-logger LEAK kill-switch. true (default) = loader publishes the woven decoder  - \\
+    -- - __uw to getgenv()/_G so LEGACY-wrapped woven bodies (which resolve __uw as a global) keep       - \\
+    -- - running. the SECURE local-__uw wrapper (wrap_script.ts, flag LUA_AEGIS_WEAVE_LOCAL_UW) does NOT - \\
+    -- - need it. set FALSE at cutover — ONLY after the local-__uw wrapper is canaried AND every woven   - \\
+    -- - script is re-uploaded — to CLOSE the leak. flipping false BEFORE re-upload bricks legacy woven  - \\
+    -- - scripts (their __uw global is nil); flip back to true to recover instantly.                     - \\
+    weave_publish_global = true,
+
     -- - heartbeat / keep-alive tunables (step 9 / __setup_heartbeat) - \\
     ws_silence_threshold_s = 60,   -- - kick if no server frame received within N seconds - \\
     ws_watchdog_tick_s     = 5,    -- - watchdog poll interval - \\
@@ -152,6 +160,12 @@ lua_aegis.config = {
 -- !!! flipping `lua_aegis.config.dev_mode = true` mid-session can't disable anti_tamper /     !!! \
 -- !!! unhook / the pcall guard. baked once at render time, never changes legitimately.        !!! \
 local __sealed_dev_mode = (lua_aegis.config.dev_mode == true)
+
+-- !!! sealed weave-publish kill-switch (P0.2) — captured once as an upvalue, same as dev_mode.  !!! \
+-- !!! true (default) → publish __uw to getgenv/_G for legacy woven bodies. false (set at cutover !!! \
+-- !!! post canary + full re-upload) → CLOSE the env-logger leak. sealed so a runtime flip can't  !!! \
+-- !!! silently re-open it.                                                                       !!! \
+local __sealed_weave_publish = (lua_aegis.config.weave_publish_global ~= false)
 
 -- !!! sealed base_url — same upvalue trick. closes the in-process MITM where an attacker sets !!! \
 -- !!! `lua_aegis.config.base_url` before the first request. closures read __sealed_base_url;  !!! \
@@ -374,6 +388,7 @@ do
         newcclosure      = __resolve_global('newcclosure'),
         isfunctionhooked = __resolve_global('isfunctionhooked'),
         getfunctionhash  = __resolve_global('getfunctionhash'),
+        setstackhidden   = __resolve_global('setstackhidden'),
     }
 end
 
@@ -383,6 +398,7 @@ end
 local __sealed_newcclosure      = lua_aegis.exec_api.newcclosure
 local __sealed_isfunctionhooked = lua_aegis.exec_api.isfunctionhooked
 local __sealed_getfunctionhash  = lua_aegis.exec_api.getfunctionhash
+local __sealed_setstackhidden   = lua_aegis.exec_api.setstackhidden
 
 -- !!! VULN-001 fix — confirm newcclosure really hides upvalues BEFORE we wrap any secret in it. !!! \\
 -- - some executors stub newcclosure so it returns the input unchanged. then every wrap site     - \\
@@ -2639,6 +2655,25 @@ if type(__sealed_newcclosure) == 'function' then
     __wrap(function() return lua_aegis.dev.dump_blob                  end, function(f) lua_aegis.dev.dump_blob                  = f end)
 end
 
+-- !!! setstackhidden — hide loader security closures from debug.getcallstack / traceback loggers.    !!! \
+-- !!! FP-safe + additive: setstackhidden modifies the fn IN PLACE (same ref → the __snap_* rawequal   !!! \
+-- !!! identity checks below still pass), is pcall-guarded (silent no-op on executors without it), is  !!! \
+-- !!! covered by NO getfunctionhash check, and never kicks or changes behavior. applied BEFORE the    !!! \
+-- !!! snapshot so the identity guard captures the hardened (same) ref. mirrors wrap_script.ts:284.    !!! \
+if type(__sealed_setstackhidden) == 'function' then
+    local function __hide(fn) if type(fn) == 'function' then pcall(__sealed_setstackhidden, fn, true) end end
+    __hide(lua_aegis.security.kick)
+    __hide(lua_aegis.security.kick_by_key)
+    __hide(lua_aegis.security.kick_by_server_code)
+    __hide(lua_aegis.security.crash)
+    __hide(lua_aegis.security.crash_after)
+    __hide(lua_aegis.security.unhook_loaders)
+    __hide(lua_aegis.security.loadstring_probe)
+    __hide(lua_aegis.security.anti_tamper)
+    __hide(lua_aegis.security.gated_anti_tamper)
+    __hide(lua_aegis.security.gated_unhook_loaders)
+end
+
 do
 
     local stdlib = lua_aegis.stdlib
@@ -3964,11 +3999,14 @@ lua_aegis.bootstrapper.steps = {
                 __cache[__k] = __res
                 return __res
             end
+            local __uw_ret = __uw
             if stdlib.type(__sealed_newcclosure) == 'function' then
                 local __ok, __w = stdlib.pcall(__sealed_newcclosure, __uw)
-                if __ok and stdlib.type(__w) == 'function' then return __w end
+                if __ok and stdlib.type(__w) == 'function' then __uw_ret = __w end
             end
-            return __uw
+            -- - setstackhidden the decoder too (FP-safe in-place; hides it from callstack loggers). - \\
+            if stdlib.type(__sealed_setstackhidden) == 'function' then stdlib.pcall(__sealed_setstackhidden, __uw_ret, true) end
+            return __uw_ret
         end
 
         -- - bump the progress bar before the pre-exec anti-tamper sweep + cdn blob decrypt. covers   - \\
@@ -4094,6 +4132,9 @@ lua_aegis.bootstrapper.steps = {
                 __script_function = __wrapped
             end
         end
+        -- - setstackhidden the user chunk (FP-safe in-place): hides its frame from callstack loggers.   - \\
+        -- - does NOT affect error surfacing — errors propagate naturally via the task.spawn handoff below. - \\
+        if stdlib.type(__sealed_setstackhidden) == 'function' then stdlib.pcall(__sealed_setstackhidden, __script_function, true) end
 
         lua_aegis.dev.log('exec', 'loadstring compiled OK, calling with cdn_key as proof token')
 
@@ -4112,11 +4153,12 @@ lua_aegis.bootstrapper.steps = {
         -- - the loader thread is never crashed and never blocks; heartbeat keeps running even when   - \\
         -- - the script yields forever. cdn_key passes as the first arg; the newcclosure wrap on      - \\
         -- - __script_function above is preserved (same ref handed off).                              - \\
-        -- - weave (audit C1.a): TEMP — publish __uw to getgenv for the woven body (Luraph dynamic env).  - \\
-        -- - KNOWN security hole (env logger can read getgenv().__uw) — kept ONLY for this diagnostic pass - \\
-        -- - so woven scripts still run while we root-cause the double-execute tamper. REPLACE with the     - \\
-        -- - secure chunk-local delivery (wrap_script_static `local __uw`) + re-upload in the final pass.   - \\
-        if __uw_fn then
+        -- - weave (audit C1.a): publish __uw to getgenv for the woven body. this IS the env-logger LEAK, - \\
+        -- - now gated by the P0.2 kill-switch __sealed_weave_publish (config.weave_publish_global). while - \\
+        -- - true (default) LEGACY-wrapped woven scripts still resolve __uw as a global; the SECURE        - \\
+        -- - local-__uw wrapper (wrap_script.ts) binds it as a chunk-local and does NOT need this. set the - \\
+        -- - flag false at cutover (post canary + full re-upload) to CLOSE the leak; flip back to recover. - \\
+        if __uw_fn and __sealed_weave_publish then
             stdlib.pcall(function()
                 local __g = (stdlib.type(getgenv) == 'function') and getgenv() or _G
                 __g['__uw'] = __uw_fn

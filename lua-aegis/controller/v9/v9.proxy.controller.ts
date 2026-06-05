@@ -3,6 +3,7 @@ import * as middleware               from '@core/security/requestGuard'
 import * as hash                     from '@core/crypto/hash'
 import * as exec_log                 from '@core/cache/exec_log'
 import * as sessions_dal             from '@core/database/dal/sessions'
+import * as blacklist                from '@core/blacklist/blacklist_config'
 import { check_rate_limit,
          rate_limit_headers,
          rl_key_ip }                 from '@core/security/rateLimit'
@@ -14,7 +15,8 @@ import * as env                      from '@/lib/env'
 
 // - v9 E2E-encrypted HTTP proxy. the loader's LGS_SecureRequest macro POSTs an AK1+envelope token   - \\
 // - carrying { hwid, u(rl), m(ethod), h(eaders), b(ody) }; we verify the session exactly like        - \\
-// - heartbeat (envelope HMAC + nonce + IP/HWID binding), SSRF-check the target, fetch it server-side, - \\
+// - heartbeat (envelope HMAC + single-use nonce — no HWID re-check), SSRF-check the target, fetch it  - \\
+// - server-side,                                                                                       - \\
 // - and seal the result back. point: the executor only ever sees encrypted traffic to /api/v9/proxy,  - \\
 // - so no request-hook spy (HttpSpy) or network sniffer can read the real url / payload / response.    - \\
 
@@ -269,7 +271,9 @@ export async function handle_v9_proxy(req: NextRequest): Promise<NextResponse> {
   if (!parsed.ok) {
     if (parsed.reason === 'envelope_sig') {
       const __uname = typeof __session_meta.roblox_username === 'string' ? __session_meta.roblox_username : null
-      return v9.v9_tamper_kick({ type_code: 1, opts, ip_hash: __ip_hash, project_id: __raw_session.project_id ?? '', ban_duration_s: null, user_id: __raw_session.user_id ?? null, hwid_hash: __raw_session.hwid_hash ?? null, roblox_username: __uname })
+      // - TEMPORARY ban (parity with heartbeat/script_serve): a transient envelope/clock bug must not   - \\
+      // - permanently lock out a real user. nonce single-use + envelope HMAC remain the actual gate.     - \\
+      return v9.v9_tamper_kick({ type_code: 1, opts, ip_hash: __ip_hash, project_id: __raw_session.project_id ?? '', ban_duration_s: blacklist.invalid_signature_ban_seconds(), user_id: __raw_session.user_id ?? null, hwid_hash: __raw_session.hwid_hash ?? null, roblox_username: __uname })
     }
     return parsed.response
   }
@@ -281,29 +285,13 @@ export async function handle_v9_proxy(req: NextRequest): Promise<NextResponse> {
     return v9.v9_rate_limited(rate_limit_headers(__PROXY_RATE_MAX_SESS, __rl_sess.remaining, __rl_sess.reset_ms))
   }
 
-  // - hwid shape (mirrors heartbeat M-6): canonical sha256-hex or literal 'ffa'. - \\
-  if (typeof body.hwid !== 'string') return v9.v9_unauthorized('schema', opts, ip_hash, { reason: 'hwid_format' })
-  if (body.hwid !== 'ffa' && !/^[0-9a-f]{64}$/.test(body.hwid)) return v9.v9_unauthorized('schema', opts, ip_hash, { reason: 'hwid_format' })
-
-  // !!! BINDING ENFORCEMENT (IP + HWID) — same as heartbeat !!! \\
-  const __exec_fp  = middleware.get_executor_fingerprint(req)
-  const probe_hwid = __exec_fp ? await hash.hash_hwid(__exec_fp.fingerprint, __sec) : body.hwid
-
-  const __binding = await sessions_dal.session_check_binding(
-    session_id,
-    __raw_session.project_id ?? '',
-    { ip_hash, hwid_hash: probe_hwid },
-  ).catch(() => 'not_found' as const)
-
-  if (__binding === 'not_found' || __binding === 'unbound') {
-    return v9.v9_unauthorized('session_not_found', opts, ip_hash, { session_id, binding: __binding })
-  }
-  if (__binding === 'mismatch') {
-    if (__raw_session.project_id) await sessions_dal.session_force_expire(session_id, __raw_session.project_id).catch(() => {})
-    const __uname = typeof __session_meta.roblox_username === 'string' ? __session_meta.roblox_username : null
-    return v9.v9_tamper_kick({ type_code: 3, opts, ip_hash, project_id: __raw_session.project_id ?? '', ban_duration_s: null, user_id: __raw_session.user_id ?? null, hwid_hash: probe_hwid, roblox_username: __uname, meta: { session_id, ctx: 'proxy_hwid_diff' } })
-  }
-  // - 'ip_changed' is benign (roaming); heartbeat owns the bound-ip update, so just continue here. - \\
+  // !!! HWID/IP BINDING NOT RE-CHECKED HERE (mirrors v9.heartbeat) !!! \\
+  // - the proxy is a per-session authenticated relay: envelope HMAC + single-use nonce (above) already - \\
+  // - prove session ownership. re-probing HWID with the LIVE executor fingerprint — which drifts on     - \\
+  // - Delta/Solara/Wave and changes across sessions — against the /start pin produced a false 'mismatch' - \\
+  // - that PERMANENTLY banned legit users (tamper type-3) on their first LGS_SecureRequest. HWID is      - \\
+  // - gated only at /v9/init (recoverable via reset), never on a live relay. body.hwid stays on the wire - \\
+  // - for back-compat but is not enforced; the SSRF guard + per-session rate limit below are the gates.  - \\
 
   // !!! TARGET VALIDATION + SSRF GUARD !!! \\
   const __method = (typeof body.m === 'string' ? body.m : 'GET').toUpperCase()

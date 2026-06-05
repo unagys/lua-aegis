@@ -18,6 +18,7 @@
 
 import { randomBytes, createHmac } from 'node:crypto'
 import { __branding, __branding_lines } from '@core/loader/branding'
+import { weave_local_uw_enabled, wrap_poly_enabled, wrap_l85_enabled } from '@core/loader/weave_flag'
 
 // - legacy cdn_marker derivation: kept for loader compatibility, not a wrapper auth check. - \\
 // - v9.auth_start still ships `m`; wrap_script_static does not validate it.                - \\
@@ -94,6 +95,49 @@ function _random_ids(count: number): string[] {
     if (!seen.has(id)) { seen.add(id); out.push(id) }
   }
   return out
+
+}
+
+/**
+ * @description Fisher–Yates shuffle using crypto entropy; returns a NEW array (input untouched).
+ *   used to randomize the order of the order-independent SHUFFLE_POOL checks per upload — a
+ *   semantically-equivalent transform (reordering side-effect-free checks never changes the kick
+ *   decision), so it cannot introduce a false-positive.
+ * @param {readonly T[]} arr - array to shuffle
+ * @returns {T[]} a new, shuffled array
+ */
+function _shuffle<T>(arr: readonly T[]): T[] {
+
+  const out = arr.slice()
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = randomBytes(1)[0] % (i + 1)
+    const t = out[i]; out[i] = out[j]; out[j] = t
+  }
+  return out
+
+}
+
+/**
+ * @description escape an arbitrary string for safe interpolation INTO a single-quoted Lua string
+ *   literal. defensive codegen: today the interpolated values (sentinel salt/ct/plaintext, kick
+ *   message) are derived/hardcoded with a safe charset, but escaping makes the generator injection-
+ *   proof if any source ever changes — a stray quote/backslash/newline could break out of the
+ *   literal and neutralize a gate (e.g. `' or true`). also splits a literal `--` (which _minify_lua
+ *   strips as a Lua comment even mid-string, truncating the line — a REAL risk for the base64url
+ *   `ct`, whose alphabet includes `-`): `\45` is the Lua decimal escape for `-`, so it survives
+ *   minification and decodes back to `-` at runtime. no-op on safe inputs → canonical byte-identity
+ *   unchanged.
+ * @param {string} s - raw string to embed
+ * @returns {string} escaped string safe inside a single-quoted Lua literal
+ */
+function _lua_str_escape(s: string): string {
+
+  return String(s)
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n')
+    .replace(/--/g, '-\\45')
 
 }
 
@@ -199,7 +243,9 @@ function _random_ids(count: number): string[] {
 export function wrap_script_static(
   source         : string,
   weave_sentinel?: { salt: string; ct: string; plaintext: string },
-): { wrapped: string; injection_id: string } {
+  use_local_uw  ?: boolean,
+  __ids         ?: readonly string[],   // - TEST-ONLY: inject 21 deterministic idents (prod uses _random_ids). enables byte-identical golden checks. - \\
+): { wrapped: string; injection_id: string; header_lines: number } {
 
   // - 19 wrapper-internal random idents + injection_id + UW (weave decoder slot). all unique. - \\
   // - added vs prior version: SEL — snapshot of `select` so varargs counting in L6.5 / L4.5 / arity   - \\
@@ -210,7 +256,7 @@ export function wrap_script_static(
     IFH, ICC, ILC, NCC, SSH,
     MSG, K,
     injection_id, UW,
-  ] = _random_ids(21)
+  ] = (__ids && __ids.length >= 21 ? __ids : _random_ids(21))
 
   // - WEAVE mode (opt-in via weave_sentinel): the chunk is invoked with a 2nd vararg = the __uw decode - \\
   // - closure the loader builds from the per-session key W. inject it into the user-script env so the  - \\
@@ -219,17 +265,102 @@ export function wrap_script_static(
   // - when OFF (un-woven script) every snippet below is empty → the wrapper is byte-identical to the   - \\
   // - legacy 1-arg form (backward-compat: old loaders still pass 1 arg, new arity check stays ==1).    - \\
   const __weave     = !!weave_sentinel
+  // - secure delivery (P0): bind __uw as a real main-chunk `local` instead of the legacy setfenv     - \\
+  // - inject (which relied on the loader's leaky getgenv() publish). explicit use_local_uw wins (for - \\
+  // - tests), else the env flag. only meaningful when weaving.                                        - \\
+  const __local_uw  = __weave && (use_local_uw ?? weave_local_uw_enabled())
   const __sig       = __weave ? `local _arg, ${UW} = ...` : 'local _arg = ...'
   const __arity     = __weave ? '2' : '1'
-  const __uw_inject = __weave ? `, ['__uw'] = ${UW}` : ''
+  // - legacy weave delivery (flag-off bridge): inject __uw into the setfenv env. DEAD under Luraph    - \\
+  // - (setfenv level-1 = the anon, not the chunk) — the loader's getgenv publish is what actually     - \\
+  // - reaches the body. kept BYTE-IDENTICAL on the off path so a flag flip is a clean revert.         - \\
+  const __uw_inject = (__weave && !__local_uw) ? `, ['__uw'] = ${UW}` : ''
   const __sentinel  = __weave
-    ? `\n  if ${T_}(${UW}) ~= 'function' or ${UW}('${weave_sentinel!.salt}', '${weave_sentinel!.ct}') ~= '${weave_sentinel!.plaintext}' then ${K}() end`
+    ? `\n  if ${T_}(${UW}) ~= 'function' or ${UW}('${_lua_str_escape(weave_sentinel!.salt)}', '${_lua_str_escape(weave_sentinel!.ct)}') ~= '${_lua_str_escape(weave_sentinel!.plaintext)}' then ${K}() end`
     : ''
+  // - secure delivery codegen: forward-declare `local __uw` at CHUNK scope (before the do-block) so   - \\
+  // - the appended woven body — lexically in the same chunk — binds its `__uw("salt","ct")` calls to  - \\
+  // - it. assigned from the randomized 2nd-vararg capture ONLY after every check + the sentinel pass   - \\
+  // - (K() halts otherwise; the assign is a LOCAL store inside the do-block, NEVER a global → no      - \\
+  // - leak). a chunk-local is invisible to getgenv/getfenv env-loggers and survives Luraph as a       - \\
+  // - local. name MUST be literal `__uw` — weave.ts hardcodes the decoder call site.                  - \\
+  const __chunk_prefix = __local_uw ? 'local __uw\n' : ''
+  const __uw_assign    = __local_uw ? `\n  __uw = ${UW}` : ''
 
   const __kick_message = '[ Luaegis ] - Session not found/outdated. Please re-run the script !'
 
+  // - SHUFFLE_POOL — independent checks (L6 behavioral / L7 loadstring / L8 ifh / L9 icc / L10 ilc /  - \\
+  // - L11 arith / L12 TOC / game-gate). order-independent + side-effect-free (each only reads the     - \\
+  // - snapshotted builtins + its own locals, and only calls K() to halt) → reordering is a semantic   - \\
+  // - no-op. emitted in CANONICAL order here (byte-identical to the legacy template); Phase B shuffles - \\
+  // - this array per-upload. each entry = exact Lua line(s), 2-space indented, joined by newline.      - \\
+  // - each unit has forms[]; forms[0] is the CANONICAL line(s) (byte-identical when poly off); forms  - \\
+  // - [1+] are Boolean-EQUIVALENT idiom rewrites (commute / De Morgan / or-reorder) picked at random  - \\
+  // - per upload when poly on. __ne builds equivalent forms of `a ~= b`; __chk wraps them in a gate.   - \\
+  const __ne  = (a: string, b: string): string[] => [`${a} ~= ${b}`, `not (${a} == ${b})`, `${b} ~= ${a}`]
+  const __chk = (conds: string[]): { forms: string[] } => ({ forms: conds.map(c => `  if ${c} then ${K}() end`) })
+
+  const __real_units: { forms: string[] }[] = [
+    __chk(__ne(`${T_}(${T_})`, `'function'`)),
+    __chk(__ne(`${T_}(nil)`, `'nil'`)),
+    __chk(__ne(`${T_}({})`, `'table'`)),
+    __chk(__ne(`${T_}(0)`, `'number'`)),
+    { forms: [`  local _ok_b, _v_b = ${PC}(function() return 42 end)\n  if not _ok_b or _v_b ~= 42 then ${K}() end`] },
+    __chk(__ne(`${SEL}('#', ${PC}(function() return 1, 2 end))`, `3`)),
+    { forms: [`  local _ok_t = ${PC}(function() return true end)\n  if not _ok_t then ${K}() end`] },
+    { forms: [`  local _ok_e = ${PC}(${ERR}, 'test')\n  if _ok_e then ${K}() end`] },
+    __chk(__ne(`${TOSTR}(42)`, `'42'`)),
+    __chk(__ne(`${SFMT}('%d', 42)`, `'42'`)),
+    __chk(__ne(`${SBYTE}('A')`, `65`)),
+    __chk(__ne(`${T_}(_G)`, `'table'`)),
+    { forms: [`  if ${T_}(${LS}) == 'function' then\n    local _ok_ls, _f_ls = ${PC}(${LS}, 'return 42')\n    if not _ok_ls or ${T_}(_f_ls) ~= 'function' then ${K}() end\n  end`] },
+    { forms: [`  if ${T_}(${IFH}) == 'function' then\n    if ${IFH}(${T_}) then ${K}() end\n    if ${IFH}(${PC}) then ${K}() end\n    if ${IFH}(${ERR}) then ${K}() end\n    if ${IFH}(${SETFENV}) then ${K}() end\n    if ${IFH}(${SETMT}) then ${K}() end\n    if ${IFH}(${SMATCH}) then ${K}() end\n    if ${IFH}(${IFH}) then ${K}() end\n  end`] },
+    { forms: [`  if ${T_}(${ICC}) == 'function' then\n    if not ${ICC}(${T_}) then ${K}() end\n    if not ${ICC}(${PC}) then ${K}() end\n    if not ${ICC}(${ERR}) then ${K}() end\n    if not ${ICC}(${SETFENV}) then ${K}() end\n    if not ${ICC}(${SETMT}) then ${K}() end\n    if not ${ICC}(${SMATCH}) then ${K}() end\n  end`] },
+    { forms: [`  if ${T_}(${ILC}) == 'function' then\n    if ${ILC}(${T_}) then ${K}() end\n    if ${ILC}(${PC}) then ${K}() end\n    if ${ILC}(${SETFENV}) then ${K}() end\n  end`] },
+    { forms: [
+      `  if 1 + 1 ~= 2 or 'a' .. 'b' ~= 'ab' or (false or 2) ~= 2 then ${K}() end`,
+      `  if (false or 2) ~= 2 or 1 + 1 ~= 2 or 'a' .. 'b' ~= 'ab' then ${K}() end`,
+      `  if 'a' .. 'b' ~= 'ab' or (false or 2) ~= 2 or 1 + 1 ~= 2 then ${K}() end`,
+    ] },
+    { forms: [
+      `  if type ~= ${T_} or pcall ~= ${PC} or error ~= ${ERR} or setfenv ~= ${SETFENV} or setmetatable ~= ${SETMT} or string.match ~= ${SMATCH} then ${K}() end`,
+      `  if string.match ~= ${SMATCH} or setmetatable ~= ${SETMT} or setfenv ~= ${SETFENV} or error ~= ${ERR} or pcall ~= ${PC} or type ~= ${T_} then ${K}() end`,
+    ] },
+    { forms: [
+      `  if ${T_}(game) ~= 'userdata' or ${T_}(workspace) ~= 'userdata' or ${T_}(task) ~= 'table' then ${K}() end`,
+      `  if ${T_}(task) ~= 'table' or ${T_}(workspace) ~= 'userdata' or ${T_}(game) ~= 'userdata' then ${K}() end`,
+    ] },
+  ]
+
+  // - new FP-safe read-only checks (Phase E) — join the pool only when poly on. L6.5 = string-table  - \\
+  // - integrity (spec-guaranteed, 100% safe). L8.5 = getrawmetatable(_G) __index-hook detect, behind - \\
+  // - its own canary flag + demoted to "__index IS a function" (sniffer pattern) to minimise FP,      - \\
+  // - type-gated so non-UNC executors skip.                                                            - \\
+  const __l65: { forms: string[] } = { forms: [`  if ${SBYTE}('A') ~= 65 or ${SMATCH}('abc', 'b') ~= 'b' then ${K}() end`] }
+  const __l85: { forms: string[] } = { forms: [`  if ${T_}(getrawmetatable) == 'function' and ${T_}(rawget) == 'function' then local _m = getrawmetatable(_G) if _m ~= nil and ${T_}(rawget(_m, '__index')) == 'function' then ${K}() end end`] }
+
+  // - opaque-guarded junk (Phase D): `if not (P) then K() end` where P is a PURE constant-true literal - \\
+  // - expression. P is true on every conformant VM → `not P` is false → the K() is DEAD (provably     - \\
+  // - never reached → cannot false-kick). real STATEMENTS, not comments (Luraph strips comments).     - \\
+  const __ridx         = (n: number): number => randomBytes(1)[0] % n
+  const __junk_opaques = [`7 * 3 == 21`, `10 + 5 == 15`, `100 - 1 == 99`, `8 % 3 == 2`, `6 * 7 == 42`, `12 + 12 == 24`, `#('abcde') == 5`, `('a' .. 'b') == 'ab'`, `#('') == 0`, `#('xy') == 2`]
+  const __junk_unit    = (): { forms: string[] } => ({ forms: [`  if not (${__junk_opaques[__ridx(__junk_opaques.length)]}) then ${K}() end`] })
+
+  // - CANONICAL default (poly off) = real units in declared order, canonical form → byte-identical to - \\
+  // - the legacy wrapper. poly on → real + L6.5 (+L8.5 if canary) + 3..7 junk, Fisher–Yates shuffled, - \\
+  // - random idiom form per unit. every transform is a semantic no-op or dead code → kick-set frozen. - \\
+  const __emit_pool = (): string => {
+    if (!wrap_poly_enabled()) return __real_units.map(u => u.forms[0]).join('\n')
+    const __units: { forms: string[] }[] = [...__real_units, __l65]
+    if (wrap_l85_enabled()) __units.push(__l85)
+    const __njunk = 3 + __ridx(5)
+    for (let __j = 0; __j < __njunk; __j++) __units.push(__junk_unit())
+    return _shuffle(__units).map(u => u.forms.length > 1 ? u.forms[__ridx(u.forms.length)] : u.forms[0]).join('\n')
+  }
+  const __pool_str = __emit_pool()
+
   const header = `
-do
+${__chunk_prefix}do
   ${__sig}
   local ${T_} = type
   local ${PC} = pcall
@@ -255,7 +386,7 @@ do
     if _Players then _LP = _Players.LocalPlayer end
     if _LP then _Kick = _LP.Kick end
   end)
-  local ${MSG} = '${__kick_message}'
+  local ${MSG} = '${_lua_str_escape(__kick_message)}'
   local function ${K}()
     ${PC}(function() if _LP and _Kick then _Kick(_LP, ${MSG}) end end)
     ${PC}(function() ${SETFENV}(0, {}) end)
@@ -267,78 +398,39 @@ do
   if ${T_}(${SSH}) == 'function' then ${PC}(${SSH}, ${K}, true) end
   if ${T_}(${K}) ~= 'function' then ${K}() end
   if ${SEL}('#', ...) ~= ${__arity} then ${K}() end
-  if ${T_}(${T_}) ~= 'function' then ${K}() end
-  if ${T_}(nil) ~= 'nil' then ${K}() end
-  if ${T_}({}) ~= 'table' then ${K}() end
-  if ${T_}(0) ~= 'number' then ${K}() end
-  local _ok_b, _v_b = ${PC}(function() return 42 end)
-  if not _ok_b or _v_b ~= 42 then ${K}() end
-  if ${SEL}('#', ${PC}(function() return 1, 2 end)) ~= 3 then ${K}() end
-  local _ok_t = ${PC}(function() return true end)
-  if not _ok_t then ${K}() end
-  local _ok_e = ${PC}(${ERR}, 'test')
-  if _ok_e then ${K}() end
-  if ${TOSTR}(42) ~= '42' then ${K}() end
-  if ${SFMT}('%d', 42) ~= '42' then ${K}() end
-  if ${SBYTE}('A') ~= 65 then ${K}() end
-  if ${T_}(_G) ~= 'table' then ${K}() end
-  if ${T_}(${LS}) == 'function' then
-    local _ok_ls, _f_ls = ${PC}(${LS}, 'return 42')
-    if not _ok_ls or ${T_}(_f_ls) ~= 'function' then ${K}() end
-  end
-  if ${T_}(${IFH}) == 'function' then
-    if ${IFH}(${T_}) then ${K}() end
-    if ${IFH}(${PC}) then ${K}() end
-    if ${IFH}(${ERR}) then ${K}() end
-    if ${IFH}(${SETFENV}) then ${K}() end
-    if ${IFH}(${SETMT}) then ${K}() end
-    if ${IFH}(${SMATCH}) then ${K}() end
-    if ${IFH}(${IFH}) then ${K}() end
-  end
-  if ${T_}(${ICC}) == 'function' then
-    if not ${ICC}(${T_}) then ${K}() end
-    if not ${ICC}(${PC}) then ${K}() end
-    if not ${ICC}(${ERR}) then ${K}() end
-    if not ${ICC}(${SETFENV}) then ${K}() end
-    if not ${ICC}(${SETMT}) then ${K}() end
-    if not ${ICC}(${SMATCH}) then ${K}() end
-  end
-  if ${T_}(${ILC}) == 'function' then
-    if ${ILC}(${T_}) then ${K}() end
-    if ${ILC}(${PC}) then ${K}() end
-    if ${ILC}(${SETFENV}) then ${K}() end
-  end
-  if 1 + 1 ~= 2 or 'a' .. 'b' ~= 'ab' or (false or 2) ~= 2 then ${K}() end
-  if type ~= ${T_} or pcall ~= ${PC} or error ~= ${ERR} or setfenv ~= ${SETFENV} or setmetatable ~= ${SETMT} or string.match ~= ${SMATCH} then ${K}() end
-  if ${T_}(game) ~= 'userdata' or ${T_}(workspace) ~= 'userdata' or ${T_}(task) ~= 'table' then ${K}() end
+${__pool_str}
   if ${T_}(_arg) ~= 'string' or #_arg ~= 32 then ${K}() end
   if not ${SMATCH}(_arg, '^[0-9a-f]+$') then ${K}() end
   ${PC}(function()
     ${SETFENV}(1, ${SETMT}({ ['${injection_id}'] = _arg${__uw_inject} }, { __index = ${GETFENV}(0) }))
   end)
   if _G['${injection_id}'] ~= nil then ${K}() end
-  if ${T_}(_arg) ~= 'string' or #_arg ~= 32 or not ${SMATCH}(_arg, '^[0-9a-f]+$') then ${K}() end${__sentinel}
+  if ${T_}(_arg) ~= 'string' or #_arg ~= 32 or not ${SMATCH}(_arg, '^[0-9a-f]+$') then ${K}() end${__sentinel}${__uw_assign}
 end
 `
 
   const minified = _minify_lua(header)
 
-  // - sanity: minified static wrapper MUST be exactly __static_wrapper_lines lines. if not, the     - \\
-  // - template / minifier has a bug — fail fast so validate_wrapped's user_source_line translation  - \\
-  // - never silently drifts.                                                                         - \\
-  // - the weave sentinel adds exactly one line; un-woven output stays at __static_wrapper_lines. - \\
-  const __expected_lines = __static_wrapper_lines + (__weave ? 1 : 0)
-  const wrapper_lines    = minified.split('\n').length
-  if (wrapper_lines !== __expected_lines) {
+  // - sanity FLOOR (not equality): polymorphism (shuffle / idiom / opaque-junk) makes the exact line  - \\
+  // - count vary per upload, so we no longer assert == a fixed value. the ACTUAL count is returned as - \\
+  // - header_lines (below) so validate_wrapped's user_source_line translation stays exact regardless  - \\
+  // - of variance. a count far below the canonical baseline = template/minifier broke → fail fast.    - \\
+  const wrapper_lines = minified.split('\n').length
+  if (wrapper_lines < __static_wrapper_lines - 4) {
     throw new Error(
-      `wrap_script_static: minified wrapper has ${wrapper_lines} lines, expected ${__expected_lines}. ` +
-      `update __static_wrapper_lines or fix the template.`,
+      `wrap_script_static: minified wrapper has ${wrapper_lines} lines, below the ${__static_wrapper_lines - 4} floor — template/minifier bug.`,
     )
   }
+
+  // - header_lines = wrapped-output lines BEFORE the user source (branding + minified wrapper).     - \\
+  // - returned so validate_wrapped translates user_source_line EXACTLY even when the wrapper length - \\
+  // - varies per upload (polymorphism / weave) — supersedes the fixed __wrap_header_lines baseline. - \\
+  const header_lines = __branding_lines + wrapper_lines
 
   return {
     wrapped     : __branding + minified + '\n' + source,
     injection_id,
+    header_lines,
   }
 
 }

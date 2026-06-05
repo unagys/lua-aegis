@@ -12,6 +12,7 @@ import * as projects_dal           from '@core/database/dal/projects'
 import { send_tamper_alert_webhook } from '@core/webhooks/discord_alert_webhook'
 import * as blacklist             from '@core/blacklist/blacklist_config'
 import * as env                    from '@/lib/env'
+import { __heartbeat_nonce_max_uses } from '@/lib/constants'
 import * as exec_log               from '@core/cache/exec_log'
 
 // - shared v9 request/response wrapping. each controller calls parse_v9_request to get a verified  - \\
@@ -452,8 +453,14 @@ export async function parse_v9_request<T = unknown>(
     return { ok: false, reason: __reason, ip_hash, unverified_body: __unverified, response: v9_unauthorized(__reason, opts, ip_hash) }
   }
 
-  // - 3. nonce consume — atomic check-and-set via Redis (SETNX EX) with PG fallback. replay = false. - \\
-  const __consumed = await consume_nonce(__opened.n, opts.scope, opts.nonce_ttl_s)
+  // - 3. nonce consume — atomic count-and-cap via Redis (INCR+EX) with PG fallback. replay = false.   - \\
+  // -    only the heartbeat ENDPOINT tolerates up to N uses (HTTP-layer retries resend the same nonce - \\
+  // -    → benign). gate on endpoint, NOT scope: script_serve shares the 'heartbeat' nonce bucket (so - \\
+  // -    a nonce can't be replayed across the two) but stays strictly single-use — otherwise a        - \\
+  // -    captured heartbeat nonce could be replayed to script_serve within the 6-use budget to pull   - \\
+  // -    the script. every other endpoint (init/start/proxy) is single-use too.                       - \\
+  const __nonce_max = opts.endpoint === 'v9.heartbeat' ? __heartbeat_nonce_max_uses : 1
+  const __consumed  = await consume_nonce(__opened.n, opts.scope, opts.nonce_ttl_s, __nonce_max)
   if (!__consumed) {
     return { ok: false, reason: 'nonce_replay', ip_hash, response: v9_unauthorized('nonce_replay', opts, ip_hash, { nonce_prefix: __opened.n.slice(0, 8) }) }
   }

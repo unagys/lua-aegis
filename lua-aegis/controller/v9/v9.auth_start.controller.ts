@@ -412,17 +412,29 @@ export async function handle_v9_auth_start(
   if (session.user_id && session.project_id) {
     const __rbx_uid_pf = session_info?.uid != null ? String(session_info.uid) : ''
     if (__rbx_uid_pf) {
-      const [__user_row_pf, __settings_pf] = await Promise.all([
-        users_dal.user_by_id(session.user_id).catch(() => null),
-        projects_dal.project_settings_by_id(session.project_id).catch(() => null),
-      ])
-      const __existing_uids = __user_row_pf?.roblox_uids ?? []
-      const __limit         = __settings_pf?.rbx_account_limit ?? Infinity
-      const __already_in    = __existing_uids.includes(__rbx_uid_pf)
-      if (!__already_in && __limit > 0 && __existing_uids.length >= __limit) {
+      // - atomic check-AND-register (TOCTOU-safe): the RPC row-locks the user, appends the uid only   - \\
+      // - when not-already-present AND under the cap, returns the resulting count (or -1 = over cap).  - \\
+      // - replaces the old read-then-write which let concurrent /start calls exceed the cap by N.      - \\
+      // - registering here (pre session_start) is harmless — the registry is lifetime-distinct uids.   - \\
+      const __settings_pf = await projects_dal.project_settings_by_id(session.project_id).catch(() => null)
+      const __limit       = __settings_pf?.rbx_account_limit ?? 0
+      const __new_count   = await users_dal.user_try_track_roblox_uid(session.user_id, __rbx_uid_pf, __limit > 0 ? __limit : 0)
+      if (__new_count < 0) {
         return v9.v9_user_kick('key_invalid', opts, ip_hash,
-          `Roblox account limit reached (${__existing_uids.length} / ${__limit}). This key is already linked to the maximum number of Roblox accounts.`,
-          { session_id, reason: 'rbx_account_limit', limit: __limit, current: __existing_uids.length })
+          `Roblox account limit reached (${__limit}). This key is already linked to the maximum number of Roblox accounts.`,
+          { session_id, reason: 'rbx_account_limit', limit: __limit })
+      }
+    } else if (session_info != null) {
+      // - DAL-AUTHZ-3: the loader SENT session_info but uid is stripped/null — a tamper to dodge the   - \\
+      // - per-account cap (a no-uid request can't be counted, so without this it silently bypasses).  - \\
+      // - FP-safe: only enforced when the cap is actually configured (finite, >0). old loaders that   - \\
+      // - send NO session_info at all (session_info == null) hit neither branch → never kicked.        - \\
+      const __settings_nf = await projects_dal.project_settings_by_id(session.project_id).catch(() => null)
+      const __limit_nf    = __settings_nf?.rbx_account_limit ?? Infinity
+      if (__limit_nf !== Infinity && __limit_nf > 0) {
+        return v9.v9_user_kick('key_invalid', opts, ip_hash,
+          'Session identity incomplete — please re-run the script.',
+          { session_id, reason: 'rbx_uid_missing' })
       }
     }
   }
