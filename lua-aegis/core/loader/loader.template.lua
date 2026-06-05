@@ -114,9 +114,26 @@ lua_aegis.kick_message = {
 
 --#endregion ═══════════════════════════════════════════════════════════════════════════════
 --#region ══╗ Config ╔══════════════════════════════════════════════════════════════════════
---@ config — per-script values come from _bsdata0, set by the entry loader before loadstring
+--@ config — per-script values come from _bsdata0/_7sync, set by the entry loader before loadstring
 
-local lua_aegis_bsdata_snapshot = (type(_bsdata0) == 'table' and _bsdata0) or {}
+-- - dual-form bsdata decode (forward-compat): a slot may be a plaintext string (legacy entry loader) - \\
+-- - OR a byte-array table {n,n,...} (new, obfuscated entry loader). decode tables → string; pass any  - \\
+-- - non-table through unchanged. raw globals here (pre-stdlib) — the bsdata HMAC validates integrity   - \\
+-- - right after, so a hooked string.char only corrupts a label and fails the HMAC, never bypasses.     - \\
+local function __bs_dec(v)
+    if type(v) == 'table' then
+        local __u = (type(table) == 'table' and table.unpack) or unpack
+        local __ok, __s = pcall(function() return string.char(__u(v)) end)
+        if __ok and type(__s) == 'string' then return __s end
+        return ''
+    end
+    return v
+end
+
+-- - dual NAME (forward-compat): new entry loaders emit `_7sync`, legacy emit `_bsdata0`. accept either. - \\
+local lua_aegis_bsdata_snapshot = (type(_7sync) == 'table' and _7sync)
+    or (type(_bsdata0) == 'table' and _bsdata0)
+    or {}
 
 lua_aegis.config = {
 
@@ -129,8 +146,8 @@ lua_aegis.config = {
     loader_version     = __AEGIS_LOADER_VERSION__,
     -- - protocol_version: v9 unlocks envelope HMAC + bsdata HMAC verify.                        - \\
     protocol_version   = 9,
-    script_uuid        = lua_aegis_bsdata_snapshot[13] or '',
-    version            = lua_aegis_bsdata_snapshot[15] or '0',
+    script_uuid        = __bs_dec(lua_aegis_bsdata_snapshot[13]) or '',
+    version            = __bs_dec(lua_aegis_bsdata_snapshot[15]) or '0',
     timeout_seconds    = 10,
     heartbeat_interval = lua_aegis_bsdata_snapshot[16] or 20,
     key_length         = 32,
@@ -2765,11 +2782,12 @@ lua_aegis.debug = {}
 -- - flash for ~1s before /init's canonical __script_name lands and overrides via __auth_init.           - \\
 local __initial_script_label = 'aegis'
 do
-    local __sn = lua_aegis_bsdata_snapshot.__script_name
+    local __sn  = __bs_dec(lua_aegis_bsdata_snapshot.__script_name)
+    local __u13 = __bs_dec(lua_aegis_bsdata_snapshot[13])
     if type(__sn) == 'string' and #__sn > 0 then
         __initial_script_label = __sn
-    elseif type(lua_aegis_bsdata_snapshot[13]) == 'string' and #lua_aegis_bsdata_snapshot[13] > 0 then
-        __initial_script_label = lua_aegis_bsdata_snapshot[13]:sub(1, 8)
+    elseif type(__u13) == 'string' and #__u13 > 0 then
+        __initial_script_label = __u13:sub(1, 8)
     end
 end
 
@@ -3317,8 +3335,8 @@ lua_aegis.bootstrapper.steps = {
         lua_aegis.dev.section('bootstrap start')
         lua_aegis.dev.dump('config', 'lua_aegis.config', config)
 
-        -- - validate _bsdata0: entry loader must have run first - \
-        local bsdata = _bsdata0
+        -- - validate _bsdata0 / _7sync: entry loader must have run first (dual-name forward-compat) - \
+        local bsdata = (stdlib.type(_7sync) == 'table' and _7sync) or _bsdata0
         if stdlib.type(bsdata) ~= 'table' then
             lua_aegis.dev.log('bsdata', 'FATAL: _bsdata0 missing or not a table')
             error('bs-dataerr') -- - trigger entry loader fallback if loadstring used directly - \
@@ -3334,7 +3352,9 @@ lua_aegis.bootstrapper.steps = {
         if stdlib.type(expected_hmac) == 'string' and stdlib.type(lua_aegis._bs_hmac_hex) == 'function' then
             local canonical_chunks = {}
             for slot_index = 1, 20 do
-                local slot_val = bsdata[slot_index]
+                -- - decode dual-form slots (byte-array → string) so the canonical matches the server's - \
+                -- - HMAC over the DECODED value; plaintext/number slots pass through unchanged.        - \
+                local slot_val = __bs_dec(bsdata[slot_index])
                 local part
                 if stdlib.type(slot_val) == 'nil' then
                     part = ''
