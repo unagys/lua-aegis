@@ -54,3 +54,19 @@ export function wrap_l85_enabled(): boolean {
   return process.env.LUA_AEGIS_WRAP_L85 === '1'
 
 }
+
+/**
+ * @description rollout flag for the v2 entry-loader bootstrap (build_bootstrap). when 1, the served
+ *   stub emits the obfuscated form: table named `_7sync` (not `_bsdata0`), the plaintext-leaking
+ *   slots (13 script_uuid / 14 app_url / 15 version / __script_name) as byte-arrays instead of quoted
+ *   strings, and a bumped cache-root. OFF by default → byte-identical legacy stub. SAFE to flip ONLY
+ *   after a dual-form-tolerant loader (reads `_bsdata0`/`_7sync` + decodes byte-arrays) is LIVE +
+ *   canaried — else in-flight executions get nil config and kick. the HMAC canonical is unchanged
+ *   (signed over the decoded values), so the signature matches both forms.
+ * @returns {boolean} true when the v2 obfuscated bootstrap form is emitted
+ */
+export function bootstrap_v2_enabled(): boolean {
+
+  return process.env.LUA_AEGIS_BOOTSTRAP_V2 === '1'
+
+}

@@ -6,6 +6,7 @@ import { readFileSync }                        from 'node:fs'
 import { join }                                from 'node:path'
 import { req_secret }                          from '@/lib/env'
 import { ak1_encrypt }                         from '@core/crypto/ak1'
+import { bootstrap_v2_enabled }                from '@core/loader/weave_flag'
 
 // - generate a short random variable name safe for Lua - \\
 function _rv(): string {
@@ -28,6 +29,23 @@ function _lua_escape(s: string): string {
     .replace(/\r/g, '\\r')
     .replace(/\t/g, '\\t')
     .replace(/[\x00-\x1f]/g, '')   // - strip remaining control chars - \\
+
+}
+
+/**
+ * @description emit a string as a Lua byte-array literal `{n,n,...}` (UTF-8 code points). the loader's
+ *   __bs_dec reverses it via `string.char(unpack(v))`, round-tripping to the original byte-string.
+ *   used (v2 bootstrap) to hide the plaintext-leaking bsdata slots (script_uuid / app_url / version /
+ *   script_name) from a captured stub. the HMAC canonical still signs the DECODED value, so the
+ *   signature is unchanged vs the quoted-string form.
+ * @param {string} s - input string
+ * @returns {string} Lua byte-array literal source, e.g. `{102,117,110}`
+ */
+function _lua_bytes(s: string): string {
+
+  const __parts: number[] = []
+  for (const __b of Buffer.from(s, 'utf8')) __parts.push(__b)
+  return '{' + __parts.join(',') + '}'
 
 }
 
@@ -237,6 +255,14 @@ export function build_bootstrap(params: {
   // - M-5 fix: defensive _lua_escape() on every dynamic string slot. app_url + version were the   - \\
   // - latent RCE surface (env + DB column); fingerprint/script_uuid/tokens are hex/UUID-shaped today - \\
   // - but escaping costs nothing and future-proofs against any input path that ever flows in here.    - \\
+  // - v2 bootstrap (flag-gated): emit the plaintext-leaking slots (13/14/15) as byte-arrays so a     - \\
+  // - captured stub no longer exposes script_uuid / app_url / version in clear text. OFF (default) → - \\
+  // - quoted-string form, byte-identical to legacy. the HMAC canonical (__slots below) is UNCHANGED  - \\
+  // - either form — it signs the DECODED value, and the loader's __bs_dec decodes byte-arrays back   - \\
+  // - before canonicalizing, so the signature matches.                                                - \\
+  const __v2    = bootstrap_v2_enabled()
+  const __srepr = (s: string): string => __v2 ? _lua_bytes(s) : `"${_lua_escape(s)}"`
+
   const __bsdata_lua_repr: (string | number)[] = [
     seed,
     `"${_lua_escape(encoded_id)}"`,
@@ -250,9 +276,9 @@ export function build_bootstrap(params: {
     flags,
     `"${_lua_escape(fingerprint)}"`,
     secret_bytes,
-    `"${_lua_escape(script_uuid)}"`,
-    `"${_lua_escape(app_url)}"`,
-    `"${_lua_escape(version)}"`,
+    __srepr(script_uuid),
+    __srepr(app_url),
+    __srepr(version),
     heartbeat_interval,
     `"${_lua_escape(pl_token)}"`,
     `"${_lua_escape(gyj_token)}"`,
@@ -315,7 +341,9 @@ export function build_bootstrap(params: {
   const bsdata = [
     ...__bsdata_lua_repr,
     `"${__bsdata_hmac}"`,                              // - slot 21: bsdata HMAC; loader verifies in __validate_bsdata - \\
-  ].join(',') + `,__script_name="${_lua_escape(script_name)}"`
+  ].join(',') + (__v2
+    ? `,__script_name=${_lua_bytes(script_name)}`
+    : `,__script_name="${_lua_escape(script_name)}"`)
 
   // - no key embed — user sets script_key global before loadstring; FFA generates key in luaegisinit - \\
   // - DEV: when a dev_token is passed (operator dev snippet via v4 ?dev=1&t=), the bootstrap fetches  - \\
@@ -335,7 +363,9 @@ export function build_bootstrap(params: {
   // - bumped to __lgcache8 so every deployed loader fetches a fresh bootstrap pointing at              - \\
   // - loader.luaegis.net (was bound to luaegis.net in the previous build).                              - \\
   // - template_hash = sha1(template + app_url) is the filename → template change auto-invalidates.       - \\
-  const __cache_root = '__lgcache8'
+  // - v2 bumps the cache-root so a NEW (_7sync) bootstrap never hits an OLD on-disk cached loader  - \\
+  // - that only reads `_bsdata0` (which would be nil → brick). off → unchanged __lgcache8.          - \\
+  const __cache_root = __v2 ? '__lgcache9' : '__lgcache8'
   const __cache_sub  = 'bsloader'
 
   // - sha1 of current template + app_url — cache key reflects what the served loader actually   - \\
@@ -440,7 +470,9 @@ export function build_bootstrap(params: {
   ]
 
   // - line 1: bsdata; line 2: entire body as one line inside a closure - \\
+  // - v2 renames the global table `_bsdata0`→`_7sync` (loader reads both via dual-name forward-compat). - \\
   const __body_lines = __is_dev_bs ? __dev_body : body
-  return `_bsdata0={${bsdata}};\nreturn (function(...)${__body_lines.join(';')} end)()`
+  const __tbl_name   = __v2 ? '_7sync' : '_bsdata0'
+  return `${__tbl_name}={${bsdata}};\nreturn (function(...)${__body_lines.join(';')} end)()`
 
 }
