@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Card }                       from '@hui-component/card'
 import { Switch }                     from '@hui-component/switch'
 import { Chip }                       from '@hui-component/chip'
 import { Button }                     from '@hui-component/button'
@@ -11,7 +12,7 @@ import { Tooltip as UITooltip }       from '@hui-component/tooltip'
 import { ScrollShadow }               from '@hui-component/scroll-shadow'
 import { AppModal, useOverlayState }  from '@hui-component/modal'
 import {
-  CodeSquare, PenNewSquare,
+  PenNewSquare,
   Magnifer, TrashBinMinimalistic, AltArrowDown, Command,
 }                                     from '@solar-icons/react'
 import { cn, csrf_fetch }             from '@/lib/utils'
@@ -136,19 +137,6 @@ function is_auto_note(note?: string): boolean {
 
   if (!note) return false
   return /^build \d{4}-\d{2}-\d{2}T/.test(note.trim())
-
-}
-
-// - dashboard-style section heading (mirrors system / exec-logs operator pages). - \\
-function SectionHeader({ icon, title, right }: { icon: React.ReactNode; title: string; right?: React.ReactNode }) {
-
-  return (
-    <div className="flex items-center gap-2.5">
-      {icon}
-      <span className="text-base font-medium text-white/80" style={{ letterSpacing: '-0.3px' }}>{title}</span>
-      {right && <span className="ml-auto">{right}</span>}
-    </div>
-  )
 
 }
 
@@ -408,52 +396,54 @@ export default function LoaderPage() {
   }
 
   return (
-    <div className="space-y-8">
+    <div className="w-full space-y-6 pb-24">
 
-      <SectionHeader
-        icon ={<CodeSquare size={18} color="rgba(255,255,255,0.5)" weight="Bold" />}
-        title="Loader"
-        right={
-          <Button size="sm" variant="secondary" isDisabled={busy === 'rebuild'} onPress={() => void rebuild()}>
-            {busy === 'rebuild' ? 'Rebuilding…' : 'Rebuild now'}
-          </Button>
-        }
-      />
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-lg font-semibold text-white" style={{ letterSpacing: '-0.3px' }}>Loader</h1>
+          <p className="mt-1 text-[13px] text-white/55">Build, stage, and publish the loader served to your executors.</p>
+        </div>
+        <Button size="sm" variant="secondary" isDisabled={busy === 'rebuild'} onPress={() => void rebuild()}>
+          {busy === 'rebuild' ? 'Rebuilding…' : 'Rebuild now'}
+        </Button>
+      </div>
 
       {error && <p className="text-[13px] text-rose-400">{error}</p>}
 
       {/* Versions */}
-      <section className="space-y-5">
-        <h2 className="text-[13px] font-medium tracking-tight text-foreground/70">Versions</h2>
+      <div className="space-y-5">
+        <h2 className="text-[15px] font-medium text-foreground/80" style={{ letterSpacing: '-0.3px' }}>Versions</h2>
+        <Card>
+          <div className="p-5 space-y-4">
 
-        <div className="flex flex-wrap gap-x-12 gap-y-2 text-[13px]">
-          <div>
-            <span className="text-foreground/40">Live</span>{' '}
-            <span className="tabular-nums text-foreground/90">
-              {live_version != null ? <span key={live_version} className="t-text-swap-in">v{live_version}</span> : 'None'}
-            </span>
-            {status?.live && (
-              <span className="ml-2 text-[12px] text-foreground/35">{fmt_kb(status.live.size_bytes)} · {fmt_relative(status.live.created_at)}</span>
+            <div className="flex flex-wrap gap-x-12 gap-y-2 text-[13px]">
+              <div>
+                <span className="text-foreground/40">Live</span>{' '}
+                <span className="tabular-nums text-foreground/90">
+                  {live_version != null ? <span key={live_version} className="t-text-swap-in">v{live_version}</span> : 'None'}
+                </span>
+                {status?.live && (
+                  <span className="ml-2 text-[12px] text-foreground/35">{fmt_kb(status.live.size_bytes)} · {fmt_relative(status.live.created_at)}</span>
+                )}
+              </div>
+              <div>
+                <span className="text-foreground/40">Minimum</span>{' '}
+                <span className="tabular-nums text-foreground/90">{status?.min_version != null ? `≥ v${status.min_version}` : 'None'}</span>
+              </div>
+            </div>
+
+            {status?.pending && (
+              <div className="flex items-center gap-3 rounded-lg border border-amber-400/25 bg-amber-400/[0.08] px-4 py-2.5 text-[13px]">
+                <span className="flex-1 text-foreground/70">Build <span className="tabular-nums text-amber-200/90">v{status.pending.version}</span> staged, not live.</span>
+                <Button size="sm" variant="primary" isDisabled={busy === `promote:${status.pending.version}`} onPress={() => void make_live('promote', status!.pending!.version)}>
+                  {busy === `promote:${status.pending.version}` ? 'Publishing…' : 'Publish'}
+                </Button>
+              </div>
             )}
-          </div>
-          <div>
-            <span className="text-foreground/40">Minimum</span>{' '}
-            <span className="tabular-nums text-foreground/90">{status?.min_version != null ? `≥ v${status.min_version}` : 'None'}</span>
-          </div>
-        </div>
 
-        {status?.pending && (
-          <div className="flex items-center gap-3 rounded-lg border border-amber-400/25 bg-amber-400/[0.08] px-4 py-2.5 text-[13px]">
-            <span className="flex-1 text-foreground/70">Build <span className="tabular-nums text-amber-200/90">v{status.pending.version}</span> staged, not live.</span>
-            <Button size="sm" variant="primary" isDisabled={busy === `promote:${status.pending.version}`} onPress={() => void make_live('promote', status!.pending!.version)}>
-              {busy === `promote:${status.pending.version}` ? 'Publishing…' : 'Publish'}
-            </Button>
-          </div>
-        )}
-
-        {!status || status.versions.length === 0 ? (
-          <p className="py-6 text-[13px] text-foreground/35">No builds yet.</p>
-        ) : (
+            {!status || status.versions.length === 0 ? (
+              <p className="py-2 text-[13px] text-foreground/35">No builds yet.</p>
+            ) : (
             <Table>
               <Table.ScrollContainer>
                 <Table.Content aria-label="Loader builds" className="min-w-[560px] whitespace-nowrap">
@@ -489,110 +479,125 @@ export default function LoaderPage() {
                 </Table.Content>
               </Table.ScrollContainer>
             </Table>
-          )}
-      </section>
+            )}
+
+          </div>
+        </Card>
+      </div>
 
       {/* Testing mode */}
-      <section className="space-y-5 border-t border-white/[0.06] pt-9">
+      <div className="space-y-5">
         <div className="flex items-center justify-between gap-4">
-          <h2 className="text-[13px] font-medium tracking-tight text-foreground/70">Testing mode</h2>
+          <h2 className="text-[15px] font-medium text-foreground/80" style={{ letterSpacing: '-0.3px' }}>Testing mode</h2>
           <Switch isSelected={!!testing?.enabled} isDisabled={busy === 'testing'} onChange={sel => void toggle_testing({ enabled: sel })}>
             <Switch.Control><Switch.Thumb /></Switch.Control>
           </Switch>
         </div>
+        <Card>
+          <div className="p-5 space-y-4">
 
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-[13px] text-foreground/70">Operator sessions</span>
-          <Switch isSelected={!!testing?.operator_sessions} isDisabled={busy === 'testing'} onChange={sel => void toggle_testing({ operator_sessions: sel })}>
-            <Switch.Control><Switch.Thumb /></Switch.Control>
-          </Switch>
-        </div>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[13px] text-foreground/70">Operator sessions</span>
+              <Switch isSelected={!!testing?.operator_sessions} isDisabled={busy === 'testing'} onChange={sel => void toggle_testing({ operator_sessions: sel })}>
+                <Switch.Control><Switch.Thumb /></Switch.Control>
+              </Switch>
+            </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="space-y-1.5">
-            <label className="text-[12px] text-foreground/45">Scripts</label>
-            <Input value={scripts_text} onChange={e => { set_scripts_text((e as React.ChangeEvent<HTMLInputElement>).target.value); set_scope_dirty(true) }} placeholder="script-uuid" aria-label="Scripts" className="w-full bg-white/[0.05] hover:bg-white/[0.07]" />
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[11px] text-white/50">Scripts</label>
+                <Input value={scripts_text} onChange={e => { set_scripts_text((e as React.ChangeEvent<HTMLInputElement>).target.value); set_scope_dirty(true) }} placeholder="script-uuid" aria-label="Scripts" className="bg-white/[0.06]" />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[11px] text-white/50">Keys</label>
+                <Input value={keys_text} onChange={e => { set_keys_text((e as React.ChangeEvent<HTMLInputElement>).target.value); set_scope_dirty(true) }} placeholder="key-id" aria-label="Keys" className="bg-white/[0.06]" />
+              </div>
+            </div>
+            {scope_dirty && (
+              <div className="flex justify-end">
+                <Button size="sm" variant="secondary" isDisabled={busy === 'scope'} onPress={() => save_scope()}>{busy === 'scope' ? 'Saving…' : 'Save'}</Button>
+              </div>
+            )}
+
           </div>
-          <div className="space-y-1.5">
-            <label className="text-[12px] text-foreground/45">Keys</label>
-            <Input value={keys_text} onChange={e => { set_keys_text((e as React.ChangeEvent<HTMLInputElement>).target.value); set_scope_dirty(true) }} placeholder="key-id" aria-label="Keys" className="w-full bg-white/[0.05] hover:bg-white/[0.07]" />
-          </div>
-        </div>
-        {scope_dirty && (
-          <div className="flex justify-end">
-            <Button size="sm" variant="secondary" isDisabled={busy === 'scope'} onPress={() => save_scope()}>{busy === 'scope' ? 'Saving…' : 'Save'}</Button>
-          </div>
-        )}
-      </section>
+        </Card>
+      </div>
 
       {/* Development mode */}
-      <section className="space-y-5 border-t border-white/[0.06] pt-9">
+      <div className="space-y-5">
         <div className="flex items-center justify-between gap-4">
-          <h2 className="text-[13px] font-medium tracking-tight text-foreground/70">Development mode</h2>
+          <h2 className="text-[15px] font-medium text-foreground/80" style={{ letterSpacing: '-0.3px' }}>Development mode</h2>
           <Switch isSelected={!!dev?.enabled} isDisabled={busy === 'dev'} onChange={sel => void toggle_dev({ enabled: sel })}>
             <Switch.Control><Switch.Thumb /></Switch.Control>
           </Switch>
         </div>
+        <Card>
+          <div className="p-5 space-y-4">
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <div className="space-y-1.5">
-            <label className="text-[12px] text-foreground/45">Scripts</label>
-            <Input value={dev_scripts} onChange={e => { set_dev_scripts((e as React.ChangeEvent<HTMLInputElement>).target.value); set_dev_dirty(true) }} placeholder="script-uuid" aria-label="Dev scripts" className="w-full bg-white/[0.05] hover:bg-white/[0.07]" />
-          </div>
-          <div className="space-y-1.5">
-            <label className="text-[12px] text-foreground/45">Keys</label>
-            <Input value={dev_keys} onChange={e => { set_dev_keys((e as React.ChangeEvent<HTMLInputElement>).target.value); set_dev_dirty(true) }} placeholder="key-id" aria-label="Dev keys" className="w-full bg-white/[0.05] hover:bg-white/[0.07]" />
-          </div>
-          <div className="space-y-1.5">
-            <label className="text-[12px] text-foreground/45">Roblox IDs</label>
-            <Input value={dev_roblox} onChange={e => { set_dev_roblox((e as React.ChangeEvent<HTMLInputElement>).target.value); set_dev_dirty(true) }} placeholder="any" aria-label="Dev roblox IDs" className="w-full bg-white/[0.05] hover:bg-white/[0.07]" />
-          </div>
-        </div>
-        {dev_dirty && (
-          <div className="flex justify-end">
-            <Button size="sm" variant="secondary" isDisabled={busy === 'dev-scope'} onPress={() => save_dev_scope()}>{busy === 'dev-scope' ? 'Saving…' : 'Save'}</Button>
-          </div>
-        )}
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="secondary" onPress={() => __luraph_modal.open()}>
-            <Command size={14} weight="Linear" color="rgba(255,255,255,0.55)" />
-            <span>Luraph settings</span>
-          </Button>
-          {dev?.dev_version != null ? (
-            <>
-              <Chip size="sm" variant="soft" color="warning">Staged v{dev.dev_version}</Chip>
-              <Button size="sm" variant="primary" isDisabled={busy === `promote:${dev.dev_version}`} onPress={() => void make_live('promote', dev.dev_version!)}>
-                {busy === `promote:${dev.dev_version}` ? 'Publishing…' : 'Publish'}
-              </Button>
-            </>
-          ) : (
-            <span className="text-[12px] text-foreground/35">No build staged.</span>
-          )}
-        </div>
-
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <label className="text-[12px] text-foreground/45">Dev snippet</label>
-            <Button size="sm" variant="secondary" isDisabled={busy === 'dev-token' || !dev?.enabled || !dev?.script_ids?.length} onPress={() => void gen_dev_token()}>
-              {busy === 'dev-token' ? 'Generating…' : 'Generate'}
-            </Button>
-          </div>
-          {dev_snippet && (
-            <div className="space-y-1.5">
-              <div className="rounded-lg bg-white/[0.04] px-3 py-2 font-mono text-[11px] break-all text-foreground/70">{dev_snippet}</div>
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-[11px] text-foreground/35">Replace YOUR_SCRIPT_KEY. Expires in 1 hour.</span>
-                <CopyButton text={dev_snippet} variant="dark" />
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[11px] text-white/50">Scripts</label>
+                <Input value={dev_scripts} onChange={e => { set_dev_scripts((e as React.ChangeEvent<HTMLInputElement>).target.value); set_dev_dirty(true) }} placeholder="script-uuid" aria-label="Dev scripts" className="bg-white/[0.06]" />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[11px] text-white/50">Keys</label>
+                <Input value={dev_keys} onChange={e => { set_dev_keys((e as React.ChangeEvent<HTMLInputElement>).target.value); set_dev_dirty(true) }} placeholder="key-id" aria-label="Dev keys" className="bg-white/[0.06]" />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[11px] text-white/50">Roblox IDs</label>
+                <Input value={dev_roblox} onChange={e => { set_dev_roblox((e as React.ChangeEvent<HTMLInputElement>).target.value); set_dev_dirty(true) }} placeholder="any" aria-label="Dev roblox IDs" className="bg-white/[0.06]" />
               </div>
             </div>
-          )}
-        </div>
-      </section>
+            {dev_dirty && (
+              <div className="flex justify-end">
+                <Button size="sm" variant="secondary" isDisabled={busy === 'dev-scope'} onPress={() => save_dev_scope()}>{busy === 'dev-scope' ? 'Saving…' : 'Save'}</Button>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-4">
+              <Button size="sm" variant="secondary" onPress={() => __luraph_modal.open()}>
+                <Command size={14} weight="Linear" color="rgba(255,255,255,0.55)" />
+                <span>Luraph settings</span>
+              </Button>
+              {dev?.dev_version != null ? (
+                <>
+                  <Chip size="sm" variant="soft" color="warning">Staged v{dev.dev_version}</Chip>
+                  <Button size="sm" variant="primary" isDisabled={busy === `promote:${dev.dev_version}`} onPress={() => void make_live('promote', dev.dev_version!)}>
+                    {busy === `promote:${dev.dev_version}` ? 'Publishing…' : 'Publish'}
+                  </Button>
+                </>
+              ) : (
+                <span className="text-[12px] text-foreground/35">No build staged.</span>
+              )}
+            </div>
+
+            <div className="space-y-2 border-t border-white/[0.06] pt-4">
+              <div className="flex items-center justify-between">
+                <label className="text-[11px] text-white/50">Dev snippet</label>
+                <Button size="sm" variant="secondary" isDisabled={busy === 'dev-token' || !dev?.enabled || !dev?.script_ids?.length} onPress={() => void gen_dev_token()}>
+                  {busy === 'dev-token' ? 'Generating…' : 'Generate'}
+                </Button>
+              </div>
+              {dev_snippet && (
+                <div className="space-y-1.5">
+                  <div className="rounded-lg bg-white/[0.04] px-3 py-2 font-mono text-[11px] break-all text-foreground/70">{dev_snippet}</div>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-[11px] text-foreground/35">Replace YOUR_SCRIPT_KEY. Expires in 1 hour.</span>
+                    <CopyButton text={dev_snippet} variant="dark" />
+                  </div>
+                </div>
+              )}
+            </div>
+
+          </div>
+        </Card>
+      </div>
 
       {/* Console */}
-      <section className="space-y-4 border-t border-white/[0.06] pt-9">
-        <h2 className="text-[13px] font-medium tracking-tight text-foreground/70">Console</h2>
+      <div className="space-y-5">
+        <h2 className="text-[15px] font-medium text-foreground/80" style={{ letterSpacing: '-0.3px' }}>Console</h2>
+        <Card>
+          <div className="p-5 space-y-4">
 
           <div className="flex flex-wrap items-center gap-2">
             <InputGroup className="flex-1 min-w-[200px] bg-white/[0.06] hover:bg-white/[0.08]">
@@ -682,7 +687,10 @@ export default function LoaderPage() {
               </div>
             )}
           </div>
-      </section>
+
+          </div>
+        </Card>
+      </div>
 
       {/* ───────── pending "update now?" modal ───────── */}
       <AppModal

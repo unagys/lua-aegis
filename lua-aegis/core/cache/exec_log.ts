@@ -347,6 +347,66 @@ export async function read_ws_events(): Promise<ws_event_entry[]> {
 
 }
 
+// !!! WEBSOCKET MESSAGE LOG — the actual frames sent to / received from the loader (payload values) !!! \\
+// - distinct from the ws lifecycle log above: this captures real message TRAFFIC (server→loader        - \\
+// - 'message'/'kick' sends + loader→server inbound frames). heartbeat ping/pong is intentionally NOT    - \\
+// - logged here — it would flood the capped list and bury real messages. operator-only; kind:'wsmsg'.   - \\
+
+export interface ws_msg_entry {
+  ts         : number
+  direction  : 'send' | 'recv'      // - send = server→loader, recv = loader→server - \\
+  type       : string               // - message | kick | sessionkill | …           - \\
+  message    : string               // - the payload value (decoded inner payload)  - \\
+  session_id?: string
+  ip_hash   ?: string
+}
+
+const __WSMSGLOG_KEY = 'wsmsglog:loader'           // - capped list of WS message traffic - \\
+
+/**
+ * @description append one WS message (send/recv) to the capped Redis list + live-push it (kind 'wsmsg').
+ *   fire-and-forget, null-safe — must never affect the WS path. payload is truncated to keep entries small.
+ * @param {Omit<ws_msg_entry, 'ts'>} e
+ * @returns {void}
+ */
+export function record_ws_msg(e: Omit<ws_msg_entry, 'ts'>): void {
+
+  const __redis = get_redis()
+  if (!__redis) return
+
+  const __entry: ws_msg_entry = { ts: Date.now(), ...e, message: (e.message ?? '').slice(0, 600) }
+  const __payload = JSON.stringify(__entry)
+
+  void (async () => {
+    try {
+      await __redis.lpush(__WSMSGLOG_KEY, __payload)
+      await __redis.ltrim(__WSMSGLOG_KEY, 0, __CAP - 1)
+      await __redis.publish(__EXEC_LOG_CHANNEL, JSON.stringify({ kind: 'wsmsg', entry: __entry }))
+    } catch {
+      // - non-fatal. - \\
+    }
+  })()
+
+}
+
+/**
+ * @description read the recent WS message traffic, newest-first. [] when Redis is unavailable.
+ * @returns {Promise<ws_msg_entry[]>}
+ */
+export async function read_ws_msgs(): Promise<ws_msg_entry[]> {
+
+  const __redis = get_redis()
+  if (!__redis) return []
+
+  const __raw = await __redis.lrange(__WSMSGLOG_KEY, 0, __CAP - 1).catch(() => [] as string[])
+  const __out: ws_msg_entry[] = []
+  for (const __s of __raw) {
+    try { __out.push(JSON.parse(__s) as ws_msg_entry) } catch { /* skip corrupt */ }
+  }
+  return __out
+
+}
+
 // !!! TESTING-MODE VERBOSE LOG — opt-in loader flow / anti-tamper / init-result lines for the Loader tab !!! \\
 // - only written when an operator has testing mode ON and the session is in scope (see core/cache/        - \\
 // - loader_testing.ts). a SEPARATE capped stream so a verbose burst can't evict the normal exec/error/    - \\

@@ -8,10 +8,14 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import { createHmac }                from 'node:crypto'
+import { readFileSync }              from 'node:fs'
+import { join }                      from 'node:path'
 import { env, req_secret }           from '@/lib/env'
 import { get_dev_config }            from '@core/cache/loader_dev'
 import { verify_dev_token }          from '@core/auth/dev_loader_token'
-import { read_build }                from '@core/loader/loader_builds'
+import { read_build, read_manifest } from '@core/loader/loader_builds'
+
+const __template_path = join(process.cwd(), 'core', 'loader', 'loader.template.lua')
 
 /**
  * @description a 404 that matches the loader's text-404 convention (`-- not_found`), `no-store` so it
@@ -61,17 +65,26 @@ function __substitute(raw: string): string {
  */
 export async function GET(req: NextRequest): Promise<NextResponse> {
 
-  // - gate 1: dev mode ON + a build is STAGED. - \\
+  // - gate 1: dev mode ON. - \\
   const cfg = await get_dev_config().catch(() => null)
-  if (!cfg || !cfg.enabled || cfg.dev_version == null) return __not_found()
+  if (!cfg || !cfg.enabled) return __not_found()
 
   // - gate 2: signed operator token. - \\
   if (!verify_dev_token(req.nextUrl.searchParams.get('t')).ok) return __not_found()
 
-  // - serve the STAGED pending build's archived artifact (the same bytes that will be published). missing - \\
-  // - ⇒ 404. already substituted at build time, so __substitute is a no-op safety net here.               - \\
-  const __raw = read_build(cfg.dev_version)
-  if (__raw == null) return __not_found()
+  // - serve the build artifact: the explicitly STAGED version if set, else the newest build — so        - \\
+  // - "enable dev + run" works without staging first (staging just PINS a specific build for the        - \\
+  // - test-then-publish flow).                                                                           - \\
+  const __ver = cfg.dev_version ?? (read_manifest()[0]?.version ?? null)
+  let __raw   = __ver != null ? read_build(__ver) : null
+
+  // - LOCAL fallback: no Luraph locally → no build exists at all. serve the plain template so the dev   - \\
+  // - flow is testable end-to-end. PROD never serves plain source: a real build is required (else 404). - \\
+  if (__raw == null) {
+    if (process.env.NODE_ENV === 'production') return __not_found()
+    try { __raw = readFileSync(__template_path, 'utf-8') } catch { return __not_found() }
+  }
+
   const __src = __substitute(__raw)
 
   return new NextResponse(__src, {

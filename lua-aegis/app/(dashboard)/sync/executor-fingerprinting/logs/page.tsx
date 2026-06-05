@@ -72,6 +72,15 @@ interface ws_event_entry {
   detail    ?: string
 }
 
+interface ws_msg_entry {
+  ts         : number
+  direction  : 'send' | 'recv'
+  type       : string
+  message    : string
+  session_id?: string
+  ip_hash   ?: string
+}
+
 const __POLL_MS = 3000
 const __CAP     = 1000          // - client-side cap (mirrors the server LTRIM) - \\
 
@@ -347,6 +356,51 @@ const WsTable = memo(function WsTable({ rows, onSelect }: { rows: ws_event_entry
 
 })
 
+// ───────── websocket message table (send/receive payloads, flat, own pagination) ───────── \\
+const __ws_dir: Record<string, { label: string; color: chip_color }> = {
+  send: { label: 'Send',    color: 'warning' },
+  recv: { label: 'Receive', color: 'success' },
+}
+
+const WsMsgTable = memo(function WsMsgTable({ rows, onSelect }: { rows: ws_msg_entry[]; onSelect: (e: ws_msg_entry) => void }) {
+
+  const pg = use_pagination(rows)
+
+  return (
+    <Table>
+      <Table.ScrollContainer>
+        <Table.Content aria-label="WebSocket messages" className="min-w-[720px] whitespace-nowrap">
+          <Table.Header>
+            <Table.Column id="dir" isRowHeader>Direction</Table.Column>
+            <Table.Column id="type">Type</Table.Column>
+            <Table.Column id="message">Message</Table.Column>
+            <Table.Column id="date">Date</Table.Column>
+            <Table.Column id="session">Session</Table.Column>
+            <Table.Column id="actions">{''}</Table.Column>
+          </Table.Header>
+          <Table.Body>
+            {pg.page_rows.map((e, i) => {
+              const __d = __ws_dir[e.direction] ?? { label: e.direction, color: 'default' as chip_color }
+              return (
+                <Table.Row id={`${e.ts}-${i}`} key={`${e.ts}-${i}`}>
+                  <Table.Cell><Chip size="sm" variant="soft" color={__d.color}>{__d.label}</Chip></Table.Cell>
+                  <Table.Cell><span className="font-mono text-[12px] text-foreground/60">{e.type}</span></Table.Cell>
+                  <Table.Cell><span className="font-mono text-foreground/70">{trunc(e.message, 64)}</span></Table.Cell>
+                  <Table.Cell><span className="tabular-nums text-foreground/55">{fmt_ts(e.ts)}</span></Table.Cell>
+                  <Table.Cell><span className="font-mono text-foreground/40">{trunc(e.session_id, 8)}</span></Table.Cell>
+                  <Table.Cell><Button size="sm" variant="ghost" onPress={() => onSelect(e)}>Details</Button></Table.Cell>
+                </Table.Row>
+              )
+            })}
+          </Table.Body>
+        </Table.Content>
+      </Table.ScrollContainer>
+      <LogPagination state={pg} />
+    </Table>
+  )
+
+})
+
 // - shared key/value modal body — filters out empty fields. - \\
 function DetailRows({ rows }: { rows: [string, unknown][] }) {
 
@@ -377,10 +431,13 @@ export default function ExecFingerprintLogsPage() {
   const [sel_kick,  set_sel_kick]  = useState<loader_kick_entry | null>(null)
   const [ws_events, set_ws_events] = useState<ws_event_entry[]>([])
   const [sel_ws,    set_sel_ws]    = useState<ws_event_entry | null>(null)
+  const [ws_msgs,   set_ws_msgs]   = useState<ws_msg_entry[]>([])
+  const [sel_msg,   set_sel_msg]   = useState<ws_msg_entry | null>(null)
   const __modal      = useOverlayState()
   const __err_modal  = useOverlayState()
   const __kick_modal = useOverlayState()
   const __ws_modal   = useOverlayState()
+  const __msg_modal  = useOverlayState()
   const __poll_ref   = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const load = useCallback(async () => {
@@ -390,7 +447,7 @@ export default function ExecFingerprintLogsPage() {
       if (res.status === 403) { set_forbidden(true); return }
       const json = await res.json() as {
         success?: boolean
-        data?   : { groups?: Record<string, exec_entry[]>; errors?: loader_error_entry[]; kicks?: loader_kick_entry[]; ws_events?: ws_event_entry[] }
+        data?   : { groups?: Record<string, exec_entry[]>; errors?: loader_error_entry[]; kicks?: loader_kick_entry[]; ws_events?: ws_event_entry[]; ws_msgs?: ws_msg_entry[] }
         error?  : string
       }
       if (!res.ok || !json.success || !json.data) { set_error(json.error ?? 'Failed to load'); return }
@@ -398,6 +455,7 @@ export default function ExecFingerprintLogsPage() {
       set_errors(json.data.errors ?? [])
       set_kicks(json.data.kicks ?? [])
       set_ws_events(json.data.ws_events ?? [])
+      set_ws_msgs(json.data.ws_msgs ?? [])
       set_error(null)
     } catch {
       set_error('Network error')
@@ -430,6 +488,12 @@ export default function ExecFingerprintLogsPage() {
 
   }, [])
 
+  const push_msg = useCallback((e: ws_msg_entry) => {
+
+    set_ws_msgs(prev => [e, ...prev].slice(0, __CAP))
+
+  }, [])
+
   const stop_poll = useCallback(() => {
 
     if (__poll_ref.current) { clearInterval(__poll_ref.current); __poll_ref.current = null }
@@ -459,6 +523,7 @@ export default function ExecFingerprintLogsPage() {
           if (__msg.kind === 'error' && __msg.entry) push_error(__msg.entry as loader_error_entry)
           if (__msg.kind === 'kick'  && __msg.entry) push_kick(__msg.entry as loader_kick_entry)
           if (__msg.kind === 'ws'    && __msg.entry) push_ws(__msg.entry as ws_event_entry)
+          if (__msg.kind === 'wsmsg' && __msg.entry) push_msg(__msg.entry as ws_msg_entry)
         } catch { /* drop */ }
       }
       __ws.onopen    = () => stop_poll()
@@ -480,6 +545,7 @@ export default function ExecFingerprintLogsPage() {
   const open_err  = useCallback((e: loader_error_entry) => { set_sel_err(e);  __err_modal.open() },  [__err_modal])
   const open_kick = useCallback((e: loader_kick_entry)  => { set_sel_kick(e); __kick_modal.open() }, [__kick_modal])
   const open_ws   = useCallback((e: ws_event_entry)     => { set_sel_ws(e);   __ws_modal.open() },   [__ws_modal])
+  const open_msg  = useCallback((e: ws_msg_entry)       => { set_sel_msg(e);  __msg_modal.open() },  [__msg_modal])
 
   // - tamper events = the kick stream filtered to genuine Aegis tamper kicks (kind 'tamper'). - \\
   const tampers = useMemo(() => kicks.filter(k => k.kind === 'tamper'), [kicks])
@@ -592,6 +658,20 @@ export default function ExecFingerprintLogsPage() {
         )}
       </section>
 
+      {/* ───────── SECTION 6: websocket messages (send/receive payloads) ───────── */}
+      <section className="space-y-4">
+        <SectionHeader
+          icon ={<History size={18} color="rgba(255,255,255,0.5)" weight="Bold" />}
+          title="WebSocket messages"
+          count={ws_msgs.length}
+        />
+        {ws_msgs.length === 0 ? (
+          <p className="py-8 text-center text-[14px] text-foreground/40">No WebSocket messages logged yet.</p>
+        ) : (
+          <WsMsgTable rows={ws_msgs} onSelect={open_msg} />
+        )}
+      </section>
+
       {/* exec detail modal */}
       <AppModal state={__modal} title="Execution detail" size="lg" footer={<Button slot="close" variant="secondary">Close</Button>}>
         {selected && (
@@ -664,6 +744,20 @@ export default function ExecFingerprintLogsPage() {
             ['Detail',     sel_ws.detail],
             ['Session',    sel_ws.session_id],
             ['IP hash',    sel_ws.ip_hash],
+          ]} />
+        )}
+      </AppModal>
+
+      {/* websocket message detail modal */}
+      <AppModal state={__msg_modal} title="WebSocket message" size="lg" footer={<Button slot="close" variant="secondary">Close</Button>}>
+        {sel_msg && (
+          <DetailRows rows={[
+            ['Direction', __ws_dir[sel_msg.direction]?.label ?? sel_msg.direction],
+            ['Type',      sel_msg.type],
+            ['Date',      fmt_ts(sel_msg.ts)],
+            ['Message',   sel_msg.message],
+            ['Session',   sel_msg.session_id],
+            ['IP hash',   sel_msg.ip_hash],
           ]} />
         )}
       </AppModal>

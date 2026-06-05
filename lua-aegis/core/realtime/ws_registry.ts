@@ -11,7 +11,7 @@ import type { WebSocket }      from 'ws'
 import * as outbound           from '@core/database/dal/outbound_messages'
 import * as sessions_dal       from '@core/database/dal/sessions'
 import { ak1_encrypt }         from '@core/crypto/ak1'
-import { record_ws_event }     from '@core/cache/exec_log'
+import { record_ws_event, record_ws_msg } from '@core/cache/exec_log'
 
 // - per-session WS plus the ak1 user_key so outgoing frames can be encrypted on the same wire - \\
 // - cipher the loader uses for /init and /start payloads. last_pong_at tracks the most recent  - \\
@@ -167,6 +167,7 @@ export async function pump_session(session_id: string): Promise<boolean> {
   console.log(`[ - WS_REGISTRY - ] pump session=${session_id} drained=${__msgs.length} module=${__module_id}`)
   for (const __payload of __msgs) {
     try { __live.ws.send(__seal(__live.key, 'message', __payload)) } catch { /* drop */ }
+    record_ws_msg({ direction: 'send', type: 'message', message: __payload, session_id })
   }
   return true
 
@@ -234,6 +235,7 @@ export async function notify_shutdown(
 
   console.log(`[ - WS_REGISTRY - ] kick session=${session_id} drained=${__msgs.length}`)
   record_ws_event({ event: 'kick', reason, session_id, detail: __kick_title(__chosen) })
+  record_ws_msg({ direction: 'send', type: 'kick', message: __chosen, session_id })
   try { __live.ws.send(__seal(__live.key, 'kick', __chosen)) } catch { /* drop */ }
   try { __live.ws.close(4001, 'session_terminated') }         catch { /* drop */ }
 
