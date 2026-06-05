@@ -16,6 +16,7 @@ export type luraph_option_value = string | boolean
 
 export interface loader_dev_config {
   enabled       : boolean
+  dev_version   : number | null   // - the pending build version currently STAGED as the un-released dev loader - \\
   roblox_ids    : string[]
   script_ids    : string[]
   key_ids       : string[]
@@ -26,6 +27,7 @@ const __KEY = 'loader:dev:config'
 
 const __DEFAULT: loader_dev_config = {
   enabled       : false,
+  dev_version   : null,
   roblox_ids    : [],
   script_ids    : [],
   key_ids       : [],
@@ -48,6 +50,7 @@ function __coerce(raw: unknown): loader_dev_config {
   }
   return {
     enabled       : __o.enabled === true,
+    dev_version   : typeof __o.dev_version === 'number' ? __o.dev_version : null,
     roblox_ids    : Array.isArray(__o.roblox_ids) ? __o.roblox_ids.filter(s => typeof s === 'string') : [],
     script_ids    : Array.isArray(__o.script_ids) ? __o.script_ids.filter(s => typeof s === 'string') : [],
     key_ids       : Array.isArray(__o.key_ids)    ? __o.key_ids.filter(s => typeof s === 'string')    : [],

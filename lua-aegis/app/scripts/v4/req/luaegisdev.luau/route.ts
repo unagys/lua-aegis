@@ -1,20 +1,17 @@
 // - serves the ADMIN-ONLY development loader. gated 4 ways (see design 2026-06-05):                       - \\
-// -   1. dev mode flag OFF             → 404 (indistinguishable from "route doesn't exist")               - \\
+// -   1. dev mode OFF / no build staged → 404 (indistinguishable from "route doesn't exist")              - \\
 // -   2. missing / invalid / expired token → 404                                                          - \\
 // -   3. served `no-store` (never CF/browser cached — must NOT be in middleware __LOADER_BOOTSTRAP_CACHEABLE) - \\
 // -   4. (auth layer, separate) v9.auth_init re-checks operator + AND-allowlist                            - \\
-// - the dev artifact (loader.dev.obfuscated.luau) is built by `build_loader.ts --dev` on the VPS; until   - \\
-// - it exists this route 404s even with a valid token. NEVER serve the plain template here.               - \\
+// - serves the STAGED pending build (loader_builds/<dev_version>/) — the SAME bytes that get published.    - \\
+// - until a build is staged ("Development mode first") this route 404s even with a valid token.            - \\
 
 import { NextRequest, NextResponse } from 'next/server'
 import { createHmac }                from 'node:crypto'
-import { join }                      from 'node:path'
-import { readFileSync, statSync }    from 'node:fs'
 import { env, req_secret }           from '@/lib/env'
-import { is_dev_enabled }            from '@core/cache/loader_dev'
+import { get_dev_config }            from '@core/cache/loader_dev'
 import { verify_dev_token }          from '@core/auth/dev_loader_token'
-
-const __dev_artifact_path = join(process.cwd(), 'core', 'loader', 'loader.dev.obfuscated.luau')
+import { read_build }                from '@core/loader/loader_builds'
 
 /**
  * @description a 404 that matches the loader's text-404 convention (`-- not_found`), `no-store` so it
@@ -64,20 +61,18 @@ function __substitute(raw: string): string {
  */
 export async function GET(req: NextRequest): Promise<NextResponse> {
 
-  // - gate 1: global dev flag. - \\
-  if (!(await is_dev_enabled().catch(() => false))) return __not_found()
+  // - gate 1: dev mode ON + a build is STAGED. - \\
+  const cfg = await get_dev_config().catch(() => null)
+  if (!cfg || !cfg.enabled || cfg.dev_version == null) return __not_found()
 
   // - gate 2: signed operator token. - \\
   if (!verify_dev_token(req.nextUrl.searchParams.get('t')).ok) return __not_found()
 
-  // - read the dev artifact (built on the VPS). missing ⇒ 404 (don't reveal the gate passed). - \\
-  let __src: string
-  try {
-    statSync(__dev_artifact_path)
-    __src = __substitute(readFileSync(__dev_artifact_path, 'utf-8'))
-  } catch {
-    return __not_found()
-  }
+  // - serve the STAGED pending build's archived artifact (the same bytes that will be published). missing - \\
+  // - ⇒ 404. already substituted at build time, so __substitute is a no-op safety net here.               - \\
+  const __raw = read_build(cfg.dev_version)
+  if (__raw == null) return __not_found()
+  const __src = __substitute(__raw)
 
   return new NextResponse(__src, {
     status : 200,

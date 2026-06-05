@@ -67,8 +67,6 @@ import { record_build }                     from '../core/loader/loader_builds'
 async function main() {
 
   const __is_prod = __mode === 'production'
-  const __is_dev  = process.argv.includes('--dev')
-  if (__is_dev) console.log('[ - BUILD-LOADER - ] DEV BUILD — custom Luraph options → loader.dev.obfuscated.luau (not live).')
 
   // !!! HARDCODED PRODUCTION BASE — env vars IGNORED for base_url substitution. !!! \\
   // - rationale: dev .env.local has APP_URL=192.168.x.x for local dashboard work, but any         - \\
@@ -200,24 +198,10 @@ async function main() {
   if (!__branding.endsWith('\n')) __branding += '\n'
   console.log(`[ - BUILD-LOADER - ]   branding size: ${(__branding.length / 1024).toFixed(1)} KB`)
 
-  // - STEP 4: write the artifact. - \\
+  // - STEP 4: PENDING-FIRST. record the build as a pending archive (loader_builds/<v>/) + refresh the - \\
+  // - last-good cache. the LIVE artifact + .min_loader_version are intentionally NOT touched here — an  - \\
+  // - operator promotes the pending build from the dashboard "Loader" tab (or the promote API).        - \\
   const __final = __branding + __obf_stripped
-
-  // - DEV BUILD: write straight to the dev artifact (served at /scripts/v4/req/luaegisdev.luau, dev-flag - \\
-  // - + admin-token gated). dev has no pending/promote — it's a throwaway experiment build — so skip the - \\
-  // - manifest + last-good cache entirely and NEVER touch the live prod artifact.                        - \\
-  if (__is_dev) {
-    const __dev_artifact = join(__loader_dir, 'loader.dev.obfuscated.luau')
-    writeFileSync(__dev_artifact, __final, 'utf-8')
-    console.log('')
-    console.log(`[ - BUILD-LOADER - ] DONE (DEV) → ${__dev_artifact} (${(__final.length / 1024).toFixed(1)} KB)`)
-    console.log('[ - BUILD-LOADER - ]   served at /scripts/v4/req/luaegisdev.luau (dev-flag + admin-token gated).')
-    return
-  }
-
-  // - PENDING-FIRST. record the build as a pending archive (loader_builds/<v>/) + refresh the last-good - \\
-  // - cache. the LIVE artifact + .min_loader_version are intentionally NOT touched here — an operator   - \\
-  // - promotes the pending build from the dashboard "Loader" tab (or the promote API).                 - \\
   mkdirSync(dirname(__cache_path), { recursive: true })
   writeFileSync(__cache_path, __final, 'utf-8')
 

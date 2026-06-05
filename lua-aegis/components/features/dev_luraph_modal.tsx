@@ -8,7 +8,7 @@
 import { useEffect, useState }       from 'react'
 import { AppModal }                  from '@hui-component/modal'
 import type { UseOverlayStateReturn } from '@hui-component/modal'
-import { Select, ListBoxItem }       from '@hui-component/select'
+import { Select, ListBox }           from '@hui-component/select'
 import { Switch }                    from '@hui-component/switch'
 import { Chip }                      from '@hui-component/chip'
 import { Button }                    from '@hui-component/button'
@@ -146,7 +146,11 @@ export function DevLuraphModal({ state, value, busy, onSave }: dev_luraph_modal_
                           <Select.Indicator />
                         </Select.Trigger>
                         <Select.Popover>
-                          {opt.choices.map(c => <ListBoxItem key={c} id={c}>{c}</ListBoxItem>)}
+                          <ListBox>
+                            {opt.choices.map(c => (
+                              <ListBox.Item key={c} id={c} textValue={c}>{c} <ListBox.ItemIndicator /></ListBox.Item>
+                            ))}
+                          </ListBox>
                         </Select.Popover>
                       </Select>
                     ) : null}

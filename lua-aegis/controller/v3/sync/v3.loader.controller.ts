@@ -52,11 +52,10 @@ export async function handle_loader_get(req: NextRequest): Promise<NextResponse>
     loader_dev.get_dev_config().catch(() => null),
   ])
 
-  const status    = (() => { try { return loader_builds.get_status() } catch { return null } })()
-  const dev_build = (() => { try { return loader_builds.get_dev_build_info() } catch { return null } })()
+  const status = (() => { try { return loader_builds.get_status() } catch { return null } })()
 
   return NextResponse.json(
-    models.ok_response({ status, testing, test_logs, dev, dev_build }),
+    models.ok_response({ status, testing, test_logs, dev }),
     { status: 200, headers: gate.hdrs },
   )
 
@@ -100,16 +99,21 @@ export async function handle_loader_action(req: NextRequest): Promise<NextRespon
           return NextResponse.json(models.err_response('Invalid version', 'BAD_REQUEST'), { status: 400, headers: gate.hdrs })
         }
         const build = loader_builds.promote(body.version)
+        // - publishing turns development mode OFF (back to normal): the staged build is now live for all. - \\
+        await loader_dev.set_dev_config({ enabled: false, dev_version: null }).catch(() => {})
         return NextResponse.json(models.ok_response({ promoted: build }), { status: 200, headers: gate.hdrs })
       }
 
       case 'rebuild': {
         // - spawn the build script detached; it records a new PENDING build when Luraph finishes (~60s). - \\
         // - operator-gated + best-effort: works on the VPS (LURAPH_API_KEY present), no-ops elsewhere.    - \\
+        // - the pending build is obfuscated with the dev-config Luraph options (empty = node defaults), so - \\
+        // - what you stage + test in dev ships byte-identical when published.                              - \\
+        const __build_cfg = await loader_dev.get_dev_config().catch(() => null)
         try {
           const child = spawn('npx', ['tsx', 'scripts/build_loader.ts'], {
             cwd     : process.cwd(),
-            env     : process.env,
+            env     : { ...process.env, LURAPH_OPTIONS: JSON.stringify(__build_cfg?.luraph_options ?? {}) },
             detached: true,
             stdio   : 'ignore',
           })
@@ -170,24 +174,14 @@ export async function handle_loader_action(req: NextRequest): Promise<NextRespon
         return NextResponse.json(models.ok_response({ token, expires_in_ms: DEV_TOKEN_TTL_MS }), { status: 200, headers: gate.hdrs })
       }
 
-      case 'dev-build': {
-        // - rebuild the dev loader artifact with the operator's custom Luraph options. spawns the same  - \\
-        // - build script with --dev (separate artifact, no pending/promote) + LURAPH_OPTIONS injected    - \\
-        // - from the dev config. detached + best-effort, mirrors the prod 'rebuild' action.              - \\
-        const cfg    = await loader_dev.get_dev_config().catch(() => null)
-        const __opts = cfg?.luraph_options ?? {}
-        try {
-          const child = spawn('npx', ['tsx', 'scripts/build_loader.ts', '--dev'], {
-            cwd     : process.cwd(),
-            env     : { ...process.env, LURAPH_OPTIONS: JSON.stringify(__opts) },
-            detached: true,
-            stdio   : 'ignore',
-          })
-          child.unref()
-        } catch (e) {
-          return NextResponse.json(models.err_response(`Dev build failed to start: ${(e as Error).message}`, 'DEV_BUILD_FAILED'), { status: 500, headers: gate.hdrs })
+      case 'dev-stage': {
+        // - stage a pending build as the un-released dev loader: enable dev mode + point dev_version at  - \\
+        // - it. served via luaegisdev to admins (token) until published (promote → dev off).             - \\
+        if (typeof body.version !== 'number' || !Number.isFinite(body.version)) {
+          return NextResponse.json(models.err_response('Invalid version', 'BAD_REQUEST'), { status: 400, headers: gate.hdrs })
         }
-        return NextResponse.json(models.msg_response('Dev build started — the dev loader updates here when Luraph finishes (~60s).'), { status: 202, headers: gate.hdrs })
+        const next = await loader_dev.set_dev_config({ enabled: true, dev_version: body.version })
+        return NextResponse.json(models.ok_response({ dev: next }), { status: 200, headers: gate.hdrs })
       }
 
       default:
