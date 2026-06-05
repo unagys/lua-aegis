@@ -2,24 +2,14 @@
 // - on cache miss the bootstrap fetches the full loader from /api/v8/init/:uuid.lua - \\
 
 import { NextRequest, NextResponse }      from 'next/server'
-import * as middleware                     from '@core/security/requestGuard'
 import * as projects_dal                   from '@core/database/dal/projects'
 import { build_bootstrap }                from '@core/loader/build_bootstrap'
-import { __loader_allowed_ua_patterns }   from '@/lib/constants'
 import { env }                            from '@/lib/env'
 import { is_dev_enabled }                 from '@core/cache/loader_dev'
 import { verify_dev_token }               from '@core/auth/dev_loader_token'
 
 // - standard UUID format: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx - \\
 const __uuid_re = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-
-// - reject body for the fingerprint gate. returned as 200 + valid lua so that game:HttpGet         - \\
-// - + loadstring will execute it — the executor's player gets kicked with a clear, actionable     - \\
-// - message instead of the request silently failing or returning an unhandled non-2xx status.     - \\
-// - using GetService("Players") (not game.Players) keeps it resilient if Players hasn't replicated - \\
-// - to the legacy property path yet on early-join scripts.                                         - \\
-const __KICK_MESSAGE = 'Your executor might not be supported, join discord.gg/getsades for more information'
-const __KICK_LUA     = `game:GetService("Players").LocalPlayer:Kick(${JSON.stringify(__KICK_MESSAGE)})\n`
 
 // - bootstrap output cache. closes H-4: without this, every loader fetch ran a fresh DB read +     - \\
 // - build_bootstrap (~10-20ms CPU: AK1 encrypt × 2, HMAC-SHA256 × 2, SHA1, randomBytes × 9, XOR     - \\
@@ -61,26 +51,14 @@ export async function handle_loader_serve(
 
   const hdrs: Record<string, string> = {}
 
-  // - executor gate — pass if EITHER the UA matches the allowlist OR the request carries a known    - \\
-  // - `<name>-fingerprint` header. UA list = models/executor-useragent/allowed.json; fingerprint     - \\
-  // - allowlist = models/executor-fingerprint/allowed.json (both compiled at module load).            - \\
-  // -                                                                                                  - \\
-  // -   UA primary, fingerprint fallback — most legit executors send a recognizable UA so the         - \\
-  // -   common path skips the header scan entirely. fingerprint catches executors with quirky or new   - \\
-  // -   UAs that aren't in the list yet, as long as their auth-flow fingerprint header is present.     - \\
-  // -                                                                                                    - \\
-  // -   get_executor_fingerprint returns null when zero known fingerprint headers are present OR when   - \\
-  // -   two+ are present (multi-header injection attempt). both cases = kick when UA also missed.       - \\
-  // -                                                                                                     - \\
-  // - kick payload returned at status 200 so game:HttpGet resolves and the executor actually runs the    - \\
-  // - kick line — status 403 would make many executors throw on HttpGet before the kick evaluates.       - \\
-  const ua    = req.headers.get('user-agent') ?? ''
-  const ua_ok = __loader_allowed_ua_patterns.some(re => re.test(ua))
-  if (!ua_ok) {
-    const __fp = middleware.get_executor_fingerprint(req)
-    if (!__fp) {
-      return new NextResponse(__KICK_LUA, { status: 200, headers: { ...hdrs, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } })
-    }
+  // - browser gate (defense-in-depth) — no executor allowlist / fingerprint check anymore. only      - \\
+  // - real browsers are blocked: they send `Accept: text/html`, which executors / Roblox HttpGet      - \\
+  // - never do. browsers are normally rewritten to /forbidden by middleware before reaching here;     - \\
+  // - this is the fallback in case a text/html request slips past the matcher. every non-browser      - \\
+  // - caller passes through and gets the loader.                                                       - \\
+  const accept = req.headers.get('accept') ?? ''
+  if (accept.includes('text/html')) {
+    return new NextResponse('-- forbidden_browser\n', { status: 403, headers: { ...hdrs, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } })
   }
 
   // - strip .lua extension if present - \\
@@ -91,8 +69,7 @@ export async function handle_loader_serve(
   }
 
   // - cache fast-path: skip the DB read + build_bootstrap CPU work when we already have a fresh     - \\
-  // - bootstrap for this script_id. the rate-limit + UA gates above always run, so per-IP abuse is   - \\
-  // - still bounded.                                                                                  - \\
+  // - bootstrap for this script_id. the browser gate above always runs, so browsers never hit cache.  - \\
   // - DEV LOADER routing flag: an operator dev snippet hits this with ?dev=1&t=<token>. it must NOT use - \\
   // - the shared bootstrap cache (per-token, low-volume, and caching it would pollute what normal users  - \\
   // - get). resolved below, after the script row is fetched.                                              - \\

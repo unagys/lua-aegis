@@ -186,6 +186,7 @@ export function notify_ping(session_id: string): boolean {
   const __live = __sockets().get(session_id)
   if (!__live || __live.ws.readyState !== __live.ws.OPEN) return false
   try { __live.ws.send(__seal(__live.key, 'ping', '')) } catch { return false }
+  record_ws_msg({ direction: 'send', type: 'ping', message: '', session_id })
   return true
 
 }

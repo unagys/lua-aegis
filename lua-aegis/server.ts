@@ -475,10 +475,8 @@ async function __boot() {
               const __env = JSON.parse(__plain) as { type?: unknown }
               if (!__env || typeof __env.type !== 'string') return
 
-              // - log real inbound frames (skip heartbeat pong noise) for the operator WS message log. - \\
-              if (__env.type !== 'pong') {
-                record_ws_msg({ direction: 'recv', type: __env.type, message: __plain, session_id: __session_id, ip_hash: __wsip_hash(__ip) })
-              }
+              // - log every inbound frame (incl. pong heartbeat) for the operator WS message log. - \\
+              record_ws_msg({ direction: 'recv', type: __env.type, message: __plain, session_id: __session_id, ip_hash: __wsip_hash(__ip) })
 
               if (__env.type === 'pong') {
                 update_last_pong(__session_id)

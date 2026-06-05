@@ -6,8 +6,7 @@ import { env }                      from '@/lib/env'
 import { verify_csrf }              from '@core/security/csrf_token'
 import { clear_auth_cookies }       from '@core/security/cookies'
 import { __session_ttl_s,
-         __refresh_ttl_s,
-         __loader_allowed_ua_patterns } from '@/lib/constants'
+         __refresh_ttl_s } from '@/lib/constants'
 
 // - detect production outside cookies module - \\
 const __is_prod = process.env.NODE_ENV === 'production'
@@ -628,29 +627,25 @@ export async function middleware(req: NextRequest) {
     return NextResponse.next({ request: { headers: __req_headers } })
   }
 
-  // - loader-serve UA gate: a browser visiting /scripts/v4/loaders/<id>.lua OR a /scripts/v4/req/* - \\
-  // - bootstrap module won't have a roblox / executor UA, so it has no business reading the source. - \\
-  // - rewrite it to /forbidden so the styled page from /app/forbidden renders WITHOUT changing the - \\
-  // - URL bar. executors / curl / Roblox client (Accept != text/html) fall through untouched —     - \\
-  // - game:HttpGet never sends `Accept: text/html`, so this can't false-block a real executor.     - \\
+  // - loader-serve browser gate: a browser visiting /scripts/v4/loaders/<id>.lua OR a /scripts/v4/req/* - \\
+  // - bootstrap module sends `Accept: text/html` — block it. no executor allowlist anymore: every      - \\
+  // - non-browser caller is allowed through. rewrite browsers to /forbidden so the styled page from    - \\
+  // - /app/forbidden renders WITHOUT changing the URL bar. executors / curl / Roblox client never      - \\
+  // - send `Accept: text/html` (game:HttpGet doesn't), so this can't false-block a real executor.      - \\
   if (pathname.startsWith('/scripts/v4/loaders') || pathname.startsWith('/scripts/v4/req')) {
     const __accept = req.headers.get('accept') ?? ''
     if (__accept.includes('text/html')) {
-      const __ua    = req.headers.get('user-agent') ?? ''
-      const __ua_ok = __loader_allowed_ua_patterns.some(re => re.test(__ua))
-      if (!__ua_ok) {
-        const url = req.nextUrl.clone()
-        url.pathname = '/forbidden'
-        const res = NextResponse.rewrite(url)
-        // - force no-store: the /req bootstrap paths sit in __LOADER_BOOTSTRAP_CACHEABLE, so       - \\
-        // - apply_cf_cache_headers SKIPS the no-store stamp for them. without this, the /forbidden - \\
-        // - page could get edge-cached UNDER the /req URL and then poison real executors. set it   - \\
-        // - here first — apply_cf_cache_headers returns the res untouched for cacheable paths.      - \\
-        res.headers.set('Cache-Control', 'no-store')
-        res.headers.set('CDN-Cache-Control', 'no-store')
-        res.headers.set('Cloudflare-CDN-Cache-Control', 'no-store')
-        return __finalize(res)
-      }
+      const url = req.nextUrl.clone()
+      url.pathname = '/forbidden'
+      const res = NextResponse.rewrite(url)
+      // - force no-store: the /req bootstrap paths sit in __LOADER_BOOTSTRAP_CACHEABLE, so       - \\
+      // - apply_cf_cache_headers SKIPS the no-store stamp for them. without this, the /forbidden - \\
+      // - page could get edge-cached UNDER the /req URL and then poison real executors. set it   - \\
+      // - here first — apply_cf_cache_headers returns the res untouched for cacheable paths.      - \\
+      res.headers.set('Cache-Control', 'no-store')
+      res.headers.set('CDN-Cache-Control', 'no-store')
+      res.headers.set('Cloudflare-CDN-Cache-Control', 'no-store')
+      return __finalize(res)
     }
   }
 
