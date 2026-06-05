@@ -24,15 +24,16 @@ export async function handle_exec_fingerprint_logs(req: NextRequest): Promise<Ne
     return NextResponse.json(models.err_response('Forbidden', 'FORBIDDEN'), { status: 403, headers: hdrs })
   }
 
-  const [groups, errors, kicks, ws_events] = await Promise.all([
+  const [groups, errors, kicks, ws_events, ws_msgs] = await Promise.all([
     exec_log.read_grouped().catch(() => ({})),
     exec_log.read_loader_errors().catch(() => []),
     exec_log.read_loader_kicks().catch(() => []),
     exec_log.read_ws_events().catch(() => []),
+    exec_log.read_ws_msgs().catch(() => []),
   ])
 
   return NextResponse.json(
-    models.ok_response({ groups, errors, kicks, ws_events }),
+    models.ok_response({ groups, errors, kicks, ws_events, ws_msgs }),
     { status: 200, headers: hdrs },
   )
 

@@ -35,7 +35,8 @@ import { get_redis,
          get_redis_subscriber }      from '@core/cache/redis'
 import * as rate_limit                from '@core/security/rateLimit'
 import { __EXEC_LOG_CHANNEL,
-         record_ws_event }           from '@core/cache/exec_log'
+         record_ws_event,
+         record_ws_msg }             from '@core/cache/exec_log'
 import { account_by_id }             from '@core/database/dal/accounts'
 import { __OPERATOR_DISCORD_ID }     from '@/lib/constants'
 import * as jose                     from 'jose'
@@ -473,6 +474,11 @@ async function __boot() {
               if (!__plain) return
               const __env = JSON.parse(__plain) as { type?: unknown }
               if (!__env || typeof __env.type !== 'string') return
+
+              // - log real inbound frames (skip heartbeat pong noise) for the operator WS message log. - \\
+              if (__env.type !== 'pong') {
+                record_ws_msg({ direction: 'recv', type: __env.type, message: __plain, session_id: __session_id, ip_hash: __wsip_hash(__ip) })
+              }
 
               if (__env.type === 'pong') {
                 update_last_pong(__session_id)
