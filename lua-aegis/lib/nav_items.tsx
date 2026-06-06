@@ -5,7 +5,7 @@ import { Widget, FolderWithFiles,
          LinkCircle, Settings,
          Notebook, PenNewSquare,
          History, Pulse2,
-         CodeSquare }               from '@solar-icons/react'
+         CodeSquare, ServerSquare } from '@solar-icons/react'
 
 export interface nav_item {
   href          : string
@@ -77,6 +77,13 @@ export const __nav_items: nav_item[] = [
     exact        : false,
     operator_only: true,
     icon         : (a) => <CodeSquare    size={16} color={a ? '#fff' : 'rgba(255,255,255,0.35)'} weight="Bold" />,
+  },
+  {
+    href         : '/sync/redis',
+    label        : 'Redis',
+    exact        : false,
+    operator_only: true,
+    icon         : (a) => <ServerSquare  size={16} color={a ? '#fff' : 'rgba(255,255,255,0.35)'} weight="Bold" />,
   },
 ]
 

@@ -33,12 +33,14 @@ import {
 import { ak1_decrypt }               from '@core/crypto/ak1'
 import { get_redis,
          get_redis_subscriber }      from '@core/cache/redis'
+import { assert_redis_session_safety } from '@core/cache/redis_health'
 import * as rate_limit                from '@core/security/rateLimit'
 import { __EXEC_LOG_CHANNEL,
          record_ws_event,
          record_ws_msg }             from '@core/cache/exec_log'
 import { account_by_id }             from '@core/database/dal/accounts'
-import { __OPERATOR_DISCORD_ID }     from '@/lib/constants'
+import { __OPERATOR_DISCORD_ID,
+         __hb_extend_s }             from '@/lib/constants'
 import * as jose                     from 'jose'
 
 // - short stable hash of a client IP for the WS event log (never store raw IPs). - \\
@@ -504,8 +506,9 @@ async function __boot() {
           void pump_session(__session_id)
 
           // - WS liveness == session liveness. extend TTL on connect + periodically below so the - \\
-          // - loader can suppress its own HTTP heartbeat POST while the socket is alive.        - \\
-          void sessions_dal.session_refresh(__session_id, 60).catch(() => {})
+          // - loader can suppress its own HTTP heartbeat POST while the socket is alive. uses the  - \\
+          // - shared __hb_extend_s so WS-connected sessions get the same pause-tolerance as HTTP.  - \\
+          void sessions_dal.session_refresh(__session_id, __hb_extend_s).catch(() => {})
 
           // - 25s tick: WS ping + TTL extension + scheduled-shutdown check (kick_at on metadata). - \\
           // - moves the kick_at check off the heartbeat HTTP path so scheduled shutdowns still    - \\
@@ -525,7 +528,7 @@ async function __boot() {
               try {
 
                 // - extend TTL first so concurrent fallback paths (any stray heartbeat) don't 401 - \\
-                await sessions_dal.session_refresh(__session_id, 60)
+                await sessions_dal.session_refresh(__session_id, __hb_extend_s)
 
                 // - re-read session for fresh metadata (kick_at can be set by /actions at any time) - \\
                 const __row      = await sessions_dal.session_get(__session_id)
@@ -604,6 +607,9 @@ async function __boot() {
     // - return value intentionally unused — lazy callers still pick up the same singleton later.     - \\
     // - safe to call: get_redis() never throws; null = degrade to PG fallback per nonce_store.       - \\
     get_redis()
+    // - warn loudly if the session-cache Redis can be wiped wholesale (no AOF / no ceiling / bad      - \\
+    // - eviction policy) — a mass purge stampedes PG and mass-kicks loaders. read-only + non-fatal.   - \\
+    void assert_redis_session_safety().catch(() => {})
   })
 
   // - script_outbound_messages cleanup: the table has no pg_cron job and the DAL purge helper was - \\

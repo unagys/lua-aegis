@@ -100,7 +100,7 @@ lua_aegis.kick_message = {
 
     -- - security / lifecycle - \
     anti_tamper          = { title = 'Tampering Detected',    desc = 'Tampering detected, your session has been terminated.' },
-    client_error         = { title = 'Connection Lost',       desc = 'Your session ended due to a connection problem. Please re-execute the script to continue.' },
+    client_error         = { title = 'Connection Lost',       desc = 'We lost connection to the server and could not reconnect. Please re-execute the script to continue.' },
     connection_failed    = { title = 'Connection Failed',     desc = 'We could not reach our servers. Please check your internet connection and try again in a moment.' },
     owner_shutdown       = { title = 'Session Ended',         desc = 'Your session was ended by the script owner.' },
     script_restarted     = { title = 'Script Restarted',      desc = 'The script owner restarted this script. Please re-execute to continue.' },
@@ -4610,13 +4610,15 @@ lua_aegis.bootstrapper.steps = {
             -- - tick. server-supplied non-'ok' statuses (expired / terminated / toast-override) STILL  - \
             -- - kick immediately — those are definitive, not transient.                                 - \
             local __hb_consec_fail     = 0
-            local __hb_max_attempts    = 2
+            -- - 3 attempts (up from 2) to absorb one more mobile WiFi blip before kicking. worst case   - \
+            -- - 3×(interval ~20s + cool-off 30s) ≈ 150s, still inside the server TTL window (now 180s). - \
+            local __hb_max_attempts    = 3
             -- - cool-off MUST stay shorter than the server session TTL window (extended +__hb_extend_s   - \
-            -- - = 60s per successful heartbeat). if cool-off > TTL, the retry hits expired-session 401   - \
+            -- - = 180s per successful heartbeat). if cool-off > TTL, the retry hits expired-session 401  - \
             -- - and the user gets a misleading kick when the actual issue was a transient network blip. - \
-            -- - 30s fits inside the 60s window with headroom for the heartbeat_interval (~20s) + RTT.    - \
+            -- - 30s fits inside the 180s window with headroom for the heartbeat_interval (~20s) + RTT.   - \
             -- - matches deploy gap (~3-5s) and short WiFi sneezes; longer outages still kick after the   - \
-            -- - 2nd attempt.                                                                              - \
+            -- - 3rd attempt.                                                                              - \
             local __hb_retry_cooloff_s = 30
 
             while task.wait(config.heartbeat_interval) do

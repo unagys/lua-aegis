@@ -3,7 +3,7 @@ import * as os                       from 'node:os'
 import { readFileSync }              from 'node:fs'
 import { accept_either_auth }        from '@core/security/accept_either_auth'
 import { account_by_id, account_by_api_key } from '@core/database/dal/accounts'
-import { get_redis }                 from '@core/cache/redis'
+import { redis_memory_stats }        from '@core/cache/redis_stats'
 import { ws_count }                  from '@core/realtime/ws_registry'
 import {
   current_rps,
@@ -126,14 +126,9 @@ export async function handle_system_stats(req: NextRequest): Promise<NextRespons
     return NextResponse.json(models.err_response('Forbidden', 'FORBIDDEN'), { status: 403, headers: hdrs })
   }
 
-  // - Redis status: ping kalau ada, ukur latency. null = degrade-to-PG mode (disabled). - \\
-  const __redis = get_redis()
-  let   __redis_status = { enabled: !!__redis, status: __redis ? String(__redis.status) : 'disabled', latency_ms: -1 }
-  if (__redis) {
-    const __t0 = Date.now()
-    try { await __redis.ping(); __redis_status = { enabled: true, status: 'ok', latency_ms: Date.now() - __t0 } }
-    catch { __redis_status = { enabled: true, status: 'error', latency_ms: -1 } }
-  }
+  // - Redis status + memory snapshot (used/peak/max, key count, eviction policy, AOF). best-effort:   - \\
+  // - null client → { enabled:false }, a thrown call → { status:'error' }. never throws to operator.  - \\
+  const __redis_status = await redis_memory_stats()
 
   // - per-node ping paralel. kalau cuma 1 node (default), nampil 1 baris. - \\
   const __nodes = await Promise.all(env.auth_nodes.map(__ping_node))

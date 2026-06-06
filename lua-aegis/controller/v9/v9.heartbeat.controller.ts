@@ -55,13 +55,25 @@ export async function handle_v9_heartbeat(req: NextRequest): Promise<NextRespons
   if (!session_id || !__auth_uuid_re.test(session_id)) return v9.v9_unauthorized('schema',           __opts_pre, __ip_hash, { reason: 'session_id_format' })
   if (!t)                                              return v9.v9_unauthorized('schema',           __opts_pre, __ip_hash, { missing: 't' })
 
-  // - load the session BEFORE envelope parse so we can fetch the user_key for AK1 decryption. - \\
-  const __raw_session = await sessions_dal.session_get(session_id).catch(() => null)
-  if (!__raw_session) return v9.v9_unauthorized('session_not_found', __opts_pre, __ip_hash, { session_id })
+  // - load the session BEFORE envelope parse so we can fetch the user_key for AK1 decryption.        - \\
+  // - distinguish a THROW (PG/Redis blip — incl. the stampede when the Redis cache gets purged en     - \\
+  // - masse on a restart) from a genuine null row. a throw means we can't tell if the session is      - \\
+  // - alive, so return a 503 retryable (loader retries on its next beat) instead of mislabelling a     - \\
+  // - transient infra failure as session_not_found and instant-kicking the user.                      - \\
+  let __raw_session: Awaited<ReturnType<typeof sessions_dal.session_get>>
+  try {
+    __raw_session = await sessions_dal.session_get(session_id)
+  } catch {
+    return v9.v9_retryable()
+  }
+  // - null row = session genuinely expired/gone (session_get gates on expires_at > now). surface the - \\
+  // - friendly 'expired' code so the loader renders "Session Expired / re-execute" instead of the     - \\
+  // - scary "Connection Lost" — re-executing recovers every variant (expired / unknown / corrupt).    - \\
+  if (!__raw_session) return v9.v9_unauthorized('session_not_found', __opts_pre, __ip_hash, { session_id }, 'expired')
 
   const __session_meta = (__raw_session.metadata ?? {}) as Record<string, unknown>
   const __session_key  = typeof __session_meta.key === 'string' ? __session_meta.key : null
-  if (!__session_key) return v9.v9_unauthorized('session_not_found', __opts_pre, __ip_hash, { session_id, reason: 'no_key_in_metadata' })
+  if (!__session_key) return v9.v9_unauthorized('session_not_found', __opts_pre, __ip_hash, { session_id, reason: 'no_key_in_metadata' }, 'expired')
 
   const __bs_secret  = env.req_secret_strict('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
   const envelope_key = derive_envelope_key(__bs_secret, session_id, 'session')

@@ -64,7 +64,16 @@ interface node_status {
   message   : string
 }
 
-interface redis_status { enabled: boolean; status: string; latency_ms: number }
+interface redis_status {
+  enabled         : boolean
+  status          : string
+  latency_ms      : number
+  used_memory_mb ?: number
+  max_memory_mb  ?: number
+  keys           ?: number
+  eviction_policy?: string
+  aof_enabled    ?: boolean
+}
 interface db_status    { ok: boolean; latency_ms: number }
 
 interface console_line {
@@ -843,6 +852,13 @@ export default function SystemPage() {
                   value     ={redis ? (redis.enabled ? (redis.status === 'ok' ? 'Alive' : 'Down') : 'disabled') : '—'}
                   valueRight={redis && redis.enabled && redis.latency_ms >= 0 ? `${redis.latency_ms} ms` : undefined}
                   tone      ={redis ? (!redis.enabled ? 'muted' : redis.status === 'ok' ? 'ok' : 'bad') : 'muted'}
+                />
+                <InfoStat
+                  label     ="Redis memory"
+                  value     ={redis && redis.enabled ? `${fmt_mem(redis.used_memory_mb ?? 0)}${redis.max_memory_mb ? ` / ${fmt_mem(redis.max_memory_mb)}` : ''}` : '—'}
+                  valueRight={redis && redis.enabled && typeof redis.keys === 'number' ? `${fmt_num(redis.keys)} keys` : undefined}
+                  sub       ={redis && redis.enabled && redis.eviction_policy ? `${redis.eviction_policy}${redis.aof_enabled ? ' · AOF' : ''}` : undefined}
+                  tone      ="muted"
                 />
                 <InfoStat
                   label     ="Database"

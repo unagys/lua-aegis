@@ -85,14 +85,19 @@ const __NO_CACHE_HEADERS = {
  * @param {v9_parse_opts} opts
  * @param {string} ip_hash
  * @param {Record<string, unknown>} [meta]
+ * @param {string} [client_code] - OPTIONAL non-sensitive, plain-ASCII code the loader maps to a
+ *   specific kick_message key (e.g. 'expired' → "Session Expired"). when set, the wire body becomes
+ *   `! <client_code>` instead of the opaque Mandarin catch-all. use ONLY for reasons the user may
+ *   safely learn (session gone/expired). NEVER for envelope/sig/replay/schema — leave those opaque.
  * @returns {NextResponse}
  */
 export function v9_unauthorized(
 
-  reason  : audit.auth_failure_reason,
-  opts    : v9_parse_opts,
-  ip_hash : string,
-  meta   ?: Record<string, unknown>,
+  reason      : audit.auth_failure_reason,
+  opts        : v9_parse_opts,
+  ip_hash     : string,
+  meta       ?: Record<string, unknown>,
+  client_code ?: string,
 
 ): NextResponse {
 
@@ -117,7 +122,11 @@ export function v9_unauthorized(
     detail     : typeof meta?.reason === 'string' ? meta.reason : undefined,
   })
 
-  return new NextResponse(__ERR_BODY, {
+  // - client_code present → emit the friendly ASCII token (loader maps it to a kick_message key,    - \\
+  // - same mechanism as v9_rate_limited's bare `! rate_limit`). otherwise stay opaque (Mandarin)     - \\
+  // - so wire-probers learn nothing about sensitive auth failures.                                   - \\
+  const __body = client_code ? `! ${client_code}` : __ERR_BODY
+  return new NextResponse(__body, {
     status : 401,
     headers: { ...opts.rate_hdrs, ...__NO_CACHE_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' },
   })
@@ -137,6 +146,21 @@ export function v9_rate_limited(rate_hdrs: Record<string, string>): NextResponse
   return new NextResponse('! rate_limit', {
     status : 429,
     headers: { ...rate_hdrs, ...__NO_CACHE_HEADERS },
+  })
+}
+
+/**
+ * @description build a 503 RETRYABLE response for transient INFRA failures (a PG/Redis call THREW,
+ *   so we genuinely don't know if the session is alive). the body is a plain token that does NOT
+ *   start with `! `, so the loader treats it as a transport failure (Path A — retry with cool-off)
+ *   instead of a server rejection (Path B — instant kick). kicking a user over a 200ms DB blip or a
+ *   cache-purge → PG stampede is wrong; let the next heartbeat retry once the dependency recovers.
+ * @returns {NextResponse} 503 plain text
+ */
+export function v9_retryable(): NextResponse {
+  return new NextResponse('http_unavailable', {
+    status : 503,
+    headers: { ...__NO_CACHE_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' },
   })
 }
 

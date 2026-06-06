@@ -92,8 +92,11 @@ export const __rl_auth_init  = __rl_loader
 export const __rl_auth_start = __rl_loader
 export const __rl_heartbeat  = __rl_loader
 
-// - heartbeat session extension on each valid keepalive - \\
-export const __hb_extend_s = 60
+// - heartbeat session extension on each valid keepalive. 180s (3min) of slack so a mobile user who   - \\
+// - alt-tabs / locks their screen / teleports / hits a lag spike doesn't lapse the session and get a  - \\
+// - "Connection Lost" kick. heartbeat fires every ~20s, so steady-state TTL stays far ahead; the only - \\
+// - thing this bumps is how long a session survives WITHOUT a beat (i.e. the pause tolerance).        - \\
+export const __hb_extend_s = 180
 
 // - heartbeat nonce is NOT strictly single-use: Roblox's HTTP layer (and Cloudflare) retries a      - \\
 // - timed-out GET with the SAME token, so the retry carries the same nonce. single-use turned that   - \\
