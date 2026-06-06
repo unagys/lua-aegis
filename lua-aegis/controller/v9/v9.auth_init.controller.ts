@@ -622,7 +622,7 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
   let __total_sessions   = 0
   if (resolved.user_id) {
     try {
-      const __user_row = await users_dal.user_by_id(resolved.user_id)
+      const __user_row = await users_dal.user_macro_feed_by_id(resolved.user_id)
       if (__user_row) {
         __discord_id     = __user_row.discord_id ?? ''
         __exec_ctx.discord_id = __user_row.discord_id ?? null

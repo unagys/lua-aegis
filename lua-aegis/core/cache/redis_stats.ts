@@ -33,12 +33,14 @@ export interface redis_health_stats {
   keyspace_misses  : number
 }
 
+// - privacy: NO username / IP / key — only opaque operational fields (8-char session prefix, executor - \\
+// - name, protocol, transport, timing, project prefix). nothing here identifies a person.             - \\
 export interface redis_session_sample {
   session_id  : string        // - 8-char prefix only - \\
-  username    : string | null
   executor    : string | null
   protocol    : string | null
   started     : boolean
+  ws          : boolean       // - heartbeating over WebSocket (else HTTP) - \\
   expires_in_s: number
   project_id  : string | null
   kick_pending: boolean
@@ -52,6 +54,8 @@ export interface redis_session_stats_result {
   expired_lingering: number   // - past expires_at but still cached (TTL should evict; ~0) - \\
   kick_pending     : number   // - metadata.kick_at reached - \\
   expiring_soon    : number   // - expires within 30s - \\
+  ws_active        : number   // - started + heartbeating over WebSocket - \\
+  http_active      : number   // - started + heartbeating over HTTP (no live socket) - \\
   v8               : number
   v9               : number
   by_project       : { project_id: string; active: number; preauth: number }[]
@@ -82,7 +86,7 @@ const __empty_health: redis_health_stats = {
 
 const __empty_sessions: redis_session_stats_result = {
   scanned: 0, truncated: false, active: 0, preauth: 0, expired_lingering: 0,
-  kick_pending: 0, expiring_soon: 0, v8: 0, v9: 0, by_project: [], sample: [],
+  kick_pending: 0, expiring_soon: 0, ws_active: 0, http_active: 0, v8: 0, v9: 0, by_project: [], sample: [],
 }
 
 // - parse INFO output ("key:value\r\n", section headers start with '#') into a flat map. - \\
@@ -163,9 +167,10 @@ export async function redis_memory_stats(): Promise<redis_health_stats> {
  *   pending (metadata.kick_at reached), expiring-soon (<30s), plus a per-project breakdown and a capped
  *   live-session sample for the debug table. SCAN is non-blocking; values pulled via batched MGET.
  * @param {number} now_s - current unix seconds (passed in so the caller controls the clock).
+ * @param {Set<string>} ws_ids - session_ids with a live WebSocket (splits WS- vs HTTP-heartbeat).
  * @returns {Promise<redis_session_stats_result>} zeroed shape when Redis is disabled or a call throws.
  */
-export async function redis_session_stats(now_s: number): Promise<redis_session_stats_result> {
+export async function redis_session_stats(now_s: number, ws_ids: Set<string>): Promise<redis_session_stats_result> {
 
   const redis = get_redis()
   if (!redis) return { ...__empty_sessions }
@@ -194,6 +199,7 @@ export async function redis_session_stats(now_s: number): Promise<redis_session_
     const __by_project = new Map<string, { active: number; preauth: number }>()
     const __samples: redis_session_sample[] = []
     let __active = 0, __preauth = 0, __expired = 0, __kick = 0, __soon = 0, __v8 = 0, __v9 = 0
+    let __ws_active = 0, __http_active = 0
 
     for (const __r of __rows) {
       if (__r.expires_at <= now_s) { __expired++; continue }
@@ -201,8 +207,12 @@ export async function redis_session_stats(now_s: number): Promise<redis_session_
       const __meta    = (__r.metadata ?? {}) as Record<string, unknown>
       const __kick_at = typeof __meta.kick_at === 'number' ? __meta.kick_at : null
       const __is_kick = __kick_at != null && __kick_at <= __now_ms
+      const __on_ws   = ws_ids.has(__r.session_id)
 
-      if (__r.started) __active++; else __preauth++
+      if (__r.started) {
+        __active++
+        if (__on_ws) __ws_active++; else __http_active++
+      } else __preauth++
       if (__is_kick)                       __kick++
       if (__r.expires_at - now_s <= 30)    __soon++
       if (__r.protocol_version === 'v8')   __v8++
@@ -215,10 +225,10 @@ export async function redis_session_stats(now_s: number): Promise<redis_session_
 
       __samples.push({
         session_id  : __r.session_id.slice(0, 8),
-        username    : typeof __meta.roblox_username === 'string' ? __meta.roblox_username : null,
         executor    : __r.bound_executor ?? null,
         protocol    : __r.protocol_version ?? null,
         started     : __r.started,
+        ws          : __on_ws,
         expires_in_s: __r.expires_at - now_s,
         project_id  : __r.project_id ?? null,
         kick_pending: __is_kick,
@@ -241,6 +251,8 @@ export async function redis_session_stats(now_s: number): Promise<redis_session_
       expired_lingering: __expired,
       kick_pending     : __kick,
       expiring_soon    : __soon,
+      ws_active        : __ws_active,
+      http_active      : __http_active,
       v8               : __v8,
       v9               : __v9,
       by_project       : __by_project_arr,
@@ -248,6 +260,99 @@ export async function redis_session_stats(now_s: number): Promise<redis_session_
     }
   } catch {
     return { ...__empty_sessions }
+  }
+
+}
+
+const __keyspace_scan_cap  = 50_000   // - hard ceiling on a full-keyspace scan - \\
+const __bytes_measure_cap  = 10_000   // - cap on MEMORY USAGE probes (keeps the per-key sizing cheap) - \\
+
+export interface redis_keyspace_bucket {
+  namespace: string
+  count    : number
+  bytes    : number   // - summed MEMORY USAGE of the keys in this namespace - \\
+}
+
+export interface redis_keyspace_result {
+  total      : number
+  total_bytes: number
+  scanned    : number
+  truncated  : boolean
+  buckets    : redis_keyspace_bucket[]
+}
+
+const __empty_keyspace: redis_keyspace_result = { total: 0, total_bytes: 0, scanned: 0, truncated: false, buckets: [] }
+
+// - group a key into a readable namespace: 3+ segments → first two ("sess:row", "nonce:heartbeat"),  - \\
+// - otherwise the first segment ("execlog", "rl"). gives a clean "what's filling Redis" breakdown.    - \\
+function __namespace_of(key: string): string {
+
+  const __parts = key.split(':')
+  if (__parts.length >= 3) return `${__parts[0]}:${__parts[1]}`
+  return __parts[0] ?? key
+
+}
+
+/**
+ * @description bounded full-keyspace SCAN bucketed by namespace prefix — shows the operator which key
+ *   families (sessions / nonces / exec-logs / rate-limits / ...) are consuming Redis. non-blocking; the
+ *   scan is capped so a huge keyspace can't stall the request.
+ * @returns {Promise<redis_keyspace_result>} zeroed shape when Redis is disabled or a call throws.
+ */
+export async function redis_keyspace_stats(): Promise<redis_keyspace_result> {
+
+  const redis = get_redis()
+  if (!redis) return { ...__empty_keyspace }
+
+  try {
+    const __counts = new Map<string, { count: number; bytes: number }>()
+    const __keys   : string[] = []
+    let   __cursor  = '0'
+    let   __scanned = 0
+    do {
+      const [__next, __batch] = (await redis.scan(__cursor, 'MATCH', '*', 'COUNT', 500)) as [string, string[]]
+      __cursor = __next
+      for (const __k of __batch) {
+        __scanned++
+        __keys.push(__k)
+        const __ns = __namespace_of(__k)
+        const __c  = __counts.get(__ns) ?? { count: 0, bytes: 0 }
+        __c.count++
+        __counts.set(__ns, __c)
+      }
+      if (__scanned >= __keyspace_scan_cap) break
+    } while (__cursor !== '0')
+
+    // - per-key memory via pipelined MEMORY USAGE (capped). best-effort: keys that error / return null - \\
+    // - just don't contribute bytes. summed back into each key's namespace bucket.                      - \\
+    const __measure = __keys.slice(0, __bytes_measure_cap)
+    for (let __i = 0; __i < __measure.length; __i += 500) {
+      const __chunk = __measure.slice(__i, __i + 500)
+      const __pipe  = redis.pipeline()
+      for (const __k of __chunk) __pipe.call('MEMORY', 'USAGE', __k)
+      const __res = await __pipe.exec()
+      if (!__res) continue
+      for (let __j = 0; __j < __chunk.length; __j++) {
+        const __bytes = Number(__res[__j]?.[1] ?? 0)
+        if (!Number.isFinite(__bytes) || __bytes <= 0) continue
+        const __c = __counts.get(__namespace_of(__chunk[__j]))
+        if (__c) __c.bytes += __bytes
+      }
+    }
+
+    const __buckets = [...__counts.entries()]
+      .map(([namespace, v]) => ({ namespace, count: v.count, bytes: v.bytes }))
+      .sort((a, b) => b.bytes - a.bytes || b.count - a.count)
+
+    return {
+      total      : __buckets.reduce((__a, __b) => __a + __b.count, 0),
+      total_bytes: __buckets.reduce((__a, __b) => __a + __b.bytes, 0),
+      scanned    : __scanned,
+      truncated  : __cursor !== '0',
+      buckets    : __buckets,
+    }
+  } catch {
+    return { ...__empty_keyspace }
   }
 
 }

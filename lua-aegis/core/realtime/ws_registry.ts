@@ -118,6 +118,17 @@ export function ws_count(): number {
 }
 
 /**
+ * @description session_ids that currently hold a live WebSocket. used by the operator Redis tab to
+ *   split active sessions into WS-heartbeat vs HTTP-heartbeat. null-safe when the registry is empty.
+ * @returns {string[]}
+ */
+export function ws_session_ids(): string[] {
+
+  return globalThis.__aegis_ws_sockets ? [...globalThis.__aegis_ws_sockets.keys()] : []
+
+}
+
+/**
  * @description record an application-level pong from the loader. called by server.ts inside the
  *   per-socket message handler whenever a decrypted envelope of `type:'pong'` arrives.
  * @param {string} session_id

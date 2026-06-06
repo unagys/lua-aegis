@@ -436,7 +436,7 @@ export async function handle_auth_start(req: NextRequest, params: { session: str
         const [wh_url, script_row, user_row, active_sessions, account_counts] = await Promise.all([
           projects_dal.project_exec_logs_wh(__project_id_wl),
           projects_dal.script_by_id(__script_uuid),
-          users_dal.user_by_id(__user_id_wl),
+          users_dal.user_macro_feed_by_id(__user_id_wl),
           sessions_dal.sessions_active_by_user(__user_id_wl),
           sessions_dal.roblox_account_counts_by_user_ids([__user_id_wl]),
         ])

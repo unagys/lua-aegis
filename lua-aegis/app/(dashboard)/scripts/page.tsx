@@ -455,7 +455,6 @@ export default function ScriptsPage() {
   const obf_limit              = PLAN_LIMITS[plan].obfuscations_mo
   const __current_utc_period   = new Date().toISOString().slice(0, 7)
   const __effective_used       = obf_period === __current_utc_period ? obf_count : 0
-  const obf_remaining          = obf_limit === Infinity ? Infinity : Math.max(obf_limit - __effective_used, 0)
 
   // - stat-card descriptor: used count is the primary value; cap drives the ring + popover copy. - \\
   // - unlimited plans (Infinity cap) skip the ring and the popover swaps to an "unlimited" line.   - \\
@@ -463,8 +462,9 @@ export default function ScriptsPage() {
   const __projects_cap    = PLAN_LIMITS[plan].projects
   const __active_keys_cap = PLAN_LIMITS[plan].active_keys
 
-  // - obfuscations stat is special: we already know REMAINING (limit - used), so derive used back.  - \\
-  const __obf_used = obf_limit === Infinity ? 0 : Math.max(obf_limit - obf_remaining, 0)
+  // - obfuscations used = the actual count consumed this UTC month (obf_count). unlimited plans STILL  - \\
+  // - increment obf_count server-side, so show the real number — never hardcode 0 for Infinity caps.   - \\
+  const __obf_used = __effective_used
 
   // - percentage helper. Infinity caps render at 0% (no ring shown anyway). - \\
   const __pct = (used: number, cap: number) =>
@@ -516,7 +516,7 @@ export default function ScriptsPage() {
                   aria-label={`${card.label} — show usage`}
                   className="w-full text-left rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-foreground/20"
                 >
-                  <Card className={cn('relative overflow-hidden transition-colors hover:bg-foreground/[0.012]', card.accent && 'border-violet-500/20')}>
+                  <Card className={cn('relative overflow-hidden', card.accent && 'border-violet-500/20')}>
                     {card.accent && (
                       <div
                         className="absolute -top-8 -right-8 w-24 h-24 rounded-full pointer-events-none"

@@ -1,5 +1,5 @@
 import { get_supabase }                                              from '@core/database/supabase'
-import type { user_row, user_row_slim, user_status, unused_key_row } from '@/models/db'
+import type { user_row, user_row_slim, user_macro_feed, user_status, unused_key_row } from '@/models/db'
 import {
   users_active_cache_get,
   users_active_cache_seed,
@@ -9,6 +9,12 @@ import {
   proj_users_cache_invalidate_project,
   proj_users_cache_invalidate_user,
 } from '@core/cache/projects_users_cache'
+import {
+  users_macro_cache_get,
+  users_macro_cache_seed,
+  users_macro_cache_invalidate,
+} from '@core/cache/users_macro_cache'
+import { record_cache_hit, record_cache_miss } from '@core/cache/_metrics'
 
 // - PATTERN A — DAL-side cache invalidation. every write fn below calls one of these helpers   - \\
 // - before returning, so the per-project user-list cache is ALWAYS busted on mutation. mirrors  - \\
@@ -17,7 +23,13 @@ import {
 // - skip invalidation entirely — they'd thrash the cache for sub-second updates that nobody     - \\
 // - looks at in the list view.                                                                   - \\
 const __invalidate_project = (project_id: string)        => void proj_users_cache_invalidate_project(project_id).catch(() => {})
-const __invalidate_user    = (user_id   : string)        => void proj_users_cache_invalidate_user   (user_id   ).catch(() => {})
+// - __invalidate_user busts BOTH the per-project list key AND the per-user macro-feed key (users:    - \\
+// - macro:{id}). the macro DEL is by-id (no extra DB round-trip). every writer that mutates a field  - \\
+// - surfaced in user_macro_feed routes through here.                                                  - \\
+const __invalidate_user    = (user_id   : string)        => {
+  void proj_users_cache_invalidate_user(user_id).catch(() => {})
+  void users_macro_cache_invalidate    (user_id).catch(() => {})
+}
 
 // - users DAL — durable claimed-key registry (one row per project_id + user_key) - \\
 // - lifecycle: row enters here via user_claim_key when a key is first executed - \\
@@ -28,7 +40,12 @@ const __invalidate_user    = (user_id   : string)        => void proj_users_cach
 // - row is inserted or extended via user_create_from_reward / user_renew_for_reward /             - \\
 // - user_extend_expire. ~18 GB/month egress saving at 100K visitors/day.                          - \\
 
-export type { user_row, user_row_slim, user_status, unused_key_row }
+export type { user_row, user_row_slim, user_macro_feed, user_status, unused_key_row }
+
+// - explicit column set for user_macro_feed_by_id. egress-narrow read for the display/macro/webhook  - \\
+// - hot paths (auth_init / auth_start / tamper). keep in sync with the user_macro_feed interface.     - \\
+const __macro_feed_cols =
+  'id, user_key, discord_id, discord_username, discord_avatar, note, total_executions, total_resets, total_sessions, last_executor, pending_reset_old_hwid'
 
 // !!! READS !!! \\
 
@@ -47,6 +64,40 @@ export async function user_by_id(id: string): Promise<user_row | null> {
 
   if (error) throw error
   return (data as user_row | null) ?? null
+
+}
+
+/**
+ * @description narrow display/macro read of a user by id — only the columns the loader auth display
+ *   (LGS_* macros) + the exec/tamper webhooks actually read. ~11 cols instead of the full ~25, so it
+ *   cuts Supabase egress on the hottest auth read (~100K+/day). returns the `user_macro_feed` shape so
+ *   the compiler enforces the column list. NEVER use this for an auth/ban/expiry/ownership decision —
+ *   those must read the full row fresh via user_by_id (this read is the one we Redis-cache).
+ * @param {string} id
+ * @returns {Promise<user_macro_feed | null>}
+ */
+export async function user_macro_feed_by_id(id: string): Promise<user_macro_feed | null> {
+
+  // - cache-aside: served from Redis (users:macro:{id}, 60s TTL) until any mutation invalidates it.  - \\
+  // - on hit we skip the PG read entirely (the egress win). null hit ≠ cached: a real null row isn't  - \\
+  // - cached, so a freshly-created user resolves on the next read.                                     - \\
+  const __cached = await users_macro_cache_get(id)
+  if (__cached) {
+    record_cache_hit('users:macro')
+    return __cached
+  }
+  record_cache_miss('users:macro')
+
+  const { data, error } = await get_supabase()
+    .from('users')
+    .select(__macro_feed_cols)
+    .eq('id', id)
+    .maybeSingle()
+
+  if (error) throw error
+  const __row = (data as user_macro_feed | null) ?? null
+  if (__row) void users_macro_cache_seed(__row).catch(() => {})
+  return __row
 
 }
 
@@ -789,6 +840,9 @@ export async function user_renew_for_reward(
     await users_active_cache_invalidate(row.reward_id, { discord_id: row.discord_id ?? null })
   }
   if (row?.project_id) __invalidate_project(row.project_id)
+  // - user_key is a macro-feed field and this writer rotates it without going through               - \\
+  // - __invalidate_user, so bust the per-user macro cache too (else webhooks read the old key ≤TTL). - \\
+  if (row?.id) void users_macro_cache_invalidate(row.id).catch(() => {})
   return row
 
 }
@@ -950,6 +1004,12 @@ export async function user_set_pending_reset_log(user_id: string, old_hwid: stri
     .update({ pending_reset_old_hwid: old_hwid })
     .eq('id', user_id)
   if (error) console.log('[ - USERS DAL - ] user_set_pending_reset_log failed:', error.message, '| uid:', user_id)
+
+  // - pending_reset_old_hwid is in the macro feed AND drives the deferred-reset webhook fire/clear   - \\
+  // - decision. it's NOT covered by __invalidate_user, so bust the macro cache here (covers both set  - \\
+  // - and clear, since user_clear_pending_reset_log delegates to this fn). rare (per-reset) → cheap.  - \\
+  // - without this, a stale cached non-null flag would re-fire the reset alert for up to the TTL.      - \\
+  void users_macro_cache_invalidate(user_id).catch(() => {})
 
 }
 
@@ -1298,7 +1358,13 @@ export async function users_update_discord_profile(
     .select('id')
 
   if (error) throw error
-  return (data as { id: string }[] | null)?.length ?? 0
+  const __rows = (data as { id: string }[] | null) ?? []
+  // - discord_username/discord_avatar are macro-feed fields, but this writer is cross-project (keyed - \\
+  // - by discord_id) and NOT routed through __invalidate_user. bust the per-user macro cache for each - \\
+  // - touched row so the JIT Discord write-back lands on the next read — otherwise a null-username    - \\
+  // - feed stays cached for the TTL and re-triggers resolve_or_fetch_discord_profile every exec.       - \\
+  for (const r of __rows) void users_macro_cache_invalidate(r.id).catch(() => {})
+  return __rows.length
 
 }
 
@@ -1363,30 +1429,19 @@ export async function users_extend_expiry_by_project(
 
 ): Promise<number> {
 
-  const __now_s = Math.floor(Date.now() / 1000)
-  const __delta = days * 86400
+  // - single set-based UPDATE via RPC (migration 099) — replaces the old 1-SELECT + N-UPDATE loop.   - \\
+  // - greatest(key_expire, now) reproduces the per-row "anchor to now if expired" logic; only        - \\
+  // - non-permanent keys (key_expire IS NOT NULL) are touched. returns the row count.                 - \\
+  const { data, error } = await get_supabase().rpc('users_extend_expiry_by_project', {
+    p_project_id: project_id,
+    p_days      : days,
+  })
+  if (error) throw error
 
-  const { data: rows, error: fetch_err } = await get_supabase()
-    .from('users')
-    .select('id, key_expire')
-    .eq('project_id', project_id)
-    .not('key_expire', 'is', null)
-
-  if (fetch_err) throw fetch_err
-  if (!rows?.length) return 0
-
-  let __ok = 0
-  for (const r of rows as { id: string; key_expire: number }[]) {
-    const __base = r.key_expire < __now_s ? __now_s : r.key_expire
-    const { error } = await get_supabase()
-      .from('users')
-      .update({ key_expire: __base + __delta })
-      .eq('id', r.id)
-    if (!error) __ok++
-  }
+  const __updated = typeof data === 'number' ? data : 0
 
   // - bulk mutation → invalidate ONCE per project, not per row. - \\
-  if (__ok > 0) __invalidate_project(project_id)
-  return __ok
+  if (__updated > 0) __invalidate_project(project_id)
+  return __updated
 
 }

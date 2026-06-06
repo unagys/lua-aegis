@@ -492,6 +492,25 @@
   .reward-keys-table tbody tr { animation: none; }
 }
 
+/* - sidebar desktop sub-nav rows: fade + slide-in from the left when a section expands. subs only  - */
+/* - render under the active parent, so this plays once on expand — route ticks within the section   - */
+/* - don't re-trigger it. short stagger cascades the rows like the reward table.                      - */
+@keyframes sidebar-sub-in {
+  from { opacity: 0; transform: translateX(-6px); }
+  to   { opacity: 1; transform: translateX(0);    }
+}
+.sidebar-sub-row {
+  animation: sidebar-sub-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.sidebar-sub-row:nth-child(1)   { animation-delay: 0.02s; }
+.sidebar-sub-row:nth-child(2)   { animation-delay: 0.06s; }
+.sidebar-sub-row:nth-child(3)   { animation-delay: 0.10s; }
+.sidebar-sub-row:nth-child(4)   { animation-delay: 0.14s; }
+.sidebar-sub-row:nth-child(n+5) { animation-delay: 0.18s; }
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-sub-row { animation: none; }
+}
+
 /* - HeroUI Accordion: smoother panel expand/collapse + indicator rotation. defaults are 200ms        - */
 /* - quad-out which reads as a snap on dense content; this swaps in a longer, softer cubic-bezier so   - */
 /* - the height/opacity tween glides instead of jumps. shared with the rest of the panel motions.      - */

@@ -79,3 +79,25 @@ export type user_row_slim = Omit<
   | 'discord_username'
   | 'discord_avatar'
 >
+
+// - narrow display/macro feed: the EXACT fields the loader auth display (LGS_* macros) + the exec/   - \\
+// - tamper webhooks read off a user row. returned by users_dal.user_macro_feed_by_id() so the         - \\
+// - explicit .select() is compiler-enforced — a missing column becomes a TS error at the call site,   - \\
+// - never a silent `undefined`. deliberately NOT used for any auth/ban/expiry decision (those read    - \\
+// - the full row fresh via user_by_id). total_sessions lives in the DB (migration 073) but not in     - \\
+// - user_row, so it's declared explicitly here.                                                        - \\
+export interface user_macro_feed {
+
+  id              : string
+  user_key        : string
+  discord_id     ?: string | null
+  discord_username?: string | null
+  discord_avatar  ?: string | null
+  note           ?: string | null
+  total_executions: number
+  total_resets    : number
+  total_sessions  : number
+  last_executor  ?: string | null
+  pending_reset_old_hwid?: string | null
+
+}

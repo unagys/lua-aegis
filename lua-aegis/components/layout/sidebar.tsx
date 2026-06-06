@@ -60,7 +60,7 @@ function SubLink({ item }: { item: resolved_sub_item }) {
     <Link
       href     ={item.href}
       className={cn(
-        'flex items-center gap-2 pl-5 pr-3 py-1.5 rounded-lg text-[12.5px] font-normal transition-colors',
+        'sidebar-sub-row flex items-center gap-2 pl-5 pr-3 py-1.5 rounded-lg text-[12.5px] font-normal transition-colors',
         item.active
           ? 'text-white/85'
           : 'text-white/45 hover:text-white/75',
@@ -114,7 +114,7 @@ function ProfileHero() {
             className ="absolute inset-0 w-full h-full rounded-2xl object-cover scale-125 opacity-35 blur-[10px]"
           />
         )}
-        <div className="relative w-16 h-16 rounded-2xl overflow-hidden bg-white/6 flex items-center justify-center">
+        <div className="relative w-16 h-16 rounded-2xl overflow-hidden bg-white/6 flex items-center justify-center transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.04]">
           {avatar_url ? (
             <img
               src      ={avatar_url}
@@ -187,13 +187,18 @@ function SidebarInner() {
                 variant={active ? 'secondary' : 'ghost'}
                 size="sm"
                 className={cn(
-                  'w-full justify-start font-normal',
+                  'w-full justify-start font-normal transition-colors duration-200',
                   active ? 'text-white' : 'text-white/50',
                 )}
               >
                 {item.icon(active)}
                 <span>{item.label}</span>
-                {active && <span className="ml-auto w-1.5 h-1.5 rounded-full bg-success shrink-0" />}
+                <span
+                  className={cn(
+                    'ml-auto w-1.5 h-1.5 rounded-full bg-success shrink-0 transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
+                    active ? 'scale-100 opacity-100' : 'scale-50 opacity-0',
+                  )}
+                />
               </Button>
             </Link>
             {subs && (

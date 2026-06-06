@@ -857,7 +857,7 @@ export default function SystemPage() {
                   label     ="Redis memory"
                   value     ={redis && redis.enabled ? `${fmt_mem(redis.used_memory_mb ?? 0)}${redis.max_memory_mb ? ` / ${fmt_mem(redis.max_memory_mb)}` : ''}` : '—'}
                   valueRight={redis && redis.enabled && typeof redis.keys === 'number' ? `${fmt_num(redis.keys)} keys` : undefined}
-                  sub       ={redis && redis.enabled && redis.eviction_policy ? `${redis.eviction_policy}${redis.aof_enabled ? ' · AOF' : ''}` : undefined}
+                  sub       ={redis && redis.enabled ? (redis.aof_enabled ? 'AOF on' : 'RDB only') : undefined}
                   tone      ="muted"
                 />
                 <InfoStat

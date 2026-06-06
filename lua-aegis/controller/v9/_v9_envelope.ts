@@ -397,8 +397,8 @@ export async function v9_tamper_kick(input: {
     try {
       const __alert_url = await projects_dal.project_alert_logs_wh(project_id)
       if (!__alert_url) return
-      let __user_row: Awaited<ReturnType<typeof users_dal.user_by_id>> | null = null
-      if (user_id) __user_row = await users_dal.user_by_id(user_id).catch(() => null)
+      let __user_row: Awaited<ReturnType<typeof users_dal.user_macro_feed_by_id>> | null = null
+      if (user_id) __user_row = await users_dal.user_macro_feed_by_id(user_id).catch(() => null)
       // - some callers pass script_uuid via meta (audit_log already spreads meta into metadata); - \\
       // - others don't. when absent, the webhook helper falls back to project_id in the Script field. - \\
       const __script_uuid = typeof meta?.script_uuid === 'string' ? meta.script_uuid as string : null
