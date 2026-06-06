@@ -97,6 +97,9 @@ async function main() {
   // -   3. Phase 2 hardening will replace this static embed with a per-build short-TTL token that the  - \\
   // -      loader echoes back at /init, eliminating the long-lived master HMAC entirely.                - \\
   const __bsdata_master = createHmac('sha256', __bs_secret).update('bsdata-master-v1').digest('hex')
+  // - v2 slot cipher key: same derivation family as the HMAC master (tag 'bsdata-cipher-v1'). baked   - \\
+  // - hex; the loader hex-decodes it to the raw 32 bytes build_bootstrap keys the keystream with.      - \\
+  const __bsdata_cipher = createHmac('sha256', __bs_secret).update('bsdata-cipher-v1').digest('hex')
 
   const __loader_dir          = join(process.cwd(), 'core', 'loader')
   const __template_path       = join(__loader_dir, 'loader.template.lua')
@@ -153,6 +156,13 @@ async function main() {
   }
   __src = __src.replace(/__AEGIS_BSDATA_HMAC_KEY__/g, __bsdata_master)
 
+  const __cipher_count = (__src.match(/__AEGIS_BSDATA_CIPHER_KEY__/g) || []).length
+  if (__cipher_count === 0) {
+    console.error('[ - BUILD-LOADER - ] FATAL: loader.template.lua missing __AEGIS_BSDATA_CIPHER_KEY__ placeholder')
+    process.exit(1)
+  }
+  __src = __src.replace(/__AEGIS_BSDATA_CIPHER_KEY__/g, __bsdata_cipher)
+
   const __lv_count = (__src.match(/__AEGIS_LOADER_VERSION__/g) || []).length
   if (__lv_count === 0) {
     console.error('[ - BUILD-LOADER - ] FATAL: loader.template.lua missing __AEGIS_LOADER_VERSION__ placeholder')
@@ -162,6 +172,7 @@ async function main() {
 
   console.log(`[ - BUILD-LOADER - ]   __AEGIS_BASE_URL__       : ${__base_url_count} replacement(s) → ${__app_url}`)
   console.log(`[ - BUILD-LOADER - ]   __AEGIS_BSDATA_HMAC_KEY__: ${__bsdata_count} replacement(s) → ${__bsdata_master.slice(0, 12)}...`)
+  console.log(`[ - BUILD-LOADER - ]   __AEGIS_BSDATA_CIPHER_KEY__: ${__cipher_count} replacement(s) → ${__bsdata_cipher.slice(0, 12)}...`)
   console.log(`[ - BUILD-LOADER - ]   __AEGIS_LOADER_VERSION__ : ${__lv_count} replacement(s) → ${__loader_version}`)
   console.log(`[ - BUILD-LOADER - ]   patched size: ${(__src.length / 1024).toFixed(1)} KB`)
 

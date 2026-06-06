@@ -59,6 +59,11 @@ local lua_aegis = {}
 -- - from _bsdata0 — that would be circular and let an attacker swap the key alongside the data.       - \
 lua_aegis.bsdata_hmac_key = '__AEGIS_BSDATA_HMAC_KEY__'
 
+-- - per-build hex cipher key, server-baked at render. used to stream-decrypt the v2 obfuscated slots - \
+-- - (13 script_uuid / 14 app_url / 15 version / __script_name) — a dumped _7sync exposes ciphertext  - \
+-- - only. sealed into a closure below (like bsdata_hmac_key); NEVER read from _bsdata0.               - \
+lua_aegis.bsdata_cipher_key = '__AEGIS_BSDATA_CIPHER_KEY__'
+
 --#region ══╗ Kick Messages ╔═══════════════════════════════════════════════════════════════
 --@ kick_message — one place for every security.kick() title + description
 
@@ -1467,6 +1472,8 @@ do
     -- - transfer placeholder to sealed local + remove public access - \\
     local __bs_k = lua_aegis.bsdata_hmac_key
     lua_aegis.bsdata_hmac_key = nil
+    local __cipher_k = lua_aegis.bsdata_cipher_key
+    lua_aegis.bsdata_cipher_key = nil
 
     -- - 4 closure helpers; all newcclosure-wrapped below if executor supports it - \\
     local function __bs_seal(body)
@@ -1477,6 +1484,28 @@ do
     end
     local function __bs_hmac_hex(canonical)
         return lua_aegis.hmac_sha256.hex(__bs_k, canonical)
+    end
+    -- - v2 slot decrypt: regenerate the server's HMAC-CTR keystream from the sealed cipher key + the  - \\
+    -- - per-build seed (bsdata[1]) and XOR it back. non-table input (legacy plaintext slot) passes    - \\
+    -- - through unchanged. K + each keystream block are 64-hex strings — hmac_sha256.hex auto hex-     - \\
+    -- - decodes the 64-char key, matching the server's raw-byte derivation byte-for-byte.             - \\
+    local function __bs_decrypt(v, seed)
+        if type(v) ~= 'table' then return v end
+        local __u = (type(table) == 'table' and table.unpack) or unpack
+        local __ok, __ct = pcall(function() return string.char(__u(v)) end)
+        if not __ok or type(__ct) ~= 'string' then return '' end
+        local __K = lua_aegis.hmac_sha256.hex(__cipher_k, tostring(seed))
+        local __out, __block, __bi, __counter = {}, '', 0, 0
+        for __i = 1, #__ct do
+            if __bi >= #__block then
+                __block   = lua_aegis.hmac_sha256.hex(__K, tostring(__counter))
+                __counter = __counter + 1
+                __bi      = 0
+            end
+            __bi = __bi + 1
+            __out[__i] = string.char(bit32.bxor(__ct:byte(__i), __block:byte(__bi)))
+        end
+        return table.concat(__out)
     end
     -- - replacement for `get_v9(url, ak1_key, bsdata_hmac_key)` at /init only — uses the sealed - \\
     -- - bsdata key internally so callsites no longer need to pass / reference the key. logic     - \\
@@ -1500,12 +1529,14 @@ do
         local __o2, __w2 = pcall(__sealed_newcclosure, __bs_open)     ; if __o2 and type(__w2) == 'function' then __bs_open     = __w2 end
         local __o3, __w3 = pcall(__sealed_newcclosure, __bs_hmac_hex) ; if __o3 and type(__w3) == 'function' then __bs_hmac_hex = __w3 end
         local __o4, __w4 = pcall(__sealed_newcclosure, __bs_init_get) ; if __o4 and type(__w4) == 'function' then __bs_init_get = __w4 end
+        local __o5, __w5 = pcall(__sealed_newcclosure, __bs_decrypt)  ; if __o5 and type(__w5) == 'function' then __bs_decrypt  = __w5 end
     end
 
     lua_aegis._bs_seal     = __bs_seal
     lua_aegis._bs_open     = __bs_open
     lua_aegis._bs_hmac_hex = __bs_hmac_hex
     lua_aegis._bs_init_get = __bs_init_get
+    lua_aegis._bs_decrypt  = __bs_decrypt
 end
 
 --#endregion ═══════════════════════════════════════════════════════════════════════════════
@@ -2772,18 +2803,22 @@ lua_aegis.session = {}
 
 lua_aegis.debug = {}
 
--- - resolve initial script_label from bsdata: __script_name (named field, server-emitted) is the   - \\
--- - canonical script name (e.g. "My Hub") set in build_bootstrap.ts. fallback chain:                - \\
--- -   1. bsdata.__script_name  → owner-supplied display name from /v3 dashboard                      - \\
+-- - resolve initial script_label from bsdata. the canonical script name (e.g. "My Hub") is server-   - \\
+-- - emitted by build_bootstrap.ts — v2 as anonymous slot 22, v1 as the legacy __script_name field.    - \\
+-- - fallback chain:                                                                                    - \\
+-- -   1. bsdata[22] / bsdata.__script_name → owner-supplied display name from /v3 dashboard            - \\
 -- -   2. bsdata[13] (script_uuid, first 8 chars) → short identifier when name is missing              - \\
 -- -   3. 'aegis'                → last-resort placeholder (should never render in practice)            - \\
--- - both bsdata.__script_name AND bsdata[13] are read here, BEFORE __validate_bsdata runs the HMAC    - \\
--- - check, so a tampered __script_name (it's NOT in the HMAC canonical) only causes a wrong label to   - \\
--- - flash for ~1s before /init's canonical __script_name lands and overrides via __auth_init.           - \\
+-- - both the name slot AND bsdata[13] are read here, BEFORE __validate_bsdata runs the HMAC check, so  - \\
+-- - a tampered name (it's NOT in the HMAC canonical) only causes a wrong label to flash for ~1s before - \\
+-- - /init's canonical __script_name lands and overrides via __auth_init.                                - \\
 local __initial_script_label = 'aegis'
 do
-    local __sn  = __bs_dec(lua_aegis_bsdata_snapshot.__script_name)
-    local __u13 = __bs_dec(lua_aegis_bsdata_snapshot[13])
+    local __dec = lua_aegis._bs_decrypt or __bs_dec
+    local __seed = lua_aegis_bsdata_snapshot[1]
+    -- - v2 emits script_name as anonymous positional slot 22 (no key name); v1 used named field. - \\
+    local __sn  = __dec(lua_aegis_bsdata_snapshot[22] or lua_aegis_bsdata_snapshot.__script_name, __seed)
+    local __u13 = __dec(lua_aegis_bsdata_snapshot[13], __seed)
     if type(__sn) == 'string' and #__sn > 0 then
         __initial_script_label = __sn
     elseif type(__u13) == 'string' and #__u13 > 0 then
@@ -2987,7 +3022,7 @@ lua_aegis.bootstrapper.__send_tamper_report = function(tamper_type, user_key_ove
         -- - we still send what we have; server treats this as best-effort for HWID ban purposes.   - \
         local __hwid = (lua_aegis.hwid and lua_aegis.hwid.get) and lua_aegis.hwid.get() or '?'
         local __exec = (identifyexecutor and identifyexecutor()) or 'Unknown'
-        local __sid  = (lua_aegis_bsdata_snapshot and lua_aegis_bsdata_snapshot[13]) or '00000000-0000-0000-0000-000000000000'
+        local __sid  = (lua_aegis_bsdata_snapshot and (lua_aegis._bs_decrypt or __bs_dec)(lua_aegis_bsdata_snapshot[13], lua_aegis_bsdata_snapshot[1])) or '00000000-0000-0000-0000-000000000000'
         local __pid  = stdlib.tostring(game.PlaceId or 0)
 
         -- - roblox username for admin visibility on the resulting banned_hwid row. - \
@@ -3069,7 +3104,7 @@ lua_aegis.bootstrapper.__send_kick_report = function(reason_code, message, user_
 
         local __hwid = (lua_aegis.hwid and lua_aegis.hwid.get) and lua_aegis.hwid.get() or '?'
         local __exec = (identifyexecutor and identifyexecutor()) or 'Unknown'
-        local __sid  = (lua_aegis_bsdata_snapshot and lua_aegis_bsdata_snapshot[13]) or '00000000-0000-0000-0000-000000000000'
+        local __sid  = (lua_aegis_bsdata_snapshot and (lua_aegis._bs_decrypt or __bs_dec)(lua_aegis_bsdata_snapshot[13], lua_aegis_bsdata_snapshot[1])) or '00000000-0000-0000-0000-000000000000'
         local __pid  = stdlib.tostring(game.PlaceId or 0)
 
         local __player_name = 'Unknown'
@@ -3342,6 +3377,18 @@ lua_aegis.bootstrapper.steps = {
             error('bs-dataerr') -- - trigger entry loader fallback if loadstring used directly - \
             __sealed_kick_by_key('bootstrap_missing')
             return false
+        end
+        -- - v2: decrypt the obfuscated slots (13/14/15) IN-PLACE so the HMAC canonical below + config - \
+        -- - read see PLAINTEXT (server signs the decrypted value). seed = slot 1. legacy plaintext     - \
+        -- - slots pass through __bs_decrypt unchanged → no-op for v1 bootstraps. tamper on ciphertext  - \
+        -- - yields wrong plaintext → HMAC mismatch below catches it (decrypt-then-verify is safe).      - \
+        if stdlib.type(lua_aegis._bs_decrypt) == 'function' then
+            local __cseed = bsdata[1]
+            bsdata[13] = lua_aegis._bs_decrypt(bsdata[13], __cseed)
+            bsdata[14] = lua_aegis._bs_decrypt(bsdata[14], __cseed)
+            bsdata[15] = lua_aegis._bs_decrypt(bsdata[15], __cseed)
+            config.script_uuid = bsdata[13] or config.script_uuid
+            config.version     = bsdata[15] or config.version
         end
         -- !!! v9 BSDATA INTEGRITY CHECK !!! \\
         -- - canonical layout: for each slot 1..20, emit 4-byte big-endian length followed by the    - \

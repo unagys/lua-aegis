@@ -151,6 +151,13 @@ export function build_loader(params: {
   const __bs_secret = env.req_secret('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
   const __master    = createHmac('sha256', __bs_secret).update('bsdata-master-v1').digest('hex')
   src = src.replace(/__AEGIS_BSDATA_HMAC_KEY__/g, __master)
+  // - v2 slot cipher key (same derivation family, tag 'bsdata-cipher-v1'). baked hex; the loader      - \\
+  // - hex-decodes it to the raw 32 bytes build_bootstrap keys the slot keystream with.                - \\
+  if (!src.includes('__AEGIS_BSDATA_CIPHER_KEY__')) {
+    throw new Error('loader template missing __AEGIS_BSDATA_CIPHER_KEY__ placeholder — refusing to serve a loader without the v2 slot cipher key')
+  }
+  const __cipher    = createHmac('sha256', __bs_secret).update('bsdata-cipher-v1').digest('hex')
+  src = src.replace(/__AEGIS_BSDATA_CIPHER_KEY__/g, __cipher)
   // - v8 path: substitute loader_version with 0 so template renders without errors. v8 is deprecated - \\
   // - (Sunset header injected in middleware.ts) and does not participate in the version gate.          - \\
   src = src.replace(/__AEGIS_LOADER_VERSION__/g, '0')

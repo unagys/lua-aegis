@@ -90,7 +90,9 @@ async function __get_dal_mod(): Promise<DAL_module> {
 // -                                                                                                                    - \\
 // -   ENABLE_FFI_LIBRARY = false — Roblox executors don't expose FFI. enabling adds dead code to the VM.               - \\
 // -                                                                                                                      - \\
-// -   ENABLE_COMPATIBILITY_MODE = true — broader executor compatibility (Synapse-style vs Krampus-style differences).    - \\
+// -   ENABLE_COMPATIBILITY_MODE = false — off by request. it only applies under a 'Roblox' target anyway; with        - \\
+// -     TARGET_VERSION='Luau' Luraph silently drops it (the "unmet setting dependencies" warning above), so this just  - \\
+// -     makes the disabled state explicit. flip back via LURAPH_OPTIONS if a future executor needs the compat guards.   - \\
 // -                                                                                                                        - \\
 // -   ENABLE_GC_FIXES = true — safer GC behavior across executor variants.                                                  - \\
 // -                                                                                                                          - \\
@@ -120,8 +122,8 @@ const __default_options: LuraphOptionList = {
 
   // - Roblox compat - \\
   ENABLE_FFI_LIBRARY       : false,
-  ENABLE_COMPATIBILITY_MODE: true,
-  ENABLE_GC_FIXES          : true,
+  ENABLE_COMPATIBILITY_MODE: false,
+  ENABLE_GC_FIXES          : false,
 
   // - obfuscation strength - \\
   // - INTENSE off (2026-06-04): per-step loader timing proved the ~13s "exec" freeze is the pure-Lua    - \\
@@ -149,7 +151,7 @@ const __default_options: LuraphOptionList = {
   // -   ["Level 1", "Level 2", "Level 3"]                                                                - \\
   // - override via LURAPH_OPTIONS env to bump or drop (e.g. drop back to Level 1 if other executors    - \\
   // - report compat issues later).                                                                       - \\
-  OPTIMIZATION_LEVEL       : 'Level 2',
+  OPTIMIZATION_LEVEL       : 'Level 3',
 
 }
 

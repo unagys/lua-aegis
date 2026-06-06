@@ -40,7 +40,7 @@ if (!__dev_mode_match) {
 // - all build-time placeholders MUST be replaced by patch_loader.ts at render time. if any are     - \\
 // - missing from the template, the per-build replace will silently no-op and the loader will run   - \\
 // - with the literal placeholder string in production.                                              - \\
-const __required_placeholders = ['__AEGIS_BASE_URL__', '__AEGIS_BSDATA_HMAC_KEY__', '__AEGIS_LOADER_VERSION__']
+const __required_placeholders = ['__AEGIS_BASE_URL__', '__AEGIS_BSDATA_HMAC_KEY__', '__AEGIS_BSDATA_CIPHER_KEY__', '__AEGIS_LOADER_VERSION__']
 for (const __p of __required_placeholders) {
   if (!__template_src.includes(__p)) {
     __failures.push({ rule: 'placeholder_present', detail: `loader.template.lua missing placeholder ${__p}` })
