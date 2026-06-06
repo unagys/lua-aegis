@@ -49,49 +49,6 @@ function _lua_bytes(s: string): string {
 
 }
 
-/**
- * @description emit raw bytes (e.g. ciphertext) as a Lua byte-array literal `{n,n,...}`. companion to
- *   _lua_bytes for already-binary payloads that aren't UTF-8 strings.
- * @param {Buffer} buf
- * @returns {string}
- */
-function _lua_bytes_from_buf(buf: Buffer): string {
-
-  return '{' + Array.from(buf).join(',') + '}'
-
-}
-
-/**
- * @description stream-cipher a v2 bootstrap slot. keystream = HMAC-CTR over a per-build key
- *   K=HMAC(cipher_master, seed); each 64-byte block is HMAC(K, counter) rendered as its hex string
- *   (64 ascii bytes) and XOR'd into the plaintext. the loader's __bs_decrypt regenerates the identical
- *   keystream from the Luraph-baked cipher key (64-hex → auto hex-decoded by hmac_sha256.hex), so a
- *   dumped _7sync slot is ciphertext only — undecryptable without extracting the loader's sealed key.
- *   cipher_master NEVER appears in the served stub. HMAC canonical is unchanged (signs the plaintext).
- * @param {string} plain
- * @param {Buffer} cipher_master - raw 32-byte HMAC(BOOTSTRAP_SECRET,'bsdata-cipher-v1')
- * @param {number} seed - bootstrap slot 1 (per-build nonce)
- * @returns {Buffer} ciphertext bytes
- */
-function _ks_encrypt(plain: string, cipher_master: Buffer, seed: number): Buffer {
-
-  const __k   = createHmac('sha256', cipher_master).update(String(seed >>> 0)).digest()
-  const __pt  = Buffer.from(plain, 'utf8')
-  const __out = Buffer.alloc(__pt.length)
-  let __block: Buffer = Buffer.alloc(0)
-  let __bi      = 0
-  let __counter = 0
-  for (let __i = 0; __i < __pt.length; __i++) {
-    if (__bi >= __block.length) {
-      __block = Buffer.from(createHmac('sha256', __k).update(String(__counter++)).digest('hex'), 'utf8')
-      __bi    = 0
-    }
-    __out[__i] = __pt[__i] ^ __block[__bi++]
-  }
-  return __out
-
-}
-
 // - resolved once at module load — same path the luaegisinit.luau route reads from - \\
 const __template_path = join(process.cwd(), 'core', 'loader', 'loader.template.lua')
 
@@ -248,9 +205,10 @@ export function build_bootstrap(params: {
   const script_name = params.script_name ?? ''
 
   const secret      = req_secret('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
-  // - v2 slot cipher master: raw 32 bytes, derived once from BOOTSTRAP_SECRET. baked into the loader  - \\
-  // - (hex) via __AEGIS_BSDATA_CIPHER_KEY__; loader hex-decodes it back to these same 32 bytes.        - \\
-  const __cipher_master = createHmac('sha256', secret).update('bsdata-cipher-v1').digest()
+  // - v2 slot cipher key: 64-hex, derived from BOOTSTRAP_SECRET, baked into the loader via             - \\
+  // - __AEGIS_BSDATA_CIPHER_KEY__. used as the AK1 key for the leaky slots — only the server + loader   - \\
+  // - hold it, and AK1's per-slot random salt makes every slot's keystream unique (no crib / reuse).   - \\
+  const __cipher_key = createHmac('sha256', secret).update('bsdata-cipher-v1').digest('hex')
   const uuid_hex    = script_uuid.replace(/-/g, '').toLowerCase()
   const project_hex = project_id.replace(/-/g, '').toLowerCase()
   const seed        = randomBytes(4).readUInt32BE(0)
@@ -301,21 +259,21 @@ export function build_bootstrap(params: {
   // - M-5 fix: defensive _lua_escape() on every dynamic string slot. app_url + version were the   - \\
   // - latent RCE surface (env + DB column); fingerprint/script_uuid/tokens are hex/UUID-shaped today - \\
   // - but escaping costs nothing and future-proofs against any input path that ever flows in here.    - \\
-  // - v2 bootstrap (flag-gated): ENCRYPT the plaintext-leaking slots (13/14/15) into ciphertext      - \\
-  // - byte-arrays (stream cipher keyed by the Luraph-baked cipher key, never in the stub) so a dumped - \\
-  // - _7sync exposes ciphertext only — string.char on it yields garbage, not script_uuid/app_url/    - \\
-  // - version. OFF (default) → quoted-string form, byte-identical to legacy. the HMAC canonical       - \\
-  // - (__slots below) is UNCHANGED either form — it signs the DECODED plaintext, and the loader's     - \\
-  // - __bs_decrypt restores plaintext before canonicalizing, so the signature matches.                 - \\
+  // - v2 bootstrap (flag-gated): AK1-ENCRYPT the leaky slots (2/13/14/15) so a dumped _7sync exposes   - \\
+  // - only AK1 wire strings — indistinguishable from the token slots, and crib-proof (AK1's per-slot  - \\
+  // - random salt → unique keystream per slot, so a known-plaintext on one slot reveals nothing about - \\
+  // - the others). only the server + loader hold the key. OFF (default) → quoted plaintext, byte-      - \\
+  // - identical to legacy. HMAC canonical (__slots below) UNCHANGED — it signs the DECRYPTED plaintext, - \\
+  // - and the loader ak1.decrypts before canonicalizing, so the signature matches.                     - \\
   // - dev bootstrap selalu emit v2 (encrypted) biar operator verif chain v2 di dev dulu sebelum flip - \\
   // - LUA_AEGIS_BOOTSTRAP_V2 prod-wide. prod normal tetep gated flag (off → legacy plaintext).        - \\
   const __is_dev_bs = typeof params.dev_token === 'string' && params.dev_token.length > 0
   const __v2        = __is_dev_bs || bootstrap_v2_enabled()
-  const __srepr     = (s: string): string => __v2 ? _lua_bytes_from_buf(_ks_encrypt(s, __cipher_master, seed)) : `"${_lua_escape(s)}"`
+  const __srepr     = (s: string): string => __v2 ? `"${ak1_encrypt(s, __cipher_key)}"` : `"${_lua_escape(s)}"`
 
   const __bsdata_lua_repr: (string | number)[] = [
     seed,
-    `"${_lua_escape(encoded_id)}"`,
+    __srepr(encoded_id),                              // - slot 2 project_id: v2 ciphertext, v1 quoted - \\
     checksum_v,
     hwid_salt,
     build_ts,
@@ -386,15 +344,15 @@ export function build_bootstrap(params: {
 
   // - script_name (unsigned by HMAC) for the loader's debug label. owner-supplied text, capped at 64  - \\
   // - chars by the dashboard. unsigned because it's display-only — wrong name shown briefly during    - \\
-  // - loading is a UX bug, not a security bypass. v2 → emit as ANONYMOUS positional slot 22 (encrypted - \\
-  // - byte-array, NO `__script_name=` key) so a dumped _7sync exposes neither the field name nor the   - \\
-  // - value. v1 → legacy named string field. either way positional slots (1..20) + HMAC slot 21 are   - \\
-  // - unchanged so old loaders keep working (they just ignore slot 22 / the named field).               - \\
+  // - loading is a UX bug, not a security bypass. v2 → emit as ANONYMOUS positional slot 22 (AK1       - \\
+  // - ciphertext string, NO `__script_name=` key) so a dumped _7sync exposes neither the field name    - \\
+  // - nor the value — it looks like just another token. v1 → legacy named string field. either way    - \\
+  // - positional slots (1..20) + HMAC slot 21 are unchanged so old loaders keep working.                - \\
   const bsdata = [
     ...__bsdata_lua_repr,
     `"${__bsdata_hmac}"`,                              // - slot 21: bsdata HMAC; loader verifies in __validate_bsdata - \\
   ].join(',') + (__v2
-    ? `,${_lua_bytes_from_buf(_ks_encrypt(script_name, __cipher_master, seed))}`
+    ? `,"${ak1_encrypt(script_name, __cipher_key)}"`
     : `,__script_name="${_lua_escape(script_name)}"`)
 
   // - no key embed — user sets script_key global before loadstring; FFA generates key in luaegisinit - \\
