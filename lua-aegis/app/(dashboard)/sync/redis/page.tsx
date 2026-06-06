@@ -72,7 +72,8 @@ interface redis_sessions {
   v8               : number
   v9               : number
   by_project       : { project_id: string; active: number; preauth: number }[]
-  sample           : session_sample[]
+  ws_sample        : session_sample[]
+  http_sample      : session_sample[]
 }
 
 interface hb_error { ts: number; reason: string; session: string | null }
@@ -507,8 +508,8 @@ export default function RedisPage() {
 
   const __ks_tree = build_ks_tree(__k?.buckets ?? [])
 
-  const __ws_rows   = (__s?.sample ?? []).filter(__r => __r.started && __r.ws)
-  const __http_rows = (__s?.sample ?? []).filter(__r => __r.started && !__r.ws)
+  const __ws_rows   = __s?.ws_sample   ?? []
+  const __http_rows = __s?.http_sample ?? []
   const __errs      = data?.hb_errors ?? []
 
   return (

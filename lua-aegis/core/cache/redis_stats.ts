@@ -59,7 +59,8 @@ export interface redis_session_stats_result {
   v8               : number
   v9               : number
   by_project       : { project_id: string; active: number; preauth: number }[]
-  sample           : redis_session_sample[]
+  ws_sample        : redis_session_sample[]
+  http_sample      : redis_session_sample[]
 }
 
 const __empty_health: redis_health_stats = {
@@ -86,7 +87,7 @@ const __empty_health: redis_health_stats = {
 
 const __empty_sessions: redis_session_stats_result = {
   scanned: 0, truncated: false, active: 0, preauth: 0, expired_lingering: 0,
-  kick_pending: 0, expiring_soon: 0, ws_active: 0, http_active: 0, v8: 0, v9: 0, by_project: [], sample: [],
+  kick_pending: 0, expiring_soon: 0, ws_active: 0, http_active: 0, v8: 0, v9: 0, by_project: [], ws_sample: [], http_sample: [],
 }
 
 // - parse INFO output ("key:value\r\n", section headers start with '#') into a flat map. - \\
@@ -197,7 +198,8 @@ export async function redis_session_stats(now_s: number, ws_ids: Set<string>): P
 
     const __now_ms     = now_s * 1000
     const __by_project = new Map<string, { active: number; preauth: number }>()
-    const __samples: redis_session_sample[] = []
+    const __ws_samples  : redis_session_sample[] = []
+    const __http_samples: redis_session_sample[] = []
     let __active = 0, __preauth = 0, __expired = 0, __kick = 0, __soon = 0, __v8 = 0, __v9 = 0
     let __ws_active = 0, __http_active = 0
 
@@ -223,20 +225,27 @@ export async function redis_session_stats(now_s: number, ws_ids: Set<string>): P
       if (__r.started) __pp.active++; else __pp.preauth++
       __by_project.set(__pid, __pp)
 
-      __samples.push({
-        session_id  : __r.session_id.slice(0, 8),
-        executor    : __r.bound_executor ?? null,
-        protocol    : __r.protocol_version ?? null,
-        started     : __r.started,
-        ws          : __on_ws,
-        expires_in_s: __r.expires_at - now_s,
-        project_id  : __r.project_id ?? null,
-        kick_pending: __is_kick,
-      })
+      // - only started sessions heartbeat; bucket each into its transport so the (few) WS sessions are - \\
+      // - sampled independently of the HTTP flood. - \\
+      if (__r.started) {
+        const __row: redis_session_sample = {
+          session_id  : __r.session_id.slice(0, 8),
+          executor    : __r.bound_executor ?? null,
+          protocol    : __r.protocol_version ?? null,
+          started     : true,
+          ws          : __on_ws,
+          expires_in_s: __r.expires_at - now_s,
+          project_id  : __r.project_id ?? null,
+          kick_pending: __is_kick,
+        }
+        if (__on_ws) __ws_samples.push(__row); else __http_samples.push(__row)
+      }
     }
 
-    // - closest-to-expiry first = most interesting for live debugging - \\
-    __samples.sort((a, b) => a.expires_in_s - b.expires_in_s)
+    // - closest-to-expiry first WITHIN each transport — a flood of HTTP sessions can no longer push the - \\
+    // - handful of WebSocket sessions out of the capped list (they sit far from expiry after each ping). - \\
+    __ws_samples.sort((a, b) => a.expires_in_s - b.expires_in_s)
+    __http_samples.sort((a, b) => a.expires_in_s - b.expires_in_s)
 
     const __by_project_arr = [...__by_project.entries()]
       .map(([project_id, v]) => ({ project_id, active: v.active, preauth: v.preauth }))
@@ -256,7 +265,8 @@ export async function redis_session_stats(now_s: number, ws_ids: Set<string>): P
       v8               : __v8,
       v9               : __v9,
       by_project       : __by_project_arr,
-      sample           : __samples.slice(0, __session_sample_cap),
+      ws_sample        : __ws_samples.slice(0, __session_sample_cap),
+      http_sample      : __http_samples.slice(0, __session_sample_cap),
     }
   } catch {
     return { ...__empty_sessions }

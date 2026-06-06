@@ -349,16 +349,17 @@ async function __boot() {
       return
     }
 
-    // - SECURITY: rate-limit WS upgrade attempts per-IP. without this, an attacker who learned a  - \\
-    // - session_id could brute-force the ws_token at line-rate. M-8 fix: 30→5 attempts/min/IP    - \\
-    // - because legit reconnects burst maybe 2-3× on hot-reload — 5 leaves headroom while cutting  - \\
-    // - the brute-force ceiling by 6×. in-memory bucket — same limitation as the rest of           - \\
-    // - rateLimit.ts, moves to Redis alongside that migration.                                      - \\
+    // - rate-limit WS upgrade attempts per-IP — a LOOSE anti-flood guard only. the real ws_token       - \\
+    // - brute-force gate is the per-session counter below (10 fails/5min → force-expire) + the          - \\
+    // - unguessable UUID session_id. the old 5/min cap punished shared carrier NAT: many legit mobile   - \\
+    // - users sit behind ONE CGNAT IP, so they couldn't all upgrade in a minute and most fell back to   - \\
+    // - HTTP (this is the dominant server-side reason WS adoption was low). 120/min is generous for      - \\
+    // - shared NAT while still bounding a single-IP flood. in-memory bucket (same as rateLimit.ts).      - \\
     const __xff = req.headers['x-forwarded-for']
     const __ip  = typeof __xff === 'string' && __xff.length > 0
                     ? (__xff.split(',')[0]?.trim() ?? req.socket.remoteAddress ?? 'unknown')
                     : (req.socket.remoteAddress ?? 'unknown')
-    const __rl  = rate_limit.check_rate_limit(`ws_upgrade:${__ip}`, 60_000, 5)
+    const __rl  = rate_limit.check_rate_limit(`ws_upgrade:${__ip}`, 60_000, 120)
     if (!__rl.allowed) {
       console.log(`[ - SERVER - ] WS upgrade rate-limited ip=${__ip}`)
       socket.destroy()
