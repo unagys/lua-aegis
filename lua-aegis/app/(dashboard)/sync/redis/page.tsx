@@ -498,9 +498,6 @@ export default function RedisPage() {
       ? '[&_[data-slot=fill]]:bg-amber-500/80'
       : '[&_[data-slot=fill]]:bg-emerald-500/70'
 
-  const __hit_total = (__h?.keyspace_hits ?? 0) + (__h?.keyspace_misses ?? 0)
-  const __hit_rate  = __hit_total > 0 ? Math.round(((__h?.keyspace_hits ?? 0) / __hit_total) * 100) : null
-
   const __mem_series = hist.map(__x => __x.mem)
   const __key_series = hist.map(__x => __x.keys)
   const __ops_series = hist.map(__x => __x.ops)
@@ -552,14 +549,12 @@ export default function RedisPage() {
 
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <StatCard id="mem"  icon={<ServerSquare size={13} color={__C_MEM} />} label="Memory"   value={__h?.used_memory_mb ?? null} unit="MB" decimals={1}
-              sub  ={__h && __h.max_memory_mb > 0 ? `of ${fmt_mem(__h.max_memory_mb)} · peak ${fmt_mem(__h.peak_memory_mb)}` : `peak ${fmt_mem(__h?.peak_memory_mb ?? 0)}`}
               spark={__mem_series} color={__C_MEM} style={__stagger(0)} />
-            <StatCard id="keys" icon={<Key size={13} color={__C_KEYS} />} label="Keys"     value={__h?.keys ?? null}        sub="all namespaces"
+            <StatCard id="keys" icon={<Key size={13} color={__C_KEYS} />} label="Keys"     value={__h?.keys ?? null}
               spark={__key_series} color={__C_KEYS} style={__stagger(1)} />
-            <StatCard id="ops"  icon={<Bolt size={13} color={__C_OPS} />} label="Ops / sec" value={__h?.ops_per_sec ?? null} sub={__hit_rate !== null ? `${__hit_rate}% hit rate` : undefined}
+            <StatCard id="ops"  icon={<Bolt size={13} color={__C_OPS} />} label="Ops / sec" value={__h?.ops_per_sec ?? null}
               spark={__ops_series} color={__C_OPS} style={__stagger(2)} />
             <StatCard id="lat"  icon={<Pulse2 size={13} color={__C_LAT} />} label="Latency"  value={__h && __h.latency_ms >= 0 ? __h.latency_ms : null} unit="ms"
-              sub  ={__h ? `${__h.connected_clients} clients` : undefined}
               spark={__lat_series} color={__C_LAT} style={__stagger(3)} />
           </div>
 

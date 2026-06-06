@@ -14,6 +14,7 @@ import type { topbar_mobile_item }      from '@/components/layout/topbar'
 import type { account_detail }          from '@/models'
 import { SettingsContext }              from './_context'
 import { get_plan }                     from './_shared'
+import { AegisLogo }                    from '@/components/icons/aegis_logo'
 
 import { Button }                       from '@hui-component/button'
 import { Chip }                         from '@hui-component/chip'
@@ -88,7 +89,8 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
     }))
   , [active_id])
 
-  useTopbarConfig(mobile_items, 'Settings', [active_id], '/dashboard')
+  // - no back_href: sidebar nav already handles navigation, so the mobile "< Dashboard" link is redundant - \\
+  useTopbarConfig(mobile_items, 'Settings', [active_id])
 
   const avatar_url = user?.avatar
     ? `https://cdn.discordapp.com/avatars/${user.discord_id}/${user.avatar}.png?size=128`
@@ -101,6 +103,10 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
       account_loading,
       on_account_update: updates => set_account(prev => prev ? { ...prev, ...updates } : prev),
     }}>
+
+      {/* - flex column fills the viewport (minus the parent shell's pt-20 + pb-16) so the footer can - */}
+      {/* - push to the very bottom via mt-auto, regardless of how short the tab content is.           - */}
+      <div className="flex flex-col min-h-[calc(100vh-9rem)]">
 
       {/* - mobile: user hero (desktop identity lives in the shared dashboard sidebar) - */}
       <div className="sm:hidden flex items-center gap-4 mb-6">
@@ -145,16 +151,21 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
       {/* - tab content - */}
       {children}
 
-      {/* - footer - */}
-      <footer className="mt-12 border-t border-white/[0.05]">
+      {/* - footer — mt-auto pins it to the bottom of the viewport-filling column - */}
+      <footer className="mt-auto pt-12 border-t border-white/[0.05]">
         <div className="py-5 flex items-center justify-between">
-          <span className="text-[12px] text-white/20">Lua Aegis</span>
+          <div className="flex items-center gap-2">
+            <AegisLogo className="w-4 h-4 text-white/25" />
+            <span className="text-[12px] text-white/20">Lua Aegis</span>
+          </div>
           <div className="flex items-center gap-5">
             <Link href="/privacy-policy"   className="text-[12px] text-white/20 hover:text-white/45 transition-colors">Privacy</Link>
             <Link href="/terms-of-service" className="text-[12px] text-white/20 hover:text-white/45 transition-colors">Terms</Link>
           </div>
         </div>
       </footer>
+
+      </div>
 
       {/* - logout confirm dialog - */}
       <AlertDialog isOpen={logout_state.isOpen} onOpenChange={logout_state.setOpen}>

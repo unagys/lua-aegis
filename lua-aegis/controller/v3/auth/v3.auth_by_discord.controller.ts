@@ -387,6 +387,7 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
   // - sync latest discord identity fields to db on every login - \\
   await account_update(existing.uuid, {
     username: discord_user.global_name ?? discord_user.username,
+    handle  : discord_user.username,
     avatar  : discord_user.avatar,
     email   : discord_user.email,
   }).catch(() => {})

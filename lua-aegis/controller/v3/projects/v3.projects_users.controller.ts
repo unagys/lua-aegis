@@ -67,7 +67,7 @@ function __map_claimed(u: Awaited<ReturnType<typeof users_dal.users_by_project>>
     last_executor       : u.last_executor ?? null,
     last_place_id       : u.last_place_id ?? null,
     last_place_name     : null,                  // - filled in by the caller via roblox_places.resolve_place_names() - \\
-    total_roblox_accounts: 0,                    // - filled in by the caller via sessions_dal.roblox_account_counts_by_user_ids() - \\
+    total_roblox_accounts: 0,                    // - filled in by the caller from u.roblox_uids.length - \\
     instance            : [],
     accounts            : [],
   }
@@ -219,13 +219,13 @@ export async function handle_projects_users(req: NextRequest): Promise<NextRespo
         unused_keys.unused_by_project(row.id).catch(() => []),
       ])
 
-      // - bulk-fetch active sessions + lifetime distinct-uid counts for every claimed user. one - \\
-      // - query each, run in parallel. unclaimed entries can never have sessions → skipped.       - \\
-      const __claimed_user_ids = claimed_rows.map(u => u.id)
-      const [__sessions_by_user, __rbx_counts_by_user] = await Promise.all([
-        sessions_dal.sessions_active_by_user_ids(__claimed_user_ids).catch(() => new Map<string, session_row[]>()),
-        sessions_dal.roblox_account_counts_by_user_ids(__claimed_user_ids).catch(() => new Map<string, number>()),
-      ])
+      // - active sessions for the whole project in ONE project-scoped query (NOT a giant            - \\
+      // - .in(user_ids) — that blew the request-URL limit on large projects and silently returned   - \\
+      // - zero, killing every active-session badge). roblox account counts come straight off the     - \\
+      // - already-fetched users row (roblox_uids) — no second query needed.                          - \\
+      const __sessions_by_user = await sessions_dal
+        .sessions_active_by_project_id(row.id)
+        .catch(() => new Map<string, session_row[]>())
 
       // - bulk-resolve every distinct last_place_id (users.last_place_id + each session's place_id). - \\
       // - one batched call hits the cache; misses go to Roblox API in parallel and get cached for 7d. - \\
@@ -256,7 +256,7 @@ export async function handle_projects_users(req: NextRequest): Promise<NextRespo
           if (__entry.last_place_id) {
             __entry.last_place_name = __place_names.get(__entry.last_place_id) ?? null
           }
-          __entry.total_roblox_accounts = __rbx_counts_by_user.get(u.id) ?? 0
+          __entry.total_roblox_accounts = u.roblox_uids?.length ?? 0
           return __entry
         }),
         ...unclaimed_rows

@@ -3,7 +3,8 @@
 // - single-user whitelist modal — opened from the per-project "Add Users" button.            - \\
 // - thin wrapper around POST /api/v3/projects/:uuid/users (single-shape body). styled to mirror - \\
 // - ManageUsersModal: HuiModal primitives, liquid-glass-border dialog, frosted close button.    - \\
-import { useEffect, useState }     from 'react'
+import { useEffect, useState,
+         type KeyboardEvent }      from 'react'
 import { Modal as HuiModal,
          useOverlayState }         from '@hui-component/modal'
 import { Button }                  from '@hui-component/button'
@@ -57,6 +58,8 @@ export function AddUserModal({ state, project, on_added }: add_user_modal_props)
   }, [state.isOpen, project?.uuid])
 
   const __valid_discord = __DISCORD_ID_RE.test(discord_id.trim())
+  // - only flag the field once the user has typed something — an empty required field shouldn't shout - \\
+  const __show_id_error = discord_id.trim().length > 0 && !__valid_discord
 
   const handle_submit = async () => {
 
@@ -92,6 +95,16 @@ export function AddUserModal({ state, project, on_added }: add_user_modal_props)
     } finally {
       set_loading(false)
     }
+
+  }
+
+  // - Enter from any field submits when the id is valid — keyboard-first, no reach for the mouse. - \\
+  // - guarded on loading so a second Enter mid-request can't double-submit.                        - \\
+  const on_enter = (e: KeyboardEvent<HTMLInputElement>) => {
+
+    if (e.key !== 'Enter') return
+    e.preventDefault()
+    if (!loading && __valid_discord) void handle_submit()
 
   }
 
@@ -133,21 +146,33 @@ export function AddUserModal({ state, project, on_added }: add_user_modal_props)
 
                   {/* Discord ID — required */}
                   <div className="flex flex-col gap-1.5">
-                    <label className="flex items-center gap-1.5 text-[11px] text-foreground/50">
+                    <label htmlFor="add-user-discord-id" className="flex items-center gap-1.5 text-[11px] text-foreground/50">
                       <UserRounded size={11} color="currentColor" weight="Bold" />
                       Discord ID <span className="text-danger/70">*</span>
                     </label>
                     <Input
-                      aria-label ="Discord ID"
-                      placeholder="e.g. 123456789012345678"
-                      value      ={discord_id}
-                      onChange   ={e => set_discord_id(e.target.value)}
-                      className  ="bg-white/[0.06]"
+                      id           ="add-user-discord-id"
+                      aria-label   ="Discord ID"
+                      placeholder  ="e.g. 123456789012345678"
+                      value        ={discord_id}
+                      onChange     ={e => set_discord_id(e.target.value)}
+                      onKeyDown    ={on_enter}
+                      autoFocus
+                      inputMode    ="numeric"
+                      autoComplete ="off"
+                      aria-invalid ={__show_id_error}
+                      aria-describedby={__show_id_error ? 'add-user-discord-id-error' : undefined}
+                      className    ="bg-white/[0.06]"
                     />
+                    {__show_id_error && (
+                      <p id="add-user-discord-id-error" className="text-[11px] text-danger/80">
+                        Enter a valid Discord ID (17–20 digits).
+                      </p>
+                    )}
                   </div>
 
-                  {/* Expiry + Identifier — two-column grid mirrors Generate tab's Amount/Validity row */}
-                  <div className="grid grid-cols-2 gap-3">
+                  {/* Expiry + Identifier — stack on mobile, two columns from sm up */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
 
                     <div className="flex flex-col gap-1.5">
                       <label className="flex items-center gap-1.5 text-[11px] text-foreground/50">
@@ -157,9 +182,12 @@ export function AddUserModal({ state, project, on_added }: add_user_modal_props)
                       <Input
                         aria-label ="Expiry in days"
                         type       ="number"
+                        inputMode  ="numeric"
+                        min        ="1"
                         placeholder="Permanent if blank"
                         value      ={days}
                         onChange   ={e => set_days(e.target.value)}
+                        onKeyDown  ={on_enter}
                         className  ="bg-white/[0.06]"
                       />
                     </div>
@@ -174,6 +202,7 @@ export function AddUserModal({ state, project, on_added }: add_user_modal_props)
                         placeholder="Optional"
                         value      ={note}
                         onChange   ={e => set_note(e.target.value)}
+                        onKeyDown  ={on_enter}
                         className  ="bg-white/[0.06]"
                       />
                     </div>

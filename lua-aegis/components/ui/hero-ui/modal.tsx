@@ -83,7 +83,7 @@
  */
 
 import type { ReactNode, CSSProperties }              from 'react'
-import { useId, useLayoutEffect, useRef, useState }   from 'react'
+import { useLayoutEffect, useRef, useState }   from 'react'
 import type { UseOverlayStateReturn, ModalVariants,
               ModalDialogProps }                        from '@heroui/react'
 
@@ -99,7 +99,7 @@ import { getSvgPath }                  from 'figma-squircle'
 // -  inside the squircle. instead we render the 1.2px stroke as an inline SVG `<path>` that      - \\
 // -  follows the exact squircle outline. globals.css hides the pseudo-ring when clip-path is set. - \\
 
-const __CORNER_RADIUS    = 20
+const __CORNER_RADIUS    = 28
 const __CORNER_SMOOTHING = 0.6
 
 function SquircleDialog(props: ModalDialogProps) {
@@ -110,7 +110,6 @@ function SquircleDialog(props: ModalDialogProps) {
   // - fills the dialog's content box. zero impact on layout (pointer-events: none + zero box).      - \\
   const __sentinel_ref       = useRef<HTMLDivElement | null>(null)
   const [size, set_size]     = useState<{ w: number; h: number }>({ w: 0, h: 0 })
-  const __gradient_id        = useId()
 
   useLayoutEffect(() => {
     const el = __sentinel_ref.current
@@ -167,34 +166,6 @@ function SquircleDialog(props: ModalDialogProps) {
         className="pointer-events-none absolute inset-0"
         style    ={{ width: '100%', height: '100%' }}
       />
-      {/* - SVG outline stroke — the squircle path with a 1.2px gradient stroke. follows the curve - */}
-      {/* -  exactly (vs the legacy `.liquid-glass-border::before` which would render as a rounded - */}
-      {/* -  rectangle clipped to the squircle). pointer-events: none so clicks fall through.       - */}
-      {__path && (
-        <svg
-          aria-hidden       ="true"
-          width             ={size.w}
-          height            ={size.h}
-          viewBox           ={`0 0 ${size.w} ${size.h}`}
-          preserveAspectRatio="none"
-          className         ="pointer-events-none absolute inset-0 z-50"
-        >
-          <defs>
-            <linearGradient id={__gradient_id} gradientTransform="rotate(45)">
-              <stop offset="0"    stopColor="rgba(255,255,255,0.18)" />
-              <stop offset="0.3"  stopColor="rgba(255,255,255,0.03)" />
-              <stop offset="0.7"  stopColor="rgba(255,255,255,0.03)" />
-              <stop offset="1"    stopColor="rgba(255,255,255,0.18)" />
-            </linearGradient>
-          </defs>
-          {/* - stroke is centered on the path, but the dialog's clip-path clips at the path. that means - */}
-          {/* - the outer half of the stroke is clipped away, leaving only the inner half visible. doubling - */}
-          {/* - strokeWidth to 2.4 makes the visible inner half exactly 1.2px (the design intent), flush     - */}
-          {/* - with the squircle boundary. without this, the top edge of the modal showed a thinner / cut   - */}
-          {/* - stroke vs the sides.                                                                          - */}
-          <path d={__path} fill="none" stroke={`url(#${__gradient_id})`} strokeWidth="2.4" />
-        </svg>
-      )}
       {props.children}
     </HuiModalNamespace.Dialog>
   )
@@ -231,6 +202,7 @@ interface app_modal_props {
   // - body content has focus rings / shadows that get clipped by the dialog's default `overflow-hidden`. - \\
   dialog_class_name?: string
   body_class_name  ?: string
+  footer_class_name?: string
   inline_header    ?: boolean
   // - scroll mode: 'inside' (default — body scrolls, content clipped at body edges) or 'outside' - \\
   // - (container scrolls, body is overflow-visible so focus rings / popovers can spill past edges). - \\
@@ -257,6 +229,7 @@ export function AppModal({
   class_name,
   dialog_class_name,
   body_class_name,
+  footer_class_name,
   inline_header  = false,
   scroll,
 }: app_modal_props) {
@@ -289,7 +262,7 @@ export function AppModal({
               </Modal.Header>
             )}
             <Modal.Body className={body_class_name}>{children}</Modal.Body>
-            {footer && <Modal.Footer>{footer}</Modal.Footer>}
+            {footer && <Modal.Footer className={footer_class_name}>{footer}</Modal.Footer>}
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>

@@ -235,7 +235,7 @@ export function Navbar() {
                       <DiscordAvatarImage src={avatar_url} discord_id={user.discord_id} alt={user.username} />
                       <Avatar.Fallback>{user.username[0]?.toUpperCase() ?? '?'}</Avatar.Fallback>
                     </Avatar>
-                    <span className="text-xs text-white/70 font-medium">{user.username}</span>
+                    <span className="text-xs text-white/70 font-medium">{user.handle ?? user.username}</span>
                     <AltArrowDown size={14} color="rgba(255,255,255,0.4)" />
                   </button>
                 </Popover.Trigger>
@@ -248,7 +248,7 @@ export function Navbar() {
                       </Avatar>
                       <div className="min-w-0">
                         <p className="text-[0.7rem] text-foreground/30 leading-none mb-0.5">Welcome back</p>
-                        <p className="text-sm text-foreground/80 font-medium truncate">{user.username}</p>
+                        <p className="text-sm text-foreground/80 font-medium truncate">{user.handle ?? user.username}</p>
                       </div>
                     </div>
                     <Separator />
@@ -326,6 +326,25 @@ export function TopbarProvider({
   // - shared mobile-nav open state: drives the bottom-sheet (non-dashboard) AND the dashboard - \\
   // - push drawer (DashboardShell shifts + scales the page content when it opens).             - \\
   const mobile_nav_state = useOverlayState()
+
+  // - directional stagger: the drawer reveal cascades FROM the edge nearest the user's scroll      - \\
+  // - position. measure the page scroller at the moment the hamburger is pressed (scrolled past    - \\
+  // - the halfway mark → 'bottom', else 'top'), then open. both setters run in one event handler   - \\
+  // - so React batches them — direction is committed alongside open, no first-frame flicker.        - \\
+  const dashboard_scroll_ref = useRef<HTMLDivElement>(null)
+  const [open_dir, set_open_dir] = useState<'top' | 'bottom'>('top')
+
+  const open_drawer = useCallback(() => {
+
+    const el = dashboard_scroll_ref.current
+    if (el) {
+      const max   = el.scrollHeight - el.clientHeight
+      const ratio = max > 0 ? el.scrollTop / max : 0
+      set_open_dir(ratio > 0.5 ? 'bottom' : 'top')
+    }
+    mobile_nav_state.open()
+
+  }, [mobile_nav_state])
 
   // - sync module cache from server prop on first mount - \\
   useEffect(() => {
@@ -413,8 +432,8 @@ export function TopbarProvider({
   return (
     <SessionContext.Provider value={session_value}>
       <TopbarContext.Provider value={{ set_mobile_config, set_mobile_back }}>
-        <Topbar nav_state={mobile_nav_state} mobile_items={mobile_items} mobile_title={mobile_title} mobile_back_href={mobile_back_href} />
-        <DashboardShell nav_state={mobile_nav_state} user={user} sign_out={sign_out}>
+        <Topbar nav_state={mobile_nav_state} on_open={open_drawer} mobile_items={mobile_items} mobile_title={mobile_title} mobile_back_href={mobile_back_href} />
+        <DashboardShell nav_state={mobile_nav_state} scroll_ref={dashboard_scroll_ref} direction={open_dir} user={user} sign_out={sign_out}>
           {children}
         </DashboardShell>
         <ExpiredAccountModal read_only={read_only} />
@@ -435,20 +454,23 @@ export function TopbarProvider({
  */
 function DashboardShell({
   nav_state,
+  scroll_ref,
+  direction,
   user,
   sign_out,
   children,
 }: {
-  nav_state: ReturnType<typeof useOverlayState>
-  user     : session_user | null
-  sign_out : () => Promise<void>
-  children : React.ReactNode
+  nav_state : ReturnType<typeof useOverlayState>
+  scroll_ref: React.RefObject<HTMLDivElement | null>
+  direction : 'top' | 'bottom'
+  user      : session_user | null
+  sign_out  : () => Promise<void>
+  children  : React.ReactNode
 }) {
 
   const pathname     = usePathname()
   const is_dashboard = __DASHBOARD_DRAWER_PREFIXES.some((__p) => pathname === __p || pathname.startsWith(`${__p}/`))
   const open         = is_dashboard && nav_state.isOpen
-  const shell_ref    = useRef<HTMLDivElement>(null)
 
   // - on dashboard routes the shell is a fixed, viewport-sized scroll container (not the body).     - \\
   // - that's what makes the push-drawer clean: the card is clipped to the VIEWPORT, so its rounded   - \\
@@ -457,8 +479,8 @@ function DashboardShell({
   // - open + close animations both ease smoothly. cost: window scroll-reset on nav doesn't reach the  - \\
   // - inner scroller, so reset it ourselves on each dashboard route change.                           - \\
   useEffect(() => {
-    if (is_dashboard && shell_ref.current) shell_ref.current.scrollTop = 0
-  }, [pathname, is_dashboard])
+    if (is_dashboard && scroll_ref.current) scroll_ref.current.scrollTop = 0
+  }, [pathname, is_dashboard, scroll_ref])
 
   // - if the viewport grows to desktop while open, close so the transform never sticks on a - \\
   // - layout that has no hamburger to reopen it.                                              - \\
@@ -483,14 +505,14 @@ function DashboardShell({
       {/* - DashboardMobileDrawer -> useResolvedNav -> useProjectSubNav reads useSearchParams; wrap in   - \\
           - Suspense so Next 16 prerender doesn't bail the whole tree under TopbarProvider.               - */}
       <Suspense fallback={null}>
-        <DashboardMobileDrawer user={user} sign_out={sign_out} open={open} on_close={nav_state.close} />
+        <DashboardMobileDrawer user={user} sign_out={sign_out} open={open} on_close={nav_state.close} direction={direction} />
       </Suspense>
 
       {/* - the page content card. on dashboard it's a fixed viewport scroller; opening just adds a  - */}
       {/* - transform (translate right + scale) so it peeks as a rounded card. inner wrapper goes     - */}
       {/* - inert while open → tapping the card closes the drawer.                                    - */}
       <motion.div
-        ref      ={shell_ref}
+        ref      ={scroll_ref}
         onClick  ={open ? () => nav_state.close() : undefined}
         className={cn(
           'bg-[#0c0c0e]',
@@ -498,21 +520,42 @@ function DashboardShell({
             ? 'fixed inset-0 z-40 overflow-hidden cursor-pointer'
             : 'fixed inset-0 z-40 overflow-y-auto',
         )}
-        // - motion spring drives the open/close: the full-viewport page slides right (x 70%) and its - \\
-        // - scroll locks (overflow-hidden), so the box reliably CLIPS to the visible right strip — no  - \\
-        // - bleed-through. only the LEFT corners round; top/bottom/right run flush. brightness lifts   - \\
-        // - the card a touch above the transparent sidebar. x:0 = no visual shift when closed.         - \\
+        // - motion spring drives the open/close: the full-viewport page slides right (x 65%) and    - \\
+        // - scales down (0.9) about its center, so it shrinks into a rounded card floating center-   - \\
+        // - right with an even gap top + bottom. scroll locks (overflow-hidden) so it CLIPS clean.   - \\
+        // - all corners round now (it floats free of every edge). the scrim below dims it while      - \\
+        // - open. x:0 / scale:1 = no visual shift when closed.                                        - \\
         animate={{
-          x                    : open ? '70%' : '0%',
-          filter               : open ? 'brightness(1.15)' : 'brightness(1)',
-          borderTopLeftRadius  : open ? 28 : 0,
-          borderBottomLeftRadius: open ? 28 : 0,
+          x                      : open ? '65%' : '0%',
+          scale                  : open ? 0.9  : 1,
+          borderTopLeftRadius    : open ? 28 : 0,
+          borderBottomLeftRadius : open ? 28 : 0,
+          borderTopRightRadius   : open ? 28 : 0,
+          borderBottomRightRadius: open ? 28 : 0,
         }}
         transition={__drawer_spring}
+        // - while open the card clips with overflow-hidden; at the scroll extremes the content butts the - \\
+        // - rounded edge and shadows slice hard. a vertical fade mask softens the top/bottom edges so    - \\
+        // - content fades out instead of cutting. only applied open (mask is costly + pointless closed). - \\
+        style={open ? {
+          WebkitMaskImage: 'linear-gradient(to bottom, transparent 0, #000 32px, #000 calc(100% - 32px), transparent 100%)',
+          maskImage      : 'linear-gradient(to bottom, transparent 0, #000 32px, #000 calc(100% - 32px), transparent 100%)',
+        } : undefined}
       >
         <div className={cn(open && 'pointer-events-none select-none')}>
           {children}
         </div>
+
+        {/* - scrim — dims the exposed page card while the drawer is open so it reads as inactive/pushed - */}
+        {/* - back. fades in lockstep with the slide; pointer-events-none lets taps fall through to the   - */}
+        {/* - card's close handler. clipped to the card's rounded corners by the parent overflow-hidden.   - */}
+        <motion.div
+          aria-hidden="true"
+          initial    ={false}
+          animate    ={{ opacity: open ? 1 : 0 }}
+          transition ={__drawer_spring}
+          className  ="pointer-events-none absolute inset-0 z-10 bg-black/45"
+        />
       </motion.div>
     </>
   )
@@ -616,8 +659,8 @@ const UserSection = memo(function UserSection({
 
   return (
     <>
-      {/* - plan chip — desktop only, too cramped on mobile - */}
-      <span className="hidden sm:flex">
+      {/* - plan chip — shown on mobile + desktop (matches the marketing navbar) - */}
+      <span className="flex">
         <Chip color={get_plan_chip_color(user)} variant="soft" size="sm">
           {get_plan(user)}
         </Chip>
@@ -628,7 +671,7 @@ const UserSection = memo(function UserSection({
         <Popover.Trigger>
           <button aria-label={`User menu for ${user.username}`} className="flex items-center gap-2 px-1.5 py-1 rounded-full hover:bg-white/[0.05] transition-colors">
             <AvatarImg avatar_url={avatar_url} username={user.username} size={24} />
-            <span className="hidden sm:inline text-xs text-white/70 font-medium pr-1">{user.username}</span>
+            <span className="text-xs text-white/70 font-medium pr-1 truncate max-w-[8rem]">{user.handle ?? user.username}</span>
             <AltArrowDown size={14} color="rgba(255,255,255,0.4)" />
           </button>
         </Popover.Trigger>
@@ -638,7 +681,7 @@ const UserSection = memo(function UserSection({
               <AvatarImg avatar_url={avatar_url} username={user.username} size={32} />
               <div className="min-w-0">
                 <p className="text-[0.7rem] text-foreground/30 leading-none mb-0.5">Welcome back</p>
-                <p className="text-sm text-foreground/80 font-medium truncate">{user.username}</p>
+                <p className="text-sm text-foreground/80 font-medium truncate">{user.handle ?? user.username}</p>
               </div>
             </div>
             <Separator />
@@ -691,11 +734,13 @@ const __DASHBOARD_DRAWER_PREFIXES = ['/dashboard', '/scripts', '/users', '/rewar
 
 export function Topbar({
   nav_state,
+  on_open,
   mobile_items,
   mobile_title   = 'Menu',
   mobile_back_href,
 }: {
   nav_state        : ReturnType<typeof useOverlayState>
+  on_open         ?: () => void
   mobile_items    ?: topbar_mobile_item[]
   mobile_title    ?: string
   mobile_back_href?: string
@@ -724,21 +769,34 @@ export function Topbar({
 
   return (
     <motion.header
+      // - scale about the viewport centre (50vh from the topbar's own top), matching the page card's - \\
+      // - centre-origin, so the topbar + card scale as ONE unit and the pill stays pinned to the      - \\
+      // - card's top edge while the drawer is open. harmless when not scaling (identity at rest).      - \\
+      style={{ transformOrigin: '50% 50vh' }}
       className={cn(
         'fixed top-0 left-0 right-0 z-50 py-4',
         // - while the push drawer is open the topbar doesn't hide — it rides along with the page    - \\
-        // - card (same spring x + brightness) so it stays pinned to the top of the tab element.     - \\
-        // - made inert so a tap anywhere (incl. the topbar) closes the drawer.                       - \\
+        // - card (same spring x + scale + origin) so it stays pinned to the top of the scaled card. - \\
+        // - made inert so a tap anywhere (incl. the topbar) closes the drawer; the scrim below dims - \\
+        // - the pill in lockstep with the card.                                                      - \\
         push_open && 'pointer-events-none',
       )}
       animate={{
-        x     : push_open ? '70%' : '0%',
-        filter: push_open ? 'brightness(1.15)' : 'brightness(1)',
+        x    : push_open ? '65%' : '0%',
+        scale: push_open ? 0.9  : 1,
       }}
       transition={__drawer_spring}
     >
       <div className="max-w-6xl mx-auto px-4">
-        <nav className={cn('flex items-center h-12 px-3 rounded-full', __nav_surface)}>
+        <nav className={cn('relative flex items-center h-12 px-3 rounded-full', __nav_surface)}>
+          {/* - scrim — dims the topbar pill in lockstep with the page card while the drawer is open - */}
+          <motion.div
+            aria-hidden="true"
+            initial    ={false}
+            animate    ={{ opacity: push_open ? 1 : 0 }}
+            transition ={__drawer_spring}
+            className  ="pointer-events-none absolute inset-0 z-10 rounded-full bg-black/45"
+          />
 
           {/* - dashboard: open-drawer button sits left of the brand (drawer pushes from the left) - */}
           {is_dashboard_drawer && (
@@ -748,7 +806,7 @@ export function Topbar({
               variant  ="ghost"
               size     ="sm"
               className="sm:hidden mr-1"
-              onPress  ={mobile_nav_state.open}
+              onPress  ={on_open ?? mobile_nav_state.open}
             >
               <HamburgerMenu size={16} color="currentColor" />
             </Button>

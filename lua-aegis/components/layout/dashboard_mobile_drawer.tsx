@@ -3,11 +3,10 @@
 // - dashboard mobile nav — left, full-height panel (whop-style push drawer). sits fixed BEHIND the - \\
 // - page content (DashboardShell, z-40); when open, the content card shifts right + scales, exposing - \\
 // - this panel. session is passed as props to avoid an import cycle with layout_components.           - \\
-import { Fragment, Suspense }        from 'react'
+import { Fragment, Suspense, useMemo } from 'react'
 import { motion, type Variants }     from 'motion/react'
 import Link                          from 'next/link'
-import { Settings, AltArrowRight,
-         SettingsMinimalistic,
+import { SettingsMinimalistic,
          Logout }                    from '@solar-icons/react'
 import { AegisLogo }                 from '@/components/icons/aegis_logo'
 import { __nav_items,
@@ -22,20 +21,26 @@ import { DiscordAvatarImage }        from '@/components/discord_avatar'
 
 import { Avatar }                    from '@hui-component/avatar'
 import { Popover }                   from '@hui-component/popover'
+import { Chip }                      from '@hui-component/chip'
+import { get_plan }                  from '@/components/layout/layout_components'
 
 // - staggered reveal for the menu — items cascade in (fade + rise + de-blur) as the page card slides - \\
-// - away, and reverse out on close. premium, spring-driven per item.                                  - \\
+// - away, and reverse out on close. premium, spring-driven per item. direction-aware: the cascade    - \\
+// - flows FROM the edge nearest the user's scroll position (bottom-scrolled → bottom item first), so  - \\
+// - the reveal feels like it originates from where they're looking. `dir` rides in via motion custom. - \\
+type stagger_dir = 'top' | 'bottom'
+
 const __panel: Variants = {
-  open  : { transition: { staggerChildren: 0.05, delayChildren: 0.06 } },
-  closed: { transition: { staggerChildren: 0.03, staggerDirection: -1 } },
+  open  : (dir: stagger_dir) => ({ transition: { staggerChildren: 0.05, delayChildren: 0.06, staggerDirection: dir === 'bottom' ? -1 : 1 } }),
+  closed: (dir: stagger_dir) => ({ transition: { staggerChildren: 0.03, staggerDirection: dir === 'bottom' ?  1 : -1 } }),
 }
 const __panel_group: Variants = {
-  open  : { transition: { staggerChildren: 0.045, delayChildren: 0.02 } },
-  closed: { transition: { staggerChildren: 0.03, staggerDirection: -1 } },
+  open  : (dir: stagger_dir) => ({ transition: { staggerChildren: 0.045, delayChildren: 0.02, staggerDirection: dir === 'bottom' ? -1 : 1 } }),
+  closed: (dir: stagger_dir) => ({ transition: { staggerChildren: 0.03, staggerDirection: dir === 'bottom' ?  1 : -1 } }),
 }
 const __panel_item: Variants = {
   open  : { opacity: 1, y: 0, filter: 'blur(0px)', transition: { type: 'spring', stiffness: 420, damping: 34 } },
-  closed: { opacity: 0, y: 10, filter: 'blur(3px)' },
+  closed: (dir: stagger_dir) => ({ opacity: 0, y: dir === 'bottom' ? 10 : -10, filter: 'blur(3px)' }),
 }
 
 /**
@@ -45,13 +50,15 @@ const __panel_item: Variants = {
  * @param {() => Promise<void>}     props.sign_out  - sign-out action from useSession
  * @param {boolean}                 props.open      - whether the drawer is revealed
  * @param {() => void}              props.on_close  - closes the shared nav state
+ * @param {stagger_dir}             props.direction - cascade origin ('top'|'bottom') from scroll pos
  * @returns {JSX.Element}
  */
 interface drawer_props {
-  user    : session_user | null
-  sign_out: () => Promise<void>
-  open    : boolean
-  on_close: () => void
+  user     : session_user | null
+  sign_out : () => Promise<void>
+  open     : boolean
+  on_close : () => void
+  direction: stagger_dir
 }
 
 /**
@@ -72,9 +79,16 @@ function DashboardMobileDrawerInner({
   sign_out,
   open,
   on_close,
+  direction,
 }: drawer_props) {
 
   const nav        = useResolvedNav()
+  const greeting   = useMemo(() => {
+    const h = new Date().getHours()
+    if (h < 12) return 'Good Morning'
+    if (h < 18) return 'Good Afternoon'
+    return 'Good Evening'
+  }, [])
   const avatar_url = user?.avatar
     ? `https://cdn.discordapp.com/avatars/${user.discord_id}/${user.avatar}.png?size=64`
     : null
@@ -149,26 +163,17 @@ function DashboardMobileDrawerInner({
       initial ={false}
       animate ={open ? 'open' : 'closed'}
       variants={__panel}
+      custom  ={direction}
       className={cn(
         'absolute inset-y-0 left-0 w-[67%] flex flex-col overflow-hidden',
         'px-5 pt-[calc(env(safe-area-inset-top,0px)+1.5rem)] pb-[calc(env(safe-area-inset-bottom,0px)+1.25rem)]',
       )}
     >
 
-      {/* - HEADER ROW — logo + brand name (left) + settings gear (right) - */}
-      <motion.div variants={__panel_item} className="shrink-0 flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <AegisLogo className="w-6 h-6 text-white" />
-          <span className="text-[17px] font-normal text-white" style={{ letterSpacing: '-0.7px' }}>Lua Aegis</span>
-        </div>
-        <Link
-          href      ="/settings"
-          onClick   ={on_close}
-          aria-label="Settings"
-          className ="flex items-center justify-center w-9 h-9 rounded-full text-white/55 hover:text-white hover:bg-white/[0.06] transition-colors"
-        >
-          <Settings size={20} color="currentColor" weight="Linear" />
-        </Link>
+      {/* - HEADER ROW — logo + brand name - */}
+      <motion.div variants={__panel_item} className="shrink-0 flex items-center gap-2.5">
+        <AegisLogo className="w-6 h-6 text-white" />
+        <span className="text-[17px] font-normal text-white" style={{ letterSpacing: '-0.7px' }}>Lua Aegis</span>
       </motion.div>
 
       {/* - BODY — scrollable nav + resources, nested stagger. Settings is now a regular nav row with - */}
@@ -197,21 +202,48 @@ function DashboardMobileDrawerInner({
         {__resource_items.map(render_row)}
       </motion.div>
 
-      {/* - FOOTER — account pill opens a HeroUI popover (Settings + Sign out), or sign-in - */}
+      {/* - FOOTER — account pill opens a HeroUI popover (Settings + Sign out), or sign-in. Trigger - */}
+      {/* - needs w-full: it wraps the button in a fit-content div, so the button's w-full alone     - */}
+      {/* - only fills that shrunken wrapper → card hugs its content unless the trigger stretches.    - */}
       <motion.div variants={__panel_item} className="shrink-0 pt-4">
         {user ? (
           <Popover>
-            <Popover.Trigger>
+            <Popover.Trigger className="w-full">
               <button
-                aria-label="Account menu"
-                className ="flex items-center gap-3 w-full px-2.5 py-2.5 rounded-full bg-transparent hover:bg-white/[0.04] transition-colors"
+                aria-label  ="Account menu"
+                onMouseMove ={e => {
+                  const r = e.currentTarget.getBoundingClientRect()
+                  e.currentTarget.style.setProperty('--gx', `${e.clientX - r.left}px`)
+                  e.currentTarget.style.setProperty('--gy', `${e.clientY - r.top}px`)
+                }}
+                className   ="group relative overflow-hidden flex items-center gap-3 w-full px-3 py-2.5 rounded-2xl bg-white/[0.04] hover:bg-white/[0.07] transition-colors"
               >
-                <Avatar size="sm" className="w-8 h-8 text-[12px] shrink-0">
+                {/* cursor-following glow — border ring + soft spotlight fill (fades in on hover) */}
+                <span
+                  aria-hidden
+                  className="pointer-events-none absolute inset-0 rounded-2xl opacity-0 group-hover:opacity-100 transition-opacity duration-300"
+                  style    ={{
+                    padding            : '1px',
+                    background          : 'radial-gradient(140px circle at var(--gx,50%) var(--gy,50%), rgba(140,150,255,0.55), transparent 65%)',
+                    WebkitMask          : 'linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0)',
+                    WebkitMaskComposite : 'xor',
+                    maskComposite       : 'exclude',
+                  }}
+                />
+                <span
+                  aria-hidden
+                  className="pointer-events-none absolute inset-0 rounded-2xl opacity-0 group-hover:opacity-100 transition-opacity duration-300"
+                  style    ={{ background: 'radial-gradient(120px circle at var(--gx,50%) var(--gy,50%), rgba(140,150,255,0.12), transparent 70%)' }}
+                />
+                <Avatar size="sm" className="w-8 h-8 text-[12px] shrink-0 relative">
                   <DiscordAvatarImage src={avatar_url} discord_id={user.discord_id} alt={user.username} />
                   <Avatar.Fallback>{user.username[0]?.toUpperCase() ?? '?'}</Avatar.Fallback>
                 </Avatar>
-                <span className="text-[14px] font-medium text-white/85 truncate">{user.username}</span>
-                <AltArrowRight size={15} color="rgba(255,255,255,0.4)" className="ml-auto shrink-0 -rotate-90" />
+                <div className="relative min-w-0 flex flex-col items-start flex-1">
+                  <span className="text-[12px] text-white/35 leading-none mb-0.5">{greeting}</span>
+                  <span className="text-[14px] font-medium text-white/85 truncate leading-none">{user.username}</span>
+                </div>
+                <Chip variant="soft" size="sm" className="relative shrink-0">{get_plan(user)}</Chip>
               </button>
             </Popover.Trigger>
             <Popover.Content placement="top" aria-label="Account menu">
@@ -219,14 +251,14 @@ function DashboardMobileDrawerInner({
                 <Link
                   href     ="/settings"
                   onClick  ={on_close}
-                  className="flex items-center gap-2.5 w-full px-3 py-2.5 rounded-lg text-[14px] text-foreground/70 hover:bg-foreground/[0.05] hover:text-foreground transition-colors"
+                  className="flex items-center gap-2.5 w-full px-3 py-2.5 rounded-2xl text-[14px] text-foreground/70 hover:bg-foreground/[0.05] hover:text-foreground transition-colors"
                 >
                   <SettingsMinimalistic size={16} color="currentColor" />
                   Settings
                 </Link>
                 <button
                   onClick  ={sign_out}
-                  className="flex items-center gap-2.5 w-full px-3 py-2.5 rounded-lg text-[14px] text-danger hover:bg-foreground/[0.05] transition-colors"
+                  className="flex items-center gap-2.5 w-full px-3 py-2.5 rounded-2xl text-[14px] text-danger hover:bg-foreground/[0.05] transition-colors"
                 >
                   <Logout size={16} color="currentColor" />
                   Sign out

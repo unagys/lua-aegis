@@ -83,6 +83,7 @@ export async function registry_create(params: {
   discord_id      : string
   email           : string | null
   username        : string
+  handle         ?: string | null
   avatar          : string | null
   server_region   : string
   plan           ?: account_plan
@@ -93,7 +94,7 @@ export async function registry_create(params: {
   const row = await db_account_create({
     discord_id      : params.discord_id,
     username        : params.username,
-    handle          : null,
+    handle          : params.handle ?? null,
     email           : params.email,
     avatar          : params.avatar,
     plan              : params.plan ?? 'free',

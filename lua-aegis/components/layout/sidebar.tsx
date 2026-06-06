@@ -4,7 +4,7 @@
 // - so adding a new parented item is a single registry edit there, no row code to change here.                - \\
 import Link                           from 'next/link'
 import { usePathname }                from 'next/navigation'
-import { Suspense }                   from 'react'
+import { Suspense, useMemo }          from 'react'
 import { HamburgerMenu }              from '@solar-icons/react'
 import { cn }                         from '@/lib/utils'
 import { __nav_items,
@@ -76,9 +76,19 @@ function SubLink({ item }: { item: resolved_sub_item }) {
  * @description profile widget at the top of the sidebar. avatar + name + plan chip, link to settings.
  *   single source of identity across all (dashboard) routes.
  */
+function use_greeting() {
+  return useMemo(() => {
+    const h = new Date().getHours()
+    if (h < 12) return 'Good Morning'
+    if (h < 18) return 'Good Afternoon'
+    return 'Good Evening'
+  }, [])
+}
+
 function ProfileHero() {
 
-  const { user } = useSession()
+  const { user }   = useSession()
+  const greeting   = use_greeting()
 
   // - the dashboard layout is auth-gated by middleware, so reaching here with user === null means - \\
   // - the session JWT cookie is still hydrating (TopbarProvider populates it on mount). render     - \\
@@ -131,6 +141,7 @@ function ProfileHero() {
         </div>
       </div>
       <div className="min-w-0">
+        <p className="text-[11px] text-white/35 mb-0.5">{greeting}</p>
         <p className="text-[20px] font-medium text-white/90 truncate group-hover:text-white transition-colors" style={{ letterSpacing: '-0.25px' }}>
           {user.username}
         </p>

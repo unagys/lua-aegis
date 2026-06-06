@@ -8,7 +8,7 @@ import { Switch }                       from '@hui-component/switch'
 import { Chip }                         from '@hui-component/chip'
 import { Separator }                    from '@hui-component/separator'
 import { UploadMinimalistic }           from '@solar-icons/react'
-import { csrf_fetch }                   from '@/lib/utils'
+import { cn, csrf_fetch }               from '@/lib/utils'
 import { plan_allows_ffa }              from '@/lib/plan_limits'
 import { toast }                        from '@hui-component/toast'
 import type { project_script_item,
@@ -150,19 +150,42 @@ export function EditScriptModal({ plan, script, project_uuid, on_close, on_saved
             ? `${(file.size / 1024).toFixed(1)} KB`
             : `${(file.size / 1048576).toFixed(1)} MB`
       }`
-    : 'Pick a .lua or .luau file'
+    : 'Pick a .lua, .luau or .txt file'
 
   return (
     <AppModal
       state       ={state}
       title       ={script?.name.replace(/\.(lua|luau)$/i, '') ?? ''}
-      size        ="sm"
+      size        ="md"
       dismissable ={false}
+      // - layered frames: settings body keeps the dialog surface + rounded bottom and dips onto the - \\
+      // - brighter action footer behind it (footer fills the dialog bottom, squircle-clipped).        - \\
+      body_class_name  ="relative z-10 -mx-6 px-6 -mb-12 pb-10 rounded-b-[28px] bg-overlay"
+      footer_class_name="!mt-0 -mx-6 -mb-6 px-6 pt-16 pb-5 bg-white/[0.03]"
       footer={
         <>
           <Button variant="secondary" onPress={on_close}>Cancel</Button>
           <Button variant="primary" isDisabled={saving} onPress={handle_save}>
-            {saving ? 'Saving...' : 'Save Changes'}
+            {/* - loading swap: idle text slides up + out, the spinner row slides up from below into - */}
+            {/* - place. idle stays in-flow so it fixes the width (no jump). transform+opacity only.  - */}
+            <span className="relative inline-flex items-center justify-center overflow-hidden">
+              <span className={cn(
+                'inline-flex items-center transition-[translate,opacity] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]',
+                saving ? '-translate-y-[140%] opacity-0' : 'translate-y-0 opacity-100',
+              )}>
+                Save Changes
+              </span>
+              <span aria-hidden={!saving} className={cn(
+                'absolute inset-0 inline-flex items-center justify-center gap-1.5 transition-[translate,opacity] duration-200 ease-[cubic-bezier(0.23,1,0.32,1)]',
+                saving ? 'translate-y-0 opacity-100' : 'translate-y-[140%] opacity-0',
+              )}>
+                <svg className="size-3.5 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity="0.3" strokeWidth="3" />
+                  <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+                </svg>
+                Saving
+              </span>
+            </span>
           </Button>
         </>
       }
@@ -208,18 +231,21 @@ export function EditScriptModal({ plan, script, project_uuid, on_close, on_saved
 
         {/* - file upload - */}
         <div className="flex flex-col gap-1.5">
-          <p className="text-[12px] font-medium text-foreground/40">Script file <span className="text-foreground/25">(optional, replaces the current one)</span></p>
+          <div>
+            <span className="text-[13px] text-foreground/70 font-medium">Script file</span>
+            <p className="text-[11px] text-foreground/30 mt-0.5">Optional — replaces the current one.</p>
+          </div>
           <input
             ref     ={file_ref}
             type    ="file"
-            accept  =".lua,.luau"
+            accept  =".lua,.luau,.txt"
             className="hidden"
             onChange={e => set_file(e.target.files?.[0] ?? null)}
           />
           <button
             type     ="button"
             onClick  ={() => file_ref.current?.click()}
-            className="w-full flex items-center gap-2 px-3 h-9 rounded-xl border border-foreground/10 bg-foreground/[0.04] hover:bg-foreground/[0.07] text-foreground/40 transition-colors"
+            className="w-full flex items-center gap-2 px-3 h-9 rounded-xl outline outline-1 outline-foreground/[0.08] bg-foreground/[0.04] hover:bg-foreground/[0.07] text-foreground/40 transition-colors"
           >
             <UploadMinimalistic size={14} color="currentColor" />
             <span className="text-[13px] truncate">{file_label}</span>

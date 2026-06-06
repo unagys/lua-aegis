@@ -164,6 +164,7 @@ export async function handle_auth_sign_up(req: NextRequest): Promise<NextRespons
     discord_id,
     email,
     username,
+    handle,
     avatar,
     server_region,
     plan            : code_info.plan,

@@ -15,6 +15,8 @@ import { UserRounded,
          Eye,
          Copy,
          AddCircle,
+         Filter,
+         List,
          FolderError }           from '@solar-icons/react'
 import { cn,
          csrf_fetch }           from '@/lib/utils'
@@ -34,13 +36,17 @@ import { Pagination }            from '@hui-component/pagination'
 import { Table }                 from '@hui-component/table'
 import { Avatar }                from '@hui-component/avatar'
 import { Badge }                 from '@hui-component/badge'
-import { Tooltip }               from '@hui-component/tooltip'
+import { Popover }               from '@hui-component/popover'
 import { Card }                  from '@hui-component/card'
 import { Select, ListBox }       from '@hui-component/select'
 
 import { UserDetailModal }       from './elements/user_detail_modal'
 import { ManageUsersModal }      from './elements/manage_users_modal'
 import { AddUserModal }          from './elements/add_user_modal'
+import { BulkActionBar,
+         BulkActionModal }       from './elements/bulk_actions'
+import type { bulk_kind,
+              bulk_params }      from './elements/bulk_actions'
 import type { user_status,
               user_view,
               discord_profile } from './elements/user_detail_modal'
@@ -306,6 +312,10 @@ const UserRow = memo(function UserRow({
   const __no_dc_id     = !user.discord_id
   const __pending      = !__no_dc_id && !__display_name
 
+  // - active-session popover: opens on hover (desktop) AND click/tap (the only path that works on - \\
+  // - touch, where hover never fires). controlled so both interactions drive the same open state.  - \\
+  const [session_open, set_session_open] = useState(false)
+
   return (
     // - onAction (even a no-op) flips react-aria's Table from "row-click toggles selection" to    - \\
     // - "row click triggers the action, selection is checkbox-only". no-op keeps focus / arrow-key - \\
@@ -374,31 +384,41 @@ const UserRow = memo(function UserRow({
         ) : (
           // - resolved state - \\
           <div className="flex items-center gap-3">
-            <Tooltip>
-              <Tooltip.Trigger>
-                <Badge.Anchor>
-                  <UserAvatar
-                    display_name={__display_name}
-                    avatar      ={__avatar_url}
-                    pending     ={false}
-                    discord_id  ={user.discord_id}
-                  />
-                  {user.active_instances > 0 && (
-                    <Badge color="success" size="sm" placement="bottom-right">
-                      {user.active_instances}
-                    </Badge>
-                  )}
-                </Badge.Anchor>
-              </Tooltip.Trigger>
-              <Tooltip.Content>
-                <p className="text-xs">
-                  {user.active_instances > 0
-                    ? `This user has ${user.active_instances} instance${user.active_instances > 1 ? 's' : ''} online`
-                    : 'This user has no instances online'
-                  }
-                </p>
-              </Tooltip.Content>
-            </Tooltip>
+            <Popover isOpen={session_open} onOpenChange={set_session_open}>
+              <Popover.Trigger>
+                <button
+                  type        ="button"
+                  aria-label  ="View active sessions"
+                  onMouseEnter={() => set_session_open(true)}
+                  onMouseLeave={() => set_session_open(false)}
+                  className   ="cursor-pointer rounded-lg p-0 bg-transparent outline-none focus-visible:ring-2 focus-visible:ring-accent/40 transition-transform active:scale-[0.97]"
+                >
+                  <Badge.Anchor>
+                    <UserAvatar
+                      display_name={__display_name}
+                      avatar      ={__avatar_url}
+                      pending     ={false}
+                      discord_id  ={user.discord_id}
+                    />
+                    {user.active_instances > 0 && (
+                      <Badge color="success" size="sm" placement="bottom-right">
+                        {user.active_instances}
+                      </Badge>
+                    )}
+                  </Badge.Anchor>
+                </button>
+              </Popover.Trigger>
+              <Popover.Content placement="top">
+                <Popover.Dialog className="px-3 py-2 max-w-[15rem]">
+                  <p className="text-xs">
+                    {user.active_instances > 0
+                      ? `This user has ${user.active_instances} instance${user.active_instances > 1 ? 's' : ''} online`
+                      : 'This user has no instances online'
+                    }
+                  </p>
+                </Popover.Dialog>
+              </Popover.Content>
+            </Popover>
             <div className="flex flex-col min-w-0">
               <span className="text-[13px] font-normal truncate">{__display_name}</span>
               <button
@@ -513,7 +533,10 @@ export default function UsersPage() {
   const [view_user, set_view_user]            = useState<user_view | null>(null)
 
   // - per-project search + filter + page + sort + selection + page-size + total state - \\
-  const [search,      set_search]      = useState<Record<string, string>>({})
+  // - `search` is the APPLIED query (drives the client filter + server fetch); `search_draft` is the - \\
+  // - live input text. they only sync on Enter — typing never filters until the user commits.         - \\
+  const [search,       set_search]       = useState<Record<string, string>>({})
+  const [search_draft, set_search_draft] = useState<Record<string, string>>({})
   const [filter,      set_filter]      = useState<Record<string, user_status | 'all'>>({})
   const [page,        set_page]        = useState<Record<string, number>>({})
   const [sort_desc,   set_sort_desc]   = useState<Record<string, SortDescriptor>>({})
@@ -529,6 +552,12 @@ export default function UsersPage() {
   // - add user modal (single-user whitelist). same parent-owns-overlay pattern as manage. - \\
   const add_state                                    = useOverlayState()
   const [add_project,        set_add_project]        = useState<project_view | null>(null)
+
+  // - bulk action modal — driven by the floating BulkActionBar when table rows are selected. - \\
+  const bulk_state                       = useOverlayState()
+  const [bulk_kind,    set_bulk_kind]    = useState<bulk_kind | null>(null)
+  const [bulk_uuid,    set_bulk_uuid]    = useState<string | null>(null)
+  const [bulk_loading, set_bulk_loading] = useState(false)
 
   // - realtime discord profile cache, keyed by discord_id. stores the FULL profile (display_name +  - \\
   // - username + avatar_url) instead of just the avatar URL, so the Member column can show the live - \\
@@ -851,10 +880,12 @@ export default function UsersPage() {
 
   }
 
-  // - server-side search: triggered on Enter in search input. resets pagination to page 1. - \\
+  // - search apply: triggered on Enter only. commits the draft → applied query (which the client    - \\
+  // - filter reads), resets pagination to page 1, and refetches server-side with the same query.     - \\
   const handle_server_search = (project_uuid: string) => {
 
-    const q = get_search(project_uuid)
+    const q = get_search_draft(project_uuid)
+    set_search(prev => ({ ...prev, [project_uuid]: q }))
     reset_page(project_uuid)
     const __ps = get_page_size(project_uuid)
     void refetch_project(project_uuid, 1, __ps, q)
@@ -884,6 +915,127 @@ export default function UsersPage() {
 
   }
 
+  // !!! BULK ACTIONS (selection-driven) !!! \\
+
+  // - resolve the selected row ids for a project. react-aria Selection is either 'all' or a Set of   - \\
+  // - row keys (= user.id). 'all' maps to every currently-loaded user of that project.               - \\
+  const bulk_selected_ids = (project_uuid: string): string[] => {
+    const sel  = selected[project_uuid]
+    const rows = users.filter(u => u.project_uuid === project_uuid)
+    if (sel === 'all')      return rows.map(r => r.id)
+    if (sel instanceof Set) return rows.filter(r => sel.has(r.id)).map(r => r.id)
+    return []
+  }
+
+  // - first project with a live selection drives the floating bar (selection is per-project, but only - \\
+  // - one bar shows at a time). - \\
+  const bulk_active_uuid  = projects.find(p => bulk_selected_ids(p.uuid).length > 0)?.uuid ?? null
+  const bulk_active_count = bulk_active_uuid ? bulk_selected_ids(bulk_active_uuid).length : 0
+
+  // - bounded-concurrency runner: keeps at most `limit` requests in flight, tallies ok/fail. - \\
+  const bulk_run_pool = async (ids: string[], limit: number, fn: (id: string) => Promise<boolean>) => {
+
+    let ok = 0, fail = 0, cursor = 0
+    const worker = async () => {
+      while (cursor < ids.length) {
+        const id = ids[cursor++]
+        try { (await fn(id)) ? ok++ : fail++ } catch { fail++ }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(limit, ids.length) }, worker))
+    return { ok, fail }
+
+  }
+
+  const bulk_verb: Record<bulk_kind, string> = {
+    compensate: 'compensated',
+    note      : 'updated',
+    delete    : 'deleted',
+    shutdown  : 'shut down',
+    message   : 'messaged',
+  }
+
+  // - open the input modal for a given action against the active project's selection - \\
+  const handle_bulk_open = (kind: bulk_kind) => {
+    if (!bulk_active_uuid) return
+    set_bulk_uuid(bulk_active_uuid)
+    set_bulk_kind(kind)
+    bulk_state.open()
+  }
+
+  // - clear the active project's selection (hides the bar) - \\
+  const handle_bulk_clear = () => {
+    if (!bulk_active_uuid) return
+    set_selected(prev => ({ ...prev, [bulk_active_uuid]: new Set() }))
+  }
+
+  // - run a bulk action: loop the selected ids over the matching per-user endpoint, then refetch. - \\
+  const handle_bulk_submit = async (kind: bulk_kind, params: bulk_params) => {
+
+    if (!bulk_uuid) return
+    const uuid     = bulk_uuid
+    const rows     = users.filter(u => u.project_uuid === uuid)
+    const by_id    = new Map(rows.map(u => [u.id, u]))
+    let   ids      = bulk_selected_ids(uuid)
+
+    // - shutdown / message only make sense for users with an active session - \\
+    if (kind === 'shutdown' || kind === 'message') ids = ids.filter(id => by_id.get(id)?.is_online)
+
+    if (ids.length === 0) {
+      toast.danger(kind === 'shutdown' || kind === 'message' ? 'No selected users are online' : 'No users selected')
+      return
+    }
+
+    set_bulk_loading(true)
+    const now_s = Math.floor(Date.now() / 1000)
+
+    const call_one = async (id: string): Promise<boolean> => {
+
+      let res: Response
+      if (kind === 'compensate') {
+        const base = Math.max(now_s, by_id.get(id)?.key_expire ?? now_s)
+        const next = base + (params.days ?? 0) * 86400
+        res = await csrf_fetch(`/api/v3/projects/${uuid}/users/${id}`, {
+          method : 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body   : JSON.stringify({ key_expire: next }),
+        })
+      } else if (kind === 'note') {
+        res = await csrf_fetch(`/api/v3/projects/${uuid}/users/${id}`, {
+          method : 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body   : JSON.stringify({ note: params.note ?? '' }),
+        })
+      } else if (kind === 'delete') {
+        res = await csrf_fetch(`/api/v3/projects/${uuid}/users/${id}`, { method: 'DELETE' })
+      } else if (kind === 'shutdown') {
+        const q = new URLSearchParams()
+        if (params.desc) q.set('message', params.desc)
+        res = await csrf_fetch(`/api/v3/projects/${uuid}/users/${id}/shutdown?${q}`, { method: 'POST' })
+      } else {
+        const q = new URLSearchParams()
+        if (params.title) q.set('title', params.title)
+        q.set('message', params.desc ?? '')
+        res = await csrf_fetch(`/api/v3/projects/${uuid}/users/${id}/message?${q}`, { method: 'POST' })
+      }
+      try { const j = await res.json(); return !!j.success } catch { return res.ok }
+
+    }
+
+    const { ok, fail } = await bulk_run_pool(ids, 5, call_one)
+
+    set_bulk_loading(false)
+    bulk_state.close()
+    set_selected(prev => ({ ...prev, [uuid]: new Set() }))
+    toast[fail === 0 ? 'success' : 'danger'](`${ok} ${bulk_verb[kind]}${fail ? ` · ${fail} failed` : ''}`)
+
+    // - refresh the project's current page so expiry / note / removed rows reflect immediately - \\
+    const cur = get_page(uuid)
+    const ps  = get_page_size(uuid)
+    void refetch_project(uuid, (cur - 1) * ps + 1, cur * ps)
+
+  }
+
   // - stable per-row handlers for the memoized <UserRow>. wrapping in useCallback means UserRow's   - \\
   // - React.memo shallow compare doesn't bust on every parent rerender → only rows whose `user` or  - \\
   // - `profile` props actually changed re-render. on_copy_* read no React state so they stay stable; - \\
@@ -905,7 +1057,8 @@ export default function UsersPage() {
     toast.success('Discord ID copied')
   }, [])
 
-  const get_search    = (uuid: string) => search[uuid]      ?? ''
+  const get_search       = (uuid: string) => search[uuid]       ?? ''
+  const get_search_draft = (uuid: string) => search_draft[uuid] ?? ''
   const get_filter    = (uuid: string) => filter[uuid]      ?? 'all'
   const get_page      = (uuid: string) => page[uuid]        ?? 1
   const get_page_size = (uuid: string) => page_size[uuid]   ?? __page_size_default
@@ -942,10 +1095,10 @@ export default function UsersPage() {
 
             {/* - card header — stacked on mobile, inline on sm+ - */}
             <Card.Header>
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between w-full gap-3">
-                <div className="min-w-0 space-y-1.5">
-                  <Skeleton className="h-4 w-40 rounded-md" />
-                  <Skeleton className="h-3 w-56 rounded-md opacity-60" />
+              <div className="flex flex-row items-center justify-between w-full gap-3">
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <Skeleton className="h-4 w-40 max-w-[60%] rounded-md" />
+                  <Skeleton className="h-3 w-full max-w-[16rem] rounded-md opacity-60" />
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <Skeleton className="h-8 w-24 rounded-full" />
@@ -1131,10 +1284,13 @@ export default function UsersPage() {
 
             {/* - project header - */}
             <Card.Header>
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between w-full gap-3">
-                <div className="min-w-0">
-                  <Card.Title style={{ letterSpacing: '-0.3px' }}>{project.name}</Card.Title>
-                  <Card.Description className="mt-0.5 truncate">{project.uuid}</Card.Description>
+              <div className="flex flex-row items-center justify-between w-full gap-3">
+                <div className="min-w-0 flex-1">
+                  <Card.Title className="truncate" style={{ letterSpacing: '-0.3px' }}>{project.name}</Card.Title>
+                  {/* - uuid clips with a right-edge gradient fade — self-adapting: the fade only shows when - */}
+                  {/* - the id is too long to fit, leaving the action buttons room on the right. webkit      - */}
+                  {/* - prefix is required for the mask on iOS Safari.                                        - */}
+                  <Card.Description className="mt-0.5 overflow-hidden whitespace-nowrap [mask-image:linear-gradient(to_right,black_calc(100%_-_1.5rem),transparent)] [-webkit-mask-image:linear-gradient(to_right,black_calc(100%_-_1.5rem),transparent)]">{project.uuid}</Card.Description>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <Button
@@ -1142,7 +1298,9 @@ export default function UsersPage() {
                     size   ="sm"
                     onPress={() => { set_add_project(project); add_state.open() }}
                   >
-                    <AddCircle size={13} color="currentColor" />
+                    <svg width="7" height="7" viewBox="0 0 7 7" fill="none" aria-hidden="true">
+                      <path d="M3.5 1v5M1 3.5h5" stroke="currentColor" strokeWidth="0.9" strokeLinecap="round"/>
+                    </svg>
                     Add Users
                   </Button>
                   <Dropdown>
@@ -1166,11 +1324,11 @@ export default function UsersPage() {
               </div>
             </Card.Header>
 
-            {/* - toolbar — mobile: search row above selects row. desktop: single inline row. - */}
-            <div className="flex flex-col sm:flex-row sm:items-center gap-2 px-4 py-3 border-b border-white/[0.05]">
+            {/* - toolbar — search + filters. no horizontal pad so it lines up with the card header. - */}
+            <div className="flex flex-row items-center gap-2">
 
-              {/* - search (full width on mobile, capped at 260 on sm+) - */}
-              <div className="relative w-full sm:flex-1 sm:max-w-[260px]">
+              {/* - search (grows to fill, capped at 260 on sm+) - */}
+              <div className="relative flex-1 min-w-0 sm:max-w-[260px]">
                 <svg
                   width="13" height="13" viewBox="0 0 13 13" fill="none"
                   className="absolute left-2.5 top-1/2 -translate-y-1/2 z-10 pointer-events-none text-foreground/25"
@@ -1181,20 +1339,17 @@ export default function UsersPage() {
                 <Input
                   aria-label="Search users"
                   placeholder="Search users..."
-                  value={get_search(uuid)}
-                  onChange={e => {
-                    set_search(prev => ({ ...prev, [uuid]: e.target.value }))
-                    reset_page(uuid)
-                  }}
+                  value={get_search_draft(uuid)}
+                  onChange={e => set_search_draft(prev => ({ ...prev, [uuid]: e.target.value }))}
                   onKeyDown={e => {
                     if (e.key === 'Enter') handle_server_search(uuid)
                   }}
-                  className="pl-7 w-full bg-white/[0.06] hover:bg-white/[0.08]"
+                  className="pl-7 w-full rounded-full bg-white/[0.06] hover:bg-white/[0.08]"
                 />
               </div>
 
-              {/* - selects: side-by-side, share remaining width on mobile + desktop. - */}
-              <div className="flex items-center gap-2 w-full sm:w-auto">
+              {/* - selects: always to the right of search. icon-only on mobile, full label on sm+. - */}
+              <div className="flex items-center gap-2 shrink-0">
 
                 {/* - status filter - */}
                 <Select
@@ -1205,13 +1360,14 @@ export default function UsersPage() {
                     set_filter(prev => ({ ...prev, [uuid]: key as user_status | 'all' }))
                     reset_page(uuid)
                   }}
-                  className="flex-1 sm:flex-none sm:w-40 min-w-0"
+                  className="shrink-0 w-auto sm:w-40"
                 >
-                  <Select.Trigger className="bg-white/[0.06] hover:bg-white/[0.09] whitespace-nowrap">
-                    <Select.Value />
-                    <Select.Indicator />
+                  <Select.Trigger className="rounded-full aspect-square px-0 justify-center sm:aspect-auto sm:px-3 sm:justify-between bg-white/[0.06] hover:bg-white/[0.09] whitespace-nowrap">
+                    <Filter size={16} className="sm:hidden" />
+                    <Select.Value     className="hidden sm:block" />
+                    <Select.Indicator className="hidden sm:flex" />
                   </Select.Trigger>
-                  <Select.Popover>
+                  <Select.Popover className="min-w-44">
                     <ListBox>
                       <ListBox.Item id="all"         textValue="All Status" >All Status  <ListBox.ItemIndicator /></ListBox.Item>
                       <ListBox.Item id="whitelisted" textValue="Whitelisted">Whitelisted <ListBox.ItemIndicator /></ListBox.Item>
@@ -1229,13 +1385,14 @@ export default function UsersPage() {
                     if (!key) return
                     change_page_size(Number(key))
                   }}
-                  className="flex-1 sm:flex-none sm:w-32 min-w-0"
+                  className="shrink-0 w-auto sm:w-32"
                 >
-                  <Select.Trigger className="bg-white/[0.06] hover:bg-white/[0.09] whitespace-nowrap">
-                    <Select.Value />
-                    <Select.Indicator />
+                  <Select.Trigger className="rounded-full aspect-square px-0 justify-center sm:aspect-auto sm:px-3 sm:justify-between bg-white/[0.06] hover:bg-white/[0.09] whitespace-nowrap">
+                    <List size={16} className="sm:hidden" />
+                    <Select.Value     className="hidden sm:block" />
+                    <Select.Indicator className="hidden sm:flex" />
                   </Select.Trigger>
-                  <Select.Popover>
+                  <Select.Popover className="min-w-36">
                     <ListBox>
                       {__page_size_options.map(n => (
                         <ListBox.Item key={n} id={String(n)} textValue={`${n} / page`}>
@@ -1452,6 +1609,21 @@ export default function UsersPage() {
         user     ={view_user}
         set_user ={set_view_user}
         set_users={set_users}
+      />
+
+      {/* - bulk action bar + adaptive input modal (selection-driven) - */}
+      <BulkActionBar
+        count   ={bulk_active_count}
+        onAction={handle_bulk_open}
+        onClear ={handle_bulk_clear}
+      />
+      <BulkActionModal
+        state       ={bulk_state}
+        kind        ={bulk_kind}
+        count       ={bulk_uuid ? bulk_selected_ids(bulk_uuid).length : 0}
+        online_count={bulk_uuid ? bulk_selected_ids(bulk_uuid).filter(id => users.find(u => u.id === id)?.is_online).length : 0}
+        loading     ={bulk_loading}
+        on_submit   ={handle_bulk_submit}
       />
 
     </div>

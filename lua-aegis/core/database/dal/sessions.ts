@@ -323,23 +323,30 @@ export async function sessions_purge_expired(limit = 5000): Promise<void> {
  * @returns {Promise<session_row[]>}
  */
 /**
- * @description bulk variant of sessions_active_by_user — single query for an array of user_ids,
- *   used by the dashboard project listing to avoid N+1 fetches when populating __instance per row.
- *   returns Map keyed by user_id; users with no live sessions are absent from the map.
- * @param {string[]} user_ids
+ * @description active sessions for an ENTIRE project, grouped by user_id. used by the dashboard
+ *   project listing to populate each row's `instance` (active-session) badge in one query.
+ *
+ *   PROJECT-SCOPED on purpose. the previous bulk variant took an array of every claimed user_id and
+ *   ran `.in('user_id', [...])` — on a large project (e.g. 14k+ users) supabase-js encodes that as a
+ *   multi-hundred-KB GET URL which the API gateway rejects (URI too long). the call threw, the
+ *   dashboard swallowed it (.catch → empty map), and EVERY user showed no active-session badge even
+ *   with live sessions. scoping by project_id keeps the query tiny (only the live sessions, a small
+ *   set) and drops the giant id list. mirrors sessions_active_counts_by_project_ids.
+ *
+ *   NOTE: PostgREST caps the result at ~1000 rows; a project with >1000 concurrent active sessions
+ *   would under-report the tail — acceptable for a badge, and far above the old per-id failure point.
+ * @param {string} project_id
  * @returns {Promise<Map<string, session_row[]>>}
  */
-export async function sessions_active_by_user_ids(user_ids: string[]): Promise<Map<string, session_row[]>> {
+export async function sessions_active_by_project_id(project_id: string): Promise<Map<string, session_row[]>> {
 
   const __out = new Map<string, session_row[]>()
-  if (user_ids.length === 0) return __out
-
   const __now = Math.floor(Date.now() / 1000)
 
   const { data, error } = await get_supabase()
     .from('sessions')
     .select('*')
-    .in('user_id', user_ids)
+    .eq('project_id', project_id)
     .eq('started', true)
     .gt('expires_at', __now)
     .order('expires_at', { ascending: false })
