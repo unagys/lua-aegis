@@ -54,7 +54,15 @@ export async function handle_v9_script_serve(
   if (!session_id || !__auth_uuid_re.test(session_id)) return v9.v9_unauthorized('schema',           __opts_pre, __ip_hash, { reason: 'session_id_format' })
   if (!t)                                              return v9.v9_unauthorized('schema',           __opts_pre, __ip_hash, { missing: 't' })
 
-  const session = await session_store.session_get(session_id).catch(() => null)
+  // - distinguish a THROW (PG/Redis blip) from a genuine null row, same as the heartbeat path. a throw - \\
+  // - means we can't tell if the session is alive → 503 retryable (loader retries) instead of an        - \\
+  // - instant session_not_found kick over a transient infra hiccup at script-delivery time.             - \\
+  let session: Awaited<ReturnType<typeof session_store.session_get>>
+  try {
+    session = await session_store.session_get(session_id)
+  } catch {
+    return v9.v9_retryable()
+  }
   if (!session || !session.started) return v9.v9_unauthorized('session_not_found', __opts_pre, __ip_hash, { session_id })
 
   const __bs_secret  = env.req_secret_strict('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')

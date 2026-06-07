@@ -80,6 +80,10 @@ interface console_line extends test_log_entry { __k: number; __fresh: boolean }
 const __POLL_MS      = 3000
 const __CONSOLE_CAP  = 1000
 const __CONSOLE_VIEW = 500
+// - localStorage key tracking the last pending build version the operator has already been shown the - \\
+// - "Loader update available" modal for. persisted so revisiting the page with the SAME staged build - \\
+// - doesn't re-pop the modal — it only auto-opens for a genuinely newer pending loader.              - \\
+const __SEEN_PENDING_KEY = '__atmc__loader_seen_pending'
 
 function fmt_ts(ms: number): string {
 
@@ -259,14 +263,27 @@ export default function LoaderPage() {
 
   }, [load])
 
-  // - auto-open "update now?" once per newly-seen pending version. - \\
+  // - auto-open "Loader update available" ONLY for a genuinely new pending build. the last-shown   - \\
+  // - version is persisted in localStorage, so reopening / reloading the page with the same staged  - \\
+  // - build no longer re-pops the modal — it fires once per actually-newer loader.                  - \\
   useEffect(() => {
 
     const __pv = status?.pending?.version ?? null
-    if (__pv && __seen_pending.current !== __pv) {
-      __seen_pending.current = __pv
-      __pending_modal.open()
+    if (!__pv || __seen_pending.current === __pv) return
+
+    // - first run this mount: hydrate the acknowledged version from storage so a reload with the    - \\
+    // - same (or older) staged build stays quiet. only a strictly-newer pending version pops.       - \\
+    if (__seen_pending.current === null) {
+      const __stored = Number(window.localStorage.getItem(__SEEN_PENDING_KEY))
+      if (Number.isFinite(__stored) && __stored >= __pv) {
+        __seen_pending.current = __pv
+        return
+      }
     }
+
+    __seen_pending.current = __pv
+    try { window.localStorage.setItem(__SEEN_PENDING_KEY, String(__pv)) } catch { /* private mode — skip persistence */ }
+    __pending_modal.open()
 
   }, [status?.pending?.version, __pending_modal])
 

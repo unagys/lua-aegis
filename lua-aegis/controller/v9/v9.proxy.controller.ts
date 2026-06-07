@@ -243,7 +243,14 @@ export async function handle_v9_proxy(req: NextRequest): Promise<NextResponse> {
   const token = await req.text().catch(() => '')
   if (!token) return v9.v9_unauthorized('schema', __opts_pre, __ip_hash, { missing: 'token' })
 
-  const __raw_session = await sessions_dal.session_get(session_id).catch(() => null)
+  // - THROW (PG/Redis blip) → 503 retryable, not an instant session_not_found kick. mirrors heartbeat   - \\
+  // - + script_serve so a transient infra hiccup mid-proxy doesn't tear down a live session.            - \\
+  let __raw_session: Awaited<ReturnType<typeof sessions_dal.session_get>>
+  try {
+    __raw_session = await sessions_dal.session_get(session_id)
+  } catch {
+    return v9.v9_retryable()
+  }
   if (!__raw_session) return v9.v9_unauthorized('session_not_found', __opts_pre, __ip_hash, { session_id })
   // - v9-only + must have completed /start (binding is written there; the customer script that calls - \\
   // - this macro only runs post-start anyway). fail-closed on anything else.                          - \\

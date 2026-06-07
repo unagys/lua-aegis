@@ -3,7 +3,7 @@
 // - dashboard mobile nav — left, full-height panel (whop-style push drawer). sits fixed BEHIND the - \\
 // - page content (DashboardShell, z-40); when open, the content card shifts right + scales, exposing - \\
 // - this panel. session is passed as props to avoid an import cycle with layout_components.           - \\
-import { Fragment, Suspense, useMemo } from 'react'
+import { Fragment, Suspense }          from 'react'
 import { motion, type Variants }     from 'motion/react'
 import Link                          from 'next/link'
 import { SettingsMinimalistic,
@@ -83,12 +83,6 @@ function DashboardMobileDrawerInner({
 }: drawer_props) {
 
   const nav        = useResolvedNav()
-  const greeting   = useMemo(() => {
-    const h = new Date().getHours()
-    if (h < 12) return 'Good Morning'
-    if (h < 18) return 'Good Afternoon'
-    return 'Good Evening'
-  }, [])
   const avatar_url = user?.avatar
     ? `https://cdn.discordapp.com/avatars/${user.discord_id}/${user.avatar}.png?size=64`
     : null
@@ -240,7 +234,6 @@ function DashboardMobileDrawerInner({
                   <Avatar.Fallback>{user.username[0]?.toUpperCase() ?? '?'}</Avatar.Fallback>
                 </Avatar>
                 <div className="relative min-w-0 flex flex-col items-start flex-1">
-                  <span className="text-[12px] text-white/35 leading-none mb-0.5">{greeting}</span>
                   <span className="text-[14px] font-medium text-white/85 truncate leading-none">{user.username}</span>
                 </div>
                 <Chip variant="soft" size="sm" className="relative shrink-0">{get_plan(user)}</Chip>

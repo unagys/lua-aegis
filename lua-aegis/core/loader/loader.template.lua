@@ -4385,16 +4385,31 @@ lua_aegis.bootstrapper.steps = {
         -- - + silence watchdog already gracefully demote to HTTP when an executor's WS client misbehaves. - \
         if __ws_lib and __ws_token then
 
-            local __ws_url = __resolved_base_url:gsub('^http', 'ws') .. '/ws/session/' .. session_id .. '?token=' .. __ws_token
-            lua_aegis.dev.log('ws', 'connecting → ' .. __ws_url)
+            -- - WS reconnect supervisor (A): keep WS the PRIMARY transport across transient drops.    - \
+            -- - connect + wire lives in __ws_connect_and_wire() so it can be re-invoked. on a close /  - \
+            -- - silence the socket flips __ws_active=false and the supervisor below reconnects up to    - \
+            -- - __ws_max_reconnect times (2s/4s/8s backoff) before handing off to HTTP. HTTP fills the  - \
+            -- - gap while __ws_active is false, so a reconnect window never lapses TTL. a generation     - \
+            -- - counter ignores late close/watchdog events from a socket we already replaced.          - \
+            local __ws_generation    = 0
+            local __ws_max_reconnect = 3
 
-            local __conn_ok, __ws_obj = pcall(__ws_lib.connect, __ws_url)
-            if not __conn_ok then
-                lua_aegis.dev.log('ws', 'connect threw: ' .. stdlib.tostring(__ws_obj))
-            elseif not __ws_obj then
-                lua_aegis.dev.log('ws', 'connect returned nil object')
-            end
-            if __conn_ok and __ws_obj then
+            local function __ws_connect_and_wire()
+
+                __ws_generation = __ws_generation + 1
+                local __my_gen  = __ws_generation
+
+                local __ws_url = __resolved_base_url:gsub('^http', 'ws') .. '/ws/session/' .. session_id .. '?token=' .. __ws_token
+                lua_aegis.dev.log('ws', 'connecting → ' .. __ws_url)
+
+                local __conn_ok, __ws_obj = pcall(__ws_lib.connect, __ws_url)
+                if not __conn_ok then
+                    lua_aegis.dev.log('ws', 'connect threw: ' .. stdlib.tostring(__ws_obj))
+                    return false
+                elseif not __ws_obj then
+                    lua_aegis.dev.log('ws', 'connect returned nil object')
+                    return false
+                end
 
                 __ws        = __ws_obj
                 __ws_active = true
@@ -4471,49 +4486,73 @@ lua_aegis.bootstrapper.steps = {
                     lua_aegis.dev.log('ws', 'WARN: no OnMessage/MessageReceived/Message signal found on ws object')
                 end
 
-                -- - any WS close while WS was the live transport == fatal client error. server-initiated - \
-                -- - kicks already fired security.kick from the kick envelope, so we dedupe via the flag.   - \
+                -- - OnClose: flip __ws_active=false so the supervisor reconnects (HTTP fills the gap    - \
+                -- - meanwhile). gen guard drops a late close from a socket we already replaced.         - \
                 local __on_close = __ws.OnClose or __ws.Closed
                 if __on_close and stdlib.type(__on_close.Connect) == 'function' then
                     __on_close:Connect(__ncl_wrap(function()
+                        if __my_gen ~= __ws_generation then return end
                         __ws_active = false
                         if __ws_kicked_by_envelope then
                             lua_aegis.dev.log('ws', 'closed (after kick envelope) — already terminated session')
                             return
                         end
-                        -- - many roblox executors complete the WS handshake but their WebSocket client - \
-                        -- - drops the socket immediately afterwards (broken implementation). previously   - \
-                        -- - this path kicked the player, which meant the heartbeat loop never got a       - \
-                        -- - chance to take over. now we just clear __ws_active and let the HTTP heartbeat - \
-                        -- - loop sustain the session — server-side session_force_expire still 401s us.    - \
-                        lua_aegis.dev.log('ws', 'closed unexpectedly — falling back to HTTP heartbeat')
+                        lua_aegis.dev.log('ws', 'closed unexpectedly — supervisor will reconnect')
                     end))
                 end
 
-                -- - watchdog: when no server frame arrives within __ws_silence_threshold seconds, drop - \
-                -- - the WS path and let the HTTP heartbeat loop handle liveness instead of kicking. some - \
-                -- - executors complete the handshake but never deliver frames; HTTP fallback is reliable. - \
+                -- - watchdog: no server frame within __ws_silence_threshold → drop the socket so the   - \
+                -- - supervisor reconnects. gen guard so a stale watchdog can't touch a newer socket.    - \
                 __ws_last_frame_at = tick()
                 task.spawn(__ncl_wrap(function()
-                    while __ws_active do
+                    while __ws_active and __my_gen == __ws_generation do
                         task.wait(config.ws_watchdog_tick_s)
-                        if not __ws_active then return end
+                        if not __ws_active or __my_gen ~= __ws_generation then return end
                         local __silence = tick() - __ws_last_frame_at
                         if __silence > __ws_silence_threshold then
                             __ws_active = false
-                            lua_aegis.dev.log('ws', string.format('silent for %.1fs (>%ds threshold) — falling back to HTTP heartbeat', __silence, __ws_silence_threshold))
+                            lua_aegis.dev.log('ws', string.format('silent for %.1fs (>%ds threshold) — dropping socket for reconnect', __silence, __ws_silence_threshold))
                             return
                         end
                     end
                 end))
 
                 lua_aegis.dev.log('ws', 'connected — WebSocket is the primary heartbeat; HTTP path disabled')
+                return true
 
-            else
-                -- - initial connect failed (server unreachable / handshake refused) — graceful fallback - \
-                -- - to HTTP heartbeat. mid-session disconnect (after a successful connect) STILL kicks.  - \
-                lua_aegis.dev.log('ws', 'initial connect failed — falling back to HTTP GET heartbeat')
             end
+
+            -- - supervisor: first connect + reconnect-with-backoff. while __ws_active is false the     - \
+            -- - HTTP heartbeat loop keeps the session alive, so a reconnect window never lapses TTL.    - \
+            task.spawn(__ncl_wrap(function()
+                local __attempt = 0
+                while not __session_terminated do
+                    local __ok = __ws_connect_and_wire()
+                    if __ok then
+                        __attempt = 0
+                        -- - hold while the socket is alive; OnClose / watchdog flip __ws_active false. - \
+                        while __ws_active and not __session_terminated do
+                            task.wait(1)
+                        end
+                        -- - real session end (kick envelope / external shutdown) → stop supervising. - \
+                        if __session_terminated or __ws_kicked_by_envelope then return end
+                        lua_aegis.dev.log('ws', 'socket dropped — attempting WS reconnect')
+                    end
+                    __attempt = __attempt + 1
+                    if __attempt > __ws_max_reconnect then
+                        lua_aegis.dev.log('ws', string.format('WS reconnect exhausted (%d tries) — staying on HTTP heartbeat', __ws_max_reconnect))
+                        return
+                    end
+                    -- - backoff 2s/4s/8s, chunked so __session_terminated breaks out promptly. - \
+                    local __target = 2 ^ __attempt
+                    local __waited = 0
+                    while __waited < __target do
+                        task.wait(1)
+                        if __session_terminated then return end
+                        __waited = __waited + 1
+                    end
+                end
+            end))
 
         else
             lua_aegis.dev.log('ws', 'WebSocket library or ws_token unavailable — falling back to HTTP GET heartbeat')

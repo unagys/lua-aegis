@@ -70,7 +70,7 @@ export const __auth_key_len              = 32
 export const __auth_uuid_re              = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export const __auth_ak1_alpha            = '01379EGIJOQTabkl'
 export const __auth_pre_session_ttl_s    = 30    // - 30s — client must call /start within TTL - \\
-export const __auth_active_session_ttl_s = 90    // - 90s — heartbeat fires every 20s and extends 60s, so 90s covers first beat + buffer - \\
+export const __auth_active_session_ttl_s = 150   // - /start → first-beat window. covers a slow/retried first heartbeat under load before __hb_extend_s takes over - \\
 // - SECURITY: tightened from 60s → 10s. wider window meant longer replay opportunity for any   - \\
 // - captured envelope. nonce store is the primary replay defense, but the ts window is the belt: - \\
 // - clock-skew across legitimate executor clients is well under 10s.                              - \\
@@ -92,11 +92,20 @@ export const __rl_auth_init  = __rl_loader
 export const __rl_auth_start = __rl_loader
 export const __rl_heartbeat  = __rl_loader
 
-// - heartbeat session extension on each valid keepalive. 180s (3min) of slack so a mobile user who   - \\
-// - alt-tabs / locks their screen / teleports / hits a lag spike doesn't lapse the session and get a  - \\
-// - "Connection Lost" kick. heartbeat fires every ~20s, so steady-state TTL stays far ahead; the only - \\
-// - thing this bumps is how long a session survives WITHOUT a beat (i.e. the pause tolerance).        - \\
-export const __hb_extend_s = 180
+// - heartbeat session extension on each valid keepalive. 360s (6min) of slack so a running session    - \\
+// - doesn't lapse server-side while the loader is still trying to reach us. heartbeat fires every ~20s, - \\
+// - so steady-state TTL stays far ahead; this only governs how long a session survives WITHOUT a beat. - \\
+// -                                                                                                      - \\
+// - why 360 and not 180: the old window only accounted for the HTTP heartbeat's own retry math. it       - \\
+// - ignored the WS→HTTP fallback gap. WS is the primary transport on most executors and suppresses the   - \\
+// - HTTP beat entirely. when a WS socket SILENTLY degrades, the worst-case runway from the last good     - \\
+// - server-side WS tick refresh is: last-tick age (~25s) + loader silence watchdog (~60s) + first HTTP   - \\
+// - beat (~30s) + HTTP retry budget (3 × (interval 30s + cool-off 30s) ≈ 180s) ≈ ~295s. that exceeds     - \\
+// - 180s, so the loader's final retry reached the server only to find the row already expired → the      - \\
+// - server returned session_not_found and kicked a session whose script was STILL running. 360s clears   - \\
+// - that whole window with margin. trade-off: a genuinely-dead session lingers "active" on the dashboard - \\
+// - a bit longer (clean exits still delete instantly via the WS sessionkill frame), which is acceptable. - \\
+export const __hb_extend_s = 360
 
 // - heartbeat nonce is NOT strictly single-use: Roblox's HTTP layer (and Cloudflare) retries a      - \\
 // - timed-out GET with the SAME token, so the retry carries the same nonce. single-use turned that   - \\
