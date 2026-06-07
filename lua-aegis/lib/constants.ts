@@ -50,6 +50,11 @@ export const __rl_execute_script = { window_ms: 10_000, max: 100 } // - 100 atte
 export const __rl_execute_key    = { window_ms: 10_000, max: 20  } // - 20 attempts / 10s per key prefix (12 chars)         - \\
 export const __rl_key_generate   = { window_ms: 60_000, max: 10 }  // - 10 keys / min - \\
 export const __rl_api_public     = { window_ms: 60_000, max: 60 }  // - 60 req / min - \\
+// - coarse per-IP DB-flood guard for the developer REST API (64-hex token) path only. the real     - \\
+// - throttle is the per-account / per-plan limit (Pro 60/s, Pro+ 120/s, Max none); this just bounds  - \\
+// - junk-token floods before they hit the token-hash lookup. ceiling sits above Pro+ (120/s) so a    - \\
+// - legit client is never capped here. Max is effectively unlimited (no per-plan cap above this).    - \\
+export const __rl_api_dev_ip     = { window_ms: 1_000, max: 200 }  // - 200 req / s per ip (dev API DB guard) - \\
 export const __rl_admin_invite   = { window_ms: 60_000, max: 30 }  // - 30 invite codes / min (bot) - \\
 export const __rl_admin_account  = { window_ms: 60_000, max: 60 }  // - 60 account-admin ops / min (bot) - \\
 export const __rl_ads_callback   = { window_ms: 10_000, max: 5  }  // - 5 callbacks / 10s per ip — protects /ads/callback - \\

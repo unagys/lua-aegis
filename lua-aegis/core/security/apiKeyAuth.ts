@@ -9,11 +9,15 @@ import { token_scope_allows,
          ip_in_allowlist }              from '@core/security/token_scopes'
 import type { token_access }            from '@core/security/token_scopes'
 import type { account_record }         from '@core/database/dal/accounts'
-import { __rl_api_public }             from '@/lib/constants'
+import { __rl_api_public,
+         __rl_api_dev_ip }             from '@/lib/constants'
 import { is_account_expired,
          plan_expired_response,
          is_account_banned,
          account_banned_response }     from '@core/security/account_access'
+import { plan_has_api,
+         plan_api_rate_per_window }    from '@/lib/plan_limits'
+import { check_account_api_rate }      from '@core/security/plan_rate_limit'
 
 // - state-changing methods. when the owning account's plan has expired these are rejected (the     - \\
 // - account is read-only); GET + other safe reads still pass so the bot can keep serving lookups.   - \\
@@ -91,9 +95,20 @@ export async function api_key_gate(
   bucket: string,
 ): Promise<api_key_gate_ok | api_key_gate_err> {
 
-  const ip   = middleware.get_client_ip(req)
-  const rl   = rate_limit.check_rate_limit(`${bucket}:${ip}`, __rl_api_public.window_ms, __rl_api_public.max)
-  const hdrs = rate_limit.rate_limit_headers(__rl_api_public.max, rl.remaining, rl.reset_ms)
+  const ip    = middleware.get_client_ip(req)
+  const token = read_bearer(req)
+
+  // - the developer API path (64-hex tokens) is throttled per-account by plan (Pro 60/s, Pro+ 120/s, - \\
+  // - Max none) further below. here it gets only a coarse per-IP burst guard sized above Pro+ so it    - \\
+  // - never caps a legit client — it just bounds junk-token floods before the token-hash lookup.       - \\
+  // - every other caller (32-hex bot login key, missing / malformed tokens) keeps the public bucket.   - \\
+  const __is_dev_token = token !== null && __is_hex_64(token)
+  const __ip_bucket    = __is_dev_token ? __rl_api_dev_ip : __rl_api_public
+  // - separate key namespace for the dev path so its 1s/200 window never collides with the public  - \\
+  // - 60s/60 window on the same (bucket, ip) — the two are evaluated with different limits.          - \\
+  const __ip_key       = __is_dev_token ? `${bucket}:dev:${ip}` : `${bucket}:${ip}`
+  const rl   = rate_limit.check_rate_limit(__ip_key, __ip_bucket.window_ms, __ip_bucket.max)
+  const hdrs = rate_limit.rate_limit_headers(__ip_bucket.max, rl.remaining, rl.reset_ms)
 
   if (!rl.allowed) {
     return {
@@ -105,7 +120,6 @@ export async function api_key_gate(
     }
   }
 
-  const token = read_bearer(req)
   if (!token) {
     return {
       ok      : false,
@@ -232,6 +246,39 @@ export async function api_key_gate(
   // - hwid, etc.). reads (GET) pass through. always fresh — the account row was just fetched.       - \\
   if (__mutating_methods.has(req.method) && is_account_expired(account.expiry_date_unix)) {
     return { ok: false, response: plan_expired_response(hdrs) }
+  }
+
+  // - REST API access is a paid feature (Pro+). gate ONLY the developer-token path — first-party bot - \\
+  // - traffic (32-hex login key + shared secret) is infra, not a sold API surface, so it stays open.  - \\
+  // - enforcement here (not just at mint time) covers existing tokens after a plan downgrade.          - \\
+  if (__is_dev_token) {
+    if (!plan_has_api(account.plan)) {
+      return {
+        ok      : false,
+        response: NextResponse.json(
+          models.err_response('REST API access requires the Pro plan or higher — upgrade at /pricing', 'API_ACCESS_REQUIRED'),
+          { status: 403, headers: hdrs },
+        ),
+      }
+    }
+
+    // - per-account / per-plan throttle (Pro 60/20s, Pro+ 120/20s, Max unlimited). Redis-backed;      - \\
+    // - degrades to in-memory. on success we surface the per-plan budget headers so clients self-pace. - \\
+    const __cap = plan_api_rate_per_window(account.plan)
+    const __ar  = await check_account_api_rate(account.id, __cap)
+    if (!__ar.allowed) {
+      const __ar_hdrs = rate_limit.rate_limit_headers(__cap, __ar.remaining, __ar.reset_ms)
+      return {
+        ok      : false,
+        response: NextResponse.json(
+          models.err_response('API rate limit exceeded for your plan', 'RATE_LIMIT'),
+          { status: 429, headers: __ar_hdrs },
+        ),
+      }
+    }
+    if (Number.isFinite(__cap)) {
+      return { ok: true, account, hdrs: rate_limit.rate_limit_headers(__cap, __ar.remaining, __ar.reset_ms) }
+    }
   }
 
   return { ok: true, account, hdrs }

@@ -5,6 +5,8 @@ import * as models                  from '@/models'
 import * as env                     from '@/lib/env'
 import * as rate_limit              from '@core/security/rateLimit'
 import * as audit                   from '@core/logger/audit'
+import * as accounts                from '@core/database/dal/accounts'
+import { plan_has_api }             from '@/lib/plan_limits'
 import { get_supabase }             from '@core/database/supabase'
 
 // !!! DB-BACKED STORE !!! \\
@@ -119,6 +121,17 @@ export async function handle_developers_apitoken_post(req: NextRequest): Promise
   const user_id = await get_user_id(req)
   if (!user_id) {
     return NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401 })
+  }
+
+  // - plan gate: REST API access (developer tokens) is Pro+. block minting on free/starter so the   - \\
+  // - paywall is enforced at creation, not just at use time. the apiKeyAuth gate re-checks on every   - \\
+  // - call so a later downgrade also stops existing tokens.                                           - \\
+  const __acct = await accounts.account_by_id(user_id)
+  if (!__acct || !plan_has_api(__acct.plan)) {
+    return NextResponse.json(
+      models.err_response('REST API access requires the Pro plan or higher — upgrade at /pricing', 'API_ACCESS_REQUIRED'),
+      { status: 403 },
+    )
   }
 
   // - per-account mint rate-limit: 10 tokens per 15 minutes. discourages hot-loop abuse without   - \\

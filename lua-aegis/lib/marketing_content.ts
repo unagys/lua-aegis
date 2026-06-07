@@ -158,6 +158,7 @@ export const MARKETING_PRICING = {
         { icon: 'folder',     label: '5 project folders'        },
         { icon: 'crown',      label: 'Free-For-All mode'        },
         { icon: 'user-block', label: 'Custom shutdown messages' },
+        { icon: 'bolt',       label: 'REST API — 60 / 20s'      },
       ],
     },
     {
@@ -175,6 +176,7 @@ export const MARKETING_PRICING = {
         { icon: 'shield', label: '2,000 obfuscations / month'  },
         { icon: 'code',   label: '25 active scripts'           },
         { icon: 'folder', label: '15 project folders'          },
+        { icon: 'bolt',   label: 'REST API — 120 / 20s'        },
       ],
     },
     {
@@ -191,6 +193,7 @@ export const MARKETING_PRICING = {
         { icon: 'key',        label: '150,000 active keys'         },
         { icon: 'infinity',   label: 'Unlimited obfuscations'      },
         { icon: 'folder',     label: 'Unlimited scripts + folders' },
+        { icon: 'server',     label: 'REST API — no rate limit'    },
         { icon: 'bolt',       label: 'Priority developer access'   },
         { icon: 'headphones', label: 'Priority support'            },
       ],
@@ -217,15 +220,18 @@ export const MARKETING_PRICING_COMPARISON = {
   taglines: ['Solo', 'Growing', 'Studio', 'Heavy traffic'] as const,
 
   rows: [
-    { label: 'Active keys',             values: ['500', '2,000', '15,000', '150,000']   },
-    { label: 'Obfuscations / month',    values: ['100', '500', '2,000', 'Unlimited']    },
-    { label: 'Active scripts',          values: ['4', '10', '25', 'Unlimited']          },
-    { label: 'Project folders',         values: ['1', '5', '15', 'Unlimited']           },
-    { label: 'Developer access',        values: ['Full', 'Full', 'Full', 'Priority']    },
-    { label: 'Webhook integrations',    values: [true, true, true, true]                },
-    { label: 'Free-For-All mode',       values: [false, true, true, true]               },
-    { label: 'Custom shutdown message', values: [false, true, true, true]               },
-    { label: 'Priority support',        values: [false, false, false, true]             },
+    { label: 'Active keys',             values: ['500', '2,000', '15,000', '150,000']          },
+    { label: 'Obfuscations / month',    values: ['100', '500', '2,000', 'Unlimited']           },
+    { label: 'Active scripts',          values: ['4', '10', '25', 'Unlimited']                 },
+    { label: 'Project folders',         values: ['1', '5', '15', 'Unlimited']                  },
+    { label: 'Reward checkpoints',      values: ['15', '50', '70', 'Unlimited']                },
+    { label: 'Free-For-All mode',       values: [false, true, true, true]                      },
+    { label: 'Webhook integrations',    values: [true, true, true, true]                       },
+    { label: 'Custom shutdown message', values: [false, true, true, true]                      },
+    { label: 'Dashboard access',        values: ['Full', 'Full', 'Full', 'Priority']           },
+    { label: 'REST API access',         values: [false, true, true, true]                      },
+    { label: 'API rate limit',          values: [false, '60 / 20s', '120 / 20s', 'No limit']   },
+    { label: 'Priority support',        values: [false, false, false, true]                    },
   ] satisfies MarketingComparisonRow[],
 }
 

@@ -10,6 +10,8 @@ export interface plan_limit_row {
   checkpoints        : number   // - 0 for free (feature locked); Infinity for max - \\
   ffa_mode           : boolean
   registered_visitors: number   // - reward funnel visitor cap. 0 for free. - \\
+  api_access         : boolean  // - can mint + use developer API tokens. false for free/starter. - \\
+  api_rate_per_window: number   // - per-account REST API ceiling per 20s window. 0 = no access; Infinity = max. - \\
 }
 
 export const PLAN_LIMITS: Record<account_plan, plan_limit_row> = {
@@ -21,6 +23,8 @@ export const PLAN_LIMITS: Record<account_plan, plan_limit_row> = {
     checkpoints        : 0,
     ffa_mode           : false,
     registered_visitors: 0,
+    api_access         : false,
+    api_rate_per_window: 0,
   },
   starter: {
     active_keys        : 500,
@@ -30,6 +34,8 @@ export const PLAN_LIMITS: Record<account_plan, plan_limit_row> = {
     checkpoints        : 15,
     ffa_mode           : false,
     registered_visitors: 125_000,
+    api_access         : false,
+    api_rate_per_window: 0,
   },
   pro: {
     active_keys        : 2_000,
@@ -39,6 +45,8 @@ export const PLAN_LIMITS: Record<account_plan, plan_limit_row> = {
     checkpoints        : 50,
     ffa_mode           : true,
     registered_visitors: 200_000,
+    api_access         : true,
+    api_rate_per_window: 60,
   },
   pro_plus: {
     active_keys        : 15_000,
@@ -48,6 +56,8 @@ export const PLAN_LIMITS: Record<account_plan, plan_limit_row> = {
     checkpoints        : 70,
     ffa_mode           : true,
     registered_visitors: 200_000,
+    api_access         : true,
+    api_rate_per_window: 120,
   },
   max: {
     active_keys        : 150_000,
@@ -57,6 +67,8 @@ export const PLAN_LIMITS: Record<account_plan, plan_limit_row> = {
     checkpoints        : Infinity,
     ffa_mode           : true,
     registered_visitors: 200_000,
+    api_access         : true,
+    api_rate_per_window: Infinity,
   },
 }
 
@@ -170,6 +182,28 @@ export function plan_active_keys_cap(plan: account_plan): number {
 export function plan_obfuscations_cap(plan: account_plan): number {
 
   return PLAN_LIMITS[plan].obfuscations_mo
+
+}
+
+/**
+ * @description whether the plan can mint + use developer REST API tokens. false for free/starter.
+ * @param {account_plan} plan
+ * @returns {boolean}
+ */
+export function plan_has_api(plan: account_plan): boolean {
+
+  return PLAN_LIMITS[plan].api_access
+
+}
+
+/**
+ * @description per-account REST API request ceiling per 20s window. 0 = no access; Infinity = no limit (max).
+ * @param {account_plan} plan
+ * @returns {number}
+ */
+export function plan_api_rate_per_window(plan: account_plan): number {
+
+  return PLAN_LIMITS[plan].api_rate_per_window
 
 }
 
