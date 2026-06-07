@@ -263,16 +263,26 @@ export default function LoaderPage() {
 
   }, [load])
 
-  // - auto-open "Loader update available" ONLY for a genuinely new pending build. the last-shown   - \\
-  // - version is persisted in localStorage, so reopening / reloading the page with the same staged  - \\
-  // - build no longer re-pops the modal — it fires once per actually-newer loader.                  - \\
+  // - auto-open "Loader update available" ONLY for a genuinely NEW pending build, i.e. one whose    - \\
+  // - version is newer than the LIVE loader. a stale pending whose version <= live (a leftover       - \\
+  // - staged build that was never published) must NOT pop. additionally the last-shown version is    - \\
+  // - persisted in localStorage so reloading with the same new build doesn't re-pop — it fires once  - \\
+  // - per actually-newer loader.                                                                     - \\
   useEffect(() => {
 
     const __pv = status?.pending?.version ?? null
+    const __lv = status?.live?.version    ?? null
     if (!__pv || __seen_pending.current === __pv) return
 
+    // - not an update unless the pending build is strictly newer than what's live. silences stale    - \\
+    // - pending rows older than (or equal to) the current live loader.                              - \\
+    if (__lv != null && __pv <= __lv) {
+      __seen_pending.current = __pv
+      return
+    }
+
     // - first run this mount: hydrate the acknowledged version from storage so a reload with the    - \\
-    // - same (or older) staged build stays quiet. only a strictly-newer pending version pops.       - \\
+    // - same staged build stays quiet. only a not-yet-dismissed newer pending pops.                 - \\
     if (__seen_pending.current === null) {
       const __stored = Number(window.localStorage.getItem(__SEEN_PENDING_KEY))
       if (Number.isFinite(__stored) && __stored >= __pv) {
@@ -285,7 +295,7 @@ export default function LoaderPage() {
     try { window.localStorage.setItem(__SEEN_PENDING_KEY, String(__pv)) } catch { /* private mode — skip persistence */ }
     __pending_modal.open()
 
-  }, [status?.pending?.version, __pending_modal])
+  }, [status?.pending?.version, status?.live?.version, __pending_modal])
 
   const do_action = useCallback(async (key: string, payload: Record<string, unknown>): Promise<boolean> => {
 

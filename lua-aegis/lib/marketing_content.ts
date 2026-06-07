@@ -198,6 +198,37 @@ export const MARKETING_PRICING = {
   ] satisfies MarketingPricingTier[],
 }
 
+// !!! PRICING COMPARISON TABLE (pricing page only) !!! \\
+
+// - side-by-side feature matrix shown under the tier cards on `/pricing`. column order tracks  - \\
+// -  MARKETING_PRICING.tiers (Starter, Pro, Pro+, Max). a cell is either a literal string, `true`  - \\
+// -  (included → check), or `false` (not included → dash). every value here is derived from the      - \\
+// -  tier feature lists above — keep the two in sync when limits change.                              - \\
+
+export type MarketingComparisonCell = string | boolean
+
+export interface MarketingComparisonRow {
+  label : string
+  values: [MarketingComparisonCell, MarketingComparisonCell, MarketingComparisonCell, MarketingComparisonCell]
+}
+
+export const MARKETING_PRICING_COMPARISON = {
+  // - short qualifier under each tier name in the table header. tracks the tier descriptions. - \\
+  taglines: ['Solo', 'Growing', 'Studio', 'Heavy traffic'] as const,
+
+  rows: [
+    { label: 'Active keys',             values: ['500', '2,000', '15,000', '150,000']   },
+    { label: 'Obfuscations / month',    values: ['100', '500', '2,000', 'Unlimited']    },
+    { label: 'Active scripts',          values: ['4', '10', '25', 'Unlimited']          },
+    { label: 'Project folders',         values: ['1', '5', '15', 'Unlimited']           },
+    { label: 'Developer access',        values: ['Full', 'Full', 'Full', 'Priority']    },
+    { label: 'Webhook integrations',    values: [true, true, true, true]                },
+    { label: 'Free-For-All mode',       values: [false, true, true, true]               },
+    { label: 'Custom shutdown message', values: [false, true, true, true]               },
+    { label: 'Priority support',        values: [false, false, false, true]             },
+  ] satisfies MarketingComparisonRow[],
+}
+
 // !!! FAQ (section 7) !!! \\
 
 export interface MarketingFAQItem {

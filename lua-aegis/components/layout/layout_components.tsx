@@ -32,16 +32,10 @@ import { Drawer, useOverlayState } from '@hui-component/drawer'
 
 // !!! SHARED DATA !!! \\
 
-const __resources = [
-  { label: 'Changelogs', href: '/changelogs' },
-  { label: 'Docs',       href: '/docs'       },
-  { label: 'Blog',       href: '/blog'       },
-]
-
 const __nav_links = [
   { label: 'Dashboard', href: '/dashboard' },
   { label: 'Pricing',   href: '/pricing'   },
-  { label: 'Product',   href: '/product'   },
+  { label: 'Docs',      href: '/docs'      },
 ]
 
 // - shared spring for the mobile push-drawer (page card + topbar move in lockstep). slightly        - \\
@@ -191,29 +185,6 @@ export function Navbar() {
                 {link.label}
               </Link>
             ))}
-
-            {/* - resources popover - */}
-            <Popover>
-              <Popover.Trigger>
-                <button aria-label="Resources" className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[13px] font-medium text-white/40 hover:text-white/70 hover:bg-white/[0.04] transition-all duration-150">
-                  Resources
-                  <AltArrowDown size={10} color="currentColor" />
-                </button>
-              </Popover.Trigger>
-              <Popover.Content aria-label="Resources menu">
-                <div className="flex flex-col gap-0.5 p-1 min-w-[10rem]">
-                  {__resources.map(item => (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      className="flex items-center px-3 py-2 rounded-lg text-[13px] text-foreground/40 hover:text-foreground/70 hover:bg-foreground/[0.04] transition-colors"
-                    >
-                      {item.label}
-                    </Link>
-                  ))}
-                </div>
-              </Popover.Content>
-            </Popover>
           </div>
 
           {/* - right side - */}
@@ -725,7 +696,7 @@ const UserSection = memo(function UserSection({
 // - now ships its own <MarketingNavbar /> — and since the match is `=== p || startsWith(p + '/')`, - \\
 // - listing '/' bails ONLY on the exact root, not on every route. /terms, /privacy-policy, /cookies - \\
 // - live in the (marketing) group and inherit MarketingNavbar too, so they bail here as well.        - \\
-const __DEV_TOPBAR_HIDDEN_PREFIXES = ['/', '/rewards-flow', '/ad-reward', '/terms', '/privacy-policy', '/cookies', '/docs']
+const __DEV_TOPBAR_HIDDEN_PREFIXES = ['/', '/rewards-flow', '/ad-reward', '/terms', '/privacy-policy', '/cookies', '/docs', '/pricing']
 
 // - dashboard routes get the left full-height mobile drawer (DashboardMobileDrawer); everything    - \\
 // - else keeps the bottom-sheet. /project is intentionally excluded — those pages own their mobile - \\
@@ -850,29 +821,6 @@ export function Topbar({
                 {link.label}
               </Link>
             ))}
-
-            {/* - resources popover - */}
-            <Popover>
-              <Popover.Trigger>
-                <button aria-label="Resources" className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[13px] font-medium text-white/45 hover:text-white/75 hover:bg-white/[0.05] transition-all duration-150">
-                  Resources
-                  <AltArrowDown size={10} color="currentColor" />
-                </button>
-              </Popover.Trigger>
-              <Popover.Content aria-label="Resources menu">
-                <div className="flex flex-col gap-0.5 p-1 min-w-[10rem]">
-                  {__resources.map(item => (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      className="flex items-center px-3 py-2 rounded-lg text-[13px] text-foreground/40 hover:text-foreground/70 hover:bg-foreground/[0.05] transition-colors"
-                    >
-                      {item.label}
-                    </Link>
-                  ))}
-                </div>
-              </Popover.Content>
-            </Popover>
           </div>
 
           {/* - right: user section (memoized) + non-dashboard open-drawer button (far right) - */}
@@ -945,17 +893,6 @@ export function Topbar({
                               ? 'bg-white/[0.07] text-foreground/85'
                               : 'text-foreground/45 hover:bg-white/[0.04] hover:text-foreground/70',
                           )}
-                        >
-                          {link.label}
-                        </Link>
-                      ))}
-                      <p className="px-3 pb-1 pt-4 text-[11px] font-medium text-foreground/20 tracking-wide uppercase">Resources</p>
-                      {__resources.map(link => (
-                        <Link
-                          key={link.href}
-                          href={link.href}
-                          onClick={mobile_nav_state.close}
-                          className="flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-[14px] text-foreground/45 hover:bg-white/[0.04] hover:text-foreground/70 transition-colors"
                         >
                           {link.label}
                         </Link>
