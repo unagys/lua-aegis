@@ -1,8 +1,14 @@
 name: deploy
 
-# - auto-deploy on push to main: SSH into the VPS and run the on-box deploy script (git pull +     - \\
-# - build + pm2 reload). build happens on the VPS; only SSH creds live in GitHub secrets. no        - \\
-# - untrusted event input is interpolated into any run step.                                         - \\
+# - auto-deploy on push to main via a SELF-HOSTED runner that lives ON the VPS. the runner makes      - \\
+# - OUTBOUND long-poll connections to GitHub, so there is NO inbound SSH for Hostinger's firewall to   - \\
+# - drop. the old appleboy/ssh-action approach failed permanently with "dial tcp ***:22: i/o timeout"  - \\
+# - because GitHub-hosted runner egress IPs are blocked at the VPS (port 22 only accepts the owner IP). - \\
+# - retrying from different GH runner IPs never helped — every one is blocked. this removes the inbound  - \\
+# - dependency entirely. the job just runs the on-box deploy script, which does its own                  - \\
+# - git reset --hard origin/main + selective build + pm2 reload in /srv/lua-aegis.                        - \\
+# -                                                                                                        - \\
+# - one-time VPS setup (over the owner's own working SSH): see deploy/SELF_HOSTED_RUNNER.md               - \\
 on:
   push:
     branches: [main]
@@ -14,72 +20,10 @@ concurrency:
 
 jobs:
   deploy:
-    runs-on: ubuntu-latest
+    # - targets the runner registered on the VPS with the `lua-aegis-vps` label. NO actions/checkout — - \\
+    # - deploy.sh operates on the real deployment tree (/srv/lua-aegis), not the runner's work dir.    - \\
+    runs-on: [self-hosted, lua-aegis-vps]
+    timeout-minutes: 30
     steps:
-      - name: Guard - skip if VPS secrets not set
-        id: guard
-        env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-        run: |
-          if [ -z "$VPS_HOST" ]; then
-            echo "VPS_HOST secret missing - skipping (add repo secrets to enable auto-deploy)."
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      # - retry pattern: occasional "dial tcp ***:22: i/o timeout" on a runner whose SYN packet got    - \\
-      # - dropped before the VPS responded. SSH itself works (other runners on the same workflow run    - \\
-      # - connect successfully), so retry is the right answer, not a route change. up to 3 attempts     - \\
-      # - with backoff; deploy.sh is idempotent (git reset --hard + atomic .next swap) so a partial      - \\
-      # - first attempt doesn't poison the next.                                                          - \\
-      - name: Deploy over SSH (attempt 1)
-        id: deploy_a1
-        if: steps.guard.outputs.ready == 'true'
-        continue-on-error: true
-        uses: appleboy/ssh-action@v1.2.0
-        with:
-          host:     ${{ secrets.VPS_HOST }}
-          username: ${{ secrets.VPS_USER }}
-          key:      ${{ secrets.VPS_SSH_KEY }}
-          port:     ${{ secrets.VPS_PORT || 22 }}
-          timeout:  60s
-          command_timeout: 20m
-          script_stop: true
-          script: bash /srv/lua-aegis/deploy/deploy.sh
-
-      - name: Wait before retry (a2)
-        if: steps.guard.outputs.ready == 'true' && steps.deploy_a1.outcome == 'failure'
-        run: sleep 30
-
-      - name: Deploy over SSH (attempt 2)
-        id: deploy_a2
-        if: steps.guard.outputs.ready == 'true' && steps.deploy_a1.outcome == 'failure'
-        continue-on-error: true
-        uses: appleboy/ssh-action@v1.2.0
-        with:
-          host:     ${{ secrets.VPS_HOST }}
-          username: ${{ secrets.VPS_USER }}
-          key:      ${{ secrets.VPS_SSH_KEY }}
-          port:     ${{ secrets.VPS_PORT || 22 }}
-          timeout:  60s
-          command_timeout: 20m
-          script_stop: true
-          script: bash /srv/lua-aegis/deploy/deploy.sh
-
-      - name: Wait before retry (a3)
-        if: steps.guard.outputs.ready == 'true' && steps.deploy_a1.outcome == 'failure' && steps.deploy_a2.outcome == 'failure'
-        run: sleep 60
-
-      - name: Deploy over SSH (attempt 3)
-        if: steps.guard.outputs.ready == 'true' && steps.deploy_a1.outcome == 'failure' && steps.deploy_a2.outcome == 'failure'
-        uses: appleboy/ssh-action@v1.2.0
-        with:
-          host:     ${{ secrets.VPS_HOST }}
-          username: ${{ secrets.VPS_USER }}
-          key:      ${{ secrets.VPS_SSH_KEY }}
-          port:     ${{ secrets.VPS_PORT || 22 }}
-          timeout:  60s
-          command_timeout: 20m
-          script_stop: true
-          script: bash /srv/lua-aegis/deploy/deploy.sh
+      - name: Deploy on VPS (git pull + selective build + pm2 reload)
+        run: bash /srv/lua-aegis/deploy/deploy.sh
