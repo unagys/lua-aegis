@@ -561,6 +561,18 @@ export async function middleware(req: NextRequest) {
       return NextResponse.redirect(`${env.docs_url}/docs`, 308)
     }
 
+    // - AI / curl friendliness: if the caller doesn't ask for HTML (curl, AI crawlers, wget,        - \\
+    // - LLM scrapers), rewrite to /docs/raw/* which serves the MDX source as text/markdown.         - \\
+    // - browsers always send Accept: text/html so they never hit this branch.                         - \\
+    if (__sub === 'docs' && __is_docs_path(pathname)) {
+      const __accept = req.headers.get('accept') ?? ''
+      if (!__accept.includes('text/html')) {
+        const __slug    = pathname.slice('/docs'.length) // '' | '/get-started' | '/api-reference/...'
+        const __raw_url = new URL(`/docs/raw${__slug}`, req.url)
+        return NextResponse.rewrite(__raw_url)
+      }
+    }
+
     // - redirect subdomain root → bounce to the main marketing site. someone landing on              - \\
     // - redirect.luaegis.net with no path has no useful destination; send them home.                 - \\
     if (__sub === 'redirect' && pathname === '/') {

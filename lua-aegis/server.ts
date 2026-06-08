@@ -20,6 +20,7 @@ import {
   notify_shutdown,
   notify_ping,
   update_last_pong,
+  is_app_alive,
   ws_count,
 }                                    from '@core/realtime/ws_registry'
 import {
@@ -523,6 +524,20 @@ async function __boot() {
             // - frame received — sending one envelope per 25s keeps the watchdog quiet.            - \\
             try { ws.ping() } catch { clearInterval(__ping_iv); return }
             notify_ping(__session_id)
+
+            // - liveness gate: a Roblox client that vanished ungracefully (crash / network drop, no   - \\
+            // - TCP FIN) leaves the socket OPEN server-side for minutes. without this the refresh below - \\
+            // - would keep pushing expires_at every 25s → the user shows "online" forever even after    - \\
+            // - they're gone. is_app_alive turns false once no pong has arrived for 60s (~2 missed ping  - \\
+            // - cycles); we then terminate the zombie socket and STOP refreshing so expires_at lapses    - \\
+            // - on its own. we do NOT force-expire — a live-but-WS-degraded client recovers via its HTTP - \\
+            // - heartbeat fallback, which refreshes the row legitimately (avoids false-kicking it).      - \\
+            if (!is_app_alive(__session_id)) {
+              console.log(`[ - SERVER - ] WS pong timeout → terminating zombie socket session=${__session_id}`)
+              try { ws.terminate() } catch { /* best-effort */ }
+              clearInterval(__ping_iv)
+              return
+            }
 
             void (async () => {
 
