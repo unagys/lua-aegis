@@ -215,14 +215,36 @@ function SidebarInner() {
 }
 
 /**
+ * @description placeholder that holds the sidebar's dimensions while SidebarInner suspends during
+ *   page navigation (triggered by useSearchParams in useProjectSubNav). same width + sticky so the
+ *   main content column doesn't shift when transitioning between pages.
+ */
+function SidebarFallback() {
+  return (
+    <aside className="hidden sm:flex flex-col w-52 shrink-0 sticky top-24 gap-0.5" aria-hidden>
+      <div className="flex items-center gap-4 pb-5 mb-1">
+        <Skeleton className="w-16 h-16 rounded-2xl shrink-0" />
+        <div className="min-w-0 flex-1 space-y-2">
+          <Skeleton className="w-28 h-5 rounded-md" />
+          <Skeleton className="w-12 h-5 rounded-full" />
+        </div>
+      </div>
+      {[80, 72, 64, 72, 80].map((w, i) => (
+        <Skeleton key={i} className="h-8 rounded-lg" style={{ width: `${w}%` }} />
+      ))}
+    </aside>
+  )
+}
+
+/**
  * @description public wrapper — adds the Suspense boundary required by Next 16 around any tree that
- *   transitively calls useSearchParams (we do, via useResolvedNav → useProjectSubNav). fallback is
- *   `null` so layouts don't get a layout-shift skeleton on the prerender → hydrate transition.
+ *   transitively calls useSearchParams (we do, via useResolvedNav → useProjectSubNav). fallback renders
+ *   a skeleton that holds the sidebar's space so the layout doesn't shift on page navigation.
  * @returns {JSX.Element}
  */
 export function Sidebar() {
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<SidebarFallback />}>
       <SidebarInner />
     </Suspense>
   )
