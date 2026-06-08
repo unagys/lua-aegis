@@ -27,11 +27,12 @@ function __with_components(url: string): string {
 /**
  * @description send "HWID Reset!" alert to a Discord webhook. fired AFTER a deferred reset rebinds
  *   at /v9/init — the owner sees BOTH the cleared HWID and the freshly-bound one in the same
- *   payload, plus a 3-row Action Fingerprint emoji block for visual key-sharing detection.
- *   (Roblox-UID row is intentionally omitted: that value lands at /v9/start, after this alert fires.)
+ *   payload, plus a 4-row Action Fingerprint emoji block for visual key-sharing detection.
+ *   (Roblox UID comes from the user's lifetime roblox_uids registry — last seen — since the current
+ *   execution's UID lands at /v9/start; empty registry renders an all-blank row.)
  * @param {string} url - discord webhook url from project.settings.alert_logs_wh
  * @param {{ cleared_hwid, new_hwid, total_resets, discord_id, executor, user_key, script_name,
- *           script_id, fingerprint_inputs: { country, executor, ip } }} data
+ *           script_id, fingerprint_inputs: { country, executor, ip, roblox_uid } }} data
  * @returns {Promise<void>}
  */
 export async function send_hwid_reset_alert_webhook(
@@ -46,9 +47,10 @@ export async function send_hwid_reset_alert_webhook(
     script_name        : string
     script_id          : string
     fingerprint_inputs : {
-      country : string
-      executor: string
-      ip      : string
+      country   : string
+      executor  : string
+      ip        : string
+      roblox_uid: string
     }
   },
 ): Promise<void> {
@@ -68,6 +70,7 @@ export async function send_hwid_reset_alert_webhook(
     `${fingerprint_row(__fp.country)} → Country`,
     `${fingerprint_row(__fp.executor)} → Executor Name`,
     `${fingerprint_row(__fp.ip)} → IP Address`,
+    `${fingerprint_row(__fp.roblox_uid)} → Roblox Account ID`,
   ].join('\n')
 
   const payload = {

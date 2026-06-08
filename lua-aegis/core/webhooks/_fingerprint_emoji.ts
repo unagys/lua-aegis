@@ -4,12 +4,12 @@
 
 import { createHash } from 'node:crypto'
 
-// - 7-color palette. ⬛ acts as the "blank" slot (≈1/7 chance per cell) so rows feel sparser. - \\
-const __palette = ['🟥', '🟦', '🟩', '🟨', '🟧', '🟪', '⬛'] as const
+// - 5 colors + 5 black (50% black) — keeps rows sparse + easy to eyeball-compare. ⬛ = blank slot. - \\
+const __palette = ['🟥', '🟦', '🟩', '🟨', '🟪', '⬛', '⬛', '⬛', '⬛', '⬛'] as const
 
 /**
  * @description build a deterministic 6-emoji block from an arbitrary string input.
- *   SHA-1 hash → first 6 bytes → each byte mod 7 indexes the palette. used per-field
+ *   SHA-1 hash → first 6 bytes → each byte mod palette length indexes the palette. used per-field
  *   (region, executor, IP, Roblox UID) in the whitelisted execution-log webhook so the
  *   owner can eyeball-correlate fingerprints across multiple executions without leaking
  *   the underlying values.

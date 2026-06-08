@@ -658,9 +658,11 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
                 script_name        : script_row?.name ?? script_uuid,
                 script_id          : script_uuid,
                 fingerprint_inputs : {
-                  country : __ip_country.toUpperCase(),
-                  executor: typeof body.d === 'string' ? body.d : '',
-                  ip      : ip_hash,
+                  country   : __ip_country.toUpperCase(),
+                  executor  : typeof body.d === 'string' ? body.d : '',
+                  ip        : ip_hash,
+                  // - last-seen Roblox UID from the lifetime registry; '' → all-blank row. - \\
+                  roblox_uid: ((__user_row as { roblox_uids?: string[] }).roblox_uids ?? []).at(-1) ?? '',
                 },
               })
             } catch (e) { console.log('[ - V9_INIT - ] hwid_reset alert fire failed:', (e as Error).message) }
