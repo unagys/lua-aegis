@@ -132,7 +132,11 @@ const __default_options: LuraphOptionList = {
   // - + format-2 remain. trade: logic is easier to devirtualize. flip back via LURAPH_OPTIONS if leak   - \\
   // - pressure outweighs load time. takes effect on the NEXT (re)obfuscation only.                       - \\
   INTENSE_VM_STRUCTURE     : false,
-  VM_COMPRESSION           : true,
+  // - compression off (2026-06-09): purely shrinks the output blob (download size), not a protection - \\
+  // - layer. with INTENSE already off, the load-time cost is the pure-Lua decompress + loadstring of  - \\
+  // - the blob — dropping compression skips one runtime decompress step. trade: bigger blob on the    - \\
+  // - wire (network was never the bottleneck). flip back via LURAPH_OPTIONS if wire size matters more. - \\
+  VM_COMPRESSION           : false,
 
   // - anti-debug - \\
   DISABLE_LINE_INFORMATION : true,
