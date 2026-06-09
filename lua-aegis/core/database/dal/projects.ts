@@ -178,12 +178,13 @@ export async function project_update(
 }
 
 /**
- * @description create a new script in a project
- * @param {Omit<script_row, 'id' | 'created_at' | 'updated_at'>} params
+ * @description create a new script in a project. weave_local_uw is omitted from the insert — it has a
+ *   DB DEFAULT (false) and is set later by obfuscate_and_store when the blob is woven with the flag on.
+ * @param {Omit<script_row, 'id' | 'created_at' | 'updated_at' | 'weave_local_uw'>} params
  * @returns {Promise<script_row>}
  */
 export async function script_create(
-  params: Omit<script_row, 'id' | 'created_at' | 'updated_at'>,
+  params: Omit<script_row, 'id' | 'created_at' | 'updated_at' | 'weave_local_uw'>,
 ): Promise<script_row> {
 
   const { data, error } = await get_supabase()
@@ -471,6 +472,10 @@ export async function script_set_wrap_artifacts(
       obf_build           : null,
       obf_weave           : false,
       weave_id            : null,
+      // - reset the local-uw flag too: a re-wrap invalidates the woven blob, so the row is un-woven    - \\
+      // - until obfuscate_and_store re-sets it. harmless either way (/start gates on obf_weave && this), - \\
+      // - but keeps the row consistent if the following obfuscation step fails.                          - \\
+      weave_local_uw      : false,
     })
     .eq('id',         script_id)
     .eq('project_id', project_id)
@@ -509,6 +514,7 @@ export async function script_set_obfuscated_artifacts(
     obf_build          ?: string | null
     obf_weave          ?: boolean
     weave_id           ?: string | null
+    weave_local_uw     ?: boolean
   },
 ): Promise<script_row> {
 

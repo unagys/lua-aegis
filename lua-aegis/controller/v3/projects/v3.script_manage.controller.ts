@@ -18,7 +18,7 @@ import { script_cache_invalidate }    from '@core/cache/script_cache'
 import { account_details_cache_invalidate } from '@core/cache/account_details_cache'
 import { wrap_script_static }        from '@core/loader/wrap_script'
 import { weave_source, make_sentinel } from '@core/loader/weave'
-import { weave_enabled }             from '@core/loader/weave_flag'
+import { weave_enabled, weave_local_uw_enabled } from '@core/loader/weave_flag'
 import { derive_weave_key }          from '@core/crypto/derive_key'
 import { randomBytes }               from 'node:crypto'
 import { obfuscate_and_store,
@@ -327,8 +327,11 @@ export async function handle_patch_script(
         return plan_enforcement.plan_limit_response('Monthly obfuscation limit reached for your plan. Upgrade or wait for the reset.', hdrs)
       }
       const __obf = await obfuscate_and_store(project.id, script_uuid, wrapped_text, {
-        obf_weave: __obf_weave,
-        weave_id : __weave_id,
+        obf_weave     : __obf_weave,
+        weave_id      : __weave_id,
+        // - record whether this re-weave used the SECURE local-__uw delivery, so /start can tell the   - \\
+        // - loader to skip the getgenv().__uw publish for it (per-script leak gate).                    - \\
+        weave_local_uw: __obf_weave && weave_local_uw_enabled(),
       })
       if (!__obf.ok) {
         await plan_enforcement.refund_obfuscation(owner_id)

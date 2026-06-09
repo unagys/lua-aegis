@@ -12,7 +12,7 @@ import { plan_allows_ffa }                from '@/lib/plan_limits'
 import * as plan_enforcement              from '@core/security/plan_enforcement'
 import { wrap_script_static }            from '@core/loader/wrap_script'
 import { weave_source, make_sentinel }   from '@core/loader/weave'
-import { weave_enabled }                 from '@core/loader/weave_flag'
+import { weave_enabled, weave_local_uw_enabled } from '@core/loader/weave_flag'
 import { derive_weave_key }              from '@core/crypto/derive_key'
 import { obfuscate_and_store,
          obfuscate_error_response }      from '@core/loader/luraph'
@@ -136,6 +136,7 @@ export async function handle_create_script(
     injection_id  : string
     obf_weave     : boolean
     weave_id      : string | null
+    weave_local_uw: boolean
   } | null = null
 
   if (file_entry && file_entry.size > 0) {
@@ -202,6 +203,8 @@ export async function handle_create_script(
       injection_id  ,
       obf_weave     : __obf_weave,
       weave_id      : __weave_id,
+      // - did this weave use the SECURE local-__uw delivery? drives the per-script leak gate at /start. - \\
+      weave_local_uw: __obf_weave && weave_local_uw_enabled(),
     }
   }
 
@@ -251,8 +254,9 @@ export async function handle_create_script(
       return plan_enforcement.plan_limit_response('Monthly obfuscation limit reached for your plan. Upgrade or wait for the reset.', hdrs)
     }
     const __obf = await obfuscate_and_store(project.id, row.id, __wrap_artifacts.wrapped_text, {
-      obf_weave: __wrap_artifacts.obf_weave,
-      weave_id : __wrap_artifacts.weave_id,
+      obf_weave     : __wrap_artifacts.obf_weave,
+      weave_id      : __wrap_artifacts.weave_id,
+      weave_local_uw: __wrap_artifacts.weave_local_uw,
     })
     if (!__obf.ok) {
       await plan_enforcement.refund_obfuscation(owner_id)

@@ -3991,12 +3991,19 @@ lua_aegis.bootstrapper.steps = {
         -- - for WOVEN scripts. decrypted in __execute_script (where rk is computed) → feeds the wrapper's  - \\
         -- - __uw decoder so the woven literals resolve. absent → un-woven legacy 1-arg path.               - \\
         local __weave_g = stdlib.type(start_response.g) == 'string' and start_response.g or nil
+        -- - graceful leak gate (P0.2): per-script weave-publish flag. server sends wpl=false ONLY for a   - \\
+        -- - SECURE local-uw woven script → loader must NOT publish getgenv().__uw for it (env-logger leak  - \\
+        -- - closed; the woven body gets __uw via the 2nd vararg instead). absent/true (legacy script OR an - \\
+        -- - old server) → publish stays so the legacy woven body still resolves __uw — default-publish on  - \\
+        -- - uncertainty so a missed case never breaks a script. supersedes the global kill-switch per run. - \\
+        local __weave_pub_legacy = (start_response.wpl ~= false)
 
         ctx.cdn_key    = __cdn_key
         ctx.ws_token   = __ws_token
         ctx.cdn_marker = __cdn_marker
         ctx.reblob     = __reblob
         ctx.weave_g    = __weave_g
+        ctx.weave_publish_legacy = __weave_pub_legacy
 
         -- - stash onto session.info so wrap_script's stage E can verify it. lua_aegis.session.info     - \
         -- - was populated in __build_session_info BEFORE __auth_start runs, so we just patch the field. - \
@@ -4207,12 +4214,13 @@ lua_aegis.bootstrapper.steps = {
         -- - the loader thread is never crashed and never blocks; heartbeat keeps running even when   - \\
         -- - the script yields forever. cdn_key passes as the first arg; the newcclosure wrap on      - \\
         -- - __script_function above is preserved (same ref handed off).                              - \\
-        -- - weave (audit C1.a): publish __uw to getgenv for the woven body. this IS the env-logger LEAK, - \\
-        -- - now gated by the P0.2 kill-switch __sealed_weave_publish (config.weave_publish_global). while - \\
-        -- - true (default) LEGACY-wrapped woven scripts still resolve __uw as a global; the SECURE        - \\
-        -- - local-__uw wrapper (wrap_script.ts) binds it as a chunk-local and does NOT need this. set the - \\
-        -- - flag false at cutover (post canary + full re-upload) to CLOSE the leak; flip back to recover. - \\
-        if __uw_fn and __sealed_weave_publish then
+        -- - weave (audit C1.a): publish __uw to getgenv for the woven body. this IS the env-logger LEAK. - \\
+        -- - now gated PER-SCRIPT: ctx.weave_publish_legacy comes from the /start `wpl` flag — false for a - \\
+        -- - SECURE local-uw woven script (skip publish → leak CLOSED for it; body gets __uw via 2nd       - \\
+        -- - vararg), true/absent for a legacy woven script (publish so its body still resolves __uw → no  - \\
+        -- - break). this closes the leak per-script as scripts migrate to local-uw, with NO forced        - \\
+        -- - re-upload. __sealed_weave_publish (config.weave_publish_global) stays as a global master kill. - \\
+        if __uw_fn and __sealed_weave_publish and ctx.weave_publish_legacy then
             stdlib.pcall(function()
                 local __g = (stdlib.type(getgenv) == 'function') and getgenv() or _G
                 __g['__uw'] = __uw_fn

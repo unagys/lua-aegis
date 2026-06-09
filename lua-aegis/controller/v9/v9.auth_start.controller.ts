@@ -379,6 +379,10 @@ export async function handle_v9_auth_start(
     // - g = per-session weave key W (woven scripts only). loader decrypts with the rk it recomputes. - \\
     const __g_weave_ffa = __weave_field(__script_ffa, session_id, updated_ffa.hwid, __bs_secret)
     if (__g_weave_ffa) __body_ffa.g = __g_weave_ffa
+    // - graceful leak gate (P0.2): tell the loader NOT to publish getgenv().__uw for a SECURE local-uw - \\
+    // - woven script (decoder leak closed). legacy woven → omit wpl → loader keeps publishing (woven   - \\
+    // - body still resolves __uw, no break). only set for woven scripts that are confirmed local-uw.   - \\
+    if (__script_ffa?.obf_weave && __script_ffa?.weave_local_uw) __body_ffa.wpl = false
     return v9.seal_v9_response(
       __body_ffa,
       updated_ffa.key, envelope_key, hdrs,
@@ -605,6 +609,9 @@ export async function handle_v9_auth_start(
   // - g = per-session weave key W (woven scripts only). loader decrypts with the rk it recomputes. - \\
   const __g_weave_wl = __weave_field(__script, session_id, updated.hwid, __bs_secret)
   if (__g_weave_wl) __body_wl.g = __g_weave_wl
+  // - graceful leak gate (P0.2): wpl=false → loader skips the getgenv().__uw publish for this local-uw - \\
+  // - woven script (leak closed). legacy woven → omit → loader keeps publishing (no break). see loader. - \\
+  if (__script?.obf_weave && __script?.weave_local_uw) __body_wl.wpl = false
   return v9.seal_v9_response(
     __body_wl,
     updated.key, envelope_key, hdrs,

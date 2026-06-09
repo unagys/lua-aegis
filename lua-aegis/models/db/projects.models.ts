@@ -67,6 +67,11 @@ export interface script_row {
   // - per-script label for W = HMAC(BS,'weavev1:'+weave_id). false/null = un-woven ("Need Update").    - \\
   obf_weave            : boolean
   weave_id             : string | null
+  // - graceful env-logger leak gate (P0.2): true = this woven blob was built with the SECURE         - \\
+  // - local-__uw delivery (LUA_AEGIS_WEAVE_LOCAL_UW), so the loader must NOT publish getgenv().__uw   - \\
+  // - for it (leak closed). false = legacy getgenv-bridge blob → loader still publishes (no break)    - \\
+  // - until re-upload. DB column DEFAULT false; set true by obfuscate_and_store when weaving w/ flag. - \\
+  weave_local_uw       : boolean
   // - script-wide scheduled restart (independent of session count). per-session metadata.kick_at - \\
   // - is still written for runtime enforcement; this is the dashboard's source of truth.          - \\
   scheduled_restart_at : number | null
