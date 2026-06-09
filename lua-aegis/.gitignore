@@ -46,6 +46,9 @@ core/loader/.format2_min_loader_version
 core/loader/.weave_min_loader_version
 # Obfuscated artifact is built ON THE VPS only — committing a dev-built copy ships a wrong base_url to prod
 core/loader/loader.obfuscated.luau
+# Stale per-request build artifact — patch_loader.ts/build_bootstrap.ts render the patched loader in
+# memory; a committed copy bakes a secret-derived bsdata_hmac_key (= the /init envelope key) into git.
+core/loader/*.patched.lua
 # Versioned build archive + manifest (operator Loader tab / pending-update). built ON THE VPS only — same
 # reason as loader.obfuscated.luau: a committed dev/VPS-built artifact would ship the wrong loader via git.
 core/loader/loader_builds/

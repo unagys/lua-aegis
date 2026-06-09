@@ -170,6 +170,20 @@ interface v9_start_body {
                           // - stable across sessions so /init's pin check doesn't false-mismatch later.   - \\
 }
 
+// - validate session_info.uid as a plausible Roblox UserId (positive integer, no leading zero, <=15   - \\
+// - digits). session_info is AK1-only (outside the envelope HMAC/nonce) so uid is attacker-controllable; - \\
+// - rejecting junk keeps the lifetime users.roblox_uids registry from being poisoned with garbage. a    - \\
+// - present-but-malformed uid falls through to the SAME tamper handling as a stripped uid (kick when    - \\
+// - the cap is configured). RESIDUAL: valid-but-fake numbers still register — fully closing that needs  - \\
+// - a check-without-commit RPC or a /start rate limit (follow-up, not in this change).                  - \\
+function __valid_roblox_uid(raw: unknown): string {
+
+  if (raw == null) return ''
+  const __s = String(raw)
+  return /^[1-9]\d{0,14}$/.test(__s) ? __s : ''
+
+}
+
 /**
  * @description GET /api/v9/auth/start/:session_id — v9 signed handshake (step 2/2).
  *   wire: ?t=<ak1+envelope({sd,va,vb})>&i=<ak1(session_info)>
@@ -410,7 +424,7 @@ export async function handle_v9_auth_start(
   // - what we cap against; new uids only count when they would push the array past the project's     - \\
   // - limit, so re-using an already-registered uid never trips this.                                  - \\
   if (session.user_id && session.project_id) {
-    const __rbx_uid_pf = session_info?.uid != null ? String(session_info.uid) : ''
+    const __rbx_uid_pf = __valid_roblox_uid(session_info?.uid)
     if (__rbx_uid_pf) {
       // - atomic check-AND-register (TOCTOU-safe): the RPC row-locks the user, appends the uid only   - \\
       // - when not-already-present AND under the cap, returns the resulting count (or -1 = over cap).  - \\
@@ -506,7 +520,7 @@ export async function handle_v9_auth_start(
     })
     // - lifetime distinct-Roblox-account registry. survives sessions/activity retention so the - \\
     // - dashboard's total_roblox_accounts doesn't regress when older rows get purged.            - \\
-    const __rbx_uid = session_info?.uid != null ? String(session_info.uid) : ''
+    const __rbx_uid = __valid_roblox_uid(session_info?.uid)
     if (__rbx_uid) void users_dal.user_track_roblox_uid(updated.user_id, __rbx_uid)
   }
 

@@ -57,6 +57,16 @@ export async function handle_script_serve(
     return new NextResponse('session_invalid', { status: 403, headers: hdrs })
   }
 
+  // - cross-protocol guard (mirrors v8.heartbeat.controller.ts:70). v8 script_serve has NO envelope, - \\
+  // - NO nonce, NO HMAC, NO IP/HWID binding — tolerable for v8-issued sessions but for a v9 session   - \\
+  // - it would let anyone who learned the session_id (e.g. from /v9/init plaintext) pull the blob via - \\
+  // - the legacy path, skipping every v9 transport control. v9 rows MUST use /v9/script. the blob is  - \\
+  // - still AK1(…, user_key) so this is defense-in-depth, not a confidentiality fix; generic          - \\
+  // - 'session_invalid' leaks nothing.                                                                 - \\
+  if (session.protocol_version === 'v9') {
+    return new NextResponse('session_invalid', { status: 403, headers: hdrs })
+  }
+
   const now_s = Math.floor(Date.now() / 1000)
   if (session.expires_at < now_s) {
     return new NextResponse('session_expired', { status: 403, headers: hdrs })

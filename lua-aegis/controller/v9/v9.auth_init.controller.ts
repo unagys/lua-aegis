@@ -111,8 +111,27 @@ async function __kick_invalid_signature(
   const script_row = await projects_dal.script_by_id(script_uuid).catch(() => null)
   if (!script_row?.project_id) return v9.v9_unauthorized('envelope_sig', opts, ip_hash)
 
-  // - resolve key best-effort: whitelisted → user_ban + HWID ban; otherwise HWID-only. - \\
+  // - resolve key best-effort to learn whether THIS device is the bound one. - \\
   const __resolved = await resolve_key(k, script_uuid, hwid).catch(() => null)
+
+  // - M-7 PARITY for the envelope_sig path: only ESCALATE to a user-level ban when the request proves - \\
+  // - it came from the bound device (resolved key's stored hwid === the live header hwid). a forged    - \\
+  // - sig from an unbound / different device must NOT ban the key owner — a holder of a leaked/shared  - \\
+  // - key could otherwise brick the owner from any machine (there is no /init rate limit). an attacker - \\
+  // - can't force "proven": matching the stored hash needs a sha256 preimage of the executor           - \\
+  // - fingerprint, and body.h is attacker-controllable so the pin is deliberately NOT trusted here.    - \\
+  const __bound_hwid     = __resolved?.result?.hwid ?? null
+  const __binding_proven = __bound_hwid !== null && __bound_hwid === hwid
+
+  // - HWID-ban only against a REAL executor fingerprint; with no header the hwid is the '?' sentinel   - \\
+  // - which would block every header-less caller on the project for the ban window, so skip it.        - \\
+  const __ban_hwid = __exec_fp ? hwid : null
+
+  // - unproven AND nothing safe to ban → silent 401, no escalation. the actual gate stays the envelope - \\
+  // - HMAC + single-use nonce; the ban was only ever a best-effort tamper signal.                      - \\
+  if (!__binding_proven && !__ban_hwid) {
+    return v9.v9_unauthorized('envelope_sig', opts, ip_hash, { reported_via: 'init_sig', script_uuid })
+  }
 
   return v9.v9_tamper_kick({
     type_code      : 1,
@@ -120,11 +139,11 @@ async function __kick_invalid_signature(
     ip_hash,
     project_id     : script_row.project_id,
     ban_duration_s : blacklist.invalid_signature_ban_seconds(),
-    user_id        : __resolved?.user_id ?? null,
-    hwid_hash      : hwid,
+    user_id        : __binding_proven ? (__resolved?.user_id ?? null) : null,
+    hwid_hash      : __ban_hwid,
     roblox_username: __safe_username(body.u),
     reason_override: blacklist.invalid_signature_reason(),
-    meta           : { reported_via: 'init_sig', script_uuid, key_prefix: k.slice(0, 12) },
+    meta           : { reported_via: 'init_sig', script_uuid, key_prefix: k.slice(0, 12), binding_proven: __binding_proven },
   })
 
 }
