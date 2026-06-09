@@ -617,16 +617,80 @@ async function __boot() {
 
   })
 
-  __http.listen(__port, () => {
-    console.log(`[ - SERVER - ] next + ws ready on http://${__hostname}:${__port} (dev=${__dev})`)
-    // - eager-init Redis at boot so we log connect status (or REDIS_URL-not-set) immediately.       - \\
-    // - return value intentionally unused — lazy callers still pick up the same singleton later.     - \\
-    // - safe to call: get_redis() never throws; null = degrade to PG fallback per nonce_store.       - \\
-    get_redis()
-    // - warn loudly if the session-cache Redis can be wiped wholesale (no AOF / no ceiling / bad      - \\
-    // - eviction policy) — a mass purge stampedes PG and mass-kicks loaders. read-only + non-fatal.   - \\
-    void assert_redis_session_safety().catch(() => {})
+  // - EADDRINUSE resilience: a prior process that exited ungracefully (npm tidak forward SIGTERM ke - \\
+  // - tsx child → node reparented ke PID 1) can keep holding __port for a while. without a handler   - \\
+  // - listen() emits an UNHANDLED 'error' → uncaughtException → pm2 crash-loops, and during that      - \\
+  // - loop the WS keep-alive is down for EVERY active session → mass "Session Expired". the prestart  - \\
+  // - free_port.sh kills the stale listener; this retry absorbs the brief release race so a transient - \\
+  // - hold self-heals in-process instead of crashing.                                                 - \\
+  const __LISTEN_MAX_RETRY = 8
+  const __LISTEN_RETRY_MS  = 1500
+  let   __listen_attempt   = 0
+
+  const __start_listen = (): void => {
+
+    __http.listen(__port, () => {
+      __listen_attempt = 0
+      console.log(`[ - SERVER - ] next + ws ready on http://${__hostname}:${__port} (dev=${__dev})`)
+      // - eager-init Redis at boot so we log connect status (or REDIS_URL-not-set) immediately.       - \\
+      // - return value intentionally unused — lazy callers still pick up the same singleton later.     - \\
+      // - safe to call: get_redis() never throws; null = degrade to PG fallback per nonce_store.       - \\
+      get_redis()
+      // - warn loudly if the session-cache Redis can be wiped wholesale (no AOF / no ceiling / bad      - \\
+      // - eviction policy) — a mass purge stampedes PG and mass-kicks loaders. read-only + non-fatal.   - \\
+      void assert_redis_session_safety().catch(() => {})
+    })
+
+  }
+
+  __http.on('error', (err: NodeJS.ErrnoException) => {
+
+    if (err.code === 'EADDRINUSE' && __listen_attempt < __LISTEN_MAX_RETRY) {
+      __listen_attempt += 1
+      console.log(`[ - SERVER - ] :${__port} busy (EADDRINUSE) — retry ${__listen_attempt}/${__LISTEN_MAX_RETRY} in ${__LISTEN_RETRY_MS}ms (stale process releasing port?)`)
+      setTimeout(__start_listen, __LISTEN_RETRY_MS)
+      return
+    }
+    console.error(`[ - SERVER - ] fatal http server error (${err.code ?? 'unknown'}): ${err.message}`)
+    process.exit(1)
+
   })
+
+  __start_listen()
+
+  // - graceful shutdown: pm2 mengirim SIGTERM saat restart/reload. tanpa handler eksplisit, node     - \\
+  // - di-kill mid-flight, socket WS nyangkut, dan OS bisa nahan __port ke proses berikutnya →         - \\
+  // - EADDRINUSE crash-loop + orphan di :3001 (akar mass session-expiry). tutup WS + http listener    - \\
+  // - biar port lepas segera; hard-exit fallback biar socket nyangkut nggak nahan restart selamanya.  - \\
+  let __shutting_down = false
+
+  const __graceful_shutdown = (__signal: string): void => {
+
+    if (__shutting_down) return
+    __shutting_down = true
+    console.log(`[ - SERVER - ] ${__signal} received — closing WS + http (graceful)`)
+
+    // - drop every live WS so its handleUpgrade socket doesn't keep the http server open. - \\
+    try {
+      for (const __client of __wss.clients) { try { __client.terminate() } catch { /* best-effort */ } }
+      __wss.close()
+    } catch { /* best-effort */ }
+
+    __http.close(() => {
+      console.log('[ - SERVER - ] http closed cleanly — exiting')
+      process.exit(0)
+    })
+
+    // - fallback: keep-alive / half-open sockets can stall close() → force-exit so pm2 can rebind. - \\
+    setTimeout(() => {
+      console.log('[ - SERVER - ] graceful close timed out — forcing exit')
+      process.exit(0)
+    }, 1200).unref()
+
+  }
+
+  process.on('SIGTERM', () => __graceful_shutdown('SIGTERM'))
+  process.on('SIGINT',  () => __graceful_shutdown('SIGINT'))
 
   // - script_outbound_messages cleanup: the table has no pg_cron job and the DAL purge helper was - \\
   // - previously never invoked. one timer per server process is enough (custom server is a single  - \\

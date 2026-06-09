@@ -211,7 +211,7 @@ export async function handle_create_script(
     row = await projects.script_create({
       project_id     : project.id,
       name,
-      version        : '0000',
+      version        : '0001',
       status         : 'active',
       ffa_mode,
       dev_consoles   : silent_mode,

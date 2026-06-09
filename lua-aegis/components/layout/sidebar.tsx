@@ -14,6 +14,8 @@ import { useResolvedNav,
          type resolved_sub_item }     from '@/lib/use_resolved_nav'
 import { useSession,
          get_plan }                   from '@/components/layout/layout_components'
+import { on_glow_move,
+         CursorGlowLayers }           from '@/components/layout/cursor_glow'
 
 import { Button }                     from '@hui-component/button'
 import { Chip }                       from '@hui-component/chip'
@@ -182,7 +184,11 @@ function SidebarInner() {
                 </span>
               </div>
             )}
-            <Link href={item.href} className="block">
+            <Link
+              href        ={item.href}
+              onMouseMove ={on_glow_move}
+              className   ="group relative block rounded-3xl"
+            >
               <Button
                 variant={active ? 'secondary' : 'ghost'}
                 size="sm"
@@ -200,6 +206,8 @@ function SidebarInner() {
                   )}
                 />
               </Button>
+              {/* cursor-following glow — border ring + soft spotlight, fades in on hover */}
+              <CursorGlowLayers radius="rounded-3xl" />
             </Link>
             {subs && (
               <div className="mt-0.5 space-y-px">
