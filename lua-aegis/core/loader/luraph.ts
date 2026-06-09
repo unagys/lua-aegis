@@ -99,7 +99,9 @@ async function __get_dal_mod(): Promise<DAL_module> {
 // -   INTENSE_VM_STRUCTURE = false — was the ~13s exec-freeze biang (bigger blob → slower pure-Lua decrypt + loadstring).   - \\
 // -     off now for load speed; weave covers strings + format-2 + VM basics remain. flip back via LURAPH_OPTIONS if needed.  - \\
 // -                                                                                                                            - \\
-// -   VM_COMPRESSION = true — compresses bytecode tables; smaller wire size.                                                   - \\
+// -   VM_COMPRESSION = false — only shrinks the output blob (wire size), not a protection layer. with INTENSE off the          - \\
+// -     load-time cost is the pure-Lua decompress + loadstring; dropping it skips one runtime decompress step. flip back         - \\
+// -     via LURAPH_OPTIONS if wire size matters more than load speed.                                                            - \\
 // -                                                                                                                              - \\
 // -   DISABLE_LINE_INFORMATION = true — strip line numbers from bytecode. anti-debug. small size win.                            - \\
 // -                                                                                                                                - \\
