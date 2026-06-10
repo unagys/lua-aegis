@@ -123,7 +123,11 @@ function _keystream(weave_key_hex: string, salt_hex: string, len: number): Buffe
  */
 function _weave_bytes(bytes: Buffer, weave_key_hex: string): { salt: string; ct: string } {
 
-  const salt = randomBytes(4).toString('hex')
+  // - 8-byte (64-bit) salt: kills intra-script keystream reuse. a 4-byte salt collides by birthday  - \\
+  // - bound around ~2^16 literals; 8 bytes pushes it past 2^32, far beyond any real script. salt is  - \\
+  // - opaque to the loader's __uw (hashed as `salt..':'..block`), so this is byte-compatible — old   - \\
+  // - 4-byte-salt scripts still decode; only fresh weaves get the wider salt. takes effect on reweave. - \\
+  const salt = randomBytes(8).toString('hex')
   const ks   = _keystream(weave_key_hex, salt, bytes.length)
   const out  = Buffer.alloc(bytes.length)
   for (let i = 0; i < bytes.length; i++) out[i] = bytes[i] ^ ks[i]

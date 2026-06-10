@@ -7,7 +7,8 @@ import * as blacklist                from '@core/blacklist/blacklist_config'
 import { check_rate_limit,
          rate_limit_headers,
          rl_key_ip }                 from '@core/security/rateLimit'
-import { assert_url_safe }           from '@core/security/ssrf'
+import { assert_url_safe,
+         ssrf_safe_dispatcher }      from '@core/security/ssrf'
 import { derive_envelope_key }       from '@core/crypto/envelope'
 import * as v9                       from './_v9_envelope'
 import { __auth_uuid_re }            from '@/lib/constants'
@@ -182,7 +183,10 @@ async function __do_proxy_fetch(
       body    : __has_body ? (body as string) : undefined,
       redirect: 'manual',
       signal  : AbortSignal.timeout(__PROXY_TIMEOUT_MS),
-    })
+      // - connect-time SSRF guard: re-validates the resolved IP inside undici's lookup hook so a TTL-0 - \\
+      // - DNS rebind after assert_url_safe() can't land the socket on an internal address.             - \\
+      dispatcher: ssrf_safe_dispatcher(),
+    } as RequestInit & { dispatcher: ReturnType<typeof ssrf_safe_dispatcher> })
 
     const __text = await __read_capped(res)
     if (__text === null) {

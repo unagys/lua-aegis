@@ -1,7 +1,8 @@
 import dns                 from 'node:dns/promises'
-import { type LookupAddress } from 'node:dns'
+import { lookup as __dns_lookup_cb, type LookupAddress, type LookupOptions } from 'node:dns'
 import net                 from 'node:net'
 import ipaddr              from 'ipaddr.js'
+import { Agent, type Dispatcher } from 'undici'
 
 // - SSRF guard for the v9 outbound proxy (/api/v9/proxy). the proxy fetches CUSTOMER-supplied URLs - \\
 // - server-side, so without this an attacker could point it at 127.0.0.1, cloud metadata           - \\
@@ -12,10 +13,10 @@ import ipaddr              from 'ipaddr.js'
 // - IPv4-mapped IPv6 is unwrapped and re-checked as IPv4. anything that isn't 'unicast' (loopback,     - \\
 // - private, link-local, ULA, CGNAT, reserved, multicast, 6to4/teredo/nat64 tunnels) is rejected.      - \\
 // -                                                                                                      - \\
-// - RESIDUAL: DNS rebinding. we validate at lookup time but fetch() does its own resolution, so a TTL-0  - \\
-// - record could flip to a private IP between the two. closing this fully needs a connect-time lookup    - \\
-// - hook (undici Agent / https.request lookup) — not wired here. accepted: this raises the bar, it       - \\
-// - doesn't make interception impossible.                                                                 - \\
+// - DNS rebinding (closed): assert_url_safe validates at lookup time, but fetch() re-resolves at      - \\
+// - connect time, so a TTL-0 record could flip to a private IP between the two. ssrf_safe_dispatcher() - \\
+// - re-runs the same unicast-only classification on EVERY resolved address inside undici's connect     - \\
+// - lookup hook, right before the socket opens — so the address actually connected to is validated.    - \\
 
 // - hostnames that never make sense as a public target. suffixes cover split-horizon / mDNS names. - \\
 const __BLOCKED_HOSTNAMES: ReadonlySet<string> = new Set(['localhost'])
@@ -120,5 +121,58 @@ export async function assert_url_safe(
   }
 
   return { ok: true, url }
+
+}
+
+// - connect-time DNS guard. undici resolves the host AGAIN when it opens the socket, so a TTL-0 record - \\
+// - that passed assert_url_safe() could rebind to a private IP for the actual connect. this lookup     - \\
+// - hook re-runs __is_blocked_address on every answer and returns ONLY a validated address to undici,  - \\
+// - so the IP the socket connects to is the IP we classified — closing the rebinding window.           - \\
+type __lookup_cb = (err: NodeJS.ErrnoException | null, address: string | LookupAddress[], family?: number) => void
+
+/**
+ * @description undici connect `lookup` hook — resolves all A/AAAA records, blocks the connect if ANY
+ *   answer is non-public-unicast, else hands undici a single validated address (matching the requested
+ *   family when set). validating every answer (not just the returned one) defends a mixed public/private
+ *   record set; returning a pre-resolved address means undici connects to exactly what we classified.
+ * @param {string} hostname - the host undici is about to connect to
+ * @param {dns.LookupOptions} options - undici-supplied lookup options (family / all)
+ * @param {__lookup_cb} callback - node dns.lookup-style callback
+ * @returns {void}
+ */
+function __guarded_lookup(hostname: string, options: LookupOptions, callback: __lookup_cb): void {
+
+  __dns_lookup_cb(hostname, { ...options, all: true, verbatim: true }, (err, addresses) => {
+    if (err) return callback(err, '', 0)
+    const __addrs = addresses as unknown as LookupAddress[]
+    if (__addrs.length === 0) {
+      return callback(Object.assign(new Error('ssrf_dns_empty'), { code: 'ENOTFOUND' }) as NodeJS.ErrnoException, '', 0)
+    }
+    for (const a of __addrs) {
+      if (__is_blocked_address(a.address)) {
+        return callback(Object.assign(new Error('ssrf_blocked_connect_time'), { code: 'ENOTFOUND' }) as NodeJS.ErrnoException, '', 0)
+      }
+    }
+    if (options.all) return callback(null, __addrs)
+    const __pick = options.family ? (__addrs.find(a => a.family === options.family) ?? __addrs[0]) : __addrs[0]
+    callback(null, __pick.address, __pick.family)
+  })
+
+}
+
+// - one shared Agent process-wide; the lookup hook is stateless so a singleton is safe + avoids per- - \\
+// - request connection-pool churn.                                                                    - \\
+let __ssrf_agent: Agent | null = null
+
+/**
+ * @description undici dispatcher whose connector re-validates DNS at connect time (see __guarded_lookup).
+ *   pass as `fetch(url, { dispatcher: ssrf_safe_dispatcher() })` for any server-side fetch of a
+ *   customer-supplied URL, AFTER assert_url_safe() has approved the URL shape/host.
+ * @returns {Dispatcher} the shared SSRF-guarded undici dispatcher
+ */
+export function ssrf_safe_dispatcher(): Dispatcher {
+
+  if (!__ssrf_agent) __ssrf_agent = new Agent({ connect: { lookup: __guarded_lookup } })
+  return __ssrf_agent
 
 }
