@@ -804,6 +804,19 @@ lua_aegis.ak1.__yield = function()
     if type(task) == 'table' and type(task.wait) == 'function' then pcall(task.wait) end
 end
 
+-- - native fast-path primitive: Luau `buffer` (C-backed contiguous byte storage). captured ONCE at    - \\
+-- - load + held as a local so a late global swap can't flip it. when present, ak1.decrypt_b64 takes a  - \\
+-- - buffer fast-path that decodes base64 via string.byte (no per-char string alloc) and assembles the  - \\
+-- - plaintext via buffer.tostring (no per-byte string.char / no table.concat) — same AK1 math, BYTE-   - \\
+-- - identical output, ~20x less GC churn → near-instant decrypt. absent (old executor) → pure-Lua      - \\
+-- - table fallback below, unchanged. NOT security-sensitive: a tampered buffer returning wrong bytes   - \\
+-- - just fails the AK1 checksum → decrypt returns nil → fail-closed (same as a wrong key).             - \\
+local __ak1_buffer = (type(buffer) == 'table'
+    and type(buffer.create)   == 'function'
+    and type(buffer.readu8)   == 'function'
+    and type(buffer.writeu8)  == 'function'
+    and type(buffer.tostring) == 'function') and buffer or nil
+
 lua_aegis.ak1.wire_decode = function(wire_string)
 
     if #wire_string % 2 ~= 0 then return nil end
@@ -1001,6 +1014,93 @@ end
 -- - base64url decode → raw frame bytes → standard AK1 frame parse - \\
 lua_aegis.ak1.decrypt_b64 = function(encoded, key)
 
+    -- ===== FAST PATH (Luau `buffer` + string.byte) — byte-identical, no string-alloc loops, no native ===== \\
+    -- ===== crypt dependency. runs on all modern executors; falls through to the pure-Lua table path    ===== \\
+    -- ===== below when `buffer` is absent. offsets here are 0-indexed (buffer) = (1-indexed table) − 1.  ===== \\
+    if __ak1_buffer then
+        local __buf  = __ak1_buffer
+        local __byte = string.byte
+        local __ru   = __buf.readu8
+        local sbox   = lua_aegis.ak1.sbox
+
+        -- - base64url → standard base64 + restore padding (identical to the slow path) - \\
+        local std = encoded:gsub('%-', '+'):gsub('_', '/')
+        local pad = #std % 4
+        if pad ~= 0 then std = std .. string.rep('=', 4 - pad) end
+
+        -- - byte-indexed reverse lookup (string.byte → no per-char string allocation) - \\
+        local alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+        local rev   = {}
+        for i = 1, 64 do rev[__byte(alpha, i)] = i - 1 end
+
+        -- - decode base64 → frame buffer; '=' (not in alphabet) → nil → 0, mirrors the table path. - \\
+        -- - allocate by #std (integer; #std ≥ decoded byte count) to avoid any strict-integer check - \\
+        -- - on buffer.create; the extra ≤ #std/4 trailing bytes are never read (frame_len excludes). - \\
+        local nbytes = (#std / 4) * 3
+        local fb     = __buf.create(#std)
+        local w      = 0
+        for o = 0, #std - 1, 4 do
+            local cv = (rev[__byte(std, o + 1)] or 0) * 262144
+                     + (rev[__byte(std, o + 2)] or 0) *   4096
+                     + (rev[__byte(std, o + 3)] or 0) *     64
+                     + (rev[__byte(std, o + 4)] or 0)
+            __buf.writeu8(fb, w,     bit32.rshift(cv, 16) % 256)
+            __buf.writeu8(fb, w + 1, bit32.rshift(cv,  8) % 256)
+            __buf.writeu8(fb, w + 2, cv                   % 256)
+            w = w + 3
+        end
+        -- - strip padding bytes EXACTLY like the table path (==2 → −2, ==1 → −1; ==3/0 → no strip) - \\
+        local frame_len = nbytes
+        if     pad == 2 then frame_len = frame_len - 2
+        elseif pad == 1 then frame_len = frame_len - 1 end
+
+        if frame_len < 17                          then return nil end
+        if __ru(fb, 0) ~= lua_aegis.ak1.magic_0    then return nil end
+        if __ru(fb, 1) ~= lua_aegis.ak1.magic_1    then return nil end
+        if __ru(fb, 2) ~= lua_aegis.ak1.version    then return nil end
+
+        local salt = {}
+        for i = 1, 8 do salt[i] = __ru(fb, 2 + i) end   -- - table[3+i] → buffer[2+i] - \\
+
+        local plaintext_length = bit32.bor(
+            bit32.lshift(__ru(fb, 11), 24),
+            bit32.lshift(__ru(fb, 12), 16),
+            bit32.lshift(__ru(fb, 13),  8),
+            __ru(fb, 14)
+        )
+        if frame_len < plaintext_length + 17 then return nil end
+
+        -- - checksum over the first (15 + plaintext_length) bytes, read straight from the buffer - \\
+        local acc = 0x61ae
+        for i = 0, (15 + plaintext_length) - 1 do
+            acc = bit32.band(bit32.bor(bit32.lshift(acc, 1), bit32.rshift(acc, 15)), 0xffff)
+            acc = bit32.bxor(acc, __ru(fb, i), sbox[bit32.band(i, 0xff)])
+        end
+        acc = bit32.band(acc, 0xffff)
+        local given = bit32.bor(bit32.lshift(__ru(fb, 15 + plaintext_length), 8), __ru(fb, 16 + plaintext_length))
+        if acc ~= given then return nil end
+
+        -- - key schedule (reuse the unchanged fn — small, not a bottleneck) - \\
+        local key_bytes = {}
+        for i = 1, #key do key_bytes[i] = key:byte(i) end
+        local key_length = #key_bytes
+        local composite  = {}
+        for i = 1, key_length do composite[i] = key_bytes[i] end
+        for i = 1, 8 do
+            composite[key_length + i] = bit32.bxor(salt[i], key_bytes[((i - 1) % key_length) + 1])
+        end
+        local cipher_state = lua_aegis.ak1.key_schedule(composite)
+        local keystream    = lua_aegis.ak1.gen_stream(cipher_state, plaintext_length)   -- - no yield_chunk → synchronous, fast - \\
+
+        -- - XOR cipher⊕keystream → output buffer → ONE native tostring (no string.char / no concat) - \\
+        local out = __buf.create(plaintext_length)
+        for i = 1, plaintext_length do
+            __buf.writeu8(out, i - 1, bit32.bxor(__ru(fb, 14 + i), keystream[i]))
+        end
+        return __buf.tostring(out)
+    end
+
+    -- ===== SLOW PATH (fallback, pure-Lua tables — unchanged) =====
     -- - yield budget: only the big script-body blob (~500KB+) spreads its decrypt across frames; the - \\
     -- - tiny weave-key `g` decrypt (~88 chars) stays fully synchronous (nil = no yield). 30000 iters/ - \\
     -- - yield keeps each frame well under budget (60fps preserved) while resetting Roblox's 30s        - \\
