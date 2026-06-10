@@ -126,12 +126,13 @@ const __default_options: LuraphOptionList = {
   ENABLE_GC_FIXES          : false,
 
   // - obfuscation strength - \\
-  // - INTENSE off (2026-06-04): per-step loader timing proved the ~13s "exec" freeze is the pure-Lua    - \\
-  // - AK1 decrypt + Luau loadstring of the big INTENSE blob (network was only ~1.5s). off → smaller     - \\
-  // - blob → far faster decrypt + loadstring. acceptable now: weave covers the STRING layer + VM basics - \\
-  // - + format-2 remain. trade: logic is easier to devirtualize. flip back via LURAPH_OPTIONS if leak   - \\
-  // - pressure outweighs load time. takes effect on the NEXT (re)obfuscation only.                       - \\
-  INTENSE_VM_STRUCTURE     : false,
+  // - INTENSE re-enabled (2026-06-10): owner picked stronger logic protection (harder to devirtualize)  - \\
+  // - over load time, for the security-hardening pass. trade: bigger VM blob → more pure-Lua decrypt +  - \\
+  // - loadstring = exec-freeze re-inflates on weak devices (partly absorbed by the /start body-trailer  - \\
+  // - single-decrypt + buffer/native-base64). takes effect on the NEXT (re)obfuscation ONLY — existing  - \\
+  // - scripts untouched until re-obf, so the freeze lands only on scripts you choose to re-obfuscate.   - \\
+  // - instant revert: LURAPH_OPTIONS={"INTENSE_VM_STRUCTURE":false} (env wins over this default).        - \\
+  INTENSE_VM_STRUCTURE     : true,
   // - compression off (2026-06-09): purely shrinks the output blob (download size), not a protection - \\
   // - layer. with INTENSE already off, the load-time cost is the pure-Lua decompress + loadstring of  - \\
   // - the blob — dropping compression skips one runtime decompress step. trade: bigger blob on the    - \\
