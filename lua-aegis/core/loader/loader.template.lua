@@ -1522,11 +1522,25 @@ lua_aegis.http.get_v9 = function(url, ak1_key, envelope_key)
     local body = request_response.Body or ''
     if body:sub(1, 2) == '! ' then return nil, body end
 
+    -- - body-trailer (server LUA_AEGIS_BODY_TRAILER): /start may ship the big re-keyed body OUTSIDE the - \\
+    -- - wire envelope, after a single '\n'. the wire envelope is pure 16-char-alnum so it NEVER holds a - \\
+    -- - '\n' → split on the first one: head = small {k,w,m,g} envelope (wire-decrypt is now instant),   - \\
+    -- - tail = the raw reblob, surfaced as inner.s for step 8 (same single decrypt_b64 as before). no   - \\
+    -- - '\n' → legacy inline path, byte-identical to before.                                            - \\
+    local __nl = body:find('\n', 1, true)
+    local __trailer
+    if __nl then
+        __trailer = body:sub(__nl + 1)
+        body      = body:sub(1, __nl - 1)
+    end
+
     local envelope_str = lua_aegis.ak1.decrypt(body, ak1_key)
     if not envelope_str then return nil, 'ak1_decrypt_failed' end
 
     local inner_body = lua_aegis.envelope.open(envelope_str, envelope_key)
     if not inner_body then return nil, 'envelope_open_failed' end
+
+    if __trailer and lua_aegis.stdlib.type(inner_body) == 'table' then inner_body.s = __trailer end
 
     return inner_body, nil
 

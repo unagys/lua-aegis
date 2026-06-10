@@ -21,7 +21,8 @@ import { derive_envelope_key }        from '@core/crypto/envelope'
 import { _derive_cdn_marker }         from '@core/loader/wrap_script'
 import { get_script_file_cached }     from '@core/storage/r2'
 import { __FORMAT2_MIN_LOADER_VERSION,
-         __WEAVE_MIN_LOADER_VERSION }  from '@core/loader/loader_version'
+         __WEAVE_MIN_LOADER_VERSION,
+         __BODY_TRAILER_MIN_LOADER_VERSION }  from '@core/loader/loader_version'
 import * as v9                        from './_v9_envelope'
 import * as blacklist                 from '@core/blacklist/blacklist_config'
 import { check_rate_limit, rl_key_ip } from '@core/security/rateLimit'
@@ -40,6 +41,47 @@ import * as env                       from '@/lib/env'
 // - without re-upload). OFF by default → format-1 keeps the legacy cdn_key path (zero behavior change). - \\
 function __fmt1_rekey_enabled(): boolean {
   return process.env.LUA_AEGIS_FMT1_REKEY === '1'
+}
+
+// - when on, the re-keyed body `s` is delivered OUTSIDE the wire envelope (as a '\n'-separated trailer) - \\
+// - instead of nested inside it. the loader then wire-decrypts only the small {k,w,m,g} head and        - \\
+// - decrypts the reblob ONCE (not twice) — kills the double-AK1 cost that made big scripts freeze. same - \\
+// - crypto (s is still the AK1-b64 reblob under rk); only its position in the response changes. OFF →   - \\
+// - legacy inline `s` (old loaders unaffected; the loader auto-detects the trailer by the '\n').        - \\
+function __body_trailer_enabled(): boolean {
+  return process.env.LUA_AEGIS_BODY_TRAILER === '1'
+}
+
+/**
+ * @description seal the /start response. when the body trailer is enabled AND a re-keyed body `s` is
+ *   present, deliver `s` as a '\n'-separated trailer outside the wire envelope (single-decrypt on the
+ *   loader); otherwise fall back to the legacy inline seal. identical crypto either way.
+ * @param {Record<string, unknown>} body - the assembled /start body (may contain `s`)
+ * @param {string} ak1_key
+ * @param {string} envelope_key
+ * @param {Record<string, string>} hdrs
+ * @returns {NextResponse}
+ */
+function __seal_start(
+  body           : Record<string, unknown>,
+  ak1_key        : string,
+  envelope_key   : string,
+  hdrs           : Record<string, string>,
+  loader_version : number,
+): NextResponse {
+
+  // - trailer only when: flag on + a body `s` exists + the loader is new enough to split it (else a   - \\
+  // - stale loader would wire-decrypt the '\n'+reblob and fail /start). version-gated like format-2.  - \\
+  if (
+    __body_trailer_enabled() &&
+    typeof body.s === 'string' &&
+    loader_version >= __BODY_TRAILER_MIN_LOADER_VERSION
+  ) {
+    const { s, ...small } = body
+    return v9.seal_v9_response_with_trailer(small, s, ak1_key, envelope_key, hdrs)
+  }
+  return v9.seal_v9_response(body, ak1_key, envelope_key, hdrs)
+
 }
 
 function __start_rate_limit_enabled(): boolean {
@@ -383,10 +425,8 @@ export async function handle_v9_auth_start(
     // - woven script (decoder leak closed). legacy woven → omit wpl → loader keeps publishing (woven   - \\
     // - body still resolves __uw, no break). only set for woven scripts that are confirmed local-uw.   - \\
     if (__script_ffa?.obf_weave && __script_ffa?.weave_local_uw) __body_ffa.wpl = false
-    return v9.seal_v9_response(
-      __body_ffa,
-      updated_ffa.key, envelope_key, hdrs,
-    )
+    return __seal_start(__body_ffa, updated_ffa.key, envelope_key, hdrs,
+      typeof updated_ffa.metadata?.loader_version === 'number' ? updated_ffa.metadata.loader_version as number : 0)
 
   }
 
@@ -612,9 +652,7 @@ export async function handle_v9_auth_start(
   // - graceful leak gate (P0.2): wpl=false → loader skips the getgenv().__uw publish for this local-uw - \\
   // - woven script (leak closed). legacy woven → omit → loader keeps publishing (no break). see loader. - \\
   if (__script?.obf_weave && __script?.weave_local_uw) __body_wl.wpl = false
-  return v9.seal_v9_response(
-    __body_wl,
-    updated.key, envelope_key, hdrs,
-  )
+  return __seal_start(__body_wl, updated.key, envelope_key, hdrs,
+    typeof updated.metadata?.loader_version === 'number' ? updated.metadata.loader_version as number : 0)
 
 }

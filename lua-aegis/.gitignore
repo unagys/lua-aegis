@@ -44,6 +44,7 @@ core/loader/.loader_cache/
 core/loader/.min_loader_version
 core/loader/.format2_min_loader_version
 core/loader/.weave_min_loader_version
+core/loader/.body_trailer_min_loader_version
 # Obfuscated artifact is built ON THE VPS only — committing a dev-built copy ships a wrong base_url to prod
 core/loader/loader.obfuscated.luau
 # Stale per-request build artifact — patch_loader.ts/build_bootstrap.ts render the patched loader in

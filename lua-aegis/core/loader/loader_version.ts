@@ -13,6 +13,13 @@ const __min_lv_path = join(process.cwd(), 'core', 'loader', '.min_loader_version
 // - .min_loader_version; NEVER committed (a dev-written value would brick prod).                     - \\
 const __format2_min_lv_path = join(process.cwd(), 'core', 'loader', '.format2_min_loader_version')
 
+// - body-trailer gate: a loader only receives the /start body as a '\n'-separated trailer (single-      - \\
+// - decrypt fast path) if its baked loader_version >= this value (i.e. it has the get_v9 trailer split). - \\
+// - same rollout shape + safety as format-2: written ON THE VPS after build-loader, gitignored, NEVER    - \\
+// - committed. MAX = fail-closed → a stale loader keeps getting the inline `s` (no '\n' to choke on)     - \\
+// - until the file is written, so flipping LUA_AEGIS_BODY_TRAILER alone can never break an old loader.   - \\
+const __body_trailer_min_lv_path = join(process.cwd(), 'core', 'loader', '.body_trailer_min_loader_version')
+
 // - unix-seconds timestamp baked by build_loader.ts. loaders with lv < this value get kicked.        - \\
 // - RUNTIME-READ (TTL-cached): an operator "promote" rewrites .min_loader_version at runtime, so the - \\
 // - gate must re-read it WITHOUT a server restart (the old module-init const went stale until reload). - \\
@@ -70,6 +77,21 @@ export const __WEAVE_MIN_LOADER_VERSION: number = (() => {
   try {
     if (!existsSync(__weave_min_lv_path)) return Number.MAX_SAFE_INTEGER
     const raw = readFileSync(__weave_min_lv_path, 'utf-8').trim()
+    const n   = parseInt(raw, 10)
+    return isNaN(n) ? Number.MAX_SAFE_INTEGER : n
+  } catch {
+    return Number.MAX_SAFE_INTEGER
+  }
+})()
+
+// - minimum loader_version allowed to receive the /start body as a '\n'-separated trailer. MAX = fail- - \\
+// - closed (inline `s` for everyone) until the rollout writes the file on the VPS. dev = 0 (the dev    - \\
+// - template carries the trailer split, so accept it locally).                                         - \\
+export const __BODY_TRAILER_MIN_LOADER_VERSION: number = (() => {
+  if (process.env.NODE_ENV !== 'production') return 0
+  try {
+    if (!existsSync(__body_trailer_min_lv_path)) return Number.MAX_SAFE_INTEGER
+    const raw = readFileSync(__body_trailer_min_lv_path, 'utf-8').trim()
     const n   = parseInt(raw, 10)
     return isNaN(n) ? Number.MAX_SAFE_INTEGER : n
   } catch {

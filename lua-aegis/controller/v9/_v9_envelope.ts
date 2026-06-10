@@ -524,3 +524,38 @@ export function seal_v9_response(
   })
 
 }
+
+/**
+ * @description seal a SMALL response body in the v9 envelope (AK1-wire), then append a large already-
+ *   encrypted body blob AFTER a single '\n' separator. the wire envelope uses the 16-char alphanumeric
+ *   AK1 alphabet so it NEVER contains '\n' — the loader splits on the first '\n', wire-decrypts only the
+ *   small head, and takes the remainder verbatim. this avoids AK1-wire-encrypting (2 chars/byte) a
+ *   ~370KB body that the loader would otherwise have to decrypt TWICE (once unwrapping the wire
+ *   envelope, once decrypting the inner reblob). the trailer is identical crypto to the inline `s`
+ *   field (still the AK1-b64 reblob under rk) — only its delivery position changes.
+ * @param {unknown} body - small JSON body (k/w/m/g/...) — MUST NOT include the big script body
+ * @param {string} trailer - the body blob delivered raw after the separator (AK1-b64 reblob)
+ * @param {string} ak1_key - same key used for the inbound parse
+ * @param {string} envelope_key - same envelope key used for the inbound parse
+ * @param {Record<string, string>} extra_hdrs - rate-limit headers etc
+ * @returns {NextResponse}
+ */
+export function seal_v9_response_with_trailer(
+
+  body         : unknown,
+  trailer      : string,
+  ak1_key      : string,
+  envelope_key : string,
+  extra_hdrs   : Record<string, string> = {},
+
+): NextResponse {
+
+  const __sealed_envelope = envelope.seal_v9(body, envelope_key)
+  const __ak1_wrapped     = ak1.ak1_encrypt(__sealed_envelope, ak1_key)
+
+  return new NextResponse(__ak1_wrapped + '\n' + trailer, {
+    status : 200,
+    headers: { ...extra_hdrs, ...__NO_CACHE_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' },
+  })
+
+}
