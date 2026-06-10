@@ -112,15 +112,55 @@ function _gen_stream(state: number[], length: number): number[] {
 
 /**
  * @description AK1 rolling 16-bit checksum over frame bytes
- * @param {number[]} bytes - frame bytes (excluding the checksum field itself)
+ * @param {ArrayLike<number>} bytes - frame bytes (excluding the checksum field itself)
+ * @param {number} [n=bytes.length] - number of leading bytes to fold (lets callers pass a typed-array
+ *   view without slicing a sub-copy first)
  * @returns {number} 16-bit checksum
  */
-function _checksum(bytes: number[]): number {
+function _checksum(bytes: ArrayLike<number>, n: number = bytes.length): number {
   let acc = 0x61AE
-  for (let i = 0; i < bytes.length; i++) {
+  for (let i = 0; i < n; i++) {
     acc = (((acc << 1) | (acc >>> 15)) & 0xffff) ^ bytes[i] ^ __SBOX[i & 0xff]
   }
   return acc & 0xffff
+}
+
+/**
+ * @description build the AK1 composite key — key_bytes ++ (salt[i] XOR key[i % keylen]).
+ * @param {Uint8Array} key_bytes - raw key bytes
+ * @param {Uint8Array} salt - 8 salt bytes
+ * @returns {Uint8Array} composite key fed to the key schedule
+ */
+function _composite_key(key_bytes: Uint8Array, salt: Uint8Array): Uint8Array {
+  const composite = new Uint8Array(key_bytes.length + salt.length)
+  composite.set(key_bytes)
+  for (let i = 0; i < salt.length; i++) {
+    composite[key_bytes.length + i] = salt[i] ^ key_bytes[i % key_bytes.length]
+  }
+  return composite
+}
+
+/**
+ * @description fused keystream + XOR pass over a byte buffer. Produces output byte-identical to
+ *   `data[i] ^ _gen_stream(state, data.length)[i]`, but writes straight into a Uint8Array instead of
+ *   allocating boxed-number arrays — the hot path for large script blobs (~500KB). `state` is mutated.
+ * @param {number[]} state - state array from _key_schedule
+ * @param {Uint8Array} data - bytes to XOR with the keystream
+ * @returns {Uint8Array} XOR result (same length as data)
+ */
+function _xor_stream(state: number[], data: Uint8Array): Uint8Array {
+  const out = new Uint8Array(data.length)
+  let si = 0, sj = 0
+
+  for (let n = 0; n < data.length; n++) {
+    si        = (si + 1) & 0xff
+    sj        = (sj + state[si] + __SBOX[si]) & 0xff
+    const tmp = state[si]; state[si] = state[sj]; state[sj] = tmp
+    const k   = (state[si] + state[sj]) & 0xff
+    out[n]    = data[n] ^ (state[k] ^ __SBOX[(si + sj) & 0xff])
+  }
+
+  return out
 }
 
 /**
@@ -188,33 +228,32 @@ export function ak1_encrypt_b64(plaintext: string, key: string): string {
   const enc         = new TextEncoder()
   const plain_bytes = enc.encode(plaintext)
   const key_bytes   = enc.encode(key)
-  const salt        = Array.from(crypto.getRandomValues(new Uint8Array(8)))
-  const composite   = new Uint8Array(key_bytes.length + salt.length)
-  composite.set(key_bytes)
-  for (let i = 0; i < salt.length; i++) {
-    composite[key_bytes.length + i] = salt[i] ^ key_bytes[i % key_bytes.length]
-  }
+  const salt        = crypto.getRandomValues(new Uint8Array(8))
+  const composite   = _composite_key(key_bytes, salt)
 
   const state  = _key_schedule(composite)
-  const stream = _gen_stream(state, plain_bytes.length)
-  const cipher = Array.from(plain_bytes).map((b, i) => b ^ stream[i])
+  const cipher = _xor_stream(state, plain_bytes)
   const length = plain_bytes.length
 
-  const frame: number[] = [
-    ...__MAGIC,
-    __VERSION,
-    ...salt,
-    (length >>> 24) & 0xff,
-    (length >>> 16) & 0xff,
-    (length >>>  8) & 0xff,
-     length         & 0xff,
-    ...cipher,
-  ]
+  // - assemble the frame straight into one buffer: 2 magic + 1 ver + 8 salt + 4 len + cipher + 2 chk. - \\
+  // - byte-for-byte identical layout to the spread-built version, no per-byte boxed-array allocation.   - \\
+  const __head = 15
+  const frame  = new Uint8Array(__head + length + 2)
+  frame[0] = __MAGIC[0]
+  frame[1] = __MAGIC[1]
+  frame[2] = __VERSION
+  frame.set(salt, 3)
+  frame[11] = (length >>> 24) & 0xff
+  frame[12] = (length >>> 16) & 0xff
+  frame[13] = (length >>>  8) & 0xff
+  frame[14] =  length         & 0xff
+  frame.set(cipher, __head)
 
-  const chk = _checksum(frame)
-  frame.push((chk >>> 8) & 0xff, chk & 0xff)
+  const chk = _checksum(frame, __head + length)
+  frame[__head + length]     = (chk >>> 8) & 0xff
+  frame[__head + length + 1] =  chk        & 0xff
 
-  return Buffer.from(Uint8Array.from(frame)).toString('base64url')
+  return Buffer.from(frame).toString('base64url')
 
 }
 
@@ -226,37 +265,31 @@ export function ak1_encrypt_b64(plaintext: string, key: string): string {
  */
 export function ak1_decrypt_b64(encoded: string, key: string): string | null {
   try {
-    const raw   = Buffer.from(encoded, 'base64url')
-    const frame = Array.from(raw)
+    const raw = Buffer.from(encoded, 'base64url')
 
-    if (frame[0] !== __MAGIC[0] || frame[1] !== __MAGIC[1]) return null
-    if (frame[2] !== __VERSION)                              return null
-    if (frame.length < 17)                                   return null
+    if (raw.length < 17)                                 return null
+    if (raw[0] !== __MAGIC[0] || raw[1] !== __MAGIC[1])  return null
+    if (raw[2] !== __VERSION)                            return null
 
-    const salt   = frame.slice(3, 11)
-    const length = (frame[11] << 24) | (frame[12] << 16) | (frame[13] << 8) | frame[14]
+    const length = (raw[11] << 24) | (raw[12] << 16) | (raw[13] << 8) | raw[14]
 
-    if (frame.length < 17 + length) return null
+    if (raw.length < 17 + length) return null
 
-    const cipher    = frame.slice(15, 15 + length)
-    const given_chk = (frame[15 + length] << 8) | frame[15 + length + 1]
-    const body_chk  = _checksum(frame.slice(0, 15 + length))
+    const given_chk = (raw[15 + length] << 8) | raw[15 + length + 1]
+    const body_chk  = _checksum(raw, 15 + length)
 
     if (body_chk !== given_chk) return null
 
-    const enc       = new TextEncoder()
-    const key_bytes = enc.encode(key)
-    const composite = new Uint8Array(key_bytes.length + salt.length)
-    composite.set(key_bytes)
-    for (let i = 0; i < salt.length; i++) {
-      composite[key_bytes.length + i] = salt[i] ^ key_bytes[i % key_bytes.length]
-    }
+    // - subarray views (no copy); _xor_stream reads the cipher view and writes a fresh output buffer. - \\
+    const salt      = raw.subarray(3, 11)
+    const cipher    = raw.subarray(15, 15 + length)
+    const key_bytes = new TextEncoder().encode(key)
+    const composite = _composite_key(key_bytes, salt)
 
-    const state  = _key_schedule(composite)
-    const stream = _gen_stream(state, length)
-    const plain  = cipher.map((b, i) => b ^ stream[i])
+    const state = _key_schedule(composite)
+    const plain = _xor_stream(state, cipher)
 
-    return new TextDecoder().decode(new Uint8Array(plain))
+    return new TextDecoder().decode(plain)
   } catch {
     return null
   }

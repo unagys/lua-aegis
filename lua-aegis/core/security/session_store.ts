@@ -139,14 +139,20 @@ export async function session_start(
  */
 export async function session_refresh(
 
-  session_id: string,
-  extend_s  : number,
+  session_id   : string,
+  extend_s     : number,
+  known_started?: boolean,   // - skip the started-check read when the caller already loaded the row - \\
 
 ): Promise<whitelist_session | null> {
 
-  // - only refresh sessions that have been started - \\
-  const current_row = await sessions_dal.session_get(session_id)
-  if (!current_row || !current_row.started) return null
+  // - only refresh sessions that have been started. /heartbeat already fetched the row a moment ago, - \\
+  // - so it passes the started flag to skip a redundant session_get; other callers re-read.           - \\
+  if (known_started !== undefined) {
+    if (!known_started) return null
+  } else {
+    const current_row = await sessions_dal.session_get(session_id)
+    if (!current_row || !current_row.started) return null
+  }
 
   const refreshed_row = await sessions_dal.session_refresh(session_id, extend_s)
   return refreshed_row ? __row_to_session(refreshed_row) : null

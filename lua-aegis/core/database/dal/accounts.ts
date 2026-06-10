@@ -58,6 +58,24 @@ export async function account_by_api_key(api_key: string): Promise<account_recor
 }
 
 /**
+ * @description resolve only the owner's Discord id for an API key — narrow `select('discord_id')`
+ *   instead of the full row. used by the operator stats fan-out where 12 keys are resolved at once
+ *   and only the owner id is shown.
+ * @param {string} api_key
+ * @returns {Promise<string | null>} the owner's discord_id, or null if the key is unknown
+ */
+export async function account_owner_by_api_key(api_key: string): Promise<string | null> {
+  const { data, error } = await get_supabase()
+    .from('accounts')
+    .select('discord_id')
+    .eq('api_key', api_key)
+    .maybeSingle()
+
+  if (error) throw error
+  return data?.discord_id ?? null
+}
+
+/**
  * @description create a new account record, returns the created row
  * @param {Omit<account_record, 'id' | 'created_at' | 'updated_at'>} params
  * @returns {Promise<account_record>}

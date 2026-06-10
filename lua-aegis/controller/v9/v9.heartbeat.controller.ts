@@ -141,8 +141,9 @@ export async function handle_v9_heartbeat(req: NextRequest): Promise<NextRespons
 
   }
 
-  // - refresh TTL via session_store (checks started=true) - \\
-  const refreshed = await session_store.session_refresh(session_id, __hb_extend_s)
+  // - refresh TTL via session_store. pass the started flag from the row we already loaded above so   - \\
+  // - session_refresh skips its internal re-read (one fewer sessions round-trip on every beat).      - \\
+  const refreshed = await session_store.session_refresh(session_id, __hb_extend_s, __raw_session.started)
 
   if (!refreshed) {
     audit.audit_log({

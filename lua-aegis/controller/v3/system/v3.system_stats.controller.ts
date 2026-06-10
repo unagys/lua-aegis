@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import * as os                       from 'node:os'
 import { readFileSync }              from 'node:fs'
 import { accept_either_auth }        from '@core/security/accept_either_auth'
-import { account_by_id, account_by_api_key } from '@core/database/dal/accounts'
+import { account_by_id, account_owner_by_api_key } from '@core/database/dal/accounts'
 import { redis_memory_stats }        from '@core/cache/redis_stats'
 import { ws_count }                  from '@core/realtime/ws_registry'
 import {
@@ -126,12 +126,17 @@ export async function handle_system_stats(req: NextRequest): Promise<NextRespons
     return NextResponse.json(models.err_response('Forbidden', 'FORBIDDEN'), { status: 403, headers: hdrs })
   }
 
-  // - Redis status + memory snapshot (used/peak/max, key count, eviction policy, AOF). best-effort:   - \\
-  // - null client → { enabled:false }, a thrown call → { status:'error' }. never throws to operator.  - \\
-  const __redis_status = await redis_memory_stats()
-
-  // - per-node ping paralel. kalau cuma 1 node (default), nampil 1 baris. - \\
-  const __nodes = await Promise.all(env.auth_nodes.map(__ping_node))
+  // - Redis snapshot, per-node ping, dan resolve owner top-api-keys itu independen — jalanin barengan - \\
+  // - biar latency-nya jadi max(ketiganya), bukan jumlah. masing-masing best-effort, gak throw.        - \\
+  const __http_raw = read_http()
+  const [__redis_status, __nodes, __api_keys] = await Promise.all([
+    redis_memory_stats(),
+    Promise.all(env.auth_nodes.map(__ping_node)),
+    Promise.all(__http_raw.top_keys_raw.map(async __k => {
+      const __owner = await account_owner_by_api_key(__k.key).catch(() => null)
+      return { key: __mask_key(__k.key), owner: __owner, count: __k.count }
+    })),
+  ])
 
   // - live snapshot diitung fresh di sini (jalan walau custom-server/sampler gak aktif). cpu_pct - \\
   // - ngambil dari sample history terakhir (cuma sampler yang ngitung delta CPU dengan benar).    - \\
@@ -157,13 +162,8 @@ export async function handle_system_stats(req: NextRequest): Promise<NextRespons
     sys_free_mb : __mb(__mem_available_bytes()),
   }
 
-  // - request analytics: resolve top api keys → owner (discord id) + mask; the raw token never - \\
-  // - leaves the server. each lookup best-effort (unknown / rotated token → owner null).        - \\
-  const __http_raw = read_http()
-  const __api_keys = await Promise.all(__http_raw.top_keys_raw.map(async __k => {
-    const __acc = await account_by_api_key(__k.key).catch(() => null)
-    return { key: __mask_key(__k.key), owner: __acc?.discord_id ?? null, count: __k.count }
-  }))
+  // - request analytics: top api keys already resolved → owner (discord id) + mask above. the raw - \\
+  // - token never leaves the server (only the masked form + owner id).                            - \\
   const __requests = {
     total       : __http_raw.total,
     errors      : __http_raw.errors,

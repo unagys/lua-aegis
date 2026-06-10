@@ -502,29 +502,29 @@ export async function handle_v9_auth_start(
 
   const __executor: string | null = typeof session_info?.executor === 'string' ? session_info.executor : null
 
-  // - persist session binding for heartbeat enforcement. bound_hwid_hash uses the CURRENT /start  - \\
-  // - probe (client_hwid) — not session.hwid from /init — so heartbeat compares against what the    - \\
-  // - executor is sending NOW. matches the new "header is truth at /start" semantic.                 - \\
-  await sessions_dal.session_set_binding(session_id, updated.project_id ?? '', {
-    ip_hash,
-    hwid_hash: client_hwid,
-    executor : __executor,
-  }).catch(e => console.log('[ - V9_START - ] session_set_binding failed:', (e as Error).message))
+  // - three mutually-independent ops, run together so /start pays one round-trip instead of three:    - \\
+  // -   1. session binding write (sessions table) — bound_hwid_hash uses the CURRENT /start probe      - \\
+  // -      (client_hwid), so heartbeat compares against what the executor sends NOW.                    - \\
+  // -   2. fingerprint commit to the users row — /v9/init detects mismatch but never writes; /start is  - \\
+  // -      the sole write site. still AWAITED here (inside the all) so a subsequent /reset-hwid POST     - \\
+  // -      can't be overwritten by a still-pending write (race incident 2026-05-28). errors swallowed    - \\
+  // -      in-place so /start still returns 200.                                                          - \\
+  // -   3. script row read (Redis-cached) — drives the format-2 guard + cdn key + re-key below; depends  - \\
+  // -      only on updated.script_uuid, not on the two writes.                                            - \\
+  const [, , __script] = await Promise.all([
+    sessions_dal.session_set_binding(session_id, updated.project_id ?? '', {
+      ip_hash,
+      hwid_hash: client_hwid,
+      executor : __executor,
+    }).catch(e => console.log('[ - V9_START - ] session_set_binding failed:', (e as Error).message)),
 
-  // - COMMIT fingerprint to users row. /v9/init detects mismatch but never writes; /start is the   - \\
-  // - sole write site. AWAITED (was fire-and-forget) so a subsequent /reset-hwid POST can't be       - \\
-  // - overwritten by a still-pending write from this /start. race incident 2026-05-28: user clicks   - \\
-  // - reset → /reset-hwid commits fingerprint=null → previous /start's async write lands → fingerprint - \\
-  // - = old hwid → next /v9/init sees mismatch and kicks. await makes the write fully observable      - \\
-  // - before /start returns. errors swallowed in-place (unique collision = sha256 birthday, vanishingly - \\
-  // - rare) so /start still returns 200 and the user runs this round.                                   - \\
-  if (updated.user_id) {
-    try {
-      await users_dal.user_set_fingerprint(updated.user_id, client_hwid)
-    } catch (e) {
-      console.log('[ - V9_START - ] user_set_fingerprint failed:', (e as Error).message)
-    }
-  }
+    updated.user_id
+      ? users_dal.user_set_fingerprint(updated.user_id, client_hwid)
+          .catch(e => console.log('[ - V9_START - ] user_set_fingerprint failed:', (e as Error).message))
+      : Promise.resolve(undefined),
+
+    projects_dal.script_by_id(updated.script_uuid).catch(() => null),
+  ])
 
   audit.audit_log({
     event    : 'auth.whitelist_start',
@@ -534,10 +534,6 @@ export async function handle_v9_auth_start(
     script_id: updated.script_uuid,
     metadata : { result: 'ok', protocol: 'v9', session_id, executions: updated.executions },
   })
-
-  // - cdn_key derivation. ffa_mode script with a whitelisted user_key still needs the FFA-derived  - \\
-  // - key because preload picks based on script_row.ffa_mode.                                       - \\
-  const __script = await projects_dal.script_by_id(updated.script_uuid).catch(() => null)
 
   // - format-2 rollout guard (same as FFA branch): stale loader meeting a re-keyed body → OUTDATED kick. - \\
   const __g_wl = __format2_loader_guard(__script?.obf_format ?? 1, __script?.obf_weave ?? false, updated.metadata, opts, ip_hash, session_id)

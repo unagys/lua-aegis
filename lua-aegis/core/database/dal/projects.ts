@@ -9,6 +9,11 @@ import {
   script_cache_seed,
   script_cache_invalidate,
 } from '@core/cache/script_cache'
+import {
+  project_settings_cache_get,
+  project_settings_cache_seed,
+  project_settings_cache_invalidate,
+} from '@core/cache/project_settings_cache'
 
 // - projects + scripts DAL - \\
 // -                                                                                              - \\
@@ -70,6 +75,10 @@ export async function project_by_id(
  */
 export async function project_settings_by_id(project_id: string): Promise<project_settings> {
 
+  // - Redis-first: hot path on every /api/v9/auth_init + /auth_start. invalidated by project_update. - \\
+  const cached = await project_settings_cache_get(project_id)
+  if (cached) return cached
+
   const { data, error } = await get_supabase()
     .from('projects')
     .select('settings')
@@ -77,8 +86,10 @@ export async function project_settings_by_id(project_id: string): Promise<projec
     .maybeSingle()
 
   if (error) throw error
-  const __raw = (data as { settings?: Partial<project_settings> } | null)?.settings ?? {}
-  return { ...__default_settings, ...__raw }
+  const __raw      = (data as { settings?: Partial<project_settings> } | null)?.settings ?? {}
+  const __settings = { ...__default_settings, ...__raw }
+  await project_settings_cache_seed(project_id, __settings)
+  return __settings
 
 }
 
@@ -174,6 +185,11 @@ export async function project_update(
     .eq('owner_id', owner_id)
 
   if (error) throw error
+
+  // - settings may have changed → evict the cached copy so /auth_init + /auth_start read fresh. - \\
+  // - project_update is the ONLY writer of projects.settings, so this is the single invalidation - \\
+  // - point the cache relies on.                                                                  - \\
+  if (patch.settings !== undefined) await project_settings_cache_invalidate(id)
 
 }
 
@@ -423,6 +439,9 @@ export async function project_delete(
     .eq('owner_id', owner_id)
 
   if (proj_err) throw proj_err
+
+  // - drop the cached settings for the now-deleted project so a stale entry can't linger its TTL. - \\
+  await project_settings_cache_invalidate(project_id)
 
 }
 
