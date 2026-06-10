@@ -795,6 +795,15 @@ lua_aegis.ak1.sbox = (function()
 
 end)()
 
+-- - cooperative yield for the heavy decrypt loops: lets a big script blob (~500KB+) decrypt across - \\
+-- - several frames instead of one synchronous burst, so Roblox's 30s "script may timeout" watchdog - \\
+-- - never fires and the client stops freezing. PURE SCHEDULING — the cipher math, keys, and output  - \\
+-- - bytes are byte-identical; only WHEN the work runs changes. guarded + pcall'd: no task.wait (old  - \\
+-- - executor) or a non-yieldable thread degrades cleanly to the previous synchronous behavior.       - \\
+lua_aegis.ak1.__yield = function()
+    if type(task) == 'table' and type(task.wait) == 'function' then pcall(task.wait) end
+end
+
 lua_aegis.ak1.wire_decode = function(wire_string)
 
     if #wire_string % 2 ~= 0 then return nil end
@@ -844,7 +853,9 @@ lua_aegis.ak1.key_schedule = function(key_bytes)
     return state
 end
 
-lua_aegis.ak1.gen_stream = function(state, length)
+-- - yield_chunk (optional): when set, task.wait() every N iterations so a big keystream doesn't block - \\
+-- - the frame. nil (default — encrypt + small weave-key decrypt) = no yield = byte-identical output.  - \\
+lua_aegis.ak1.gen_stream = function(state, length, yield_chunk)
 
     local output  = {}
     local index_i = 0
@@ -856,13 +867,14 @@ lua_aegis.ak1.gen_stream = function(state, length)
         state[index_i], state[index_j] = state[index_j], state[index_i]
         local output_index = bit32.band(state[index_i] + state[index_j], 0xff)
         output[iteration]  = bit32.bxor(state[output_index], lua_aegis.ak1.sbox[bit32.band(index_i + index_j, 0xff)])
+        if yield_chunk and iteration % yield_chunk == 0 then lua_aegis.ak1.__yield() end
     end
 
     return output
 
 end
 
-lua_aegis.ak1.checksum = function(bytes, length)
+lua_aegis.ak1.checksum = function(bytes, length, yield_chunk)
 
     local accumulator = 0x61ae
 
@@ -873,6 +885,7 @@ lua_aegis.ak1.checksum = function(bytes, length)
             0xffff
         )
         accumulator = bit32.bxor(accumulator, bytes[index + 1], lua_aegis.ak1.sbox[bit32.band(index, 0xff)])
+        if yield_chunk and index % yield_chunk == 0 then lua_aegis.ak1.__yield() end
 
     end
 
@@ -988,6 +1001,13 @@ end
 -- - base64url decode → raw frame bytes → standard AK1 frame parse - \\
 lua_aegis.ak1.decrypt_b64 = function(encoded, key)
 
+    -- - yield budget: only the big script-body blob (~500KB+) spreads its decrypt across frames; the - \\
+    -- - tiny weave-key `g` decrypt (~88 chars) stays fully synchronous (nil = no yield). 30000 iters/ - \\
+    -- - yield keeps each frame well under budget (60fps preserved) while resetting Roblox's 30s        - \\
+    -- - synchronous-timeout watchdog. the final plaintext XOR is left synchronous on purpose so the    - \\
+    -- - assembled plaintext never spans a yield (no wider getgc window). output bytes are unchanged.    - \\
+    local __yc = (#encoded > 120000) and 30000 or nil
+
     local base64_alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 
     -- - base64url → standard base64 — replace -/_ with +// and restore padding - \\
@@ -1001,6 +1021,7 @@ lua_aegis.ak1.decrypt_b64 = function(encoded, key)
 
     -- - decode base64 → raw byte array (frame) - \\
     local frame_bytes = {}
+    local __dn = 0
     for char_1, char_2, char_3, char_4 in standard_base64:gmatch('(.)(.)(.)(.)') do
         local combined_value = (reverse_lookup[char_1] or 0) * 262144
                              + (reverse_lookup[char_2] or 0) *   4096
@@ -1009,6 +1030,8 @@ lua_aegis.ak1.decrypt_b64 = function(encoded, key)
         frame_bytes[#frame_bytes+1] = bit32.rshift(combined_value, 16) % 256
         frame_bytes[#frame_bytes+1] = bit32.rshift(combined_value,  8) % 256
         frame_bytes[#frame_bytes+1] = combined_value                   % 256
+        __dn = __dn + 1
+        if __yc and __dn % __yc == 0 then lua_aegis.ak1.__yield() end
     end
     -- - strip base64 padding bytes - \\
     if     padding_length == 2 then frame_bytes[#frame_bytes] = nil ; frame_bytes[#frame_bytes] = nil
@@ -1033,10 +1056,13 @@ lua_aegis.ak1.decrypt_b64 = function(encoded, key)
     if frame_length < plaintext_length + 17 then return nil end
 
     local cipher_bytes = {}
-    for index = 1, plaintext_length do cipher_bytes[index] = frame_bytes[15 + index] end
+    for index = 1, plaintext_length do
+        cipher_bytes[index] = frame_bytes[15 + index]
+        if __yc and index % __yc == 0 then lua_aegis.ak1.__yield() end
+    end
 
     local given_checksum = bit32.bor(bit32.lshift(frame_bytes[16 + plaintext_length], 8), frame_bytes[16 + plaintext_length + 1])
-    local body_checksum  = lua_aegis.ak1.checksum(frame_bytes, 15 + plaintext_length)
+    local body_checksum  = lua_aegis.ak1.checksum(frame_bytes, 15 + plaintext_length, __yc)
     if body_checksum ~= given_checksum then return nil end
 
     local key_bytes  = {}
@@ -1049,7 +1075,10 @@ lua_aegis.ak1.decrypt_b64 = function(encoded, key)
     end
 
     local cipher_state    = lua_aegis.ak1.key_schedule(composite)
-    local keystream       = lua_aegis.ak1.gen_stream(cipher_state, plaintext_length)
+    local keystream       = lua_aegis.ak1.gen_stream(cipher_state, plaintext_length, __yc)
+    -- - final plaintext XOR kept SYNCHRONOUS on purpose: the assembled plaintext never spans a yield, - \\
+    -- - so the getgc-exposure window is not widened vs before. by now the heavy keystream/decode work  - \\
+    -- - already yielded, so this last burst is short and never trips the 30s watchdog.                  - \\
     local plaintext_bytes = {}
     for index = 1, plaintext_length do
         plaintext_bytes[index] = string.char(bit32.bxor(cipher_bytes[index], keystream[index]))
