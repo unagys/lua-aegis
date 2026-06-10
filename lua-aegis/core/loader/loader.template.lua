@@ -1483,9 +1483,43 @@ local function __arm_testing(session_id, on)
     end
 end
 
+-- - blocking http_request WITH a deadline. some executors (notably Delta iOS) can hang on        - \\
+-- - `request` and never resolve — esp. when Cloudflare answers a 503/challenge — which froze the   - \\
+-- - loader at "Initializing bootstrapper... 20%" forever with no kick. run the call on a side       - \\
+-- - thread and give up after timeout_s so a hung request becomes a kickable 'request_timeout'        - \\
+-- - instead of an infinite freeze. returns (pcall_ok, response) so it is a drop-in for                - \\
+-- - `pcall(lua_aegis.http_request, ...)`.                                                              - \\
+lua_aegis.http.request_timed = function(request_table, timeout_s)
+
+    timeout_s = timeout_s or 20
+
+    -- - no task scheduler → can't run a watchdog; fall back to a plain blocking call. - \\
+    if type(task) ~= 'table' or type(task.spawn) ~= 'function' or type(task.wait) ~= 'function' then
+        return lua_aegis.stdlib.pcall(lua_aegis.http_request, request_table)
+    end
+
+    local finished, call_ok, call_response = false, false, nil
+    task.spawn(function()
+        call_ok, call_response = lua_aegis.stdlib.pcall(lua_aegis.http_request, request_table)
+        finished = true
+    end)
+
+    -- - poll until the side thread resolves or the deadline passes. accumulate task.wait's returned - \\
+    -- - delta so we don't depend on os.clock being unhooked. the hung thread is abandoned (executors - \\
+    -- - can't cancel it) but it holds nothing once we move on.                                        - \\
+    local elapsed = 0
+    while not finished and elapsed < timeout_s do
+        elapsed = elapsed + (task.wait(0.1) or 0.1)
+    end
+
+    if not finished then return false, 'request_timeout' end
+    return call_ok, call_response
+
+end
+
 lua_aegis.http.get_encrypted = function(url, key)
 
-    local request_success, request_response = lua_aegis.stdlib.pcall(lua_aegis.http_request, {
+    local request_success, request_response = lua_aegis.http.request_timed({
         Url     = url,
         Method  = 'GET',
     })
@@ -1510,7 +1544,7 @@ end
 -- - the envelope (init, start, heartbeat, script_serve). returns nil + reason on any failure.        - \
 lua_aegis.http.get_v9 = function(url, ak1_key, envelope_key)
 
-    local request_success, request_response = lua_aegis.stdlib.pcall(lua_aegis.http_request, {
+    local request_success, request_response = lua_aegis.http.request_timed({
         Url     = url,
         Method  = 'GET',
     })
@@ -1555,7 +1589,7 @@ lua_aegis.http.post_v9 = function(url, body_table, ak1_key, envelope_key)
     local envelope_str = lua_aegis.envelope.seal(body_table, envelope_key)
     local token        = lua_aegis.ak1.encrypt(envelope_str, ak1_key)
 
-    local request_success, request_response = lua_aegis.stdlib.pcall(lua_aegis.http_request, {
+    local request_success, request_response = lua_aegis.http.request_timed({
         Url     = url,
         Method  = 'POST',
         Headers = { ['Content-Type'] = 'text/plain' },
@@ -1581,7 +1615,7 @@ end
 
 lua_aegis.http.get_plain = function(url)
 
-    local request_success, request_response = lua_aegis.stdlib.pcall(lua_aegis.http_request, {
+    local request_success, request_response = lua_aegis.http.request_timed({
 
         Url     = url,
         Method  = 'GET',
@@ -1600,12 +1634,15 @@ end
 
 lua_aegis.http.get_raw = function(url, headers)
 
-    local request_ok, response = lua_aegis.stdlib.pcall(lua_aegis.http_request, {
+    local request_ok, response = lua_aegis.http.request_timed({
         Url     = url,
         Method  = 'GET',
         Headers = headers or {},
     })
-    if not request_ok or not response then return nil, 'request_failed' end
+    -- - propagate the timeout reason verbatim (the /init stuck path) so the dev log + kick are - \\
+    -- - precise; any other pcall failure collapses to the generic transport code as before.    - \\
+    if not request_ok then return nil, (type(response) == 'string' and response) or 'request_failed' end
+    if not response   then return nil, 'request_failed' end
     if not response.Success or response.StatusCode < 200 or response.StatusCode >= 300 then
         return nil, response.Body or ('http_' .. tostring(response.StatusCode or 'unknown'))
     end
@@ -1615,7 +1652,7 @@ end
 
 lua_aegis.http.post = function(url, body_table)
 
-    local request_success, request_response = lua_aegis.stdlib.pcall(lua_aegis.http_request, {
+    local request_success, request_response = lua_aegis.http.request_timed({
 
         Url     = url,
         Method  = 'POST',
@@ -2859,7 +2896,7 @@ end
 -- - server-driven kick: routes a raw error string (from server body or http layer) to the      - \
 -- - matching kick_message entry. matching order:                                                - \
 -- -   1. exact kick_message key (after stripping "-- " / "! " prefix)                            - \
--- -   2. transport-level patterns (request_failed, no_response, empty_response) → connection_failed - \
+-- -   2. transport-level patterns (request_failed, no_response, empty_response, request_timeout) → connection_failed - \
 -- -   3. http_5xx → internal,  http_404 → not_found,  http_4xx → forbidden                          - \
 -- -   4. "! <free text>"  → access_denied with the text shown verbatim                              - \
 -- -   5. caller-supplied fallback_key                                                                - \
@@ -2889,7 +2926,8 @@ lua_aegis.security.kick_by_server_code = function(server_code, fallback_key)
     end
 
     -- - (2) transport-level patterns from lua_aegis.http.get_* - \
-    if normalized == 'request_failed' or normalized == 'no_response' or normalized == 'empty_response' then
+    if normalized == 'request_failed' or normalized == 'no_response' or normalized == 'empty_response'
+        or normalized == 'request_timeout' then
         return lua_aegis.security.kick_by_key('connection_failed')
     end
 
@@ -3000,6 +3038,7 @@ do
     local __snap_wire_decode         = lua_aegis.ak1.wire_decode
     local __snap_http_get_raw        = lua_aegis.http.get_raw
     local __snap_http_get_encrypted  = lua_aegis.http.get_encrypted
+    local __snap_http_request_timed  = lua_aegis.http.request_timed
     local __snap_json_encode         = lua_aegis.json.encode
     local __snap_json_decode         = lua_aegis.json.decode
     local __snap_base64_decode_url   = lua_aegis.base64.decode_url
@@ -3022,6 +3061,7 @@ do
         if not stdlib.rawequal(lua_aegis.ak1.wire_decode,              __snap_wire_decode)         then return false, 'identity:ak1.wire_decode'     end
         if not stdlib.rawequal(lua_aegis.http.get_raw,                 __snap_http_get_raw)        then return false, 'identity:http.get_raw'        end
         if not stdlib.rawequal(lua_aegis.http.get_encrypted,           __snap_http_get_encrypted)  then return false, 'identity:http.get_encrypted'  end
+        if not stdlib.rawequal(lua_aegis.http.request_timed,           __snap_http_request_timed)  then return false, 'identity:http.request_timed'  end
         if not stdlib.rawequal(lua_aegis.json.encode,                  __snap_json_encode)         then return false, 'identity:json.encode'         end
         if not stdlib.rawequal(lua_aegis.json.decode,                  __snap_json_decode)         then return false, 'identity:json.decode'         end
         if not stdlib.rawequal(lua_aegis.base64.decode_url,            __snap_base64_decode_url)   then return false, 'identity:base64.decode_url'   end

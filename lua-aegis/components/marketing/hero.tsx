@@ -6,6 +6,7 @@ import { motion, useMotionValue, useSpring, useTransform }     from 'motion/reac
 import { useEffect, useRef }                                   from 'react'
 import { ArrowRight }                                          from '@solar-icons/react'
 import { MARKETING_HERO }                                      from '@/lib/marketing_content'
+import { BorderBeam }                                          from 'border-beam'
 
 // - hero, cinematic & dramatic edition.                                                            - \\
 // -   - headline drops in word-by-word with 3D pitch (rotateX) + heavy blur dissolve.                - \\
@@ -327,23 +328,37 @@ export function MarketingHero() {
           {/* - sharper bottom mask: keeps the preview crisp through ~62% of its height, then fades  - */}
           {/* -  fast to transparent by 80%. the transparent band lines up with the wave divider's     - */}
           {/* -  overlap zone so the preview reads as visually severed by the wave.                     - */}
-          <div
-            className ="liquid-glass-border relative overflow-hidden rounded-[32px] border border-white/[0.08] bg-[#0a0a0c] p-2 sm:p-4"
-            style     ={{
+          {/* - beam.jakubantalik.com border-beam orbiting the preview frame (mono, soft).         - */}
+          {/* - same bottom-fade mask as the card so the beam dissolves before the wave divider     - */}
+          {/* -  instead of cutting a hard line across the emerald curve.                             - */}
+          <BorderBeam
+            size         ="pulse-inner"
+            colorVariant ="mono"
+            strength     ={1}
+            borderRadius ={32}
+            style        ={{
               WebkitMaskImage: 'linear-gradient(to bottom, black 0%, black 62%, rgba(0,0,0,0.15) 74%, transparent 82%)',
               maskImage      : 'linear-gradient(to bottom, black 0%, black 62%, rgba(0,0,0,0.15) 74%, transparent 82%)',
             }}
           >
-            <Image
-              src       ="/assets/rewards/test1.png"
-              alt       ="Lua Aegis dashboard preview"
-              width     ={1721}
-              height    ={1219}
-              priority
-              sizes     ="(max-width: 1024px) 100vw, 1024px"
-              className ="relative w-full rounded-2xl bg-[#0a0a0c] sm:rounded-[26px]"
-            />
-          </div>
+            <div
+              className ="liquid-glass-border relative overflow-hidden rounded-[32px] border border-white/[0.08] bg-[#0a0a0c] p-2 sm:p-4"
+              style     ={{
+                WebkitMaskImage: 'linear-gradient(to bottom, black 0%, black 62%, rgba(0,0,0,0.15) 74%, transparent 82%)',
+                maskImage      : 'linear-gradient(to bottom, black 0%, black 62%, rgba(0,0,0,0.15) 74%, transparent 82%)',
+              }}
+            >
+              <Image
+                src       ="/assets/rewards/test1.png"
+                alt       ="Lua Aegis dashboard preview"
+                width     ={1721}
+                height    ={1219}
+                priority
+                sizes     ="(max-width: 1024px) 100vw, 1024px"
+                className ="relative w-full rounded-2xl bg-[#0a0a0c] sm:rounded-[26px]"
+              />
+            </div>
+          </BorderBeam>
 
         </motion.div>
 
