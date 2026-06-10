@@ -2700,6 +2700,14 @@ lua_aegis.security.kick_by_server_code = function(server_code, fallback_key)
         return lua_aegis.security.kick_by_key(normalized)
     end
 
+    -- - (1b) case-insensitive retry: some server codes arrive upper-case (e.g. "OUTDATED_LOADER")  - \
+    -- - while kick_message keys are lower-case → without this they fall through to a raw "Access     - \
+    -- - Denied: <CODE>" card. only matches a KNOWN key, so a random free-text can't false-match.     - \
+    local lowered = normalized:lower()
+    if lowered ~= '' and lowered ~= normalized and lua_aegis.kick_message[lowered] then
+        return lua_aegis.security.kick_by_key(lowered)
+    end
+
     -- - (2) transport-level patterns from lua_aegis.http.get_* - \
     if normalized == 'request_failed' or normalized == 'no_response' or normalized == 'empty_response' then
         return lua_aegis.security.kick_by_key('connection_failed')
@@ -4051,11 +4059,41 @@ lua_aegis.bootstrapper.steps = {
         if not start_response then
             local __start_err = stdlib.tostring(start_error or '')
             lua_aegis.dev.log('start', 'FATAL: ' .. __start_err)
+            -- - OUTDATED_LOADER at /start: the loader passed /init's anti-rollback gate but is older  - \\
+            -- - than the format-2 / weave min, so it can't decode the re-keyed body. mirror /init's     - \\
+            -- - self-heal — cache-bust re-fetch the freshly-built luaegisinit + re-run ONCE so the user - \\
+            -- - lands on a reblob-capable loader without manually re-executing. uses a DEDICATED marker - \\
+            -- - (separate from /init's, which /init clears on success) so the re-run can't infinite-loop. - \\
+            if __start_err:find('OUTDATED_LOADER', 1, true) then
+                local __start_healed = false
+                stdlib.pcall(function() __start_healed = rawget(_G, '__aegis_start_healed') == true end)
+                if __start_healed then
+                    lua_aegis.dev.log('start', 'still OUTDATED at /start after self-heal — kicking outdated_loader')
+                    stdlib.pcall(function() rawset(_G, '__aegis_start_healed', nil) end)
+                    __sealed_kick_by_key('outdated_loader')
+                    return false
+                end
+                local __cb        = stdlib.tostring(os.time()) .. stdlib.tostring(math.random(100000, 999999))
+                local __fresh_src = lua_aegis.http.get_raw(__resolved_base_url .. '/scripts/v4/req/luaegisinit.luau?cb=' .. __cb)
+                if __fresh_src then
+                    local __fresh_fn = stdlib.loadstring(__fresh_src)
+                    if type(__fresh_fn) == 'function' then
+                        stdlib.pcall(function() rawset(_G, '__aegis_start_healed', true) end)
+                        __fresh_fn(user_key)
+                        return false
+                    end
+                end
+                __sealed_kick_by_key('outdated_loader')
+                return false
+            end
             -- - route through kick_by_server_code: same routing as /init failure — server-down → - \\
             -- - connection_failed, http_5xx → internal, "! reason" verbatim, known codes mapped.  - \\
             __sealed_kick_by_server_code(__start_err, 'auth_start_failed')
             return false
         end
+
+        -- - start OK → clear the /start self-heal guard so a future OUTDATED starts a clean attempt - \\
+        stdlib.pcall(function() rawset(_G, '__aegis_start_healed', nil) end)
 
         if stdlib.type(start_response.k) ~= 'string' or #start_response.k ~= 32 then
             lua_aegis.dev.log('start', 'FATAL: invalid cdn_key shape')
