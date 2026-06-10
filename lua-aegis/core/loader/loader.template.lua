@@ -812,10 +812,29 @@ end
 -- - table fallback below, unchanged. NOT security-sensitive: a tampered buffer returning wrong bytes   - \\
 -- - just fails the AK1 checksum → decrypt returns nil → fail-closed (same as a wrong key).             - \\
 local __ak1_buffer = (type(buffer) == 'table'
-    and type(buffer.create)   == 'function'
-    and type(buffer.readu8)   == 'function'
-    and type(buffer.writeu8)  == 'function'
-    and type(buffer.tostring) == 'function') and buffer or nil
+    and type(buffer.create)     == 'function'
+    and type(buffer.fromstring) == 'function'
+    and type(buffer.readu8)     == 'function'
+    and type(buffer.writeu8)    == 'function'
+    and type(buffer.len)        == 'function'
+    and type(buffer.tostring)   == 'function') and buffer or nil
+
+-- - native base64 decode (crypt.base64decode / crypt.base64.decode). base64 is a STANDARD deterministic - \\
+-- - encoding (NOT executor-specific like AES), so this is byte-identical to the Lua decoder — it just     - \\
+-- - moves the ~40%-of-iterations base64 step from interpreted Lua to one native C call. captured once;    - \\
+-- - the call site pcall's it + length-checks the result, and on ANY anomaly falls back to the buffer/     - \\
+-- - string.byte decoder. the AK1 checksum is the final guard either way (wrong bytes → nil → fail-closed).- \\
+local __ak1_b64decode = (function()
+    local __c = rawget(_G, 'crypt')
+    if type(__c) ~= 'table' and type(getgenv) == 'function' then
+        local __ok, __g = pcall(getgenv)
+        if __ok and type(__g) == 'table' then __c = __g.crypt end
+    end
+    if type(__c) ~= 'table' then return nil end
+    if type(__c.base64decode) == 'function' then return __c.base64decode end
+    if type(__c.base64) == 'table' and type(__c.base64.decode) == 'function' then return __c.base64.decode end
+    return nil
+end)()
 
 lua_aegis.ak1.wire_decode = function(wire_string)
 
@@ -873,13 +892,19 @@ lua_aegis.ak1.gen_stream = function(state, length, yield_chunk)
     local output  = {}
     local index_i = 0
     local index_j = 0
+    -- - localize the hot refs: `lua_aegis.ak1.sbox` is 2 nested table lookups, ×2 per byte; bit32.*  - \\
+    -- - is a global+field lookup per call. hoisting them out of the loop is a pure constant-factor    - \\
+    -- - speedup — byte-identical output (same values), just fewer lookups (~2-3x on weak CPUs).       - \\
+    local sbox = lua_aegis.ak1.sbox
+    local band = bit32.band
+    local bxor = bit32.bxor
 
     for iteration = 1, length do
-        index_i = bit32.band(index_i + 1, 0xff)
-        index_j = bit32.band(index_j + state[index_i] + lua_aegis.ak1.sbox[index_i], 0xff)
+        index_i = band(index_i + 1, 0xff)
+        index_j = band(index_j + state[index_i] + sbox[index_i], 0xff)
         state[index_i], state[index_j] = state[index_j], state[index_i]
-        local output_index = bit32.band(state[index_i] + state[index_j], 0xff)
-        output[iteration]  = bit32.bxor(state[output_index], lua_aegis.ak1.sbox[bit32.band(index_i + index_j, 0xff)])
+        local output_index = band(state[index_i] + state[index_j], 0xff)
+        output[iteration]  = bxor(state[output_index], sbox[band(index_i + index_j, 0xff)])
         if yield_chunk and iteration % yield_chunk == 0 then lua_aegis.ak1.__yield() end
     end
 
@@ -1019,65 +1044,77 @@ lua_aegis.ak1.decrypt_b64 = function(encoded, key)
     -- ===== below when `buffer` is absent. offsets here are 0-indexed (buffer) = (1-indexed table) − 1.  ===== \\
     if __ak1_buffer then
         local __buf  = __ak1_buffer
-        local __byte = string.byte
         local __ru   = __buf.readu8
+        local __wu   = __buf.writeu8
         local sbox   = lua_aegis.ak1.sbox
+        local band   = bit32.band
+        local bor    = bit32.bor
+        local bxor   = bit32.bxor
+        local lshift = bit32.lshift
+        local rshift = bit32.rshift
 
         -- - base64url → standard base64 + restore padding (identical to the slow path) - \\
         local std = encoded:gsub('%-', '+'):gsub('_', '/')
         local pad = #std % 4
         if pad ~= 0 then std = std .. string.rep('=', 4 - pad) end
 
-        -- - byte-indexed reverse lookup (string.byte → no per-char string allocation) - \\
-        local alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
-        local rev   = {}
-        for i = 1, 64 do rev[__byte(alpha, i)] = i - 1 end
-
-        -- - decode base64 → frame buffer; '=' (not in alphabet) → nil → 0, mirrors the table path. - \\
-        -- - allocate by #std (integer; #std ≥ decoded byte count) to avoid any strict-integer check - \\
-        -- - on buffer.create; the extra ≤ #std/4 trailing bytes are never read (frame_len excludes). - \\
-        local nbytes = (#std / 4) * 3
-        local fb     = __buf.create(#std)
-        local w      = 0
-        for o = 0, #std - 1, 4 do
-            local cv = (rev[__byte(std, o + 1)] or 0) * 262144
-                     + (rev[__byte(std, o + 2)] or 0) *   4096
-                     + (rev[__byte(std, o + 3)] or 0) *     64
-                     + (rev[__byte(std, o + 4)] or 0)
-            __buf.writeu8(fb, w,     bit32.rshift(cv, 16) % 256)
-            __buf.writeu8(fb, w + 1, bit32.rshift(cv,  8) % 256)
-            __buf.writeu8(fb, w + 2, cv                   % 256)
-            w = w + 3
+        -- - decode base64 → frame buffer. prefer NATIVE crypt.base64decode (ONE C call — drops the    - \\
+        -- - whole base64 loop, ~40% of decrypt iterations); accept it ONLY if it yields the AK1 magic  - \\
+        -- - (proves a correct standard decode), else fall back to the pure-Lua string.byte + writeu8   - \\
+        -- - decoder (byte-identical). the AK1 checksum below is the final guard regardless.            - \\
+        local fb, frame_len
+        if __ak1_b64decode then
+            local __ok, __raw = pcall(__ak1_b64decode, std)
+            if __ok and type(__raw) == 'string' and #__raw >= 17 then
+                local __try = __buf.fromstring(__raw)
+                if __ru(__try, 0) == lua_aegis.ak1.magic_0 and __ru(__try, 1) == lua_aegis.ak1.magic_1 then
+                    fb        = __try
+                    frame_len = #__raw   -- - native decode already stripped '=' padding - \\
+                end
+            end
         end
-        -- - strip padding bytes EXACTLY like the table path (==2 → −2, ==1 → −1; ==3/0 → no strip) - \\
-        local frame_len = nbytes
-        if     pad == 2 then frame_len = frame_len - 2
-        elseif pad == 1 then frame_len = frame_len - 1 end
+        if not fb then
+            local __byte = string.byte
+            local alpha  = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+            local rev    = {}
+            for i = 1, 64 do rev[__byte(alpha, i)] = i - 1 end
+            fb = __buf.create(#std)
+            local w = 0
+            for o = 0, #std - 1, 4 do
+                local cv = (rev[__byte(std, o + 1)] or 0) * 262144
+                         + (rev[__byte(std, o + 2)] or 0) *   4096
+                         + (rev[__byte(std, o + 3)] or 0) *     64
+                         + (rev[__byte(std, o + 4)] or 0)
+                __wu(fb, w,     rshift(cv, 16) % 256)
+                __wu(fb, w + 1, rshift(cv,  8) % 256)
+                __wu(fb, w + 2, cv             % 256)
+                w = w + 3
+            end
+            -- - strip padding EXACTLY like the table path (==2 → −2, ==1 → −1; ==3/0 → no strip) - \\
+            frame_len = (#std / 4) * 3
+            if     pad == 2 then frame_len = frame_len - 2
+            elseif pad == 1 then frame_len = frame_len - 1 end
+        end
 
-        if frame_len < 17                          then return nil end
-        if __ru(fb, 0) ~= lua_aegis.ak1.magic_0    then return nil end
-        if __ru(fb, 1) ~= lua_aegis.ak1.magic_1    then return nil end
-        if __ru(fb, 2) ~= lua_aegis.ak1.version    then return nil end
+        if frame_len < 17                       then return nil end
+        if __ru(fb, 0) ~= lua_aegis.ak1.magic_0 then return nil end
+        if __ru(fb, 1) ~= lua_aegis.ak1.magic_1 then return nil end
+        if __ru(fb, 2) ~= lua_aegis.ak1.version then return nil end
 
         local salt = {}
         for i = 1, 8 do salt[i] = __ru(fb, 2 + i) end   -- - table[3+i] → buffer[2+i] - \\
 
-        local plaintext_length = bit32.bor(
-            bit32.lshift(__ru(fb, 11), 24),
-            bit32.lshift(__ru(fb, 12), 16),
-            bit32.lshift(__ru(fb, 13),  8),
-            __ru(fb, 14)
-        )
+        local plaintext_length = bor(lshift(__ru(fb, 11), 24), lshift(__ru(fb, 12), 16), lshift(__ru(fb, 13), 8), __ru(fb, 14))
         if frame_len < plaintext_length + 17 then return nil end
 
         -- - checksum over the first (15 + plaintext_length) bytes, read straight from the buffer - \\
         local acc = 0x61ae
         for i = 0, (15 + plaintext_length) - 1 do
-            acc = bit32.band(bit32.bor(bit32.lshift(acc, 1), bit32.rshift(acc, 15)), 0xffff)
-            acc = bit32.bxor(acc, __ru(fb, i), sbox[bit32.band(i, 0xff)])
+            acc = band(bor(lshift(acc, 1), rshift(acc, 15)), 0xffff)
+            acc = bxor(acc, __ru(fb, i), sbox[band(i, 0xff)])
         end
-        acc = bit32.band(acc, 0xffff)
-        local given = bit32.bor(bit32.lshift(__ru(fb, 15 + plaintext_length), 8), __ru(fb, 16 + plaintext_length))
+        acc = band(acc, 0xffff)
+        local given = bor(lshift(__ru(fb, 15 + plaintext_length), 8), __ru(fb, 16 + plaintext_length))
         if acc ~= given then return nil end
 
         -- - key schedule (reuse the unchanged fn — small, not a bottleneck) - \\
@@ -1087,7 +1124,7 @@ lua_aegis.ak1.decrypt_b64 = function(encoded, key)
         local composite  = {}
         for i = 1, key_length do composite[i] = key_bytes[i] end
         for i = 1, 8 do
-            composite[key_length + i] = bit32.bxor(salt[i], key_bytes[((i - 1) % key_length) + 1])
+            composite[key_length + i] = bxor(salt[i], key_bytes[((i - 1) % key_length) + 1])
         end
         local cipher_state = lua_aegis.ak1.key_schedule(composite)
         local keystream    = lua_aegis.ak1.gen_stream(cipher_state, plaintext_length)   -- - no yield_chunk → synchronous, fast - \\
@@ -1095,7 +1132,7 @@ lua_aegis.ak1.decrypt_b64 = function(encoded, key)
         -- - XOR cipher⊕keystream → output buffer → ONE native tostring (no string.char / no concat) - \\
         local out = __buf.create(plaintext_length)
         for i = 1, plaintext_length do
-            __buf.writeu8(out, i - 1, bit32.bxor(__ru(fb, 14 + i), keystream[i]))
+            __wu(out, i - 1, bxor(__ru(fb, 14 + i), keystream[i]))
         end
         return __buf.tostring(out)
     end
