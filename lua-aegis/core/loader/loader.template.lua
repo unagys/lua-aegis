@@ -3296,47 +3296,53 @@ lua_aegis.bootstrapper.init_macros = function(ctx)
     local stdlib        = ctx.stdlib
     local init_response = ctx.init_response
 
+    -- - macros are built into a per-session TABLE (ctx.macros), NOT global. execute_script injects   - \\
+    -- - this table as the user chunk's environment (setfenv) so EVERY LGS_* is visible only inside    - \\
+    -- - the wrapped script + bound to THIS script's session — never leaking to co-resident scripts    - \\
+    -- - and never clobbered when another lua-aegis script runs in the same VM.                         - \\
+    local __m = {}
+
     -- - script identity - \
-    LGS_ScriptName        = init_response.__script_name        or ''
-    LGS_ScriptVersion     = init_response.__script_version     or '0.0.0.0'
+    __m.LGS_ScriptName        = init_response.__script_name        or ''
+    __m.LGS_ScriptVersion     = init_response.__script_version     or '0.0.0.0'
 
     -- - discord identity (server populates from users.discord_id / .discord_username) - \
-    LGS_DiscordID         = init_response.__discord_id         or ''
-    LGS_DiscordUsername   = init_response.__discord_username   or 'Unknown'
+    __m.LGS_DiscordID         = init_response.__discord_id         or ''
+    __m.LGS_DiscordUsername   = init_response.__discord_username   or 'Unknown'
 
     -- - execution counters - \
-    LGS_Executions        = init_response.__total_executions   or 0
-    LGS_ScriptExecutions  = init_response.__script_executions  or 0
-    LGS_TotalSessions     = init_response.__total_sessions     or 0
+    __m.LGS_Executions        = init_response.__total_executions   or 0
+    __m.LGS_ScriptExecutions  = init_response.__script_executions  or 0
+    __m.LGS_TotalSessions     = init_response.__total_sessions     or 0
 
     -- - user note + key time-left + premium status - \
-    LGS_Keynote           = init_response.__user_note          or 'Not specified'
+    __m.LGS_Keynote           = init_response.__user_note          or 'Not specified'
     -- - server contract emits `__key_expire` (see models/idx/whitelist.models.ts). historical bug:  - \\
     -- - this read `__auth_expire` which the server has never emitted, so every user saw math.huge.  - \\
-    LGS_TimeLeft          = init_response.__key_expire
+    __m.LGS_TimeLeft          = init_response.__key_expire
         and stdlib.math.max(0, init_response.__key_expire - stdlib.os.time())
         or math.huge
-    LGS_PREMIUM           = init_response.__is_whitelisted     == true
+    __m.LGS_PREMIUM           = init_response.__is_whitelisted     == true
 
     -- - session-derived values: SessionID from /init decode, HWID from lua_aegis.hwid.get(). - \
     -- - prefer ctx.local_hwid (already cached from the orchestrator's earlier hwid.get() call) - \
     -- - so we don't pay UserGameSettings I/O twice; fall back to a fresh call if missing.       - \
-    LGS_SessionID         = ctx.session_id
-    LGS_CurrentHWID       = ctx.local_hwid or lua_aegis.hwid.get()
+    __m.LGS_SessionID         = ctx.session_id
+    __m.LGS_CurrentHWID       = ctx.local_hwid or lua_aegis.hwid.get()
 
     -- - operator testing/dev mode: arm (+ flush pre-/init buffer) when the server flagged this session - \
     -- - (testing OR dev). dev mode = operator + AND-allowlist; arms the same verbose stream as testing.  - \
     local __dev_on = init_response.__dev_mode
     __arm_testing(ctx.session_id, init_response.__testing_mode == true or __dev_on == true)
     if __dev_on == true then __emit_test('info', 'dev', 'development mode armed · custom-obf dev loader · verbose telemetry on') end
-    __emit_test('info', 'init', 'auth complete · ' .. stdlib.tostring(LGS_ScriptName or '') .. ' · region=' .. stdlib.tostring(init_response.__region or '?'))
+    __emit_test('info', 'init', 'auth complete · ' .. stdlib.tostring(__m.LGS_ScriptName or '') .. ' · region=' .. stdlib.tostring(init_response.__region or '?'))
 
     -- - aliases for back-compat (older scripts use the longer names) - \
-    LGS_LinkedDiscordID   = LGS_DiscordID
-    LGS_TotalExecutions   = LGS_Executions
-    LGS_UserNote          = LGS_Keynote
-    LGS_SecondsLeft       = LGS_TimeLeft
-    LGS_IsUserPremium     = LGS_PREMIUM
+    __m.LGS_LinkedDiscordID   = __m.LGS_DiscordID
+    __m.LGS_TotalExecutions   = __m.LGS_Executions
+    __m.LGS_UserNote          = __m.LGS_Keynote
+    __m.LGS_SecondsLeft       = __m.LGS_TimeLeft
+    __m.LGS_IsUserPremium     = __m.LGS_PREMIUM
 
     -- - LGS_BLACKLIST(reason) — function macro: fire-and-forget POST to server's blacklist     - \
     -- - endpoint (server may implement /api/v3/blacklist later, 404 is silent), then fire the   - \
@@ -3344,7 +3350,7 @@ lua_aegis.bootstrapper.init_macros = function(ctx)
     do
         local __bl_base_url   = __resolved_base_url
         local __bl_session_id = ctx.session_id
-        LGS_BLACKLIST = function(reason)
+        __m.LGS_BLACKLIST = function(reason)
             local __reason = stdlib.type(reason) == 'string' and reason or 'Blacklisted by script'
             stdlib.pcall(function()
                 lua_aegis.http.get_raw(string.format(
@@ -3368,9 +3374,9 @@ lua_aegis.bootstrapper.init_macros = function(ctx)
         local __sr_url     = __resolved_base_url .. '/api/v9/proxy?session_id=' .. (ctx.session_id or '')
         local __sr_ak1_key = ctx.user_key
         local __sr_env_key = ctx.session_envelope_key
-        local __sr_hwid    = ctx.local_hwid or LGS_CurrentHWID
+        local __sr_hwid    = ctx.local_hwid or __m.LGS_CurrentHWID
 
-        LGS_SecureRequest = __ncl_wrap(function(data)
+        __m.LGS_SecureRequest = __ncl_wrap(function(data)
             if __sr_type(data) ~= 'table' then data = {} end
 
             local inner, err = __sr_post(__sr_url, {
@@ -3393,6 +3399,49 @@ lua_aegis.bootstrapper.init_macros = function(ctx)
             return { Success = false, StatusCode = 0, Body = __sr_tostr(err or 'request_failed'), Headers = {} }
         end)
     end
+
+    -- - LGS_ExecOnRejoin() — arm a ONE-SHOT re-execute across the next teleport. mints a single-use   - \\
+    -- - resume token, then queue_on_teleport's a tiny stub that re-fetches the loader bootstrap + sets - \\
+    -- - the bare global __lgs_tsk so the fresh VM resumes the SAME session (no new session, no exec     - \\
+    -- - bump). returns true when armed, false if the executor lacks queue_on_teleport or the mint failed. - \\
+    -- - call it again after a resume to survive another teleport.                                        - \\
+    do
+        local __ce_type = stdlib.type
+        local __ce_base = __resolved_base_url
+        local __ce_canon = __sealed_base_url
+        local __ce_uuid = lua_aegis.config.script_uuid
+        local __ce_sid  = ctx.session_id
+        local __ce_key  = ctx.user_key
+        local __ce_envk = ctx.session_envelope_key
+        local __ce_pin  = (__ce_type(ctx.local_hwid) == 'string' and ctx.local_hwid:match('^[0-9a-f]+$') and #ctx.local_hwid == 64) and ctx.local_hwid or nil
+
+        __m.LGS_ExecOnRejoin = __ncl_wrap(function()
+            local __qot = queue_on_teleport
+            if __ce_type(__qot) ~= 'function' then return false end
+
+            -- - mint resume token: envelope keyed to the per-session key (proves session ownership). - \\
+            local __env   = lua_aegis.envelope.seal({ h = __ce_pin }, __ce_envk)
+            local __token = lua_aegis.ak1.encrypt(__env, __ce_key)
+            local __resp  = lua_aegis.http.get_v9(
+                __ce_base .. '/api/v9/auth/rt?s=' .. stdlib.tostring(__ce_sid) .. '&t=' .. __token,
+                __ce_key, __ce_envk
+            )
+            if not __resp or __ce_type(__resp.rt) ~= 'string' or #__resp.rt ~= 64 then return false end
+
+            -- - queued stub: set the bare global __lgs_tsk (no getgenv), then re-run the canonical    - \\
+            -- - bootstrap. loader URL + rt + key are %q-escaped literals; base is OUR sealed host.     - \\
+            local __loader_url = __ce_canon .. '/scripts/v4/loaders/' .. stdlib.tostring(__ce_uuid) .. '.lua'
+            local __stub = '__lgs_tsk={rt=' .. string.format('%q', __resp.rt)
+                .. ',k=' .. string.format('%q', __ce_key) .. '} '
+                .. 'loadstring(game:HttpGet(' .. string.format('%q', __loader_url) .. '))()'
+
+            return stdlib.pcall(__qot, __stub) == true
+        end)
+    end
+
+    -- - publish the assembled table on ctx. execute_script (step 8) installs it as the user chunk's  - \\
+    -- - environment so the macros resolve ONLY inside the wrapped script.                             - \\
+    ctx.macros = __m
 
 end
 
@@ -4182,6 +4231,92 @@ lua_aegis.bootstrapper.steps = {
     end,
 
     --#endregion ═══════════════════════════════════════════════════════════════════════════
+    --#region ══╗ Step 7R — Auth Resume ╔═══════════════════════════════════════════════════
+    --# step 7R (resume): re-attach to an existing session after a teleport-rejoin (LGS_ExecOnRejoin).
+    --# returns true on resume (ctx populated like /start), false on benign fallback (caller runs the
+    --# fresh /init+/start path). on HWID mismatch it KICKs internally (! Undefined) and never returns.
+
+    __auth_resume = function(ctx)
+
+        local stdlib   = ctx.stdlib
+        local user_key = ctx.user_key
+
+        lua_aegis.dev.section('STEP R — /api/v9/auth/rs (resume)')
+
+        -- - live device pin (same canonical shape /start sends) so the server can re-check the binding. - \\
+        local __pin = (stdlib.type(ctx.local_hwid) == 'string' and ctx.local_hwid:match('^[0-9a-f]+$') and #ctx.local_hwid == 64) and ctx.local_hwid or nil
+
+        -- - request envelope is sealed with the MASTER key (_bs_seal) — the only key a fresh VM has. the - \\
+        -- - response is opened with the master key too (_bs_init_get). auth strength = the single-use rt. - \\
+        local __env   = lua_aegis._bs_seal({
+            rt = ctx.resume.rt,
+            sd = ctx.bsdata_seed,
+            va = ctx.verifier_a,
+            vb = ctx.verifier_b,
+            h  = __pin,
+        })
+        local __token = lua_aegis.ak1.encrypt(__env, user_key)
+        local __resp, __err = lua_aegis._bs_init_get(string.format(
+            '%s/api/v9/auth/rs?t=%s&k=%s', __resolved_base_url, __token, user_key
+        ), user_key)
+
+        if not __resp then
+            local __e    = stdlib.tostring(__err or '')
+            local __norm = __e:gsub('^!%s*', ''):gsub('%s+$', ''):lower()
+            -- - ! Undefined = the token was presented from a different device (HWID mismatch) → kick. - \\
+            if __norm == 'undefined' then
+                lua_aegis.dev.log('resume', 'KICK ! Undefined (hwid mismatch)')
+                __sealed_kick_by_server_code('! Undefined', 'access_denied')
+                return false
+            end
+            -- - any other failure (rt stale / session gone / transport) → fall back to a fresh run. - \\
+            lua_aegis.dev.log('resume', 'fallback: ' .. __e)
+            return false
+        end
+
+        if stdlib.type(__resp.k)  ~= 'string' or #__resp.k ~= 32 then return false end
+        if stdlib.type(__resp.sid) ~= 'string' or stdlib.type(__resp.ek) ~= 'string' then return false end
+
+        -- - populate ctx exactly like /start would + the session_id and per-session envelope key the - \\
+        -- - fresh VM lacks. execute_script + setup_heartbeat read these straight from ctx.            - \\
+        ctx.session_id           = __resp.sid
+        ctx.session_envelope_key = __resp.ek
+        ctx.cdn_key              = __resp.k
+        ctx.ws_token             = stdlib.type(__resp.w) == 'string' and __resp.w or nil
+        ctx.cdn_marker           = stdlib.type(__resp.m) == 'string' and __resp.m or nil
+        ctx.reblob               = stdlib.type(__resp.s) == 'string' and __resp.s or nil
+        ctx.weave_g              = stdlib.type(__resp.g) == 'string' and __resp.g or nil
+        ctx.weave_publish_legacy = (__resp.wpl ~= false)
+        ctx.hwid_string          = ctx.local_hwid
+        ctx.heartbeat_enabled    = true
+
+        -- - minimal session.info so the wrapped script's cdn_marker stage-E check passes + LGS_* macros - \\
+        -- - have a session context. no /init in resume → init_response is empty (macros read it via      - \\
+        -- - `field or default`, so an empty table is safe).                                               - \\
+        local __uid = '0'
+        stdlib.pcall(function() __uid = stdlib.tostring(lua_aegis.services.player.UserId) end)
+        lua_aegis.session      = lua_aegis.session or {}
+        lua_aegis.session.info = {
+            session    = ctx.session_id,
+            uid        = __uid,
+            pid        = game.PlaceId,
+            hwid       = ctx.hwid_string,
+            executor   = ctx.executor_label or (identifyexecutor and identifyexecutor() or 'Unknown'),
+            device     = ctx.platform_string,
+            region     = 'XX',
+            ts         = os.time(),
+            cdn_marker = ctx.cdn_marker,
+        }
+
+        ctx.init_response = ctx.init_response or {}
+        lua_aegis.bootstrapper.init_macros(ctx)
+
+        lua_aegis.dev.log('resume', 'resumed session ' .. stdlib.tostring(ctx.session_id))
+        return true
+
+    end,
+
+    --#endregion ═══════════════════════════════════════════════════════════════════════════
     --#region ══╗ Step 8 — Execute Script ╔═════════════════════════════════════════════════
     --# step 8: pre-exec anti-tamper, decrypt cdn blob, loadstring + execute user script
 
@@ -4342,6 +4477,33 @@ lua_aegis.bootstrapper.steps = {
             -- - loadstring failed → COMPILE error, not exec. surface as "Load Failed" not "Execution Failed". - \
             __sealed_kick_by_key('script_load_failed')
             return false
+        end
+
+        -- - MACRO ENV INJECTION: install ctx.macros as the user chunk's environment via setfenv, with - \\
+        -- - __index/__newindex falling through to the chunk's real globals. effect: LGS_* resolve ONLY - \\
+        -- - inside this wrapped script (co-resident scripts can't read/call them) AND are bound to THIS - \\
+        -- - script's session (no cross-script global clobbering). MUST run BEFORE the newcclosure wrap  - \\
+        -- - (setfenv on a C closure is a no-op). the wrapper's own checks read real globals via the     - \\
+        -- - __index fallthrough, and its internal setfenv(1,...) uses getfenv(0) (thread env) so this   - \\
+        -- - chunk-env swap doesn't disturb them. fallback: if setfenv is unavailable / throws, publish  - \\
+        -- - the macros as real globals (legacy behavior) so the script still resolves them.             - \\
+        if stdlib.type(ctx.macros) == 'table' then
+            local __env_ok = false
+            if stdlib.type(setfenv) == 'function' and stdlib.type(getfenv) == 'function' and stdlib.type(setmetatable) == 'function' then
+                __env_ok = stdlib.pcall(function()
+                    local __real = getfenv(__script_function)
+                    -- - real env must be a table or the __index fallthrough breaks ALL global reads in - \\
+                    -- - the wrapped script (instant wrapper kick). bail to the global fallback instead.  - \\
+                    if stdlib.type(__real) ~= 'table' then error('no_env', 0) end
+                    setmetatable(ctx.macros, { __index = __real, __newindex = __real })
+                    setfenv(__script_function, ctx.macros)
+                end)
+            end
+            if not __env_ok then
+                -- - degraded path (executor without setfenv): expose macros globally so LGS_* still work. - \\
+                local __g = (stdlib.type(getgenv) == 'function' and getgenv()) or _G
+                for __k, __v in next, ctx.macros do __g[__k] = __v end
+            end
         end
 
         -- - newcclosure-wrap the loaded user script: kills getproto/getconstants/getupvalues on it. - \\
@@ -4990,6 +5152,7 @@ do
     local __sealed_auth_init           = __sealed_steps_table.__auth_init
     local __sealed_build_session_info  = __sealed_steps_table.__build_session_info
     local __sealed_auth_start          = __sealed_steps_table.__auth_start
+    local __sealed_auth_resume         = __sealed_steps_table.__auth_resume
     local __sealed_execute_script      = __sealed_steps_table.__execute_script
     local __sealed_setup_heartbeat     = __sealed_steps_table.__setup_heartbeat
     local __sealed_hwid_get            = lua_aegis.hwid.get
@@ -5007,10 +5170,34 @@ lua_aegis.bootstrapper.run = function()
 
     }
 
+    -- - resume mode (LGS_ExecOnRejoin): a queued teleport stub set the bare global __lgs_tsk = {rt,k}  - \\
+    -- - before re-running the loader. read it WITHOUT getgenv (bare global = _ENV access), then clear  - \\
+    -- - it immediately (hygiene + anti-replay). absent → normal fresh run.                              - \\
+    local __resume
+    do
+        local __ok, __v = ctx.stdlib.pcall(function() return __lgs_tsk end)
+        if __ok and ctx.stdlib.type(__v) == 'table'
+            and ctx.stdlib.type(__v.rt) == 'string' and ctx.stdlib.type(__v.k) == 'string' then
+            __resume = { rt = __v.rt, k = __v.k }
+        end
+        ctx.stdlib.pcall(function() __lgs_tsk = nil end)
+    end
+
     if not __sealed_validate_bsdata(ctx)   then return end
     __emit_test('info', 'flow', 'bsdata validated')
-    if not __sealed_resolve_user_key(ctx)  then return end
-    __emit_test('info', 'flow', 'user key resolved' .. (ctx.is_ffa_mode and ' (ffa)' or ''))
+
+    if __resume then
+        -- - resume path: user_key comes from the queued stub, not script_key resolution. - \\
+        ctx.resume       = __resume
+        ctx.user_key     = __resume.k
+        ctx.is_ffa_mode  = false
+        ctx.is_fast_mode = false
+        __emit_test('info', 'flow', 'resume mode armed')
+    else
+        if not __sealed_resolve_user_key(ctx)  then return end
+        __emit_test('info', 'flow', 'user key resolved' .. (ctx.is_ffa_mode and ' (ffa)' or ''))
+    end
+
     if not __sealed_anti_tamper_gate(ctx)  then return end
     __emit_test('info', 'tamper', 'anti-tamper passed')
 
@@ -5037,9 +5224,22 @@ lua_aegis.bootstrapper.run = function()
 
     if not __sealed_cdn_preload(ctx)        then return end
     __emit_test('info', 'flow', 'cdn preload fetched')
-    if not __sealed_auth_init(ctx)          then return end
-    if not __sealed_build_session_info(ctx) then return end
-    if not __sealed_auth_start(ctx)         then return end
+
+    if __resume then
+        -- - try to resume the same session. __auth_resume KICKs internally on ! Undefined (hwid       - \\
+        -- - mismatch, never returns); returns true on success, false on a benign fallback → run the    - \\
+        -- - normal fresh /init+/start path (fresh session, exec +1) so the script still launches.      - \\
+        if not __sealed_auth_resume(ctx) then
+            __emit_test('info', 'flow', 'resume fallback → fresh auth')
+            if not __sealed_auth_init(ctx)          then return end
+            if not __sealed_build_session_info(ctx) then return end
+            if not __sealed_auth_start(ctx)         then return end
+        end
+    else
+        if not __sealed_auth_init(ctx)          then return end
+        if not __sealed_build_session_info(ctx) then return end
+        if not __sealed_auth_start(ctx)         then return end
+    end
     __emit_test('info', 'flow', '/start ok · session active')
     if not __sealed_execute_script(ctx)     then return end
     __sealed_setup_heartbeat(ctx)
