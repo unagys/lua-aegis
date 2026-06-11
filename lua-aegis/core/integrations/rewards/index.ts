@@ -5,6 +5,8 @@ import { linkvertise } from '@core/integrations/rewards/providers/linkvertise'
 import { workink     } from '@core/integrations/rewards/providers/workink'
 import { lootlabs    } from '@core/integrations/rewards/providers/lootlabs'
 import { shrtfly    } from '@core/integrations/rewards/providers/shrtfly'
+import { shortjambo } from '@core/integrations/rewards/providers/shortjambo'
+import { cutyio     } from '@core/integrations/rewards/providers/cutyio'
 import { shrinkearn } from '@core/integrations/rewards/providers/shrinkearn'
 import { rinku      } from '@core/integrations/rewards/providers/rinku'
 import { lockr      } from '@core/integrations/rewards/providers/lockr'
@@ -24,6 +26,8 @@ export const __PROVIDER_ADAPTERS: Record<reward_provider, provider_adapter> = {
   'Work.ink'   : workink,
   'Lootlabs'   : lootlabs,
   'Shrtfly'    : shrtfly,
+  'ShortJambo' : shortjambo,
+  'Cuty.io'    : cutyio,
   'ShrinkEarn' : shrinkearn,
   'Rinku.pro'  : rinku,
   'Lockr.so'   : lockr,
@@ -38,6 +42,11 @@ export const __PROVIDER_ADAPTERS: Record<reward_provider, provider_adapter> = {
  * @returns {provider_adapter | null}
  */
 export function get_provider_adapter(provider: string): provider_adapter | null {
+
+  // - the Demo adapter auto-approves every visitor (no third-party ad hop) — it exists only for   - \\
+  // - local smoke tests. refuse to resolve it in production so a reward accidentally left on       - \\
+  // - 'Demo' can never hand out free keys on a live deploy. /p + /callback both null-check this.    - \\
+  if (provider === 'Demo' && process.env.NODE_ENV === 'production') return null
 
   return __PROVIDER_ADAPTERS[provider as reward_provider] ?? null
 

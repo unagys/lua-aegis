@@ -8,6 +8,7 @@ import { Modal as HuiModal,
 import { Button }                from '@hui-component/button'
 import { toast }                 from '@hui-component/toast'
 import { Chip }                  from '@hui-component/chip'
+import { Tooltip }               from '@hui-component/tooltip'
 import { Skeleton }              from '@hui-component/skeleton'
 import { ProgressBar }           from '@hui-component/progress'
 import { UsersGroupTwoRounded,
@@ -348,7 +349,14 @@ export function ScriptDetailModal({ script, project_uuid, state }: script_detail
                         <Chip color="success" variant="soft" size="sm">Hardened</Chip>
                       )}
                       {script.needs_update && (
-                        <Chip color="danger" variant="soft" size="sm">Need Update</Chip>
+                        <Tooltip>
+                          <Tooltip.Trigger>
+                            <Chip color="danger" variant="soft" size="sm" className="cursor-help">Need Update</Chip>
+                          </Tooltip.Trigger>
+                          <Tooltip.Content>
+                            This script still runs, but it&apos;s missing the latest security update. Re-obfuscate it to fully protect its source.
+                          </Tooltip.Content>
+                        </Tooltip>
                       )}
                     </div>
                     <p className="mt-0.5 text-[12px] text-foreground/40 font-mono">

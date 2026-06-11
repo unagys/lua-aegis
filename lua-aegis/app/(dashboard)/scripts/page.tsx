@@ -21,6 +21,7 @@ import { AppModal,
 import { Button }                          from '@hui-component/button'
 import { toast }                           from '@hui-component/toast'
 import { Chip }                            from '@hui-component/chip'
+import { Tooltip }                         from '@hui-component/tooltip'
 import { Card }                            from '@hui-component/card'
 import { Dropdown, Label }                 from '@hui-component/dropdown'
 import { Table }                           from '@hui-component/table'
@@ -710,7 +711,14 @@ export default function ScriptsPage() {
                                   <Chip color="success" variant="soft" size="sm">Hardened</Chip>
                                 )}
                                 {script.needs_update && (
-                                  <Chip color="danger" variant="soft" size="sm">Need Update</Chip>
+                                  <Tooltip>
+                                    <Tooltip.Trigger>
+                                      <Chip color="danger" variant="soft" size="sm" className="cursor-help">Need Update</Chip>
+                                    </Tooltip.Trigger>
+                                    <Tooltip.Content>
+                                      This script still runs, but it&apos;s missing the latest security update. Re-obfuscate it to fully protect its source.
+                                    </Tooltip.Content>
+                                  </Tooltip>
                                 )}
                               </div>
                             </Table.Cell>

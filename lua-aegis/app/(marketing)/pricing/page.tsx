@@ -1,6 +1,6 @@
 import type { Metadata }            from 'next'
 import { MarketingPricingPage }     from '@/components/marketing/pricing_page'
-import { MarketingFooter }          from '@/components/marketing/footer'
+import { MarketingFooterMini }      from '@/components/marketing/footer_mini'
 
 // - dedicated `/pricing` route — reference-styled pricing layout (cards + comparison table) + the  - \\
 // -  shared FAQ + footer. the marketing layout's <MarketingNavbar /> is the header here (this route   - \\
@@ -17,7 +17,7 @@ export default function PricingPage() {
   return (
     <main className="pt-28 sm:pt-32">
       <MarketingPricingPage />
-      <MarketingFooter />
+      <MarketingFooterMini />
     </main>
   )
 

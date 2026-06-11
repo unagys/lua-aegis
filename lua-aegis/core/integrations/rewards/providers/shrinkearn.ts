@@ -1,22 +1,7 @@
-import type { provider_adapter } from '@core/integrations/rewards/types'
+import { make_gpl_shortener_adapter } from '@core/integrations/rewards/providers/_trust_redirect'
 
-// - stub: ShrinkEarn adapter not yet implemented. - \\
+// - ShrinkEarn (shrinkearn.com) — GPL URL shortener. trust-the-redirect model (manual paste or   - \\
+// - API auto-link). anti-bypass enforced upstream by userscript_defense probes + velocity floor. - \\
+// - see _trust_redirect.ts for rationale.                                                         - \\
 
-export const shrinkearn: provider_adapter = {
-
-  id: 'shrinkearn',
-
-  build_redirect_url(cp) {
-
-    return cp.url
-
-  },
-
-  async verify_completion() {
-
-    console.log('[ - REWARDS - ] shrinkearn adapter not yet implemented')
-    return false
-
-  },
-
-}
+export const shrinkearn = make_gpl_shortener_adapter('shrinkearn')

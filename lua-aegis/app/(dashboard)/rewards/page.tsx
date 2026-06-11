@@ -111,10 +111,8 @@ const __pie_browser_colors= ['#3b82f6', '#e879f9', '#f59e0b', '#06b6d4', '#6b728
 // !!! PROVIDER ICONS !!! \\
 // - filename map for /public/assets/rewards/*. picked at render time from cp.provider so   - \\
 // - editing a checkpoint's provider in the modal flips the table icon on next refetch.    - \\
-// - covers every provider in the reward_provider union (incl. legacy DB rows that point at  - \\
-// - retired providers like Shrtfly / ShrinkEarn / Rinku.pro / BstShrt). Demo and any truly   - \\
-// - unknown value render as a neutral gray placeholder instead of mistakenly showing the    - \\
-// - Linkvertise icon (previous behavior).                                                    - \\
+// - covers every active provider that ships a PNG. Demo and any unknown value render as a       - \\
+// - neutral gray placeholder instead of mistakenly showing the Linkvertise icon.                - \\
 
 const __provider_icons: Record<string, string> = {
   'Linkvertise': '/assets/rewards/linkvertise.reward.png',
@@ -122,6 +120,8 @@ const __provider_icons: Record<string, string> = {
   'Lootlabs'   : '/assets/rewards/lootlabs.reward.png',
   'Lockr.so'   : '/assets/rewards/lockr.reward.png',
   'Shrtfly'    : '/assets/rewards/shrtfly.reward.png',
+  'ShortJambo' : '/assets/rewards/shortjambo.reward.png',
+  'Cuty.io'    : '/assets/rewards/cutyio.reward.png',
   'ShrinkEarn' : '/assets/rewards/shrinkearn.reward.png',
   'Rinku.pro'  : '/assets/rewards/rinkupro.reward.png',
   'BstShrt'    : '/assets/rewards/bstshrt.png',

@@ -5,7 +5,6 @@ import { MarketingUsersSection }                        from '@/components/marke
 import { MarketingAnalyticsSection }                    from '@/components/marketing/analytics_section'
 import { MarketingPricingSection }                      from '@/components/marketing/pricing_section'
 import { MarketingFAQSection }                          from '@/components/marketing/faq_section'
-import { MarketingCTAFinalSection }                     from '@/components/marketing/cta_final_section'
 import { MarketingFooter }                              from '@/components/marketing/footer'
 import { ScrollExitWrapper, ScrollEnterWrapper }        from '@/components/marketing/scroll_transition'
 
@@ -31,7 +30,6 @@ export default function MarketingLanding() {
         <MarketingPricingSection />
       </ScrollEnterWrapper>
       <MarketingFAQSection />
-      <MarketingCTAFinalSection />
       <MarketingFooter />
     </main>
   )

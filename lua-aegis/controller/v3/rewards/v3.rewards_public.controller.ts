@@ -118,6 +118,23 @@ function resolve_provider_config(
  * @param {Record<string, unknown> | null} fp  raw payload as posted to /init
  * @returns {Record<string, unknown> | null}   slim payload (or null pass-through)
  */
+/**
+ * @description detect whether the visitor's fingerprint reported an ad blocker. the client's
+ *   bait-div probe ships its verdict inside private_mode.signals as an `ext_diag:…+adblock+…`
+ *   entry (always present, fired). we scan for the `adblock` tell. used ONLY when the reward
+ *   opted into block_adblock — adblock detection false-positives on Brave / Firefox ETP / DNS
+ *   blockers, so it must never gate a reward that didn't explicitly ask for it.
+ * @param {Record<string, unknown> | null} fp - decrypted /init fingerprint payload
+ * @returns {boolean}
+ */
+function __fp_has_adblock(fp: Record<string, unknown> | null): boolean {
+
+  const priv = (fp?.private_mode ?? {}) as { signals?: unknown }
+  const sigs = Array.isArray(priv.signals) ? priv.signals : []
+  return sigs.some(s => typeof s === 'string' && s.includes('adblock'))
+
+}
+
 function slim_fingerprint(
   fp : Record<string, unknown> | null,
   bot?: bot_verdict | null,
@@ -151,6 +168,9 @@ function slim_fingerprint(
     is_private    : priv.is_private  ?? false,
     private_score : priv.score       ?? 0,
     private_sigs  : priv.signals     ?? [],
+    // - clean adblock boolean lifted from private_sigs (ext_diag:…+adblock+…) for forensics +    - \\
+    // - clustering. the block_adblock gate reads the same source via __fp_has_adblock.            - \\
+    adblock       : Array.isArray(priv.signals) && (priv.signals as unknown[]).some(s => typeof s === 'string' && s.includes('adblock')),
     // - http-layer bot detector output (core/security/bot_signals.ts). hard signals (curl /        - \\
     // - python-requests / Selenium / Playwright UA) block at /start; soft signals (missing sec-     - \\
     // - fetch-* on a Chrome 90+ UA) are persisted but stay below the block threshold by design.    - \\
@@ -184,6 +204,24 @@ function slim_fingerprint(
  */
 async function compute_ua_hash(ua: string, platform: string): Promise<string> {
   return (await sha256(`${ua}|${platform}`)).slice(0, 16)
+}
+
+/**
+ * @description read the click_token from the per-slug ct cookie. /start now writes it AES-GCM
+ *   encrypted (wire.cookie_encrypt) so the Application tab shows an opaque blob instead of the
+ *   live session token. decrypt here; tolerate a legacy plaintext value so sessions started
+ *   before this rollout still resolve until their 30-min cookie expires (a raw 32-hex token
+ *   fails cookie_decrypt → we fall back to the raw value).
+ * @param {NextRequest} req
+ * @param {string}      slug  reward slug · the ct cookie is namespaced per-slug
+ * @returns {string}          click_token, or '' when the cookie is absent
+ */
+function __ct_from_cookie(req: NextRequest, slug: string): string {
+
+  const raw = req.cookies.get(__ct_cookie(slug))?.value ?? ''
+  if (!raw) return ''
+  return wire.cookie_decrypt(raw) ?? raw
+
 }
 
 /**
@@ -453,16 +491,15 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
     return enc(models.err_response('Reward has no checkpoints', 'INVALID_STATE'), { status: 409 })
   }
 
-  // - http-layer bot detector. SHADOW MODE by default · signals are computed + persisted into          - \\
-  // - fingerprint.bot_sigs for every /start, but verdict='block' only short-circuits when             - \\
-  // - REWARDS_BOT_DEFENSE === 'enforce' is set explicitly (mirrors REWARDS_USERSCRIPT_DEFENSE pattern  - \\
-  // - in core/security/userscript_defense.ts). this avoids false-positive blocks during owner testing  - \\
-  // - via Postman / curl / their own dev tooling — the operator reviews bot_sigs distribution in       - \\
-  // - Supabase first, then flips enforce when confident.                                                - \\
-  const __bot         = detect_bot_signals(req.headers)
-  const __bot_enforce = process.env.REWARDS_BOT_DEFENSE === 'enforce'
+  // - http-layer bot detector. ENFORCE by default · the hard verdict ('block') is reachable ONLY by    - \\
+  // - automation-lib / headless UA (score ≥ 0.85). soft signals (missing sec-fetch, sec-ch-ua absent)  - \\
+  // - top out at 0.70 by design and never block, so enforcing here cannot false-positive a real        - \\
+  // - browser — and Postman / Insomnia are intentionally excluded in bot_signals (owner self-test is   - \\
+  // - safe). set REWARDS_BOT_DEFENSE=shadow to fall back to log-only for a deliberate automation test.  - \\
+  const __bot        = detect_bot_signals(req.headers)
+  const __bot_shadow = process.env.REWARDS_BOT_DEFENSE === 'shadow'
   if (__bot.verdict === 'block') {
-    if (__bot_enforce) {
+    if (!__bot_shadow) {
       return enc(models.err_response('Automated traffic is not allowed', 'BOT_BLOCKED'), { status: 403 })
     }
     console.log(`[ - REWARDS - ] bot shadow-block · score=${__bot.score} ua_class=${__bot.ua_class} sigs=${__bot.signals.join(',')}`)
@@ -602,6 +639,14 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
     return enc(models.err_response('Private / incognito browsing is not allowed on this reward', 'INCOGNITO_BLOCKED'), { status: 403 })
   }
 
+  // - adblock gate · OPT-IN via r.block_adblock (default off). the bait-div verdict rides in the   - \\
+  // - fp cookie's private_mode.signals. kept opt-in because adblock detection false-positives on    - \\
+  // - Brave / Firefox ETP / DNS-level blockers — never gate a reward that didn't ask for it. on by   - \\
+  // - owner choice only, so the FP risk is the owner's deliberate trade-off, not a default.           - \\
+  if (r.block_adblock === true && __fp_has_adblock(__fp_payload_early)) {
+    return enc(models.err_response('Disable your ad blocker to continue, then refresh', 'ADBLOCK_BLOCKED'), { status: 403 })
+  }
+
   // - blacklist (visitor / ip / discord). cached bool for the fast path; on a hit, fetch the    - \\
   // - entry (uncached) to surface the remaining hours + ban reason to the visitor.               - \\
   let bl_kind : 'visitor' | 'ip' | 'discord' | null = null
@@ -732,7 +777,7 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
   // - stash the click_token so /callback can recover it after the provider's static redirect. - \\
   // - lax sameSite: the visitor leaves to linkvertise.com and comes back — strict would drop  - \\
   // - the cookie on the inbound 302. http-only protects against opportunistic JS reads.       - \\
-  out.cookies.set(__ct_cookie(params.slug), click_token, {
+  out.cookies.set(__ct_cookie(params.slug), wire.cookie_encrypt(click_token), {
     httpOnly: true,
     secure  : process.env.NODE_ENV === 'production',
     sameSite: 'lax',
@@ -766,7 +811,7 @@ export async function handle_step(req: NextRequest, params: { slug: string; idx:
   // - subsequent steps (handle_callback_opaque redirects to /p/N+1 without re-attaching the token). - \\
   // - this is a navigation endpoint (top-level GET → 302), not a fetch, so the token has to ride   - \\
   // - in the URL — but the param name is renamed from ct to t for parity with the route shortening. - \\
-  const ct  = req.nextUrl.searchParams.get('t') ?? req.cookies.get(__ct_cookie(params.slug))?.value ?? ''
+  const ct  = req.nextUrl.searchParams.get('t') ?? __ct_from_cookie(req, params.slug)
   const idx = parseInt(params.idx, 10)
   if (!ct || !Number.isFinite(idx) || idx < 1) {
     return NextResponse.json(models.err_response('Bad step request', 'BAD_REQUEST'), { status: 400 })
@@ -852,7 +897,7 @@ export async function handle_callback_opaque(
   // - typical path — provider destination URLs are static and can't carry a per-visitor    - \\
   // - token). cookie name uses slug_token to match /start (which keys cookies on the URL    - \\
   // - param, not the DB slug).                                                                - \\
-  const ct = req.nextUrl.searchParams.get('ct') ?? req.cookies.get(__ct_cookie(r.slug_token))?.value ?? ''
+  const ct = req.nextUrl.searchParams.get('ct') ?? __ct_from_cookie(req, r.slug_token)
   // - providers spell the proof differently: ?hash= (Linkvertise), ?key= / ?token=         - \\
   // - (Work.ink), ?data= (Lootlabs Redirect API). Lootlabs Postback path doesn't put       - \\
   // - anything on the redirect — we still accept the empty string and let the adapter      - \\
@@ -1249,7 +1294,28 @@ export async function handle_finish(req: NextRequest, params: { slug: string }):
     // - subsequent runs without ever visiting the provider. they DID hit /s (so click_token is real)   - \\
     // - but the elapsed time between /s and /f reveals it — a human can't watch 3 ads in 2 seconds.    - \\
     // - the floor is N seconds per checkpoint. tune via env REWARDS_MIN_SECONDS_PER_CHECKPOINT.        - \\
-    const __min_per_cp_s = Math.max(0, parseInt(process.env.REWARDS_MIN_SECONDS_PER_CHECKPOINT ?? '5', 10) || 5)
+    // - the floor only defends CAPTURE-REPLAY, which is only POSSIBLE against checkpoints with no    - \\
+    // - server-side completion proof. for VERIFIED checkpoints (Linkvertise / Work.ink with          - \\
+    // - anti_bypass on, Lootlabs Advanced) the provider hash already proves the visit happened — a    - \\
+    // - replayer can't forge a fresh valid hash. applying the floor there only false-positives legit  - \\
+    // - FAST completions (e.g. Linkvertise / Work.ink Premium users who pay to skip the timer). so    - \\
+    // - scope the floor to rewards that have at least one TRUST-ONLY checkpoint.                       - \\
+    const __cps           = await reward_checkpoints.checkpoints_by_reward(r.id).catch(() => [])
+    const __has_trustonly = __cps.length === 0 || __cps.some(cp => {
+      // - "verified" = the adapter runs a REAL completion check. only Linkvertise / Work.ink         - \\
+      // - (callback-hash, gated on anti_bypass) and Lootlabs (postback, gated on lootlabs_advanced)   - \\
+      // - verify. Lockr + the GPL shorteners (ShrtFly / ShortJambo / Cuty.io / ShrinkEarn) are        - \\
+      // - trust-redirect — verify_completion is a no-op — so they stay trust-only and the floor       - \\
+      // - always applies (anti_bypass on a trust-redirect provider must NOT skip the floor).          - \\
+      const __flags    = (cp.provider_flags ?? {}) as { lootlabs_advanced?: boolean }
+      const __verified =
+        cp.provider === 'Lootlabs'
+          ? __flags.lootlabs_advanced === true
+          : (cp.provider === 'Linkvertise' || cp.provider === 'Work.ink') && cp.anti_bypass === true
+      return !__verified
+    })
+    const __floor_per_cp_s = Math.max(0, parseInt(process.env.REWARDS_MIN_SECONDS_PER_CHECKPOINT ?? '5', 10) || 5)
+    const __min_per_cp_s = __has_trustonly ? __floor_per_cp_s : 0
     const __elapsed_s    = Math.floor((Date.now() - new Date(click.started_at).getTime()) / 1000)
     const __min_total_s  = total * __min_per_cp_s
     if (__elapsed_s < __min_total_s) {

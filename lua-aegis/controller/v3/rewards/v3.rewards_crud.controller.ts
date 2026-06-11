@@ -65,6 +65,8 @@ async function __invalidate_reward_caches(
 import { generate_hex_token }           from '@core/integrations/rewards/key_gen'
 import { encrypt_destination as lootlabs_encrypt_destination }
                                         from '@core/integrations/rewards/providers/lootlabs'
+import { create_short_link as gpl_create_short_link }
+                                        from '@core/integrations/rewards/providers/_trust_redirect'
 import { __reward_provider_ids,
          type reward_provider,
          type reward_blacklist_kind }   from '@/models/idx/rewards.models'
@@ -156,6 +158,7 @@ const __settings_schema = z.object({
   allow_forget          : z.boolean().optional(),
   block_vpn             : z.boolean().optional(),
   block_incognito       : z.boolean().optional(),
+  block_adblock         : z.boolean().optional(),
   require_dc_oauth2     : z.boolean().optional(),
   require_discord_server: z.boolean().optional(),
   require_server_tag    : z.boolean().optional(),
@@ -351,6 +354,7 @@ export async function handle_reward_create(req: NextRequest, params: { uuid: str
     allow_forget           : true,
     block_vpn              : true,
     block_incognito        : true,
+    block_adblock          : false,                                  // - opt-in: default OFF so adblock never false-positives unless the owner enables it - \\
     require_dc_oauth2      : false,
     require_discord_server : false,
     require_server_tag     : false,
@@ -477,6 +481,7 @@ export async function handle_reward_update(
     if (s.allow_forget           !== undefined) patch.allow_forget           = s.allow_forget
     if (s.block_vpn              !== undefined) patch.block_vpn              = s.block_vpn
     if (s.block_incognito        !== undefined) patch.block_incognito        = s.block_incognito
+    if (s.block_adblock          !== undefined) patch.block_adblock          = s.block_adblock
     if (s.require_dc_oauth2      !== undefined) patch.require_dc_oauth2      = s.require_dc_oauth2
     if (s.require_discord_server !== undefined) patch.require_discord_server = s.require_discord_server
     if (s.require_server_tag     !== undefined) patch.require_server_tag     = s.require_server_tag
@@ -630,6 +635,60 @@ async function __maybe_encrypt_lootlabs_destination(
 
 }
 
+// - GPL shortener API bases · keyed by reward_provider value. used to auto-create the locked     - \\
+// - link at save time when the owner pasted an api token. absent provider = no auto-create.      - \\
+const __gpl_api_base: Record<string, string> = {
+  Shrtfly   : 'https://shrtfly.com/api',
+  ShortJambo: 'https://shortjambo.com/api',
+  'Cuty.io' : 'https://cuty.io/api',
+  ShrinkEarn: 'https://shrinkearn.com/api',
+}
+
+/**
+ * @description for GPL shortener checkpoints (ShrtFly / ShortJambo / Cuty.io / ShrinkEarn), auto-
+ *   create the locked short link whose destination is our /ads/callback URL when the owner pasted
+ *   an api token. result is stored in provider_flags.gpl_short_url and consumed by the adapter's
+ *   build_redirect_url. fails open: no token, unknown provider, or a failed API call → strip
+ *   gpl_short_url so build_redirect_url falls back to the owner's manually-pasted cp.url.
+ * @param {string} provider                 reward provider id
+ * @param {string | null | undefined} token shortener api token (from provider_token)
+ * @param {string} reward_start_token       reward.start_token (first /ads/callback segment)
+ * @param {string} checkpoint_finish_token  checkpoint.finish_token (second segment)
+ * @param {Record<string, unknown>} flags   existing provider_flags (preserved + extended)
+ * @returns {Promise<Record<string, unknown>>}
+ */
+async function __maybe_create_shortener_link(
+  provider              : string,
+  token                 : string | null | undefined,
+  reward_start_token    : string,
+  checkpoint_finish_token: string,
+  flags                  : Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+
+  const api_base = __gpl_api_base[provider]
+  if (!api_base) return flags
+
+  // - no api token → manual-paste mode: strip any stale auto link so build_redirect_url uses cp.url. - \\
+  if (!token || token.trim().length === 0) {
+    const { gpl_short_url: _, ...rest } = flags as Record<string, unknown> & { gpl_short_url?: unknown }
+    return rest
+  }
+
+  const origin = __public_origin()
+  try {
+    new URL(origin)
+  } catch {
+    console.log(`[ - REWARDS - ] ${provider}: origin invalid (got "${origin}") — skipping auto link`)
+    return flags
+  }
+  const destination = `${origin}/ads/callback/${reward_start_token}/${checkpoint_finish_token}`
+  const short       = await gpl_create_short_link(api_base, token.trim(), destination)
+  if (!short) return flags
+
+  return { ...flags, gpl_short_url: short }
+
+}
+
 
 /**
  * @description POST /api/v3/rewards/[uuid]/[reward_id]/checkpoints — append at next position
@@ -675,13 +734,21 @@ export async function handle_checkpoint_create(
   }
 
   const finish_token = generate_hex_token()
-  const flags        = await __maybe_encrypt_lootlabs_destination(
+  let   flags        = await __maybe_encrypt_lootlabs_destination(
     body.provider,
     body.anti_bypass,
     body.provider_token,
     r.start_token,
     finish_token,
     body.provider_flags ?? {},
+  )
+  // - GPL shorteners: auto-create the locked link when an api token was pasted (no-op otherwise). - \\
+  flags = await __maybe_create_shortener_link(
+    body.provider,
+    body.provider_token,
+    r.start_token,
+    finish_token,
+    flags,
   )
 
   const cp = await reward_checkpoints.checkpoint_insert({
@@ -756,6 +823,25 @@ export async function handle_checkpoint_update(
       r.start_token,
       cp.finish_token,
       next_flags,
+    )
+  }
+
+  // - GPL shorteners: re-create (or strip) the auto link when the api token, provider, or url    - \\
+  // - changes. reads the freshest flags so it composes with the Lootlabs block above.            - \\
+  if (
+    __gpl_api_base[next_provider] &&
+    (
+      body.provider_token !== undefined ||
+      body.provider       !== undefined ||
+      body.url            !== undefined
+    )
+  ) {
+    patch.provider_flags = await __maybe_create_shortener_link(
+      next_provider,
+      next_token,
+      r.start_token,
+      cp.finish_token,
+      patch.provider_flags ?? cp.provider_flags ?? {},
     )
   }
 

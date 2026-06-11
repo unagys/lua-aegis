@@ -84,6 +84,10 @@ const __provider_options: { id: reward_provider; name: string }[] = [
   { id: 'Work.ink',    name: 'Work.ink'    },
   { id: 'Lootlabs',    name: 'Lootlabs'    },
   { id: 'Lockr.so',    name: 'Lockr'       },
+  { id: 'Shrtfly',     name: 'ShrtFly'     },
+  { id: 'ShortJambo',  name: 'ShortJambo'  },
+  { id: 'Cuty.io',     name: 'Cuty.io'     },
+  { id: 'ShrinkEarn',  name: 'ShrinkEarn'  },
 ]
 
 // - create additionally offers Demo (dev-only auto-complete with no ad). edit hides it so an owner - \\
@@ -145,6 +149,38 @@ const __provider_panel: Partial<Record<reward_provider, provider_panel_config>> 
     mode          : 'experimental',
     section_title : 'Lockr Settings',
     badge         : { text: '', tone: 'info' },
+    callback_panel: 'callback-url',
+  },
+  // - GPL URL shorteners · trust-the-redirect (no provider verify API). two setup modes: paste an - \\
+  // - API token to auto-generate the locked link, OR leave it blank and paste a short link whose  - \\
+  // - destination is the callback URL shown below. anti-bypass runs upstream via the              - \\
+  // - userscript_defense probes + velocity floor. mirrors Lockr's panel + an optional token.      - \\
+  Shrtfly: {
+    mode          : 'experimental',
+    section_title : 'ShrtFly Settings',
+    token_label   : 'API token',
+    token_help    : 'Optional. Paste your ShrtFly API token to auto-create the link. Leave blank to paste a short link manually pointing at the callback URL below.',
+    callback_panel: 'callback-url',
+  },
+  ShortJambo: {
+    mode          : 'experimental',
+    section_title : 'ShortJambo Settings',
+    token_label   : 'API token',
+    token_help    : 'Optional. Paste your ShortJambo API token to auto-create the link. Leave blank to paste a short link manually pointing at the callback URL below.',
+    callback_panel: 'callback-url',
+  },
+  'Cuty.io': {
+    mode          : 'experimental',
+    section_title : 'Cuty.io Settings',
+    token_label   : 'API token',
+    token_help    : 'Optional. Paste your Cuty.io API token to auto-create the link. Leave blank to paste a short link manually pointing at the callback URL below.',
+    callback_panel: 'callback-url',
+  },
+  ShrinkEarn: {
+    mode          : 'experimental',
+    section_title : 'ShrinkEarn Settings',
+    token_label   : 'API token',
+    token_help    : 'Optional. Paste your ShrinkEarn API token to auto-create the link. Leave blank to paste a short link manually pointing at the callback URL below.',
     callback_panel: 'callback-url',
   },
   Demo: {

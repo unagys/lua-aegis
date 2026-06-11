@@ -36,6 +36,7 @@ export interface reward_row {
   allow_forget           : boolean
   block_vpn              : boolean
   block_incognito        : boolean
+  block_adblock          : boolean                                    // - migration 101: opt-in, default false. gated at /start on the fingerprint adblock tell - \\
   require_dc_oauth2      : boolean
   require_discord_server : boolean
   require_server_tag     : boolean                                     // - migration 096: visitor must wear the server's Discord tag - \\

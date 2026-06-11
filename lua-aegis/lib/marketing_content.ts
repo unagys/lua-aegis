@@ -267,25 +267,11 @@ export const MARKETING_FAQ = {
   ] satisfies MarketingFAQItem[],
 }
 
-// !!! FINAL CTA (section 8) !!! \\
-
-// - closing pitch right before the footer. one big display headline + two CTAs, no subhead.            - \\
-// -  headline is two beats: ship → keep. names the lua-aegis value prop in plain words.                  - \\
-
-export const MARKETING_CTA_FINAL = {
-  headline : {
-    line1     : 'Ship it once.',
-    line2_brand: 'Keep it yours.',
-  },
-  primary  : { label: 'Get started', href: '/login?tab=signup' },
-  secondary: { label: 'Sign in',     href: '/login'            },
-}
-
 // !!! FOOTER !!! \\
 
-// - inset-card footer at the bottom of the marketing page. brand block (mark + name + tagline +       - \\
-// -  socials) on the left, three link columns on the right, divider, then copyright + legal links      - \\
-// -  on the bottom row. a giant faded brand wordmark sits behind/below the card as decoration.          - \\
+// - combined closing-CTA + footer card. one big gradient-mesh card closes the page: oversized CTA      - \\
+// -  headline + button up top, then the footer row (newsletter, link columns, socials) below, with     - \\
+// -  copyright + legal links centered at the very bottom.                                                - \\
 // -                                                                                                      - \\
 // - link routing notes:                                                                                  - \\
 // -   - #pricing / #faq are anchors and require id="pricing" / id="faq" on those section components.    - \\
@@ -318,8 +304,14 @@ const __discord_redirect = 'https://redirect.luaegis.net/discord'
 
 export const MARKETING_FOOTER = {
   brand      : 'Lua Aegis',
-  tagline    : 'Roblox script protection and the dashboards that go with it.\n\nthank u becca.',
   copyright  : `© ${new Date().getFullYear()} by.Synced Code Corp. All rights reserved.`,
+
+  // - closing CTA that sits at the top of the footer card. two stacked display lines + one button. - \\
+  cta: {
+    line1 : 'Ready to lock down',
+    line2 : 'your scripts?',
+    button: { label: 'Get started', href: '/login?tab=signup' },
+  },
 
   // - Discord link routes through redirect.luaegis.net so the invite URL can be rotated server-side - \\
   // - without touching any client code. middleware handles the 302 → discord.gg/getsades.            - \\

@@ -32,6 +32,7 @@ export function shape_reward_settings(r: reward_row): reward_settings {
     allow_forget          : r.allow_forget,
     block_vpn             : r.block_vpn,
     block_incognito       : r.block_incognito,
+    block_adblock         : r.block_adblock ?? false,                 // - ?? false: tolerate rows read before migration 101 lands - \\
     require_dc_oauth2     : r.require_dc_oauth2,
     require_discord_server: r.require_discord_server,
     require_server_tag    : r.require_server_tag,

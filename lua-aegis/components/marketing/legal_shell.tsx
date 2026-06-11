@@ -3,7 +3,7 @@
 import Link                                       from 'next/link'
 import { useEffect, useMemo, useRef, useState }   from 'react'
 import { AltArrowDown }                            from '@solar-icons/react'
-import { MarketingFooter }                         from '@/components/marketing/footer'
+import { MarketingFooterMini }                     from '@/components/marketing/footer_mini'
 import type { legal_doc, legal_block, legal_section } from '@/lib/legal_content'
 
 // - shared chrome for the marketing legal pages (terms / privacy / cookies). renders a long-form     - \\
@@ -405,7 +405,7 @@ export function MarketingLegalShell({ doc }: { doc: legal_doc }) {
 
       </div>
 
-      <MarketingFooter />
+      <MarketingFooterMini />
     </>
   )
 

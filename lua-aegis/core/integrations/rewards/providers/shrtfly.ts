@@ -1,24 +1,7 @@
-import type { provider_adapter } from '@core/integrations/rewards/types'
+import { make_gpl_shortener_adapter } from '@core/integrations/rewards/providers/_trust_redirect'
 
-// - stub: Shrtfly adapter not yet implemented. checkpoints using this provider can be created  - \\
-// - in the admin UI but verify_completion returns false, so no keys flow through until the     - \\
-// - real adapter lands.                                                                         - \\
+// - ShrtFly (shrtfly.com) — GPL URL shortener. trust-the-redirect model (manual paste or API     - \\
+// - auto-link). anti-bypass enforced upstream by userscript_defense probes + velocity floor.     - \\
+// - see _trust_redirect.ts for the full rationale.                                                - \\
 
-export const shrtfly: provider_adapter = {
-
-  id: 'shrtfly',
-
-  build_redirect_url(cp) {
-
-    return cp.url
-
-  },
-
-  async verify_completion() {
-
-    console.log('[ - REWARDS - ] shrtfly adapter not yet implemented')
-    return false
-
-  },
-
-}
+export const shrtfly = make_gpl_shortener_adapter('shrtfly')

@@ -12,6 +12,8 @@ export type reward_provider =
   | 'Work.ink'
   | 'Lootlabs'
   | 'Shrtfly'
+  | 'ShortJambo'
+  | 'Cuty.io'
   | 'ShrinkEarn'
   | 'Rinku.pro'
   | 'Lockr.so'
@@ -20,7 +22,7 @@ export type reward_provider =
 
 export const __reward_provider_ids: readonly reward_provider[] = [
   'Linkvertise', 'Work.ink', 'Lootlabs',
-  'Shrtfly', 'ShrinkEarn',
+  'Shrtfly', 'ShortJambo', 'Cuty.io', 'ShrinkEarn',
   'Rinku.pro', 'Lockr.so', 'BstShrt',
   'Demo',
 ] as const
@@ -59,6 +61,7 @@ export interface reward_settings {
   allow_forget          : boolean
   block_vpn             : boolean
   block_incognito       : boolean
+  block_adblock         : boolean
   require_dc_oauth2     : boolean
   require_discord_server: boolean
   require_server_tag    : boolean
