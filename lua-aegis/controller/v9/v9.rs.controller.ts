@@ -1,20 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import * as middleware                from '@core/security/requestGuard'
-import * as ak1                       from '@core/crypto/ak1'
 import * as hash                      from '@core/crypto/hash'
 import * as audit                     from '@core/logger/audit'
 import * as session_store             from '@core/security/session_store'
 import * as sessions_dal              from '@core/database/dal/sessions'
 import * as projects_dal              from '@core/database/dal/projects'
 import { derive_cdn_key,
-         derive_ffa_cdn_key,
-         derive_inner_key,
-         derive_rekey_key,
-         derive_weave_key }           from '@core/crypto/derive_key'
+         derive_ffa_cdn_key }         from '@core/crypto/derive_key'
 import { derive_envelope_key }        from '@core/crypto/envelope'
 import { _derive_cdn_marker }         from '@core/loader/wrap_script'
-import { get_script_file_cached }     from '@core/storage/r2'
+import { rekey_core, weave_field }    from './_v9_rekey'
 import { consume_resume_token }       from '@core/security/resume_token'
 import { check_rate_limit, rl_key_ip, rl_key_credential } from '@core/security/rateLimit'
 import { __auth_active_session_ttl_s } from '@/lib/constants'
@@ -39,12 +35,6 @@ const __RS_RATE_MAX_RT    = 5
 
 const __nonce_ttl_rs_s = 5 * 60
 
-const __NO_CACHE_HEADERS = {
-  'Cache-Control'                : 'no-store, private',
-  'CDN-Cache-Control'            : 'no-store',
-  'Cloudflare-CDN-Cache-Control' : 'no-store',
-} as const
-
 // - benign fallback sentinel. the loader treats ANY /rs error EXCEPT `! Undefined` as "fall back to a   - \\
 // - fresh run", so this just has to be a clean non-'Undefined' token. `! Rf` keeps server logs legible.  - \\
 const __FALLBACK_BODY = '! Rf'
@@ -52,60 +42,8 @@ const __FALLBACK_BODY = '! Rf'
 function __fallback(hdrs: Record<string, string>): NextResponse {
   return new NextResponse(__FALLBACK_BODY, {
     status : 200,
-    headers: { ...hdrs, ...__NO_CACHE_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' },
+    headers: { ...hdrs, ...v9.__NO_CACHE_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' },
   })
-}
-
-function __fmt1_rekey_enabled(): boolean {
-  return process.env.LUA_AEGIS_FMT1_REKEY === '1'
-}
-
-// - per-session re-key of the script CORE. MIRRORS v9.auth_start.controller.__rekey_core — keep in sync. - \\
-// - returns the AK1-b64 reblob under rk (HWID-bound, recomputed by the loader, never transmitted), or    - \\
-// - null for format-1 without the rekey flag (caller falls back to the legacy cdn_key path).             - \\
-async function __rekey_core(
-  script_row  : { id: string; obf_format?: number; obf_build?: string | null; obfuscated_file_path: string | null } | null,
-  session_id  : string,
-  session_hwid: string,
-  bs_secret   : string,
-): Promise<string | null> {
-
-  if (!script_row || !script_row.obfuscated_file_path) return null
-  const __fmt = script_row.obf_format ?? 1
-
-  let user_obf: string | null
-  if (__fmt >= 2) {
-    if (!script_row.obf_build) return null
-    let core: string
-    try   { core = await get_script_file_cached(script_row.obfuscated_file_path) }
-    catch { return null }
-    user_obf = ak1.ak1_decrypt_b64(core, derive_inner_key(script_row.id, script_row.obf_build, bs_secret))
-  } else {
-    if (!__fmt1_rekey_enabled()) return null
-    try   { user_obf = await get_script_file_cached(script_row.obfuscated_file_path) }
-    catch { return null }
-  }
-  if (!user_obf) return null
-
-  const session_env_key = derive_envelope_key(bs_secret, session_id, 'session')
-  const rk              = derive_rekey_key(session_env_key, session_hwid)
-  return ak1.ak1_encrypt_b64(user_obf, rk)
-
-}
-
-// - per-session weave key `g`. MIRRORS v9.auth_start.controller.__weave_field — keep in sync. - \\
-function __weave_field(
-  script_row  : { obf_weave?: boolean; weave_id?: string | null } | null,
-  session_id  : string,
-  session_hwid: string,
-  bs_secret   : string,
-): string | null {
-
-  if (!script_row?.obf_weave || !script_row.weave_id) return null
-  const W  = derive_weave_key(script_row.weave_id, bs_secret)
-  const rk = derive_rekey_key(derive_envelope_key(bs_secret, session_id, 'session'), session_hwid)
-  return ak1.ak1_encrypt_b64(W, rk)
-
 }
 
 // - /rs request body — same bsdata verifiers as /start (so cdn_key derivation matches the fresh loader's - \\
@@ -219,8 +157,8 @@ export async function handle_v9_rs(req: NextRequest): Promise<NextResponse> {
     ? derive_ffa_cdn_key(updated.script_uuid, __bs_secret, __script?.obf_build ?? null)
     : derive_cdn_key(body.sd >>> 0, body.va >>> 0, body.vb >>> 0, __bs_secret)
 
-  const __reblob   = await __rekey_core(__script, session_id, updated.hwid, __bs_secret)
-  const __weave_g  = __weave_field(__script, session_id, updated.hwid, __bs_secret)
+  const __reblob   = await rekey_core(__script, session_id, updated.hwid, __bs_secret)
+  const __weave_g  = weave_field(__script, session_id, updated.hwid, __bs_secret)
   const __ws_token = randomBytes(24).toString('base64url')
   const __marker   = _derive_cdn_marker(cdn_key, updated.script_uuid, __bs_secret)
   // - ek: the per-session envelope key, so the resumed loader can sign its heartbeats. derived (not a    - \\

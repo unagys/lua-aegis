@@ -167,8 +167,15 @@ if (!__v9_pl_src.includes('__FORMAT2_PRELOAD_MARKER') || !__v9_pl_src.includes('
   __failures.push({ rule: 'v9_preload_marker_rekey', detail: 'v9.preload must keep marker-only delivery for format-2 and format-1 rekey' })
 }
 
+// - the per-session re-key helpers (incl. the LUA_AEGIS_FMT1_REKEY flag) live in the shared _v9_rekey - \\
+// - module, used by BOTH /auth/start and /auth/rs. guard the flag at its source of truth.              - \\
+const __v9_rekey_src = readFileSync(join(__root, 'controller/v9/_v9_rekey.ts'), 'utf-8')
+if (!__v9_rekey_src.includes('LUA_AEGIS_FMT1_REKEY')) {
+  __failures.push({ rule: 'v9_rekey_fmt1_flag', detail: '_v9_rekey must keep the LUA_AEGIS_FMT1_REKEY format-1 rekey flag' })
+}
+
 const __v9_start_src = readFileSync(join(__root, 'controller/v9/v9.auth_start.controller.ts'), 'utf-8')
-if (!__v9_start_src.includes('LUA_AEGIS_FMT1_REKEY') || !__v9_start_src.includes('__body_ffa.s = __reblob_ffa') || !__v9_start_src.includes('__body_wl.s = __reblob_wl')) {
+if (!__v9_start_src.includes('rekey_core(') || !__v9_start_src.includes('__body_ffa.s = __reblob_ffa') || !__v9_start_src.includes('__body_wl.s = __reblob_wl')) {
   __failures.push({ rule: 'v9_start_reblob_response', detail: 'v9.auth_start must keep per-session re-keyed body `s` for FFA and whitelisted flows' })
 }
 

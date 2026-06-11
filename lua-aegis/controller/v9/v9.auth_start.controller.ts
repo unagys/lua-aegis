@@ -13,13 +13,10 @@ import * as projects_dal              from '@core/database/dal/projects'
 import { send_ffa_exec_webhook,
          send_exec_log_webhook }      from '@core/webhooks/discord_exec_webhook'
 import { derive_cdn_key,
-         derive_ffa_cdn_key,
-         derive_inner_key,
-         derive_rekey_key,
-         derive_weave_key }           from '@core/crypto/derive_key'
+         derive_ffa_cdn_key }         from '@core/crypto/derive_key'
 import { derive_envelope_key }        from '@core/crypto/envelope'
 import { _derive_cdn_marker }         from '@core/loader/wrap_script'
-import { get_script_file_cached }     from '@core/storage/r2'
+import { rekey_core, weave_field, is_fmt1_rekey_enabled } from './_v9_rekey'
 import { __FORMAT2_MIN_LOADER_VERSION,
          __WEAVE_MIN_LOADER_VERSION,
          __BODY_TRAILER_MIN_LOADER_VERSION }  from '@core/loader/loader_version'
@@ -30,18 +27,8 @@ import { __auth_uuid_re,
          __auth_active_session_ttl_s } from '@/lib/constants'
 import * as env                       from '@/lib/env'
 
-// - audit C1 — server per-session re-key. for a format-2 script, R2 holds CORE = AK1(branded-luraph, IK)  - \\
-// - where IK = derive_inner_key(uuid, obf_build) NEVER leaves the server. at /start we decrypt CORE with   - \\
-// - IK, then re-encrypt with rk = derive_rekey_key(session_env_key, session.hwid) — a per-session key the  - \\
-// - loader recomputes locally (it holds the env key from /init + the /init canonical hwid) but which is    - \\
-// - never transmitted. so a captured CORE / preload blob is inert without a live authenticated /start.     - \\
-// - returns the re-keyed blob (base64url) or null for format-1 / any failure (caller falls back to the     - \\
-// - legacy cdn_key path). NEVER logs IK / rk / the blob.                                                    - \\
-// - Layer A flag: extend the per-session rk re-key to format-1 scripts (close the /pl cdn_key leak  - \\
-// - without re-upload). OFF by default → format-1 keeps the legacy cdn_key path (zero behavior change). - \\
-function __fmt1_rekey_enabled(): boolean {
-  return process.env.LUA_AEGIS_FMT1_REKEY === '1'
-}
+// - per-session re-key + weave helpers (rekey_core / weave_field / is_fmt1_rekey_enabled) live in   - \\
+// - ./_v9_rekey so /auth/start and /auth/rs share ONE copy of the security-critical rk derivation.   - \\
 
 // - when on, the re-keyed body `s` is delivered OUTSIDE the wire envelope (as a '\n'-separated trailer) - \\
 // - instead of nested inside it. the loader then wire-decrypts only the small {k,w,m,g} head and        - \\
@@ -88,59 +75,6 @@ function __start_rate_limit_enabled(): boolean {
   return process.env.LUA_AEGIS_START_RATE_LIMIT === '1'
 }
 
-async function __rekey_core(
-  script_row  : { id: string; obf_format?: number; obf_build?: string | null; obfuscated_file_path: string | null } | null,
-  session_id  : string,
-  session_hwid: string,
-  bs_secret   : string,
-): Promise<string | null> {
-
-  if (!script_row || !script_row.obfuscated_file_path) return null
-  const __fmt = script_row.obf_format ?? 1
-
-  let user_obf: string | null
-  if (__fmt >= 2) {
-    // - format-2: R2 holds AK1(branded-luraph, IK); IK never leaves the server. - \\
-    if (!script_row.obf_build) return null
-    let core: string
-    try   { core = await get_script_file_cached(script_row.obfuscated_file_path) }
-    catch { return null }
-    user_obf = ak1.ak1_decrypt_b64(core, derive_inner_key(script_row.id, script_row.obf_build, bs_secret))
-  } else {
-    // - Layer A (format-1 rk): R2 holds the branded-luraph blob plaintext-at-rest. re-key ONLY when - \\
-    // - the flag is on; off → null → caller falls back to the legacy cdn_key path (unchanged).        - \\
-    if (!__fmt1_rekey_enabled()) return null
-    try   { user_obf = await get_script_file_cached(script_row.obfuscated_file_path) }
-    catch { return null }
-  }
-  if (!user_obf) return null
-
-  const session_env_key = derive_envelope_key(bs_secret, session_id, 'session')
-  const rk              = derive_rekey_key(session_env_key, session_hwid)
-  return ak1.ak1_encrypt_b64(user_obf, rk)
-
-}
-
-// - constant-weave (C1.a): the per-session weave field `g`. when a script is WOVEN the loader needs   - \\
-// - the per-script key W to drive its __uw decoder. W = derive_weave_key(weave_id) is AK1-encrypted    - \\
-// - under the SAME per-session rk the format-2 reblob uses (HWID-bound, recomputed by the loader from  - \\
-// - the /init env key + canonical hwid, NEVER transmitted). un-woven scripts → null → no `g` → loader  - \\
-// - stays on the legacy 1-arg wrapper. mirrors __rekey_core's rk derivation exactly so the loader-side - \\
-// - rk matches. works for any obf_format (weave rides on rk, independent of the format-2 reblob).      - \\
-function __weave_field(
-  script_row  : { obf_weave?: boolean; weave_id?: string | null } | null,
-  session_id  : string,
-  session_hwid: string,
-  bs_secret   : string,
-): string | null {
-
-  if (!script_row?.obf_weave || !script_row.weave_id) return null
-  const W  = derive_weave_key(script_row.weave_id, bs_secret)
-  const rk = derive_rekey_key(derive_envelope_key(bs_secret, session_id, 'session'), session_hwid)
-  return ak1.ak1_encrypt_b64(W, rk)
-
-}
-
 /**
  * @description format-2 rollout guard. a re-keyed body can only be decoded by a loader new enough to run
  *   the per-session re-key path. if the session's loader (loader_version stashed at /init) is older than
@@ -166,7 +100,7 @@ function __format2_loader_guard(
   // - a body ships the weave key `g` when the script is WOVEN → loader must thread W. either one     - \\
   // - needs a new-enough loader; gate against the highest applicable minimum, OUTDATED→self-heal so  - \\
   // - a stale loader never gets an undecodable reblob or a broken arity-2 woven wrapper.             - \\
-  const __needs_reblob = obf_format >= 2 || __fmt1_rekey_enabled()
+  const __needs_reblob = obf_format >= 2 || is_fmt1_rekey_enabled()
   if (!__needs_reblob && !obf_weave) return null
   const __min = Math.max(
     __needs_reblob ? __FORMAT2_MIN_LOADER_VERSION : 0,
@@ -358,7 +292,7 @@ export async function handle_v9_auth_start(
     const __ws_token_ff = randomBytes(24).toString('base64url')
 
     // - C1: per-session re-key for format-2 FFA scripts. null for format-1 → loader uses cdn_key path. - \\
-    const __reblob_ffa  = await __rekey_core(__script_ffa, session_id, updated_ffa.hwid, __bs_secret)
+    const __reblob_ffa  = await rekey_core(__script_ffa, session_id, updated_ffa.hwid, __bs_secret)
 
     try {
       await session_store.session_set_metadata(session_id, updated_ffa.project_id, {
@@ -419,7 +353,7 @@ export async function handle_v9_auth_start(
     const __body_ffa: Record<string, unknown> = { k: ffa_cdn_key, w: __ws_token_ff, m: __ffa_marker }
     if (__reblob_ffa) __body_ffa.s = __reblob_ffa
     // - g = per-session weave key W (woven scripts only). loader decrypts with the rk it recomputes. - \\
-    const __g_weave_ffa = __weave_field(__script_ffa, session_id, updated_ffa.hwid, __bs_secret)
+    const __g_weave_ffa = weave_field(__script_ffa, session_id, updated_ffa.hwid, __bs_secret)
     if (__g_weave_ffa) __body_ffa.g = __g_weave_ffa
     // - graceful leak gate (P0.2): tell the loader NOT to publish getgenv().__uw for a SECURE local-uw - \\
     // - woven script (decoder leak closed). legacy woven → omit wpl → loader keeps publishing (woven   - \\
@@ -544,7 +478,7 @@ export async function handle_v9_auth_start(
     : derive_cdn_key(body.sd >>> 0, body.va >>> 0, body.vb >>> 0, __bs_secret)
 
   // - C1: per-session re-key for format-2 scripts. null for format-1 → loader uses cdn_key path. - \\
-  const __reblob_wl = await __rekey_core(__script, session_id, updated.hwid, __bs_secret)
+  const __reblob_wl = await rekey_core(__script, session_id, updated.hwid, __bs_secret)
 
   const __ws_token = randomBytes(24).toString('base64url')
 
@@ -643,7 +577,7 @@ export async function handle_v9_auth_start(
   const __body_wl: Record<string, unknown> = { k: cdn_key, w: __ws_token, m: __wl_marker }
   if (__reblob_wl) __body_wl.s = __reblob_wl
   // - g = per-session weave key W (woven scripts only). loader decrypts with the rk it recomputes. - \\
-  const __g_weave_wl = __weave_field(__script, session_id, updated.hwid, __bs_secret)
+  const __g_weave_wl = weave_field(__script, session_id, updated.hwid, __bs_secret)
   if (__g_weave_wl) __body_wl.g = __g_weave_wl
   // - graceful leak gate (P0.2): wpl=false → loader skips the getgenv().__uw publish for this local-uw - \\
   // - woven script (leak closed). legacy woven → omit → loader keeps publishing (no break). see loader. - \\

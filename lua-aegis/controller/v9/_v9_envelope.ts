@@ -73,7 +73,7 @@ const __ERR_BODY = '! auth error - 认证出问题了'
 // - but stamping them on the controller response too means a CF Page Rule / Origin Rule misconfig    - \\
 // - can never silently start caching a 1-shot auth token. THREE headers cover browsers / RFC-9213    - \\
 // - CDNs / CF-specific cache tier — see middleware.apply_cf_cache_headers for the full rationale.    - \\
-const __NO_CACHE_HEADERS = {
+export const __NO_CACHE_HEADERS = {
   'Cache-Control'                : 'no-store, private',
   'CDN-Cache-Control'            : 'no-store',
   'Cloudflare-CDN-Cache-Control' : 'no-store',

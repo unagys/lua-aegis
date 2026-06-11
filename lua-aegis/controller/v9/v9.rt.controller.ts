@@ -26,12 +26,6 @@ const __RT_RATE_MAX_SID   = 10
 
 const __nonce_ttl_rt_s = 5 * 60
 
-const __NO_CACHE_HEADERS = {
-  'Cache-Control'                : 'no-store, private',
-  'CDN-Cache-Control'            : 'no-store',
-  'Cloudflare-CDN-Cache-Control' : 'no-store',
-} as const
-
 interface v9_rt_body {
   h ?: string             // - canonical __hwid pin (64-hex); proves the mint is from the bound device - \\
 }
