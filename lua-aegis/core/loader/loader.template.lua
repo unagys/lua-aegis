@@ -206,7 +206,7 @@ lua_aegis.services.player = lua_aegis.services.players.LocalPlayer
 
 -- !!! anti-httpspy: keep loader traffic out of external request inspectors without !!! \\
 -- !!! kicking users who run HttpSpy. three layers:                                 !!! \\
--- - (1) restorefunction on every request alias (request / syn.request /            - \\
+-- - (1) restorefunction on every request alias (request / http_request /           - \\
 -- -     http.request), looped up to 8x for stacked hooks.                          - \\
 -- - (2) grab a private clone via clonefunction, else the hookfunction reflexive    - \\
 -- -     trick, then restore the global ref so other scripts still work. our        - \\
@@ -242,7 +242,7 @@ do
     -- - aliases multiple globals to the same hooked fn, so unhook them all.      - \\
     local __candidates = {}
     if type(request) == 'function'                                       then __candidates[#__candidates + 1] = request end
-    if type(syn)  == 'table' and type(syn.request)  == 'function'        then __candidates[#__candidates + 1] = syn.request end
+    if type(http_request) == 'function'                                  then __candidates[#__candidates + 1] = http_request end
     if type(http) == 'table' and type(http.request) == 'function'        then __candidates[#__candidates + 1] = http.request end
 
     -- - layer 1: undo existing hooks on every candidate. Case A defense.         - \\
@@ -439,6 +439,9 @@ local function __ncl_wrap(__fn)
     if __ok and type(__wrapped) == 'function' then return __wrapped end
     return __fn
 end
+
+-- - max wait (s) buat race-probe node di __sync_nodes pas region punya >1 relay. - \\
+local __sync_probe_timeout_s = 2.5
 
 -- - debug.setsafeenv: a flag that flips to false when any global is replaced via getfenv. we set - \\
 -- - it true at load; anti_tamper re-reads getsafeenv to spot mid-session env tampering. cheap     - \\
@@ -3503,29 +3506,72 @@ lua_aegis.bootstrapper.steps = {
         local st = tonumber(data.st)
         if st then __clock_offset = st - os.time() end
 
-        -- - random-pick node; strip trailing slash; force https + host-suffix gate vs __sealed_base_host. - \\
-        -- - guard rejects: http (non-https), malformed, hosts di luar registrable domain dari __sealed_base_url. - \\
-        -- - even kalau /server/sync ke-compromise dan return "https://attacker.com", node ditolak.                 - \\
-        if stdlib.type(data.nodes) == 'table' and #data.nodes > 0 then
-            local node = stdlib.tostring(data.nodes[math.random(1, #data.nodes)])
+        -- - host gate: strip trailing slash; force https + host-suffix match vs __sealed_base_host.        - \\
+        -- - rejects http (non-https), malformed, hosts di luar registrable domain dari __sealed_base_url.  - \\
+        -- - even kalau /server/sync ke-compromise dan return "https://attacker.com", node ditolak.          - \\
+        local function __gate_node(raw)
+            local node = stdlib.tostring(raw)
             if node:sub(-1) == '/' then node = node:sub(1, -2) end
-            local __accept = false
-            if __sealed_base_host and node:sub(1, 8) == 'https://' then
-                local __nh = node:sub(9):match('^([^/]+)')
-                if type(__nh) == 'string' then
-                    __nh = __nh:gsub(':%d+$', ''):lower()
-                    -- - exact match (e.g. luaegis.net) OR subdomain (e.g. sg1-auth.luaegis.net). - \\
-                    if __nh == __sealed_base_host
-                        or __nh:sub(-(#__sealed_base_host + 1)) == ('.' .. __sealed_base_host)
-                    then
-                        __accept = true
-                    end
-                end
+            if not (__sealed_base_host and node:sub(1, 8) == 'https://') then return nil end
+            local __nh = node:sub(9):match('^([^/]+)')
+            if type(__nh) ~= 'string' then return nil end
+            __nh = __nh:gsub(':%d+$', ''):lower()
+            -- - exact match (e.g. luaegis.net) OR subdomain (e.g. sg1-auth.luaegis.net). - \\
+            if __nh == __sealed_base_host
+                or __nh:sub(-(#__sealed_base_host + 1)) == ('.' .. __sealed_base_host)
+            then
+                return node
             end
-            if __accept then
-                __resolved_base_url = node
+            return nil
+        end
+
+        -- - node penuh/maintenance yang di-skip (server: `nodes_full`). - \\
+        local __full = {}
+        if stdlib.type(data.nodes_full) == 'table' then
+            for _, u in ipairs(data.nodes_full) do
+                local g = __gate_node(u)
+                if g then __full[g] = true end
+            end
+        end
+
+        -- - kandidat: node yang lolos gate + bukan penuh. urutan server = geo-nearest first. - \\
+        local __cands = {}
+        if stdlib.type(data.nodes) == 'table' then
+            for _, u in ipairs(data.nodes) do
+                local g = __gate_node(u)
+                if g and not __full[g] then __cands[#__cands + 1] = g end
+            end
+        end
+
+        if #__cands == 1 then
+            -- - satu kandidat: pakai langsung, jangan tambah round-trip probe ke startup. - \\
+            __resolved_base_url = __cands[1]
+        elseif #__cands > 1 then
+            -- - banyak kandidat: race probe /system/health paralel, pilih yang tercepat sehat.       - \\
+            -- - tanpa task scheduler → pakai kandidat pertama (geo-nearest). fallback = kandidat[1].  - \\
+            local __has_sched = type(task) == 'table' and type(task.spawn) == 'function' and type(task.wait) == 'function'
+            if not __has_sched then
+                __resolved_base_url = __cands[1]
             else
-                lua_aegis.dev.log('sync', 'node rejected (host gate): ' .. node)
+                local __winner, __done = nil, 0
+                for _, node in ipairs(__cands) do
+                    task.spawn(__ncl_wrap(function()
+                        local b = lua_aegis.http.get_raw(node .. '/system/health')
+                        local healthy = false
+                        if b then
+                            local dok, d = stdlib.pcall(lua_aegis.json.decode, b)
+                            healthy = dok and stdlib.type(d) == 'table' and d.isdown ~= true
+                        end
+                        -- - pemenang = responder sehat pertama = node tercepat. - \\
+                        if healthy and not __winner then __winner = node end
+                        __done = __done + 1
+                    end))
+                end
+                local __waited = 0
+                while not __winner and __done < #__cands and __waited < __sync_probe_timeout_s do
+                    __waited = __waited + (task.wait(0.05) or 0.05)
+                end
+                __resolved_base_url = __winner or __cands[1]
             end
         end
 

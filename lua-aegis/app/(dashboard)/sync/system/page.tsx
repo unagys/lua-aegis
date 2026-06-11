@@ -144,6 +144,25 @@ function fmt_uptime(s: number): string {
 
 }
 
+// - region label dari hostname node (sg2-auth → Singapore, us1-auth → US, eu1-auth → Europe). - \\
+const __region_labels: Readonly<Record<string, string>> = { sg: 'Singapore', us: 'US East', eu: 'Europe' }
+
+// - AWS free-tier credit buat relay fleet (sg2/us1/eu1) abis 6 bulan dari pembuatan instance. - \\
+// - lewat tanggal ini tanpa upgrade ke paid → instance relay mati otomatis.                     - \\
+const __RELAY_CREDIT_EXPIRES_ISO = '2026-12-11'
+
+/**
+ * @description ambil label region dari base-url node (cocokin awalan host sebelum digit).
+ * @param {string} url - base-url node
+ * @returns {string} label region atau 'Home' kalau nggak ngikut konvensi relay
+ */
+function node_region_label(url: string): string {
+
+  const __m = url.match(/^https?:\/\/([a-z]+)\d/i)
+  return __m ? (__region_labels[__m[1].toLowerCase()] ?? __m[1].toUpperCase()) : 'Home'
+
+}
+
 /**
  * @description format MB jadi "X.X GB" kalau >= 1024, else "X MB". buat free-RAM display.
  * @param {number} mb
@@ -1092,6 +1111,22 @@ export default function SystemPage() {
             right={<Chip size="sm" variant="soft">{nodes.length}</Chip>}
           />
 
+          {(() => {
+            const __days_left = Math.ceil((Date.parse(__RELAY_CREDIT_EXPIRES_ISO) - Date.now()) / 86_400_000)
+            const __urgent    = __days_left <= 30
+            return (
+              <Card className={cn('border', __urgent ? 'border-amber-500/40' : 'border-white/5')}>
+                <Card.Content className="flex items-center gap-3 px-4 py-3">
+                  <DangerTriangle size={16} color={__urgent ? '#f59e0b' : 'rgba(255,255,255,0.35)'} weight="Bold" />
+                  <p className="text-[13px] text-foreground/60">
+                    Relay node hosting credit expires on <span className="text-foreground/85">{__RELAY_CREDIT_EXPIRES_ISO}</span>
+                    {' '}({__days_left > 0 ? `${__days_left} days left` : 'expired'}) — upgrade the hosting account to keep regional nodes online.
+                  </p>
+                </Card.Content>
+              </Card>
+            )
+          })()}
+
           {nodes.length === 0 ? (
             <p className="py-8 text-center text-[14px] text-foreground/40">No nodes resolved.</p>
           ) : (
@@ -1100,6 +1135,7 @@ export default function SystemPage() {
                 <Table.Content aria-label="Auth nodes" className="min-w-[640px] whitespace-nowrap">
                   <Table.Header>
                     <Table.Column id="status" isRowHeader>Status</Table.Column>
+                    <Table.Column id="region">Region</Table.Column>
                     <Table.Column id="url">Node</Table.Column>
                     <Table.Column id="latency">Latency</Table.Column>
                     <Table.Column id="message">Detail</Table.Column>
@@ -1117,6 +1153,7 @@ export default function SystemPage() {
                               <span className={__up ? 'text-emerald-400' : 'text-rose-400'}>{__up ? 'Online' : (n.isdown ? 'Down' : 'Unreachable')}</span>
                             </span>
                           </Table.Cell>
+                          <Table.Cell><Chip size="sm" variant="soft">{node_region_label(n.url)}</Chip></Table.Cell>
                           <Table.Cell><span className="font-mono text-foreground/70">{n.url}</span></Table.Cell>
                           <Table.Cell><span className="tabular-nums text-foreground/55">{n.latency_ms} ms</span></Table.Cell>
                           <Table.Cell><span className="text-foreground/45">{n.message || '—'}</span></Table.Cell>

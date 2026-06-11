@@ -203,6 +203,29 @@ function parse_nodes(key: string, fallback: string): string[] {
 }
 
 /**
+ * @description parse a JSON array of https URLs from env, returning [] when unset/malformed.
+ *   like parse_nodes but with an empty-list default (no fallback URL) — used for opt-in lists
+ *   such as the drained-node set.
+ * @param {string} key - env var name
+ * @returns {string[]}
+ */
+function parse_nodes_optional(key: string): string[] {
+
+  const raw = process.env[key]
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw)
+    if (Array.isArray(parsed)) {
+      return parsed.filter((u): u is string => typeof u === 'string' && /^https?:\/\//.test(u))
+    }
+  } catch {
+    // - malformed json → empty list - \\
+  }
+  return []
+
+}
+
+/**
  * @description parse a comma-separated list of origin URLs from env. used for CORS_ALLOWED_ORIGINS
  *   on the api subdomain (multiple frontends can be allowlisted). returns [fallback] when unset.
  * @param {string} key - env var name
@@ -306,8 +329,11 @@ export const env = {
   // - CORS allowlist for api subdomain. comma-separated origins (e.g. https://luaegis.net,https://www.luaegis.net). - \\
   // - falls back to [app_url] when unset.                                                                  - \\
   cors_allowed_origins: parse_origins('CORS_ALLOWED_ORIGINS', require_url_in_prod('NEXT_PUBLIC_APP_URL', 'http://192.168.1.5:3000')),
-  // - regional auth nodes the /sync endpoint advertises (SDK random-picks one). default = [app_url]. - \\
+  // - regional auth nodes the /sync endpoint advertises. SDK picks the geo-nearest, races by latency - \\
+  // - when a region has several, and skips any listed in auth_nodes_drained. default = [app_url].     - \\
   auth_nodes       : parse_nodes('AUTH_NODES', require_url_in_prod('NEXT_PUBLIC_APP_URL', 'http://192.168.1.5:3000')),
+  // - nodes to drain (full / maintenance). advertised as `nodes_full` so the SDK skips them. unset = none. - \\
+  auth_nodes_drained: parse_nodes_optional('AUTH_NODES_DRAINED'),
   is_production    : process.env.NODE_ENV === 'production',
 
   // - loader hardening flag (opt-in). when true, /pl preload refuses to serve the un-obfuscated     - \\

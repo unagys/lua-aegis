@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { env }                       from '@/lib/env'
+import { select_geo_nodes }          from '@/lib/geo_nodes'
 
 // - sync (Luarmor-style). a public pre-flight the SDK library calls BEFORE check_key, to:             - \\
 // -   1. sync its clock — `st` is server unix time; the client stores `st - os.time()` and offsets     - \\
@@ -8,9 +9,10 @@ import { env }                       from '@/lib/env'
 // - `cf` is the Cloudflare edge colo (informational). always HTTP 200 so game:HttpGet never throws.      - \\
 
 interface sync_status {
-  st   : number     // - server unix time (seconds) - \\
-  cf   : string     // - cloudflare edge colo (IATA) or 2-char country fallback or 'XX' - \\
-  nodes: string[]   // - regional auth base-urls; client picks one at runtime - \\
+  st        : number     // - server unix time (seconds) - \\
+  cf        : string     // - cloudflare edge colo (IATA) or 2-char country fallback or 'XX' - \\
+  nodes     : string[]   // - geo-nearest auth base-urls; SDK races by latency when >1 - \\
+  nodes_full: string[]   // - drained nodes (full/maintenance); SDK skips these - \\
 }
 
 /**
@@ -23,13 +25,16 @@ export async function handle_system_sync(req: NextRequest): Promise<NextResponse
 
   // - cloudflare adds `cf-ray: <hex>-SIN` to every origin request; the suffix is the 3-letter colo.  - \\
   // - fall back to the 2-char country header, then 'XX' when not behind cloudflare (e.g. local dev).  - \\
-  const __cf_ray = req.headers.get('cf-ray') ?? ''
-  const __cf     = (__cf_ray.includes('-') ? __cf_ray.split('-').pop()! : (req.headers.get('cf-ipcountry') ?? 'XX')).toUpperCase()
+  const __cf_ray  = req.headers.get('cf-ray') ?? ''
+  const __country = (req.headers.get('cf-ipcountry') ?? 'XX').toUpperCase()
+  const __cf      = (__cf_ray.includes('-') ? __cf_ray.split('-').pop()! : __country).toUpperCase()
 
+  // - geo-route: relay terdekat ke negara client, drained di-skip. unknown/no-match → semua node live. - \\
   const __status: sync_status = {
-    st   : Math.floor(Date.now() / 1000),
-    cf   : __cf,
-    nodes: [...env.auth_nodes],
+    st        : Math.floor(Date.now() / 1000),
+    cf        : __cf,
+    nodes     : select_geo_nodes(__country, env.auth_nodes, env.auth_nodes_drained),
+    nodes_full: [...env.auth_nodes_drained],
   }
 
   // - pure payload, no envelope. the SDK reads `st`/`cf`/`nodes` flat, before it has any auth context. - \\
