@@ -6,9 +6,13 @@ description: "Globals and helpers the Lua Aegis loader injects into your script 
 
 # Luaegis Macros
 
-When the loader runs your script, it injects a set of `LGS_` globals and two helper functions. They describe the current session: the user running the script, the state of their key, and a way to make requests through the server. They are available as soon as your script starts, in every script delivered through Lua Aegis, with no `require` or import.
+When the loader runs your script, it injects a set of `LGS_` globals and three helper functions. They describe the current session: who is running the script, the state of their key, and helpers to make a request through the server or keep your script running across a teleport. They are available as soon as your script starts, in every script delivered through Lua Aegis, with no `require` or import.
 
 Every value has a safe default, so a check like `if LGS_PREMIUM then ... end` works even when the server has not set a field yet.
+
+<Info title="They belong to your script">
+  These globals live in your script's own environment. Read them by name, like `LGS_PREMIUM` or `LGS_DiscordID`. They are scoped to your script: another script running in the same executor cannot see them, and they do not appear on `getgenv()`. Each script also gets its own copy, so two Lua Aegis scripts in one session never read each other's values.
+</Info>
 
 <Info title="The value globals are read-only">
   Each `LGS_` value is a snapshot taken when your script starts. Assigning to one (for example `LGS_PREMIUM = true`) only creates a local copy in your script. It does not change anything on the server and does not grant access. Read these values; do not assign to them.
@@ -176,6 +180,53 @@ local response = LGS_SecureRequest("https://your-api.example")
 
 <Info title="Always a table">
   `LGS_SecureRequest` never throws and never returns `nil`. On any failure you still get `{ Success = false, StatusCode = 0, Body = "<error>", Headers = {} }`, so reading `response.Body` is safe. Branch on `response.Success`.
+</Info>
+
+---
+
+## LGS_ExecOnRejoin
+
+```lua
+local armed = LGS_ExecOnRejoin()
+```
+
+Arms your script to run again after the next teleport. Call it before you send the player somewhere (another place, or a fresh server), and when they land the loader re-runs and your script starts over on the **same session**. The re-run is not counted as a new execution, and the session you already had stays open instead of being replaced.
+
+It is one-shot. A single call covers one teleport, so call it again after a rejoin if you want to survive the one after that.
+
+The return value tells you whether the rejoin was set up:
+
+- **`true`** — the rejoin is armed. Your script will come back after the teleport.
+- **`false`** — it could not be armed, usually because the executor has no `queue_on_teleport` or the server did not hand back a token. There is nothing to undo: the teleport still works, the script just will not return on its own.
+
+### Correct usage
+
+```lua
+-- arm first, then teleport
+if LGS_ExecOnRejoin() then
+    game:GetService("TeleportService"):Teleport(game.PlaceId)
+end
+
+-- you can gate it however you like
+if should_follow_player then
+    LGS_ExecOnRejoin()
+end
+```
+
+### Wrong usage
+
+```lua
+-- Wrong: one call covers one teleport. Arm it again after each rejoin.
+LGS_ExecOnRejoin()
+-- first teleport brings the script back; the second one does not
+
+-- Wrong: it returns a boolean, not session data
+local session = LGS_ExecOnRejoin()
+print(session.id)          -- session is true or false, so this errors
+```
+
+<Info title="Same session, not a new one">
+  A rejoin re-attaches to the session you already had, so counters like `LGS_ScriptExecutions` do not move and the old session is kept alive. If the rejoin cannot be honored (the token expired because the teleport took too long, or the session already ended), the loader falls back to a normal fresh start, so your script still runs.
 </Info>
 
 ---
