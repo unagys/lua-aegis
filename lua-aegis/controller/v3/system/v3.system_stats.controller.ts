@@ -21,13 +21,58 @@ import { __OPERATOR_DISCORD_ID }      from '@/lib/constants'
 // - buat initial-load + poll fallback; live update yang cepet (metrics + console) lewat WS    - \\
 // - /ws/system. semua sumber best-effort — gak ada satupun yang boleh nge-throw ke operator.  - \\
 
+// - metrik live tiap node regional (dari /node-metrics — writer OS+nginx-stub di node). - \\
+interface node_metrics {
+  region      : string
+  loadavg     : number[]
+  cores       : number
+  mem_total_mb: number
+  mem_used_mb : number
+  mem_pct     : number
+  cpu_pct     : number
+  rps         : number
+  conns_active: number
+  uptime_s    : number
+}
+
 // - status satu node auth. `ok` = HTTP 2xx dari /system/health, `isdown` = flag SYSTEM_DOWN. - \\
+// - `region` di-derive dari hostname; `metrics` ada utk node relay (us/eu), null utk origin (SG). - \\
 interface node_status {
   url       : string
+  region    : string
   ok        : boolean
   latency_ms: number
   isdown    : boolean
   message   : string
+  metrics  ?: node_metrics | null
+}
+
+// - label region dari hostname node: sg→Singapore, us→US East, eu→Europe. - \\
+function __node_region(url: string): string {
+
+  const __m = url.match(/^https?:\/\/([a-z]+)\d/i)
+  const __t = __m ? __m[1].toLowerCase() : ''
+  return __t === 'sg' ? 'Singapore' : __t === 'us' ? 'US East' : __t === 'eu' ? 'Europe' : (__t.toUpperCase() || 'Origin')
+
+}
+
+/**
+ * @description fetch /node-metrics satu node (origin-IP-gated di nginx node). best-effort, null kalau
+ *   gagal / non-relay (origin SG balas 404). timeout pendek biar gak nge-hang stats.
+ * @param {string} base - base url node
+ * @returns {Promise<node_metrics | null>}
+ */
+async function __fetch_node_metrics(base: string): Promise<node_metrics | null> {
+
+  try {
+    const __res = await fetch(`${base.replace(/\/+$/, '')}/node-metrics`, { signal: AbortSignal.timeout(2500), cache: 'no-store' })
+    if (!__res.ok) return null
+    const __j = await __res.json().catch(() => null) as node_metrics | null
+    return __j && typeof __j.cpu_pct === 'number' ? __j : null
+  } catch {
+    return null
+  }
+
 }
 
 interface system_live {
@@ -74,25 +119,20 @@ async function __ping_node(base: string): Promise<node_status> {
 
   const __url = `${base.replace(/\/+$/, '')}/system/health`
   const __t0  = Date.now()
-  try {
-    const __res = await fetch(__url, { signal: AbortSignal.timeout(2500), cache: 'no-store' })
-    const __j   = await __res.json().catch(() => null) as { isdown?: unknown; message?: unknown } | null
-    return {
-      url       : base,
-      ok        : __res.ok,
-      latency_ms: Date.now() - __t0,
-      isdown    : __j?.isdown === true,
-      message   : typeof __j?.message === 'string' ? __j.message : '',
-    }
-  } catch (e) {
-    return {
-      url       : base,
-      ok        : false,
-      latency_ms: Date.now() - __t0,
-      isdown    : true,
-      message   : (e as Error)?.name === 'TimeoutError' ? 'timeout' : 'unreachable',
-    }
-  }
+  // - health ping + node-metrics fetch barengan (best-effort). region selalu di-derive dari hostname. - \\
+  const [__health, __metrics] = await Promise.all([
+    (async () => {
+      try {
+        const __res = await fetch(__url, { signal: AbortSignal.timeout(2500), cache: 'no-store' })
+        const __j   = await __res.json().catch(() => null) as { isdown?: unknown; message?: unknown } | null
+        return { ok: __res.ok, latency_ms: Date.now() - __t0, isdown: __j?.isdown === true, message: typeof __j?.message === 'string' ? __j.message : '' }
+      } catch (e) {
+        return { ok: false, latency_ms: Date.now() - __t0, isdown: true, message: (e as Error)?.name === 'TimeoutError' ? 'timeout' : 'unreachable' }
+      }
+    })(),
+    __fetch_node_metrics(base),
+  ])
+  return { url: base, region: __node_region(base), ...__health, metrics: __metrics }
 
 }
 

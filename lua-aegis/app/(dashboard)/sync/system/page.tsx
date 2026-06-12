@@ -56,12 +56,27 @@ interface system_live {
   sys_free_mb : number
 }
 
+interface node_metrics {
+  region      : string
+  loadavg     : number[]
+  cores       : number
+  mem_total_mb: number
+  mem_used_mb : number
+  mem_pct     : number
+  cpu_pct     : number
+  rps         : number
+  conns_active: number
+  uptime_s    : number
+}
+
 interface node_status {
   url       : string
+  region    : string
   ok        : boolean
   latency_ms: number
   isdown    : boolean
   message   : string
+  metrics  ?: node_metrics | null
 }
 
 interface redis_status {
@@ -546,6 +561,63 @@ function SectionHeader({ icon, title, right }: { icon: React.ReactNode; title: s
       <span className="text-base font-medium text-white/80" style={{ letterSpacing: '-0.3px' }}>{title}</span>
       {right && <span className="ml-auto">{right}</span>}
     </div>
+  )
+
+}
+
+interface RegionCardProps {
+  name: string; sub: string; online: boolean
+  cpu: number; load: number; cores: number
+  memUsed: number; memTotal: number
+  rps: number; conns: number; connsLabel: string
+  uptime: number; latency?: number
+}
+
+// - kartu ringkas live per-region: status + CPU/RAM bar + load/RPS/conns. - \\
+function RegionCard(p: RegionCardProps) {
+
+  const __mem_pct = p.memTotal > 0 ? Math.round((p.memUsed / p.memTotal) * 100) : 0
+  const __track   = '[&_[data-slot=track]]:h-1.5 [&_[data-slot=track]]:rounded-full [&_[data-slot=track]]:bg-white/[0.06] [&_[data-slot=fill]]:rounded-full'
+  const __fill    = (v: number) => v >= 85
+    ? '[&_[data-slot=fill]]:bg-rose-500/80'
+    : v >= 60 ? '[&_[data-slot=fill]]:bg-amber-500/80' : '[&_[data-slot=fill]]:bg-emerald-500/70'
+
+  return (
+    <Card className="border border-white/5">
+      <Card.Content className="space-y-3 p-4">
+        <div className="flex items-center gap-2">
+          <span className={cn('size-2 rounded-full', p.online ? 'bg-emerald-400' : 'bg-rose-400')} />
+          <span className="text-[15px] font-medium text-white/85">{p.name}</span>
+          <Chip size="sm" variant="soft" className="ml-auto">{p.sub}</Chip>
+        </div>
+
+        <div className="space-y-2">
+          <div>
+            <div className="flex justify-between text-[12px] text-foreground/50"><span>CPU</span><span className="tabular-nums">{p.cpu}%</span></div>
+            <ProgressBar value={p.cpu} minValue={0} maxValue={100} aria-label="CPU" className={cn('mt-1', __track, __fill(p.cpu))}>
+              <ProgressBar.Track><ProgressBar.Fill /></ProgressBar.Track>
+            </ProgressBar>
+          </div>
+          <div>
+            <div className="flex justify-between text-[12px] text-foreground/50"><span>RAM</span><span className="tabular-nums">{p.memUsed}/{p.memTotal} MB · {__mem_pct}%</span></div>
+            <ProgressBar value={__mem_pct} minValue={0} maxValue={100} aria-label="RAM" className={cn('mt-1', __track, __fill(__mem_pct))}>
+              <ProgressBar.Track><ProgressBar.Fill /></ProgressBar.Track>
+            </ProgressBar>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2 pt-1 text-center">
+          <div><div className="text-[16px] font-semibold tabular-nums text-white/85">{p.rps}</div><div className="text-[11px] text-foreground/45">req/s</div></div>
+          <div><div className="text-[16px] font-semibold tabular-nums text-white/85">{p.conns}</div><div className="text-[11px] text-foreground/45">{p.connsLabel}</div></div>
+          <div><div className="text-[16px] font-semibold tabular-nums text-white/85">{p.load.toFixed(2)}</div><div className="text-[11px] text-foreground/45">load·{p.cores}c</div></div>
+        </div>
+
+        <div className="flex justify-between border-t border-white/5 pt-2 text-[11px] text-foreground/40">
+          <span>up {fmt_uptime(p.uptime)}</span>
+          {typeof p.latency === 'number' && <span className="tabular-nums">{p.latency} ms</span>}
+        </div>
+      </Card.Content>
+    </Card>
   )
 
 }
@@ -1126,6 +1198,32 @@ export default function SystemPage() {
               </Card>
             )
           })()}
+
+          {/* per-region live cards: origin (SG) dari live + node relay (us/eu) dari /node-metrics */}
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {live && (
+              <RegionCard
+                name="Singapore" sub="origin" online
+                cpu={live.cpu_pct} load={live.loadavg?.[0] ?? 0} cores={live.cores}
+                memUsed={Math.round(live.sys_total_mb - live.sys_free_mb)} memTotal={Math.round(live.sys_total_mb)}
+                rps={live.rps} conns={live.ws_conns} connsLabel="WS conns"
+                uptime={live.uptime_s}
+              />
+            )}
+            {nodes.filter(n => n.metrics).map(n => {
+              const m = n.metrics!
+              return (
+                <RegionCard key={n.url}
+                  name={n.region} sub={n.url.replace(/^https?:\/\//, '')}
+                  online={n.ok && !n.isdown}
+                  cpu={m.cpu_pct} load={m.loadavg?.[0] ?? 0} cores={m.cores}
+                  memUsed={m.mem_used_mb} memTotal={m.mem_total_mb}
+                  rps={m.rps} conns={m.conns_active} connsLabel="conns"
+                  uptime={m.uptime_s} latency={n.latency_ms}
+                />
+              )
+            })}
+          </div>
 
           {nodes.length === 0 ? (
             <p className="py-8 text-center text-[14px] text-foreground/40">No nodes resolved.</p>
