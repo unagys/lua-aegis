@@ -15,10 +15,11 @@ import { InputGroup }                   from '@hui-component/input'
 import { Tooltip as UITooltip }         from '@hui-component/tooltip'
 import { ScrollShadow }                 from '@hui-component/scroll-shadow'
 import { ProgressBar }                  from '@hui-component/progress'
+import { AppModal, useOverlayState }     from '@hui-component/modal'
 import {
   Pulse2, CpuBolt, ServerSquare, Bolt, Global,
   Magnifer, TrashBinMinimalistic, AltArrowDown,
-  CheckCircle, CloseCircle, DangerTriangle, Command,
+  DangerTriangle, Command,
 }                                       from '@solar-icons/react'
 import { cn }                           from '@/lib/utils'
 import { RegionMap }                    from '@/app/(dashboard)/rewards/elements/region_map'
@@ -159,24 +160,9 @@ function fmt_uptime(s: number): string {
 
 }
 
-// - region label dari hostname node (sg2-auth → Singapore, us1-auth → US, eu1-auth → Europe). - \\
-const __region_labels: Readonly<Record<string, string>> = { sg: 'Singapore', us: 'US East', eu: 'Europe' }
-
 // - AWS free-tier credit buat relay fleet (sg2/us1/eu1) abis 6 bulan dari pembuatan instance. - \\
 // - lewat tanggal ini tanpa upgrade ke paid → instance relay mati otomatis.                     - \\
 const __RELAY_CREDIT_EXPIRES_ISO = '2026-12-11'
-
-/**
- * @description ambil label region dari base-url node (cocokin awalan host sebelum digit).
- * @param {string} url - base-url node
- * @returns {string} label region atau 'Home' kalau nggak ngikut konvensi relay
- */
-function node_region_label(url: string): string {
-
-  const __m = url.match(/^https?:\/\/([a-z]+)\d/i)
-  return __m ? (__region_labels[__m[1].toLowerCase()] ?? __m[1].toUpperCase()) : 'Home'
-
-}
 
 /**
  * @description format MB jadi "X.X GB" kalau >= 1024, else "X MB". buat free-RAM display.
@@ -565,59 +551,92 @@ function SectionHeader({ icon, title, right }: { icon: React.ReactNode; title: s
 
 }
 
-interface RegionCardProps {
-  name: string; sub: string; online: boolean
-  cpu: number; load: number; cores: number
-  memUsed: number; memTotal: number
-  rps: number; conns: number; connsLabel: string
-  uptime: number; latency?: number
+// - satu baris region (origin/SG dari live, relay us/eu dari /node-metrics). - \\
+interface region_view {
+  key      : string
+  name     : string
+  host     : string
+  online   : boolean
+  cpu      : number
+  loadavg  : number[]
+  cores    : number
+  mem_used : number
+  mem_total: number
+  rps      : number
+  conns    : number
+  conns_lbl: string
+  uptime   : number
+  latency  : number | null
 }
 
-// - kartu ringkas live per-region: status + CPU/RAM bar + load/RPS/conns. - \\
-function RegionCard(p: RegionCardProps) {
+const __bar_track = '[&_[data-slot=track]]:h-1.5 [&_[data-slot=track]]:rounded-full [&_[data-slot=track]]:bg-white/[0.06] [&_[data-slot=fill]]:rounded-full'
+const __bar_fill  = (v: number) => v >= 85
+  ? '[&_[data-slot=fill]]:bg-rose-500/80'
+  : v >= 60 ? '[&_[data-slot=fill]]:bg-amber-500/80' : '[&_[data-slot=fill]]:bg-emerald-500/70'
 
-  const __mem_pct = p.memTotal > 0 ? Math.round((p.memUsed / p.memTotal) * 100) : 0
-  const __track   = '[&_[data-slot=track]]:h-1.5 [&_[data-slot=track]]:rounded-full [&_[data-slot=track]]:bg-white/[0.06] [&_[data-slot=fill]]:rounded-full'
-  const __fill    = (v: number) => v >= 85
-    ? '[&_[data-slot=fill]]:bg-rose-500/80'
-    : v >= 60 ? '[&_[data-slot=fill]]:bg-amber-500/80' : '[&_[data-slot=fill]]:bg-emerald-500/70'
+function StatBar({ label, value, detail }: { label: string; value: number; detail: string }) {
 
   return (
-    <Card className="border border-white/5">
-      <Card.Content className="space-y-3 p-4">
-        <div className="flex items-center gap-2">
-          <span className={cn('size-2 rounded-full', p.online ? 'bg-emerald-400' : 'bg-rose-400')} />
-          <span className="text-[15px] font-medium text-white/85">{p.name}</span>
-          <Chip size="sm" variant="soft" className="ml-auto">{p.sub}</Chip>
-        </div>
+    <div>
+      <div className="flex justify-between text-[12px] text-foreground/50"><span>{label}</span><span className="tabular-nums text-foreground/70">{detail}</span></div>
+      <ProgressBar value={value} minValue={0} maxValue={100} aria-label={label} className={cn('mt-1.5', __bar_track, __bar_fill(value))}>
+        <ProgressBar.Track><ProgressBar.Fill /></ProgressBar.Track>
+      </ProgressBar>
+    </div>
+  )
 
-        <div className="space-y-2">
-          <div>
-            <div className="flex justify-between text-[12px] text-foreground/50"><span>CPU</span><span className="tabular-nums">{p.cpu}%</span></div>
-            <ProgressBar value={p.cpu} minValue={0} maxValue={100} aria-label="CPU" className={cn('mt-1', __track, __fill(p.cpu))}>
-              <ProgressBar.Track><ProgressBar.Fill /></ProgressBar.Track>
-            </ProgressBar>
+}
+
+// - detail modal per-region (dibuka dari row table). centered, dismissable. - \\
+function RegionDetailModal({ state, r }: { state: ReturnType<typeof useOverlayState>; r: region_view | null }) {
+
+  const __mem_pct = r && r.mem_total > 0 ? Math.round((r.mem_used / r.mem_total) * 100) : 0
+
+  return (
+    <AppModal
+      state       ={state}
+      size        ="sm"
+      inline_header
+      icon        ={<span className={cn('size-2.5 rounded-full', r?.online ? 'bg-emerald-400' : 'bg-rose-400')} />}
+      title       ={r?.name ?? 'Region'}
+      description ={r?.host}
+    >
+      {r && (
+        <div className="space-y-4">
+          <div className="space-y-3">
+            <StatBar label="CPU"    value={r.cpu}     detail={`${r.cpu}%`} />
+            <StatBar label="Memory" value={__mem_pct} detail={`${r.mem_used} / ${r.mem_total} MB · ${__mem_pct}%`} />
           </div>
-          <div>
-            <div className="flex justify-between text-[12px] text-foreground/50"><span>RAM</span><span className="tabular-nums">{p.memUsed}/{p.memTotal} MB · {__mem_pct}%</span></div>
-            <ProgressBar value={__mem_pct} minValue={0} maxValue={100} aria-label="RAM" className={cn('mt-1', __track, __fill(__mem_pct))}>
-              <ProgressBar.Track><ProgressBar.Fill /></ProgressBar.Track>
-            </ProgressBar>
+
+          <div className="grid grid-cols-3 gap-px overflow-hidden rounded-xl bg-white/[0.04] text-center">
+            {[
+              { v: String(r.rps),                lbl: 'req/s' },
+              { v: String(r.conns),              lbl: r.conns_lbl },
+              { v: r.loadavg[0]?.toFixed(2) ?? '0', lbl: `load · ${r.cores}c` },
+            ].map(s => (
+              <div key={s.lbl} className="bg-[#0d0d0f] py-3">
+                <div className="text-[18px] font-semibold tabular-nums text-white/90">{s.v}</div>
+                <div className="text-[11px] text-foreground/45">{s.lbl}</div>
+              </div>
+            ))}
           </div>
-        </div>
 
-        <div className="grid grid-cols-3 gap-2 pt-1 text-center">
-          <div><div className="text-[16px] font-semibold tabular-nums text-white/85">{p.rps}</div><div className="text-[11px] text-foreground/45">req/s</div></div>
-          <div><div className="text-[16px] font-semibold tabular-nums text-white/85">{p.conns}</div><div className="text-[11px] text-foreground/45">{p.connsLabel}</div></div>
-          <div><div className="text-[16px] font-semibold tabular-nums text-white/85">{p.load.toFixed(2)}</div><div className="text-[11px] text-foreground/45">load·{p.cores}c</div></div>
+          <dl className="space-y-1.5 text-[12px]">
+            {[
+              ['Load avg', r.loadavg.map(l => l.toFixed(2)).join('  ·  ')],
+              ['Cores',    String(r.cores)],
+              ['Uptime',   fmt_uptime(r.uptime)],
+              ['Status',   r.online ? 'Online' : 'Offline'],
+              ...(r.latency !== null ? [['Round-trip', `${r.latency} ms`]] : []),
+            ].map(([k, v]) => (
+              <div key={k} className="flex justify-between border-b border-white/[0.04] pb-1.5 last:border-0">
+                <dt className="text-foreground/45">{k}</dt><dd className="tabular-nums text-foreground/80">{v}</dd>
+              </div>
+            ))}
+          </dl>
         </div>
-
-        <div className="flex justify-between border-t border-white/5 pt-2 text-[11px] text-foreground/40">
-          <span>up {fmt_uptime(p.uptime)}</span>
-          {typeof p.latency === 'number' && <span className="tabular-nums">{p.latency} ms</span>}
-        </div>
-      </Card.Content>
-    </Card>
+      )}
+    </AppModal>
   )
 
 }
@@ -627,6 +646,8 @@ export default function SystemPage() {
   const [live,      set_live]      = useState<system_live | null>(null)
   const [history,   set_history]   = useState<metric_sample[]>([])
   const [nodes,     set_nodes]     = useState<node_status[]>([])
+  const region_modal               = useOverlayState()
+  const [sel_region, set_sel_region] = useState<region_view | null>(null)
   const [redis,     set_redis]     = useState<redis_status | null>(null)
   const [db,        set_db]        = useState<db_status | null>(null)
   const [requests,  set_requests]  = useState<http_snapshot | null>(null)
@@ -1179,8 +1200,8 @@ export default function SystemPage() {
 
           <SectionHeader
             icon ={<ServerSquare size={16} color="rgba(255,255,255,0.5)" weight="Bold" />}
-            title="Auth nodes"
-            right={<Chip size="sm" variant="soft">{nodes.length}</Chip>}
+            title="Regions"
+            right={<Chip size="sm" variant="soft">{(live ? 1 : 0) + nodes.filter(n => n.metrics).length}</Chip>}
           />
 
           {(() => {
@@ -1199,73 +1220,75 @@ export default function SystemPage() {
             )
           })()}
 
-          {/* per-region live cards: origin (SG) dari live + node relay (us/eu) dari /node-metrics */}
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {live && (
-              <RegionCard
-                name="Singapore" sub="origin" online
-                cpu={live.cpu_pct} load={live.loadavg?.[0] ?? 0} cores={live.cores}
-                memUsed={Math.round(live.sys_total_mb - live.sys_free_mb)} memTotal={Math.round(live.sys_total_mb)}
-                rps={live.rps} conns={live.ws_conns} connsLabel="WS conns"
-                uptime={live.uptime_s}
-              />
-            )}
-            {nodes.filter(n => n.metrics).map(n => {
-              const m = n.metrics!
-              return (
-                <RegionCard key={n.url}
-                  name={n.region} sub={n.url.replace(/^https?:\/\//, '')}
-                  online={n.ok && !n.isdown}
-                  cpu={m.cpu_pct} load={m.loadavg?.[0] ?? 0} cores={m.cores}
-                  memUsed={m.mem_used_mb} memTotal={m.mem_total_mb}
-                  rps={m.rps} conns={m.conns_active} connsLabel="conns"
-                  uptime={m.uptime_s} latency={n.latency_ms}
-                />
-              )
-            })}
-          </div>
+          {(() => {
+            // - susun baris region: origin/SG dari `live`, relay (us/eu) dari /node-metrics. - \\
+            const __regions: region_view[] = []
+            if (live) __regions.push({
+              key: 'origin', name: 'Singapore', host: 'origin', online: true,
+              cpu: live.cpu_pct, loadavg: live.loadavg ?? [0, 0, 0], cores: live.cores,
+              mem_used: Math.round(live.sys_total_mb - live.sys_free_mb), mem_total: Math.round(live.sys_total_mb),
+              rps: live.rps, conns: live.ws_conns, conns_lbl: 'WS conns', uptime: live.uptime_s, latency: null,
+            })
+            for (const n of nodes) {
+              if (!n.metrics) continue
+              const m = n.metrics
+              __regions.push({
+                key: n.url, name: n.region, host: n.url.replace(/^https?:\/\//, ''), online: n.ok && !n.isdown,
+                cpu: m.cpu_pct, loadavg: m.loadavg ?? [0, 0, 0], cores: m.cores,
+                mem_used: m.mem_used_mb, mem_total: m.mem_total_mb,
+                rps: m.rps, conns: m.conns_active, conns_lbl: 'conns', uptime: m.uptime_s, latency: n.latency_ms,
+              })
+            }
+            if (__regions.length === 0) return <p className="py-8 text-center text-[14px] text-foreground/40">No regions resolved.</p>
 
-          {nodes.length === 0 ? (
-            <p className="py-8 text-center text-[14px] text-foreground/40">No nodes resolved.</p>
-          ) : (
-            <Table>
-              <Table.ScrollContainer>
-                <Table.Content aria-label="Auth nodes" className="min-w-[640px] whitespace-nowrap">
-                  <Table.Header>
-                    <Table.Column id="status" isRowHeader>Status</Table.Column>
-                    <Table.Column id="region">Region</Table.Column>
-                    <Table.Column id="url">Node</Table.Column>
-                    <Table.Column id="latency">Latency</Table.Column>
-                    <Table.Column id="message">Detail</Table.Column>
-                  </Table.Header>
-                  <Table.Body>
-                    {nodes.map((n, i) => {
-                      const __up = n.ok && !n.isdown
-                      return (
-                        <Table.Row id={`${n.url}-${i}`} key={`${n.url}-${i}`}>
-                          <Table.Cell>
-                            <span className="inline-flex items-center gap-1.5">
-                              {__up
-                                ? <CheckCircle size={15} color="#10b981" weight="Bold" />
-                                : <CloseCircle size={15} color="#f43f5e" weight="Bold" />}
-                              <span className={__up ? 'text-emerald-400' : 'text-rose-400'}>{__up ? 'Online' : (n.isdown ? 'Down' : 'Unreachable')}</span>
-                            </span>
-                          </Table.Cell>
-                          <Table.Cell><Chip size="sm" variant="soft">{node_region_label(n.url)}</Chip></Table.Cell>
-                          <Table.Cell><span className="font-mono text-foreground/70">{n.url}</span></Table.Cell>
-                          <Table.Cell><span className="tabular-nums text-foreground/55">{n.latency_ms} ms</span></Table.Cell>
-                          <Table.Cell><span className="text-foreground/45">{n.message || '—'}</span></Table.Cell>
-                        </Table.Row>
-                      )
-                    })}
-                  </Table.Body>
-                </Table.Content>
-              </Table.ScrollContainer>
-            </Table>
-          )}
+            return (
+              <Table>
+                <Table.ScrollContainer>
+                  <Table.Content aria-label="Regions" className="min-w-[620px] whitespace-nowrap">
+                    <Table.Header>
+                      <Table.Column id="region" isRowHeader>Region</Table.Column>
+                      <Table.Column id="cpu">CPU</Table.Column>
+                      <Table.Column id="ram">RAM</Table.Column>
+                      <Table.Column id="rps">RPS</Table.Column>
+                      <Table.Column id="conns">Conns</Table.Column>
+                      <Table.Column id="load">Load</Table.Column>
+                    </Table.Header>
+                    <Table.Body>
+                      {__regions.map(r => {
+                        const __mp = r.mem_total > 0 ? Math.round((r.mem_used / r.mem_total) * 100) : 0
+                        return (
+                          <Table.Row
+                            id        ={r.key}
+                            key       ={r.key}
+                            onClick   ={() => { set_sel_region(r); region_modal.open() }}
+                            className ="cursor-pointer transition-colors duration-150 hover:bg-white/[0.03]"
+                          >
+                            <Table.Cell>
+                              <span className="inline-flex items-center gap-2">
+                                <span className={cn('size-2 rounded-full', r.online ? 'bg-emerald-400' : 'bg-rose-400')} />
+                                <span className="font-medium text-white/85">{r.name}</span>
+                                <Chip size="sm" variant="soft">{r.host}</Chip>
+                              </span>
+                            </Table.Cell>
+                            <Table.Cell><span className="tabular-nums text-foreground/70">{r.cpu}%</span></Table.Cell>
+                            <Table.Cell><span className="tabular-nums text-foreground/70">{__mp}%</span></Table.Cell>
+                            <Table.Cell><span className="tabular-nums text-foreground/70">{r.rps}</span></Table.Cell>
+                            <Table.Cell><span className="tabular-nums text-foreground/70">{r.conns}</span></Table.Cell>
+                            <Table.Cell><span className="tabular-nums text-foreground/55">{r.loadavg[0]?.toFixed(2) ?? '0.00'}</span></Table.Cell>
+                          </Table.Row>
+                        )
+                      })}
+                    </Table.Body>
+                  </Table.Content>
+                </Table.ScrollContainer>
+              </Table>
+            )
+          })()}
 
         </div>
       )}
+
+      <RegionDetailModal state={region_modal} r={sel_region} />
 
       {/* console tab */}
       {tab === 'console' && (
