@@ -261,20 +261,16 @@ export const MARKETING_FAQ = {
 
   items: [
     {
-      question: 'How does Lua Aegis protect my scripts?',
-      answer  : 'Every script gets obfuscated through Luraph before it ships. We don’t roll our own — Luraph is what serious studios use.',
+      question: 'How are my scripts protected?',
+      answer  : 'Every script runs through Luraph before it ships — the same obfuscator serious studios trust. We don’t roll our own.',
     },
     {
-      question: 'How is my source code handled?',
-      answer  : 'Your source gets discarded the moment obfuscation finishes. What we keep is the protected build.',
+      question: 'Do you keep my source code?',
+      answer  : 'No. Your source is dropped the moment obfuscation finishes — we only hold the protected build.',
     },
     {
-      question: 'Does Lua Aegis store my source code?',
-      answer  : 'No. We keep the obfuscated output, not the source.',
-    },
-    {
-      question: 'Which regions does Lua Aegis operate from?',
-      answer  : 'Singapore, Jakarta, and Sydney. Requests go to whichever one is closest to you.',
+      question: 'Where are your servers?',
+      answer  : 'Singapore, US East, and Europe. Your requests hit whichever node is closest.',
     },
   ] satisfies MarketingFAQItem[],
 }

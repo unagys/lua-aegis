@@ -673,11 +673,10 @@ function RegionDetailModal({ state, r }: { state: ReturnType<typeof useOverlaySt
 
 }
 
-// - globe pemanis tab Nodes — lazy + ssr:false biar three.js (~600KB) gak ke-load di tab lain - \\
-// - dan gak jalan di server (WebGL client-only). skeleton statik selama chunk-nya ke-fetch.    - \\
+// - pemanis tab Nodes (peta dotted 2D) — lazy biar chunk-nya (dotted-map + basemap SVG) cuma     - \\
+// - ke-load pas tab Nodes dibuka, gak nambah bundle tab lain. skeleton selama chunk-nya ke-fetch. - \\
 const SystemGlobe = dynamic(() => import('./_globe/system_globe'), {
-  ssr    : false,
-  loading: () => <div className="absolute inset-0 grid place-items-center text-[13px] text-foreground/30">Loading globe…</div>,
+  loading: () => <div className="grid h-32 place-items-center text-[13px] text-foreground/30">Loading map…</div>,
 })
 
 export default function SystemPage() {
@@ -1292,10 +1291,10 @@ export default function SystemPage() {
             )
           })()}
 
-          {/* globe pemanis: arc komunikasi antar region realtime, di atas tabel detail. - \\ */}
-          {regions.length >= 2 && (
+          {/* pemanis: peta dunia dotted 2D + arc antar region online, di atas tabel detail. - \\ */}
+          {regions.length >= 1 && (
             <Card className="overflow-hidden border border-white/5">
-              <Card.Content className="relative h-[300px] p-0 sm:h-[420px]">
+              <Card.Content className="p-3 sm:p-5">
                 <SystemGlobe regions={regions} />
               </Card.Content>
             </Card>
