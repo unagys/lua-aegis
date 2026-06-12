@@ -255,9 +255,12 @@ function __sync_live_to_edges(): void {
       execFileSync('rsync', ['-e', __rsh, __msg_module, `${node.ssh}:/_msg.lg.luau`],
         { stdio: 'pipe', timeout: 90_000 })
     }
-    // - verify END-TO-END: fetch byte yang DISAJIKAN node, hash di JS (no shell pipe). - \\
+    // - verify END-TO-END: fetch byte yang DISAJIKAN node, hash di JS (no shell pipe). cache-bust ?cb= - \\
+    // - + no-cache header biar nembus CF cache (node bisa di belakang CF orange) → byte node yang fresh. - \\
+    const __cb   = `cb=${Date.now()}-${Math.floor(Math.random() * 1e9)}`
     const __body = execFileSync('curl',
-      ['-fsS', '-A', 'loader-sync', '--max-time', '30', `${__base}/scripts/v4/req/luaegisinit.luau`],
+      ['-fsS', '-A', 'loader-sync', '-H', 'Cache-Control: no-cache', '-H', 'Pragma: no-cache', '--max-time', '30',
+       `${__base}/scripts/v4/req/luaegisinit.luau?${__cb}`],
       { timeout: 35_000, maxBuffer: 8 * 1024 * 1024 })
     const __served = createHash('sha256').update(__body).digest('hex')
     if (__served !== __local_sha) {

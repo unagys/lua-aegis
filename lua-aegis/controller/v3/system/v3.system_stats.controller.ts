@@ -65,7 +65,12 @@ function __node_region(url: string): string {
 async function __fetch_node_metrics(base: string): Promise<node_metrics | null> {
 
   try {
-    const __res = await fetch(`${base.replace(/\/+$/, '')}/node-metrics`, { signal: AbortSignal.timeout(2500), cache: 'no-store' })
+    // - node di belakang CF orange → /node-metrics di-gate token header (IP-allow gak jalan krn source=CF IP). - \\
+    const __res = await fetch(`${base.replace(/\/+$/, '')}/node-metrics`, {
+      signal : AbortSignal.timeout(2500),
+      cache  : 'no-store',
+      headers: { 'X-Metrics-Token': process.env.EDGE_METRICS_TOKEN ?? '' },
+    })
     if (!__res.ok) return null
     const __j = await __res.json().catch(() => null) as node_metrics | null
     return __j && typeof __j.cpu_pct === 'number' ? __j : null
