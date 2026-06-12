@@ -5,11 +5,6 @@ import { get_redis }     from '@core/cache/redis'
 // - probe deadline: health harus cepat; DB/Redis yang hang TIDAK boleh nge-hang endpoint. - \\
 const __probe_timeout_ms = 1500
 
-interface health_checks {
-  db   : boolean
-  redis: boolean
-}
-
 /**
  * @description bungkus promise dengan deadline; resolve false kalau timeout / throw (never reject).
  * @param {Promise<boolean>} p - probe yang ngembaliin true kalau sehat
@@ -57,8 +52,8 @@ async function __probe_redis(): Promise<boolean> {
 
 /**
  * @description GET /system/health — liveness + cek DB/Redis. `isdown` TETAP cuma dari SYSTEM_DOWN
- *   (maintenance manual) supaya loader node-select tidak ke-trigger blip transient. `checks`/`healthy`
- *   field baru buat monitoring + gate cutover/failover.
+ *   (maintenance manual) supaya loader node-select tidak ke-trigger blip transient. `healthy` ikut
+ *   hasil probe; `message` nyebut komponen pertama yang down. gak ada field `checks` lagi.
  * @returns {NextResponse}
  */
 export async function GET(): Promise<NextResponse> {
@@ -69,15 +64,20 @@ export async function GET(): Promise<NextResponse> {
     __with_deadline(__probe_db()),
     __with_deadline(__probe_redis()),
   ])
-  const checks : health_checks = { db, redis }
+
   const healthy = !is_down && db && redis
+
+  // - komponen down pertama yang menang pesannya; flag maintenance prioritas. - \\
+  const message = is_down ? 'API is under maintenance.'
+    : !db    ? 'Database is down'
+    : !redis ? 'Redis is down'
+    : 'API is up.'
 
   return NextResponse.json({
     apiversion: 'v3',
     isdown    : is_down,
     healthy,
-    checks,
-    message   : is_down ? 'API is under maintenance.' : 'API is up.',
+    message,
   })
 
 }

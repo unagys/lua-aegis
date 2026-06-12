@@ -82,8 +82,12 @@ function Slot<T extends HTMLElement = HTMLElement>({
 
   const mergedProps = mergeProps(childProps, props);
 
+  // - Base is a broad React.ElementType union, so the spread `ref` prop infers as `never`. cast to a - \\
+  // - concrete ref-accepting component type (value unchanged at runtime) so the ref type-checks.      - \\
+  const Comp = Base as React.ComponentType<AnyProps & { ref?: React.Ref<T> }>;
+
   return (
-    <Base {...mergedProps} ref={mergeRefs(childRef as React.Ref<T>, ref)} />
+    <Comp {...mergedProps} ref={mergeRefs(childRef as React.Ref<T>, ref)} />
   );
 }
 

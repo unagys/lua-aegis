@@ -7,7 +7,7 @@ import { MarketingSecuritySection }                     from '@/components/marke
 import { MarketingPricingSection }                      from '@/components/marketing/pricing_section'
 import { MarketingFAQSection }                          from '@/components/marketing/faq_section'
 import { MarketingFooter }                              from '@/components/marketing/footer'
-import { ScrollExitWrapper, ScrollEnterWrapper }        from '@/components/marketing/scroll_transition'
+import { ScrollEnterWrapper }                           from '@/components/marketing/scroll_transition'
 
 // - marketing landing page at `/` (root). dashboard moved to `/dashboard`. signed-in users still see  - \\
 // - the marketing surface here — no auto-redirect into the app, by design.                            - \\
@@ -24,9 +24,7 @@ export default function MarketingLanding() {
       <MarketingTelemetrySection />
       <MarketingManagementSection />
       <MarketingUsersSection />
-      <ScrollExitWrapper>
-        <MarketingAnalyticsSection />
-      </ScrollExitWrapper>
+      <MarketingAnalyticsSection />
       <MarketingSecuritySection />
       <ScrollEnterWrapper>
         <MarketingPricingSection />

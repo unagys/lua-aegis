@@ -5,10 +5,11 @@ import { motion }         from 'motion/react'
 import DottedMap          from 'dotted-map'
 import { cn }             from '@/lib/utils'
 
-// - dotted world-map fallback for the security section, shown when WebGL is unavailable. adapted from - \\
-// -  the world-map component: a static dotted basemap (rendered once, memoized) plus animated great-    - \\
-// -  circle arcs + pulsing endpoint dots between region anchors. theme is hardcoded dark to match the   - \\
-// -  black marketing background (the source's next-themes hook is dropped — this surface is dark-only). - \\
+// - dotted world-map with animated great-circle arcs between region anchors. adapted from the Aceternity - \\
+// -  world-map, with two fixes: (1) dark-only theme (next-themes dropped) for the black marketing bg,     - \\
+// -  (2) dots are placed via dotted-map's own getPin() projection — the original hand-rolled equirect      - \\
+// -  projectPoint() didn't line up with the generated basemap. the overlay svg shares the basemap's        - \\
+// -  viewBox so pins land exactly on the dotted countries.                                                  - \\
 
 export interface WorldMapDot {
   start: { lat: number; lng: number; label?: string }
@@ -21,9 +22,11 @@ interface WorldMapProps {
   className?: string
 }
 
+const __map_height = 100
+
 /**
- * @description dotted-basemap fallback with animated connection arcs. all colors are tuned for a
- * pure-black background; pass `dots` to draw region-to-region links.
+ * @description dotted-basemap with animated connection arcs, aligned to the basemap projection. all
+ * colors are tuned for a pure-black background; pass `dots` to draw region-to-region links.
  * @param {WorldMapProps} props arc list + line color + optional wrapper class
  * @returns {JSX.Element}
  */
@@ -31,37 +34,47 @@ export function WorldMap({ dots = [], lineColor = '#3ddc97', className }: WorldM
 
   const svg_ref = useRef<SVGSVGElement>(null)
 
-  // - basemap generation is pure + expensive, so memoize the data-uri once instead of per-render. - \\
-  const svg_map = useMemo(() => {
+  // - basemap + its instance are pure and expensive → build once. the instance is reused for getPin so  - \\
+  // -  arc endpoints share the exact projection the dots were rendered with.                              - \\
+  const { svg_map, view_w, view_h, map } = useMemo(() => {
 
-    const map = new DottedMap({ height: 100, grid: 'diagonal' })
-
-    return map.getSVG({
+    const m   = new DottedMap({ height: __map_height, grid: 'diagonal' })
+    const svg = m.getSVG({
       radius         : 0.22,
-      color          : '#FFFFFF40',
+      color          : '#FFFFFF80',
       shape          : 'circle',
       backgroundColor: 'transparent',
     })
+
+    const vb = svg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/)
+
+    return { svg_map: svg, view_w: vb ? +vb[1] : 210, view_h: vb ? +vb[2] : __map_height, map: m }
 
   }, [])
 
   const project_point = (lat: number, lng: number) => {
 
-    const x = (lng + 180) * (800 / 360)
-    const y = (90 - lat) * (400 / 180)
+    const pin = map.getPin({ lat, lng })
 
-    return { x, y }
+    return { x: pin.x, y: pin.y }
 
   }
 
+  // - lift the control point proportionally to the chord length so long links arc more than short ones. - \\
   const create_curved_path = (start: { x: number; y: number }, end: { x: number; y: number }) => {
 
     const mid_x = (start.x + end.x) / 2
-    const mid_y = Math.min(start.y, end.y) - 50
+    const dist  = Math.hypot(end.x - start.x, end.y - start.y)
+    const mid_y = Math.min(start.y, end.y) - dist * 0.22
 
     return `M ${start.x} ${start.y} Q ${mid_x} ${mid_y} ${end.x} ${end.y}`
 
   }
+
+  // - sizes are in the basemap's small (≈210×100) coordinate space, so they scale with the dots. - \\
+  const stroke_w = view_h * 0.004
+  const dot_r    = view_h * 0.007
+  const pulse_r  = view_h * 0.026
 
   return (
     <div className={cn('relative aspect-[2/1] w-full font-sans', className)}>
@@ -70,15 +83,14 @@ export function WorldMap({ dots = [], lineColor = '#3ddc97', className }: WorldM
         src       ={`data:image/svg+xml;utf8,${encodeURIComponent(svg_map)}`}
         className ="pointer-events-none h-full w-full select-none [mask-image:linear-gradient(to_bottom,transparent,white_10%,white_90%,transparent)]"
         alt       ="world map"
-        height    ="495"
-        width     ="1056"
         draggable ={false}
       />
 
       <svg
         ref       ={svg_ref}
-        viewBox   ="0 0 800 400"
+        viewBox   ={`0 0 ${view_w} ${view_h}`}
         className ="pointer-events-none absolute inset-0 h-full w-full select-none"
+        preserveAspectRatio="none"
       >
         {dots.map((dot, i) => {
 
@@ -91,7 +103,7 @@ export function WorldMap({ dots = [], lineColor = '#3ddc97', className }: WorldM
               d           ={create_curved_path(start_point, end_point)}
               fill        ="none"
               stroke      ="url(#world-map-line)"
-              strokeWidth ="1"
+              strokeWidth ={stroke_w}
               initial     ={{ pathLength: 0 }}
               whileInView ={{ pathLength: 1 }}
               viewport    ={{ once: true }}
@@ -118,10 +130,10 @@ export function WorldMap({ dots = [], lineColor = '#3ddc97', className }: WorldM
 
               return (
                 <g key={`pt-${i}-${j}`}>
-                  <circle cx={x} cy={y} r="2" fill={lineColor} />
-                  <circle cx={x} cy={y} r="2" fill={lineColor} opacity="0.5">
-                    <animate attributeName="r"       from="2"   to="8" dur="1.5s" begin="0s" repeatCount="indefinite" />
-                    <animate attributeName="opacity" from="0.5" to="0" dur="1.5s" begin="0s" repeatCount="indefinite" />
+                  <circle cx={x} cy={y} r={dot_r} fill={lineColor} />
+                  <circle cx={x} cy={y} r={dot_r} fill={lineColor} opacity="0.5">
+                    <animate attributeName="r"       from={dot_r} to={pulse_r} dur="1.5s" begin="0s" repeatCount="indefinite" />
+                    <animate attributeName="opacity" from="0.5"   to="0"       dur="1.5s" begin="0s" repeatCount="indefinite" />
                   </circle>
                 </g>
               )
