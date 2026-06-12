@@ -64,10 +64,12 @@ interface node_metrics {
   mem_total_mb: number
   mem_used_mb : number
   mem_pct     : number
-  cpu_pct     : number
-  rps         : number
-  conns_active: number
-  uptime_s    : number
+  cpu_pct      : number
+  rps          : number
+  conns_active : number
+  uptime_s     : number
+  loader_avg_ms?: number
+  loader_samples?: number
 }
 
 interface node_status {
@@ -567,6 +569,8 @@ interface region_view {
   conns_lbl: string
   uptime   : number
   latency  : number | null
+  loader_ms: number | null
+  loader_n : number
 }
 
 const __bar_track = '[&_[data-slot=track]]:h-1.5 [&_[data-slot=track]]:rounded-full [&_[data-slot=track]]:bg-white/[0.06] [&_[data-slot=fill]]:rounded-full'
@@ -623,10 +627,11 @@ function RegionDetailModal({ state, r }: { state: ReturnType<typeof useOverlaySt
 
           <dl className="space-y-1.5 text-[12px]">
             {[
-              ['Load avg', r.loadavg.map(l => l.toFixed(2)).join('  ·  ')],
-              ['Cores',    String(r.cores)],
-              ['Uptime',   fmt_uptime(r.uptime)],
-              ['Status',   r.online ? 'Online' : 'Offline'],
+              ['Load avg',     r.loadavg.map(l => l.toFixed(2)).join('  ·  ')],
+              ['Loader serve', r.loader_ms !== null ? `${r.loader_ms} ms avg · ${r.loader_n} req` : '— (served via CF/origin)'],
+              ['Cores',        String(r.cores)],
+              ['Uptime',       fmt_uptime(r.uptime)],
+              ['Status',       r.online ? 'Online' : 'Offline'],
               ...(r.latency !== null ? [['Round-trip', `${r.latency} ms`]] : []),
             ].map(([k, v]) => (
               <div key={k} className="flex justify-between border-b border-white/[0.04] pb-1.5 last:border-0">
@@ -1228,6 +1233,7 @@ export default function SystemPage() {
               cpu: live.cpu_pct, loadavg: live.loadavg ?? [0, 0, 0], cores: live.cores,
               mem_used: Math.round(live.sys_total_mb - live.sys_free_mb), mem_total: Math.round(live.sys_total_mb),
               rps: live.rps, conns: live.ws_conns, conns_lbl: 'WS conns', uptime: live.uptime_s, latency: null,
+              loader_ms: null, loader_n: 0,
             })
             for (const n of nodes) {
               if (!n.metrics) continue
@@ -1237,6 +1243,7 @@ export default function SystemPage() {
                 cpu: m.cpu_pct, loadavg: m.loadavg ?? [0, 0, 0], cores: m.cores,
                 mem_used: m.mem_used_mb, mem_total: m.mem_total_mb,
                 rps: m.rps, conns: m.conns_active, conns_lbl: 'conns', uptime: m.uptime_s, latency: n.latency_ms,
+                loader_ms: (m.loader_samples ?? 0) > 0 ? (m.loader_avg_ms ?? null) : null, loader_n: m.loader_samples ?? 0,
               })
             }
             if (__regions.length === 0) return <p className="py-8 text-center text-[14px] text-foreground/40">No regions resolved.</p>

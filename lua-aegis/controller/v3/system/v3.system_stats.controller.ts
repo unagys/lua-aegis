@@ -29,10 +29,12 @@ interface node_metrics {
   mem_total_mb: number
   mem_used_mb : number
   mem_pct     : number
-  cpu_pct     : number
-  rps         : number
-  conns_active: number
-  uptime_s    : number
+  cpu_pct      : number
+  rps          : number
+  conns_active : number
+  uptime_s     : number
+  loader_avg_ms: number   // - avg $request_time nyajiin loader (466KB) ke CF, window 100 req - \\
+  loader_samples: number
 }
 
 // - status satu node auth. `ok` = HTTP 2xx dari /system/health, `isdown` = flag SYSTEM_DOWN. - \\
