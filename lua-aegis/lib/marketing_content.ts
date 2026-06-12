@@ -68,6 +68,8 @@ export interface MarketingAnalyticsStat {
   label      : string
   value      : string
   color_class: string
+  // - 'platforms' → render OS icons (Windows / macOS / iOS / Android) instead of the value text. - \\
+  kind?      : 'platforms'
 }
 
 export const MARKETING_ANALYTICS = {
@@ -79,7 +81,7 @@ export const MARKETING_ANALYTICS = {
 
   // - 4 dimensions surfaced in the dashboard. labels stay product-honest about what's rendered. - \\
   stats: [
-    { label: 'Device Split',   value: 'Desktop / Mobile',   color_class: 'text-white'        },
+    { label: 'Device Split',   value: 'Desktop / Mobile',   color_class: 'text-white', kind: 'platforms' },
     { label: 'Top Games',      value: 'Top 10',        color_class: 'text-emerald-400'  },
     { label: 'Top Executors',  value: 'Top 10',        color_class: 'text-violet-400'   },
     { label: 'Top Regions',    value: 'Top 10',  color_class: 'text-amber-400'   },

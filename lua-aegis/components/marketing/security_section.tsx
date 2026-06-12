@@ -92,8 +92,9 @@ export function MarketingSecuritySection() {
 
         <div className="relative">
 
-          {/* - world nudged a touch left so its dense landmasses line up under the Analytics chart. - */}
-          <div className="relative aspect-[2/1] w-[105%] -ml-[5%]">
+          {/* - world sticks out slightly left (toward the headline) while its right edge stays at 99% to - */}
+          {/* -  match the Analytics chart's clamped endpoint (1188/1200). width 102% − 3% left = 99% right. - */}
+          <div className="relative aspect-[2/1] w-[102%] -ml-[3%]">
 
             <div className="absolute inset-0"><WorldMap dots={__map_dots} lineColor="#3ddc97" className="h-full" /></div>
 
@@ -113,14 +114,13 @@ export function MarketingSecuritySection() {
 
           </div>
 
-          {/* - mobile: soft bottom fade so the overlaid headline reads while the upper world stays clear. - */}
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-3/5 bg-gradient-to-t from-black via-black/75 to-transparent sm:hidden" />
-
-          {/* - sm+: bottom-left radial scrim behind the overlaid headline. - */}
+          {/* - sm+: bottom-left radial scrim behind the overlaid headline (mobile drops the text below - */}
+          {/* -  the map instead, so no scrim is needed there).                                          - */}
           <div className="pointer-events-none absolute inset-0 z-10 hidden bg-[radial-gradient(ellipse_85%_82%_at_0%_100%,#000_48%,rgba(0,0,0,0.78)_68%,transparent_88%)] sm:block" />
 
-          {/* !!! HEADLINE + SUBHEAD — overlaid bottom-left (mobile sits a touch higher off the bottom). !!! */}
-          <div className="absolute bottom-0 left-0 z-20 flex max-w-md translate-y-3 flex-col pb-0 text-left sm:translate-y-0 sm:pb-8 lg:pb-12">
+          {/* !!! HEADLINE + SUBHEAD — below the world on mobile (the map is too short to overlay), - */}
+          {/* -  overlaid bottom-left on sm+.                                                          - */}
+          <div className="relative z-20 mt-6 flex max-w-md flex-col text-left sm:absolute sm:bottom-0 sm:left-0 sm:mt-0 sm:-translate-x-4 sm:pb-8 lg:-translate-x-6 lg:pb-12">
             <HeadlineBlock />
           </div>
 

@@ -1,6 +1,7 @@
 'use client'
 
 import { motion }              from 'motion/react'
+import { WindowsIcon, AppleIcon, MacosIcon, AndroidIcon } from '@/components/marketing/brand_icons'
 import { MARKETING_ANALYTICS } from '@/lib/marketing_content'
 import { cn }                  from '@/lib/utils'
 
@@ -283,12 +284,21 @@ export function MarketingAnalyticsSection() {
               )}
             >
               <span className="text-[12px] text-white/40 sm:text-[12.5px]">{stat.label}</span>
-              <span
-                className ={cn('text-xl sm:text-2xl', stat.color_class)}
-                style     ={{ letterSpacing: '-0.4px' }}
-              >
-                {stat.value}
-              </span>
+              {stat.kind === 'platforms' ? (
+                <span className="mt-1 flex items-center gap-3 text-white/85" aria-label="Windows, Apple, macOS, Android">
+                  <WindowsIcon className="size-[18px]" />
+                  <AppleIcon   className="size-[18px]" />
+                  <MacosIcon   className="size-[18px]" />
+                  <AndroidIcon className="size-[19px]" />
+                </span>
+              ) : (
+                <span
+                  className ={cn('text-xl sm:text-2xl', stat.color_class)}
+                  style     ={{ letterSpacing: '-0.4px' }}
+                >
+                  {stat.value}
+                </span>
+              )}
             </motion.div>
           ))}
         </div>
