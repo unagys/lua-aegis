@@ -15,6 +15,7 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync, statSync } from 'node:fs'
 import { join, dirname }                                                              from 'node:path'
 import { createHash }                                                                 from 'node:crypto'
+import { execFileSync }                                                               from 'node:child_process'
 
 export type loader_build_status = 'pending' | 'live' | 'archived'
 
@@ -197,6 +198,75 @@ export function read_build(version: number): string | null {
  * @param {number} version
  * @returns {loader_build} the now-live build
  */
+interface edge_node { ssh: string; url: string }
+
+const __msg_module = join(__loader_dir, 'cdn', '_msg.lg.luau')
+
+/**
+ * @description parse EDGE_LOADER_NODES (JSON [{ssh,url}]) — node regional yang nyajiin loader byte lokal.
+ *   kosong/invalid → [] (single-region, barrier no-op).
+ * @returns {edge_node[]}
+ */
+function __edge_nodes(): edge_node[] {
+
+  const raw = (process.env.EDGE_LOADER_NODES ?? '').trim()
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter((n): n is edge_node =>
+      n && typeof n.ssh === 'string' && typeof n.url === 'string')
+  } catch {
+    return []
+  }
+
+}
+
+/**
+ * @description PROMOTE BARRIER — push live artifact + msg module ke SEMUA node regional, lalu VERIFY
+ *   byte yang DISAJIKAN tiap node === live (HTTP fetch, end-to-end). throw kalau ADA node gagal/mismatch.
+ *   dipanggil SEBELUM .min_loader_version naik → mustahil ada "gerbang naik tapi node masih byte lama"
+ *   (anti OUTDATED_LOADER self-DoS). key sync di-restrict rrsync (write-only), jadi verify lewat HTTP.
+ * @throws kalau ada node gagal sync/verify (promote dibatalkan, gerbang TIDAK naik).
+ */
+function __sync_live_to_edges(): void {
+
+  const nodes = __edge_nodes()
+  if (nodes.length === 0) return
+
+  const key = process.env.EDGE_SYNC_KEY ?? '/root/.ssh/loader_sync_ed25519'
+  // - remote-shell string utk rsync -e (rsync mem-parse sendiri; di-pass sebagai SATU arg, no shell). - \\
+  const __rsh = `ssh -i ${key} -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -o BatchMode=yes`
+  const __local_sha = createHash('sha256').update(readFileSync(__live_artifact)).digest('hex')
+
+  // - guard injeksi: ssh = user@host, url = https://host. tolak metakarakter (config operator, tapi tetap ketat). - \\
+  const __ssh_re = /^[a-z0-9_]+@[a-z0-9.\-]+$/i
+  const __url_re = /^https:\/\/[a-z0-9.\-]+$/i
+
+  for (const node of nodes) {
+    const __base = node.url.replace(/\/+$/, '')
+    if (!__ssh_re.test(node.ssh) || !__url_re.test(__base)) {
+      throw new Error(`edge node config invalid (rejected): ${node.ssh} / ${node.url}`)
+    }
+    // - push via execFileSync (arg array, NO shell → no injection). rrsync write-only ke /srv/loader-cache. - \\
+    execFileSync('rsync', ['-e', __rsh, __live_artifact, `${node.ssh}:/loader.obfuscated.luau`],
+      { stdio: 'pipe', timeout: 90_000 })
+    if (existsSync(__msg_module)) {
+      execFileSync('rsync', ['-e', __rsh, __msg_module, `${node.ssh}:/_msg.lg.luau`],
+        { stdio: 'pipe', timeout: 90_000 })
+    }
+    // - verify END-TO-END: fetch byte yang DISAJIKAN node, hash di JS (no shell pipe). - \\
+    const __body = execFileSync('curl',
+      ['-fsS', '-A', 'loader-sync', '--max-time', '30', `${__base}/scripts/v4/req/luaegisinit.luau`],
+      { timeout: 35_000, maxBuffer: 8 * 1024 * 1024 })
+    const __served = createHash('sha256').update(__body).digest('hex')
+    if (__served !== __local_sha) {
+      throw new Error(`edge sync verify FAILED for ${__base}: served ${__served.slice(0, 12)} != live ${__local_sha.slice(0, 12)} — promote aborted`)
+    }
+  }
+
+}
+
 export function promote(version: number): loader_build {
 
   const __artifact = __build_artifact(version)
@@ -206,6 +276,11 @@ export function promote(version: number): loader_build {
 
   // - swap the live slot. mtime bump invalidates the mtime-keyed serve cache automatically. - \\
   copyFileSync(__artifact, __live_artifact)
+
+  // - BARRIER: sync + verify byte baru di SEMUA node regional SEBELUM gerbang naik. gagal = throw   - \\
+  // - (gerbang TIDAK naik → tidak ada window "gerbang>byte" yang bikin OUTDATED_LOADER self-DoS).     - \\
+  __sync_live_to_edges()
+
   writeFileSync(__min_lv_path, String(version), 'utf-8')
 
   const __rows = read_manifest().map(b => ({
