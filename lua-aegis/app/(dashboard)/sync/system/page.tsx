@@ -1267,7 +1267,7 @@ export default function SystemPage() {
                           <Table.Row
                             id        ={r.key}
                             key       ={r.key}
-                            onClick   ={() => { set_sel_region(r); region_modal.open() }}
+                            onAction  ={() => { set_sel_region(r); region_modal.open() }}
                             className ="cursor-pointer transition-colors duration-150 hover:bg-white/[0.03]"
                           >
                             <Table.Cell>
