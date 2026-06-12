@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import dynamic                          from 'next/dynamic'
 import {
   Area, AreaChart, CartesianGrid,
   ResponsiveContainer, Tooltip, XAxis,
@@ -70,6 +71,12 @@ interface node_metrics {
   uptime_s     : number
   loader_avg_ms?: number
   loader_samples?: number
+  auth?: {
+    init_ms : number; init_n : number
+    start_ms: number; start_n: number
+    pl_ms   : number; pl_n   : number
+    hb_ms   : number; hb_n   : number
+  }
 }
 
 interface node_status {
@@ -571,6 +578,7 @@ interface region_view {
   latency  : number | null
   loader_ms: number | null
   loader_n : number
+  auth     : Array<{ label: string; ms: number; n: number }> | null
 }
 
 const __bar_track = '[&_[data-slot=track]]:h-1.5 [&_[data-slot=track]]:rounded-full [&_[data-slot=track]]:bg-white/[0.06] [&_[data-slot=fill]]:rounded-full'
@@ -625,6 +633,25 @@ function RegionDetailModal({ state, r }: { state: ReturnType<typeof useOverlaySt
             ))}
           </div>
 
+          {r.auth && (
+            <div className="space-y-2">
+              <div className="text-[11px] font-medium text-foreground/45">Auth latency · region edge</div>
+              <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl bg-white/[0.04]">
+                {r.auth.map(a => (
+                  <div key={a.label} className="bg-[#0d0d0f] px-3 py-2.5">
+                    <div className="text-[11px] text-foreground/45">{a.label}</div>
+                    <div className="text-[15px] font-semibold tabular-nums text-white/90">
+                      {a.n > 0 ? `${a.ms} ms` : '—'}
+                    </div>
+                    <div className="text-[10px] tabular-nums text-foreground/35">
+                      {a.n > 0 ? `${a.n} req` : 'no traffic'}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <dl className="space-y-1.5 text-[12px]">
             {[
               ['Load avg',     r.loadavg.map(l => l.toFixed(2)).join('  ·  ')],
@@ -645,6 +672,13 @@ function RegionDetailModal({ state, r }: { state: ReturnType<typeof useOverlaySt
   )
 
 }
+
+// - globe pemanis tab Nodes — lazy + ssr:false biar three.js (~600KB) gak ke-load di tab lain - \\
+// - dan gak jalan di server (WebGL client-only). skeleton statik selama chunk-nya ke-fetch.    - \\
+const SystemGlobe = dynamic(() => import('./_globe/system_globe'), {
+  ssr    : false,
+  loading: () => <div className="absolute inset-0 grid place-items-center text-[13px] text-foreground/30">Loading globe…</div>,
+})
 
 export default function SystemPage() {
 
@@ -670,6 +704,39 @@ export default function SystemPage() {
   const __scroll_ref  = useRef<HTMLDivElement | null>(null)
   const __seq         = useRef(0)                  // - monotonic key source for console lines - \\
   const __pinned      = useRef(false)              // - is the viewport pinned to the bottom? default OFF - \\
+
+  // - baris region: origin/SG dari `live`, relay (us/eu) dari /node-metrics. dipakai tabel + globe. - \\
+  const regions = useMemo<region_view[]>(() => {
+
+    const out: region_view[] = []
+    if (live) out.push({
+      key: 'origin', name: 'Singapore', host: 'origin', online: true,
+      cpu: live.cpu_pct, loadavg: live.loadavg ?? [0, 0, 0], cores: live.cores,
+      mem_used: Math.round(live.sys_total_mb - live.sys_free_mb), mem_total: Math.round(live.sys_total_mb),
+      rps: live.rps, conns: live.ws_conns, conns_lbl: 'WS conns', uptime: live.uptime_s, latency: null,
+      loader_ms: null, loader_n: 0, auth: null,
+    })
+    for (const n of nodes) {
+      if (!n.metrics) continue
+      const m = n.metrics
+      out.push({
+        key: n.url, name: n.region, host: n.url.replace(/^https?:\/\//, ''), online: n.ok && !n.isdown,
+        cpu: m.cpu_pct, loadavg: m.loadavg ?? [0, 0, 0], cores: m.cores,
+        mem_used: m.mem_used_mb, mem_total: m.mem_total_mb,
+        rps: m.rps, conns: m.conns_active, conns_lbl: 'conns', uptime: m.uptime_s, latency: n.latency_ms,
+        loader_ms: (m.loader_samples ?? 0) > 0 ? (m.loader_avg_ms ?? null) : null, loader_n: m.loader_samples ?? 0,
+        auth: m.auth ? [
+          { label: 'Init',      ms: m.auth.init_ms,  n: m.auth.init_n },
+          { label: 'Start',     ms: m.auth.start_ms, n: m.auth.start_n },
+          { label: 'Preload',   ms: m.auth.pl_ms,    n: m.auth.pl_n },
+          { label: 'Heartbeat', ms: m.auth.hb_ms,    n: m.auth.hb_n },
+        ] : null,
+      })
+    }
+
+    return out
+
+  }, [live, nodes])
 
   // - REST snapshot. always refreshes nodes/redis/db/live + history; console only when WS is down - \\
   // - (WS owns the live console stream otherwise). 403 → operator-only forbidden screen.           - \\
@@ -1225,28 +1292,17 @@ export default function SystemPage() {
             )
           })()}
 
+          {/* globe pemanis: arc komunikasi antar region realtime, di atas tabel detail. - \\ */}
+          {regions.length >= 2 && (
+            <Card className="overflow-hidden border border-white/5">
+              <Card.Content className="relative h-[300px] p-0 sm:h-[420px]">
+                <SystemGlobe regions={regions} />
+              </Card.Content>
+            </Card>
+          )}
+
           {(() => {
-            // - susun baris region: origin/SG dari `live`, relay (us/eu) dari /node-metrics. - \\
-            const __regions: region_view[] = []
-            if (live) __regions.push({
-              key: 'origin', name: 'Singapore', host: 'origin', online: true,
-              cpu: live.cpu_pct, loadavg: live.loadavg ?? [0, 0, 0], cores: live.cores,
-              mem_used: Math.round(live.sys_total_mb - live.sys_free_mb), mem_total: Math.round(live.sys_total_mb),
-              rps: live.rps, conns: live.ws_conns, conns_lbl: 'WS conns', uptime: live.uptime_s, latency: null,
-              loader_ms: null, loader_n: 0,
-            })
-            for (const n of nodes) {
-              if (!n.metrics) continue
-              const m = n.metrics
-              __regions.push({
-                key: n.url, name: n.region, host: n.url.replace(/^https?:\/\//, ''), online: n.ok && !n.isdown,
-                cpu: m.cpu_pct, loadavg: m.loadavg ?? [0, 0, 0], cores: m.cores,
-                mem_used: m.mem_used_mb, mem_total: m.mem_total_mb,
-                rps: m.rps, conns: m.conns_active, conns_lbl: 'conns', uptime: m.uptime_s, latency: n.latency_ms,
-                loader_ms: (m.loader_samples ?? 0) > 0 ? (m.loader_avg_ms ?? null) : null, loader_n: m.loader_samples ?? 0,
-              })
-            }
-            if (__regions.length === 0) return <p className="py-8 text-center text-[14px] text-foreground/40">No regions resolved.</p>
+            if (regions.length === 0) return <p className="py-8 text-center text-[14px] text-foreground/40">No regions resolved.</p>
 
             return (
               <Table>
@@ -1261,7 +1317,7 @@ export default function SystemPage() {
                       <Table.Column id="load">Load</Table.Column>
                     </Table.Header>
                     <Table.Body>
-                      {__regions.map(r => {
+                      {regions.map(r => {
                         const __mp = r.mem_total > 0 ? Math.round((r.mem_used / r.mem_total) * 100) : 0
                         return (
                           <Table.Row

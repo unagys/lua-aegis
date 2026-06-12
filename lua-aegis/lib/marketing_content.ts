@@ -86,6 +86,16 @@ export const MARKETING_ANALYTICS = {
   ] satisfies MarketingAnalyticsStat[],
 }
 
+// !!! SECURITY / WORLDWIDE (section 5.5) !!! \\
+
+// - sits right after Analytics. copy is a reworded take on "a stability-first approach to whitelist - \\
+// -  security" — leans on the globe visual: worldwide edge regions, always-online, nearest-node.      - \\
+export const MARKETING_SECURITY = {
+  headline_line1: 'Stable by design.',
+  headline_line2: 'Secure by default.',
+  subhead       : 'Your whitelist runs from regions around the world, so every player connects to the node closest to them — fast, and always online.',
+}
+
 // !!! PRICING (section 6) !!! \\
 
 // - 4 tiers (Starter / Pro / Pro+ / Max), Pro+ highlighted as "Popular". each tier surfaces both       - \\

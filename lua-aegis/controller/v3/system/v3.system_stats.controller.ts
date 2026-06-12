@@ -35,6 +35,12 @@ interface node_metrics {
   uptime_s     : number
   loader_avg_ms: number   // - avg $request_time nyajiin loader (466KB) ke CF, window 100 req - \\
   loader_samples: number
+  auth         ?: {       // - avg waktu node proxy tiap endpoint auth ke SG (node→SG→balik), window 400 req - \\
+    init_ms : number; init_n : number
+    start_ms: number; start_n: number
+    pl_ms   : number; pl_n   : number
+    hb_ms   : number; hb_n   : number
+  }
 }
 
 // - status satu node auth. `ok` = HTTP 2xx dari /system/health, `isdown` = flag SYSTEM_DOWN. - \\
