@@ -1,12 +1,15 @@
 'use client'
 
-import { motion }              from 'motion/react'
-import { MARKETING_FAQ }       from '@/lib/marketing_content'
-import type { MarketingFAQItem } from '@/lib/marketing_content'
+import { useState }                from 'react'
+import { motion, AnimatePresence } from 'motion/react'
+import { AltArrowDown }            from '@solar-icons/react'
+import { MARKETING_FAQ }           from '@/lib/marketing_content'
+import type { MarketingFAQItem }   from '@/lib/marketing_content'
 
-// - section 7 — FAQ. simple static list: question + answer always visible, separated by thin        - \\
-// -  dividers. no accordion / collapse — answers are short, so hiding them behind a click just adds  - \\
-// -  friction. left-aligned headline, light fade-up stagger as the section enters the viewport.       - \\
+// - section 7 — FAQ accordion. borderless rows separated by thin horizontal dividers, left-aligned   - \\
+// -  headline + subhead, no per-card chrome. each item owns its own collapsed/expanded state —        - \\
+// -  multi-open allowed (a reader scanning may want two answers open at once). entry staggered by     - \\
+// -  index so the rows don't all blur in at once when the section enters the viewport.                 - \\
 
 const __viewport    = { once: true, amount: 0.1 } as const
 const __ease_smooth : [number, number, number, number] = [0.22, 1, 0.36, 1]
@@ -17,7 +20,7 @@ const __line_variants = {
 }
 
 /**
- * @description landing-page section 7 — static FAQ list
+ * @description landing-page section 7 — FAQ accordion
  * @returns {JSX.Element}
  */
 export function MarketingFAQSection() {
@@ -62,11 +65,11 @@ export function MarketingFAQSection() {
 
         </div>
 
-        {/* !!! LIST !!! */}
+        {/* !!! ACCORDION !!! */}
 
-        <div className="mt-12 max-w-3xl border-white/8 border-t sm:mt-16 lg:mt-20">
+        <div className="mt-12 max-w-3xl border-white/8 border-y sm:mt-16 lg:mt-20">
           {items.map((item, idx) => (
-            <FAQItem key={item.question} item={item} index={idx} />
+            <FAQRow key={item.question} item={item} index={idx} />
           ))}
         </div>
 
@@ -77,8 +80,11 @@ export function MarketingFAQSection() {
 
 }
 
-// - one static Q&A. entry staggered by index so the rows don't all blur in at once. - \\
-function FAQItem({ item, index }: { item: MarketingFAQItem, index: number }) {
+// - single accordion row — owns its open/close state. row entry is staggered by index so the four - \\
+// -  FAQs don't all blur in at once when the section enters the viewport.                          - \\
+function FAQRow({ item, index }: { item: MarketingFAQItem, index: number }) {
+
+  const [open, set_open] = useState(false)
 
   return (
     <motion.div
@@ -86,14 +92,44 @@ function FAQItem({ item, index }: { item: MarketingFAQItem, index: number }) {
       whileInView ={{ opacity: 1, y: 0,  filter: 'blur(0px)' }}
       viewport    ={__viewport}
       transition  ={{ delay: 0.2 + index * 0.08, duration: 0.7, ease: __ease_smooth }}
-      className   ="border-white/8 border-b py-5 sm:py-6"
+      className   ={index > 0 ? 'border-white/8 border-t' : ''}
     >
-      <h3 className="font-medium text-[15px] text-white sm:text-base" style={{ letterSpacing: '-0.3px' }}>
-        {item.question}
-      </h3>
-      <p className="mt-2 max-w-2xl text-pretty text-[14px] text-white/60 leading-[1.6] sm:text-[14.5px]" style={{ letterSpacing: '-0.2px' }}>
-        {item.answer}
-      </p>
+
+      <button
+        type          ="button"
+        onClick       ={() => set_open(prev => !prev)}
+        aria-expanded ={open}
+        className     ="flex w-full items-center justify-between gap-6 py-5 text-left transition-colors hover:text-white sm:py-6"
+      >
+        <span className="font-medium text-[15px] text-white sm:text-base" style={{ letterSpacing: '-0.3px' }}>
+          {item.question}
+        </span>
+        <motion.span
+          animate    ={{ rotate: open ? 180 : 0 }}
+          transition ={{ duration: 0.4, ease: __ease_smooth }}
+          className  ="shrink-0 text-white/55"
+        >
+          <AltArrowDown size={18} color="currentColor" />
+        </motion.span>
+      </button>
+
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div
+            key        ="answer"
+            initial    ={{ height: 0, opacity: 0 }}
+            animate    ={{ height: 'auto', opacity: 1 }}
+            exit       ={{ height: 0, opacity: 0 }}
+            transition ={{ duration: 0.45, ease: __ease_smooth }}
+            className  ="overflow-hidden"
+          >
+            <p className="pr-10 pb-6 text-pretty text-[14px] text-white/65 leading-[1.6] sm:text-[14.5px]" style={{ letterSpacing: '-0.2px' }}>
+              {item.answer}
+            </p>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
     </motion.div>
   )
 
