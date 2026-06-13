@@ -3184,10 +3184,12 @@ lua_aegis.bootstrapper.__send_tamper_report = function(tamper_type, user_key_ove
         )
 
         -- - actually fire the request. ignore response; we just want the server to log + ban. - \
-        lua_aegis.stdlib.pcall(lua_aegis.http_request, {
+        -- - raw `request` hangs forever on Delta iOS → would block the kick/crash after this report. - \\
+        -- - request_timed runs it on a side thread with a deadline so the kick still renders.         - \\
+        lua_aegis.http.request_timed({
             Url    = __url,
             Method = 'GET',
-        })
+        }, 5)
 
     end)
 
@@ -3269,10 +3271,12 @@ lua_aegis.bootstrapper.__send_kick_report = function(reason_code, message, user_
             __sealed_base_url, __token, __k
         )
 
-        lua_aegis.stdlib.pcall(lua_aegis.http_request, {
+        -- - raw `request` hangs forever on Delta iOS → would block the kick/crash after this report. - \\
+        -- - request_timed runs it on a side thread with a deadline so the kick still renders.         - \\
+        lua_aegis.http.request_timed({
             Url    = __url,
             Method = 'GET',
-        })
+        }, 5)
 
     end)
 
@@ -3888,14 +3892,30 @@ lua_aegis.bootstrapper.steps = {
         local version_nodots   = config.version:gsub('%.', '')
         local __executor_label = identifyexecutor and identifyexecutor() or 'Unknown'
 
-        -- - resolve player country via Roblox LocalizationService — more accurate than IP geolocation - \\
+        -- - resolve player country via Roblox LocalizationService — more accurate than IP geo. the - \\
+        -- - Async call yields and can hang forever on some executors (Delta iOS); pcall can't stop  - \\
+        -- - an infinite yield, so probe on a side thread with a 3s deadline. on hang → 'XX' and the  - \\
+        -- - server resolves region from the request IP instead.                                      - \\
         local __player_region = 'XX'
-        stdlib.pcall(function()
-            local region_result = game:GetService('LocalizationService'):GetCountryRegionForPlayerAsync(lua_aegis.services.player)
-            if stdlib.type(region_result) == 'string' and #region_result == 2 then
-                __player_region = region_result:upper()
+        local __region_done   = false
+        local __region_probe  = function()
+            stdlib.pcall(function()
+                local region_result = game:GetService('LocalizationService'):GetCountryRegionForPlayerAsync(lua_aegis.services.player)
+                if stdlib.type(region_result) == 'string' and #region_result == 2 then
+                    __player_region = region_result:upper()
+                end
+            end)
+            __region_done = true
+        end
+        if stdlib.type(task) == 'table' and stdlib.type(task.spawn) == 'function' and stdlib.type(task.wait) == 'function' then
+            task.spawn(__region_probe)
+            local __region_elapsed = 0
+            while not __region_done and __region_elapsed < 3 do
+                __region_elapsed = __region_elapsed + (task.wait(0.1) or 0.1)
             end
-        end)
+        else
+            __region_probe()
+        end
         -- - u = roblox username; data-only label so server can stash it on the session metadata + - \\
         -- - any subsequent project_banned_hwids row. helps admins identify WHO got banned without   - \\
         -- - cross-referencing users by hwid_hash. wrapped in pcall in case Player object is weird.   - \\

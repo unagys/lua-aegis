@@ -1,9 +1,9 @@
 'use client'
 
-import { useMemo, useRef } from 'react'
-import { motion }         from 'motion/react'
-import DottedMap          from 'dotted-map'
-import { cn }             from '@/lib/utils'
+import { useRef }  from 'react'
+import { motion }  from 'motion/react'
+import DottedMap   from 'dotted-map'
+import { cn }      from '@/lib/utils'
 
 // - dotted world-map with animated great-circle arcs between region anchors. adapted from the Aceternity - \\
 // -  world-map, with two fixes: (1) dark-only theme (next-themes dropped) for the black marketing bg,     - \\
@@ -24,6 +24,23 @@ interface WorldMapProps {
 
 const __map_height = 100
 
+// - the dotted basemap is fully static (no props) and EXPENSIVE: getSVG() emits a ~1 MB string of    - \\
+// -  thousands of <circle>. the old per-instance useMemo([]) still re-ran on EVERY SSR request (a      - \\
+// -  fresh component instance per request → memo cache never reused), burning ~1.9s CPU + inlining a   - \\
+// -  1.1 MB data-URI on every hit, which saturated the server under load. build it ONCE per process    - \\
+// -  at module scope and reuse the string, the projection instance, and the pre-encoded data-URI.       - \\
+const __dotted = new DottedMap({ height: __map_height, grid: 'diagonal' })
+const __svg_map = __dotted.getSVG({
+  radius         : 0.22,
+  color          : '#FFFFFF80',
+  shape          : 'circle',
+  backgroundColor: 'transparent',
+})
+const __vb_match     = __svg_map.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/)
+const __view_w       = __vb_match ? +__vb_match[1] : 210
+const __view_h       = __vb_match ? +__vb_match[2] : __map_height
+const __svg_data_uri = `data:image/svg+xml;utf8,${encodeURIComponent(__svg_map)}`
+
 /**
  * @description dotted-basemap with animated connection arcs, aligned to the basemap projection. all
  * colors are tuned for a pure-black background; pass `dots` to draw region-to-region links.
@@ -34,27 +51,9 @@ export function WorldMap({ dots = [], lineColor = '#3ddc97', className }: WorldM
 
   const svg_ref = useRef<SVGSVGElement>(null)
 
-  // - basemap + its instance are pure and expensive → build once. the instance is reused for getPin so  - \\
-  // -  arc endpoints share the exact projection the dots were rendered with.                              - \\
-  const { svg_map, view_w, view_h, map } = useMemo(() => {
-
-    const m   = new DottedMap({ height: __map_height, grid: 'diagonal' })
-    const svg = m.getSVG({
-      radius         : 0.22,
-      color          : '#FFFFFF80',
-      shape          : 'circle',
-      backgroundColor: 'transparent',
-    })
-
-    const vb = svg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/)
-
-    return { svg_map: svg, view_w: vb ? +vb[1] : 210, view_h: vb ? +vb[2] : __map_height, map: m }
-
-  }, [])
-
   const project_point = (lat: number, lng: number) => {
 
-    const pin = map.getPin({ lat, lng })
+    const pin = __dotted.getPin({ lat, lng })
 
     return { x: pin.x, y: pin.y }
 
@@ -72,15 +71,15 @@ export function WorldMap({ dots = [], lineColor = '#3ddc97', className }: WorldM
   }
 
   // - sizes are in the basemap's small (≈210×100) coordinate space, so they scale with the dots. - \\
-  const stroke_w = view_h * 0.004
-  const dot_r    = view_h * 0.007
-  const pulse_r  = view_h * 0.026
+  const stroke_w = __view_h * 0.004
+  const dot_r    = __view_h * 0.007
+  const pulse_r  = __view_h * 0.026
 
   return (
     <div className={cn('relative aspect-[2/1] w-full font-sans', className)}>
 
       <img
-        src       ={`data:image/svg+xml;utf8,${encodeURIComponent(svg_map)}`}
+        src       ={__svg_data_uri}
         className ="pointer-events-none h-full w-full select-none [mask-image:linear-gradient(to_bottom,transparent,white_10%,white_90%,transparent)]"
         alt       ="world map"
         draggable ={false}
@@ -88,7 +87,7 @@ export function WorldMap({ dots = [], lineColor = '#3ddc97', className }: WorldM
 
       <svg
         ref       ={svg_ref}
-        viewBox   ={`0 0 ${view_w} ${view_h}`}
+        viewBox   ={`0 0 ${__view_w} ${__view_h}`}
         className ="pointer-events-none absolute inset-0 h-full w-full select-none"
         preserveAspectRatio="none"
       >

@@ -16,7 +16,7 @@ import { InputGroup }                   from '@hui-component/input'
 import { Tooltip as UITooltip }         from '@hui-component/tooltip'
 import { ScrollShadow }                 from '@hui-component/scroll-shadow'
 import { ProgressBar }                  from '@hui-component/progress'
-import { AppModal, useOverlayState }     from '@hui-component/modal'
+import { useOverlayState }               from '@hui-component/modal'
 import {
   Pulse2, CpuBolt, ServerSquare, Bolt, Global,
   Magnifer, TrashBinMinimalistic, AltArrowDown,
@@ -24,6 +24,7 @@ import {
 }                                       from '@solar-icons/react'
 import { cn }                           from '@/lib/utils'
 import { RegionMap }                    from '@/app/(dashboard)/rewards/elements/region_map'
+import { RegionWidgetModal }            from './_region/droplet_vm_widget'
 
 // - operator System tab. live runtime health of THIS Next process: RAM/CPU/RPS/connections/uptime  - \\
 // - + per-node reachability + Redis/DB status + full Next console stream. live update lewat WS        - \\
@@ -561,7 +562,7 @@ function SectionHeader({ icon, title, right }: { icon: React.ReactNode; title: s
 }
 
 // - satu baris region (origin/SG dari live, relay us/eu dari /node-metrics). - \\
-interface region_view {
+export interface region_view {
   key      : string
   name     : string
   host     : string
@@ -579,99 +580,10 @@ interface region_view {
   loader_ms: number | null
   loader_n : number
   auth     : Array<{ label: string; ms: number; n: number }> | null
+  reason   : string | null   // - alasan status dari /system/health (timeout/unreachable/maintenance) - \\
 }
 
-const __bar_track = '[&_[data-slot=track]]:h-1.5 [&_[data-slot=track]]:rounded-full [&_[data-slot=track]]:bg-white/[0.06] [&_[data-slot=fill]]:rounded-full'
-const __bar_fill  = (v: number) => v >= 85
-  ? '[&_[data-slot=fill]]:bg-rose-500/80'
-  : v >= 60 ? '[&_[data-slot=fill]]:bg-amber-500/80' : '[&_[data-slot=fill]]:bg-emerald-500/70'
-
-function StatBar({ label, value, detail }: { label: string; value: number; detail: string }) {
-
-  return (
-    <div>
-      <div className="flex justify-between text-[12px] text-foreground/50"><span>{label}</span><span className="tabular-nums text-foreground/70">{detail}</span></div>
-      <ProgressBar value={value} minValue={0} maxValue={100} aria-label={label} className={cn('mt-1.5', __bar_track, __bar_fill(value))}>
-        <ProgressBar.Track><ProgressBar.Fill /></ProgressBar.Track>
-      </ProgressBar>
-    </div>
-  )
-
-}
-
-// - detail modal per-region (dibuka dari row table). centered, dismissable. - \\
-function RegionDetailModal({ state, r }: { state: ReturnType<typeof useOverlayState>; r: region_view | null }) {
-
-  const __mem_pct = r && r.mem_total > 0 ? Math.round((r.mem_used / r.mem_total) * 100) : 0
-
-  return (
-    <AppModal
-      state       ={state}
-      size        ="sm"
-      inline_header
-      icon        ={<span className={cn('size-2.5 rounded-full', r?.online ? 'bg-emerald-400' : 'bg-rose-400')} />}
-      title       ={r?.name ?? 'Region'}
-      description ={r?.host}
-    >
-      {r && (
-        <div className="space-y-4">
-          <div className="space-y-3">
-            <StatBar label="CPU"    value={r.cpu}     detail={`${r.cpu}%`} />
-            <StatBar label="Memory" value={__mem_pct} detail={`${r.mem_used} / ${r.mem_total} MB · ${__mem_pct}%`} />
-          </div>
-
-          <div className="grid grid-cols-3 gap-px overflow-hidden rounded-xl bg-white/[0.04] text-center">
-            {[
-              { v: String(r.rps),                lbl: 'req/s' },
-              { v: String(r.conns),              lbl: r.conns_lbl },
-              { v: r.loadavg[0]?.toFixed(2) ?? '0', lbl: `load · ${r.cores}c` },
-            ].map(s => (
-              <div key={s.lbl} className="bg-[#0d0d0f] py-3">
-                <div className="text-[18px] font-semibold tabular-nums text-white/90">{s.v}</div>
-                <div className="text-[11px] text-foreground/45">{s.lbl}</div>
-              </div>
-            ))}
-          </div>
-
-          {r.auth && (
-            <div className="space-y-2">
-              <div className="text-[11px] font-medium text-foreground/45">Auth latency · region edge</div>
-              <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl bg-white/[0.04]">
-                {r.auth.map(a => (
-                  <div key={a.label} className="bg-[#0d0d0f] px-3 py-2.5">
-                    <div className="text-[11px] text-foreground/45">{a.label}</div>
-                    <div className="text-[15px] font-semibold tabular-nums text-white/90">
-                      {a.n > 0 ? `${a.ms} ms` : '—'}
-                    </div>
-                    <div className="text-[10px] tabular-nums text-foreground/35">
-                      {a.n > 0 ? `${a.n} req` : 'no traffic'}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <dl className="space-y-1.5 text-[12px]">
-            {[
-              ['Load avg',     r.loadavg.map(l => l.toFixed(2)).join('  ·  ')],
-              ['Loader serve', r.loader_ms !== null ? `${r.loader_ms} ms avg · ${r.loader_n} req` : '— (served via CF/origin)'],
-              ['Cores',        String(r.cores)],
-              ['Uptime',       fmt_uptime(r.uptime)],
-              ['Status',       r.online ? 'Online' : 'Offline'],
-              ...(r.latency !== null ? [['Round-trip', `${r.latency} ms`]] : []),
-            ].map(([k, v]) => (
-              <div key={k} className="flex justify-between border-b border-white/[0.04] pb-1.5 last:border-0">
-                <dt className="text-foreground/45">{k}</dt><dd className="tabular-nums text-foreground/80">{v}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      )}
-    </AppModal>
-  )
-
-}
+// - region detail now lives in the Droplet-VM widget modal (./_region/droplet_vm_widget). - \\
 
 // - pemanis tab Nodes (peta dotted 2D) — lazy biar chunk-nya (dotted-map + basemap SVG) cuma     - \\
 // - ke-load pas tab Nodes dibuka, gak nambah bundle tab lain. skeleton selama chunk-nya ke-fetch. - \\
@@ -685,7 +597,7 @@ export default function SystemPage() {
   const [history,   set_history]   = useState<metric_sample[]>([])
   const [nodes,     set_nodes]     = useState<node_status[]>([])
   const region_modal               = useOverlayState()
-  const [sel_region, set_sel_region] = useState<region_view | null>(null)
+  const [sel_key,   set_sel_key]   = useState<string | null>(null)
   const [redis,     set_redis]     = useState<redis_status | null>(null)
   const [db,        set_db]        = useState<db_status | null>(null)
   const [requests,  set_requests]  = useState<http_snapshot | null>(null)
@@ -713,7 +625,7 @@ export default function SystemPage() {
       cpu: live.cpu_pct, loadavg: live.loadavg ?? [0, 0, 0], cores: live.cores,
       mem_used: Math.round(live.sys_total_mb - live.sys_free_mb), mem_total: Math.round(live.sys_total_mb),
       rps: live.rps, conns: live.ws_conns, conns_lbl: 'WS conns', uptime: live.uptime_s, latency: null,
-      loader_ms: null, loader_n: 0, auth: null,
+      loader_ms: null, loader_n: 0, auth: null, reason: null,
     })
     for (const n of nodes) {
       if (!n.metrics) continue
@@ -730,12 +642,16 @@ export default function SystemPage() {
           { label: 'Preload',   ms: m.auth.pl_ms,    n: m.auth.pl_n },
           { label: 'Heartbeat', ms: m.auth.hb_ms,    n: m.auth.hb_n },
         ] : null,
+        reason: n.message || null,
       })
     }
 
     return out
 
   }, [live, nodes])
+
+  // - live lookup so the open widget keeps streaming the freshest sample (not a frozen snapshot). - \\
+  const sel_region = useMemo<region_view | null>(() => regions.find(r => r.key === sel_key) ?? null, [regions, sel_key])
 
   // - REST snapshot. always refreshes nodes/redis/db/live + history; console only when WS is down - \\
   // - (WS owns the live console stream otherwise). 403 → operator-only forbidden screen.           - \\
@@ -1322,7 +1238,7 @@ export default function SystemPage() {
                           <Table.Row
                             id        ={r.key}
                             key       ={r.key}
-                            onAction  ={() => { set_sel_region(r); region_modal.open() }}
+                            onAction  ={() => { set_sel_key(r.key); region_modal.open() }}
                             className ="cursor-pointer transition-colors duration-150 hover:bg-white/[0.03]"
                           >
                             <Table.Cell>
@@ -1350,7 +1266,7 @@ export default function SystemPage() {
         </div>
       )}
 
-      <RegionDetailModal state={region_modal} r={sel_region} />
+      <RegionWidgetModal state={region_modal} r={sel_region} onViewConsole={() => set_tab('console')} />
 
       {/* console tab */}
       {tab === 'console' && (

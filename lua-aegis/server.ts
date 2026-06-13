@@ -39,6 +39,7 @@ import * as rate_limit                from '@core/security/rateLimit'
 import { __EXEC_LOG_CHANNEL,
          record_ws_event,
          record_ws_msg }             from '@core/cache/exec_log'
+import { start_regional_invalidation_subscriber } from '@core/cache/regional_invalidation'
 import { account_by_id }             from '@core/database/dal/accounts'
 import { __OPERATOR_DISCORD_ID,
          __hb_extend_s }             from '@/lib/constants'
@@ -51,9 +52,11 @@ function __wsip_hash(ip: string): string {
 
 }
 
-const __dev      = process.env.NODE_ENV !== 'production'
-const __port     = Number(process.env.PORT ?? 3000)
-const __hostname = process.env.HOSTNAME ?? '0.0.0.0'
+const __dev       = process.env.NODE_ENV !== 'production'
+const __port      = Number(process.env.PORT ?? 3000)
+const __hostname  = process.env.HOSTNAME ?? '0.0.0.0'
+// - bind the socket to loopback only; nginx reverse-proxies to 127.0.0.1:__port. BIND_HOST overrides. - \\
+const __bind_host = process.env.BIND_HOST ?? '127.0.0.1'
 
 // - ws path: /ws/session/<session_uuid>?token=<ws_token> - \\
 const __ws_path_re = /^\/ws\/session\/([0-9a-fA-F-]{36})\/?$/
@@ -251,6 +254,10 @@ async function __boot() {
   const __handle   = __next_app.getRequestHandler()
 
   await __next_app.prepare()
+
+  // - regional: start cross-region cache-invalidation subscriber sekali per boot (no-op kalau          - \\
+  // - regional_auth OFF). tiap box regional evict cache lokalnya pas dashboard SG mutate project/script. - \\
+  start_regional_invalidation_subscriber()
 
   // - Next.js owns its own upgrade endpoints (HMR `_next/webpack-hmr`, on-demand entries, etc).      - \\
   // - Forwarding non-/ws/* upgrades to this handler keeps Fast Refresh + dev runtime alive — without - \\
@@ -629,9 +636,9 @@ async function __boot() {
 
   const __start_listen = (): void => {
 
-    __http.listen(__port, () => {
+    __http.listen(__port, __bind_host, () => {
       __listen_attempt = 0
-      console.log(`[ - SERVER - ] next + ws ready on http://${__hostname}:${__port} (dev=${__dev})`)
+      console.log(`[ - SERVER - ] next + ws ready on http://${__bind_host}:${__port} (dev=${__dev})`)
       // - eager-init Redis at boot so we log connect status (or REDIS_URL-not-set) immediately.       - \\
       // - return value intentionally unused — lazy callers still pick up the same singleton later.     - \\
       // - safe to call: get_redis() never throws; null = degrade to PG fallback per nonce_store.       - \\

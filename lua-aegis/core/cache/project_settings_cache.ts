@@ -1,4 +1,5 @@
-import { get_redis }           from '@core/cache/redis'
+import { get_redis }            from '@core/cache/redis'
+import { publish_invalidate }    from '@core/cache/regional_publish'
 import type { project_settings } from '@/models/db'
 
 // - Redis cache for `project_settings_by_id` — read on every /api/v9/auth_init (×1) and             - \\
@@ -49,12 +50,15 @@ export async function project_settings_cache_seed(project_id: string, settings: 
  * @description invalidate cached settings for a project. called from project_update — the single
  *   path that writes projects.settings — so the next read re-fetches fresh from DB.
  * @param {string} project_id
+ * @param {boolean} [propagate] - broadcast evict ke box regional lain (default true). subscriber
+ *   lintas-region manggil dgn false biar gak echo-storm. self-gated: no-op kalau regional_auth OFF.
  * @returns {Promise<void>}
  */
-export async function project_settings_cache_invalidate(project_id: string): Promise<void> {
+export async function project_settings_cache_invalidate(project_id: string, propagate = true): Promise<void> {
 
   const redis = get_redis()
   if (!redis) return
   try { await redis.del(__KEY(project_id)) } catch { /* swallow */ }
+  if (propagate) publish_invalidate('project_settings', project_id)
 
 }

@@ -262,15 +262,19 @@ export const MARKETING_FAQ = {
   items: [
     {
       question: 'How are my scripts protected?',
-      answer  : 'Every script runs through Luraph before it ships — the same obfuscator serious studios trust. We don’t roll our own.',
+      answer  : 'Every script runs through Luraph before it ships. We don’t roll our own.',
     },
     {
-      question: 'Do you keep my source code?',
-      answer  : 'No. Your source is dropped the moment obfuscation finishes — we only hold the protected build.',
+      question: 'What happens to my source code?',
+      answer  : 'It’s deleted the moment obfuscation finishes. We keep the protected build, not your source.',
+    },
+    {
+      question: 'Do you store my source anywhere?',
+      answer  : 'No. Only the obfuscated output stays on our servers.',
     },
     {
       question: 'Where are your servers?',
-      answer  : 'Singapore, US East, and Europe. Your requests hit whichever node is closest.',
+      answer  : 'Singapore, US East, and Europe. Your requests go to whichever one is closest.',
     },
   ] satisfies MarketingFAQItem[],
 }
