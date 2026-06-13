@@ -106,6 +106,32 @@ interface __enriched_session {
 // -  Section accessory thumbnail in the bot's session detail view.                                   - \\
 const __ROBLOX_HEADSHOT = 'https://www.roblox.com/headshot-thumbnail/image'
 
+// - secret keys inside sessions.metadata that must NEVER leave the server. `ws_token` is the live - \\
+// - WebSocket-upgrade credential (server.ts gates /ws/session on it) and `key` is the user's      - \\
+// - script_key — neither has any reason to ride a REST payload (where it lands in bot logs /        - \\
+// - proxy caches / browser devtools). any future secret added here stays contained.                 - \\
+const __SESSION_METADATA_SECRET_KEYS = new Set(['ws_token', 'key'])
+
+/**
+ * @description strip known secret fields from a raw session metadata blob before echoing it in an
+ *   API response. returns a NEW object (immutable) keeping only non-secret display fields.
+ * @param {Record<string, unknown> | null | undefined} md  raw sessions.metadata
+ * @returns {Record<string, unknown> | null}                sanitized copy, or null when absent
+ */
+function __sanitize_session_metadata(
+  md: Record<string, unknown> | null | undefined,
+): Record<string, unknown> | null {
+
+  if (!md || typeof md !== 'object') return null
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(md)) {
+    if (__SESSION_METADATA_SECRET_KEYS.has(k)) continue
+    out[k] = v
+  }
+  return out
+
+}
+
 /**
  * @description map raw session rows to the enriched payload used by GET /users/{id} and
  *   GET /users/{id}/sessions. one DB round-trip for place names, one parallel batch for
@@ -181,7 +207,7 @@ async function __enrich_sessions(
       // - bot's fingerprint block + dashboard session table.                                          - \\
       hwid_hash         : s.bound_hwid_hash ?? s.hwid_hash ?? null,
       ip_hash           : s.bound_ip_hash   ?? s.ip_hash   ?? null,
-      metadata          : s.metadata  ?? null,
+      metadata          : __sanitize_session_metadata(s.metadata as Record<string, unknown> | null),
       roblox_uid        : __md_uid,
       roblox_username   : __md_username ?? (__md_uid ? (__username_map.get(__md_uid) ?? null) : null),
       roblox_avatar_url : __md_uid ? `${__ROBLOX_HEADSHOT}?userId=${__md_uid}&width=150&height=150&format=png` : null,
@@ -962,7 +988,7 @@ export async function handle_users_get_sessions_alias(
           executions : s.executions,
           started    : s.started,
           script_id  : s.script_id ?? null,
-          metadata   : s.metadata  ?? null,
+          metadata   : __sanitize_session_metadata(s.metadata as Record<string, unknown> | null),
           created_at : s.created_at,
         },
       })),

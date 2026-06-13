@@ -37,7 +37,11 @@ export const workink: provider_adapter = {
     if (!returned_hash || !__uuid_v4_re.test(returned_hash)) return false
 
     const cfg = config as { single_use?: boolean }
-    const qs  = cfg.single_use ? '?deleteToken=1' : '?deleteToken=0'
+    // - default to single-use: burn the token at the provider (deleteToken=1) so a captured token - \\
+    // - can't be replayed across fresh clicks (each a distinct click_id) to mint extra keys. only  - \\
+    // - an explicit single_use:false (owner opt-out) keeps the token reusable. the inline-token     - \\
+    // - path leaves single_use undefined, so default-burn is what makes the common setup safe.       - \\
+    const qs  = cfg.single_use === false ? '?deleteToken=0' : '?deleteToken=1'
     const url = `https://work.ink/_api/v2/token/isValid/${encodeURIComponent(returned_hash)}${qs}`
 
     try {

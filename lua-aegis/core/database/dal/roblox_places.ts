@@ -56,8 +56,14 @@ export async function resolve_place_names(place_ids: string[]): Promise<Map<stri
     const fetch_results = await Promise.all(
       miss_ids.map(async (place_id) => {
         try {
+          // - SECURITY: only fetch NUMERIC place ids. place_id can originate from loader-supplied   - \\
+          // - session_info.pid, which v9.auth_start stores without the /^\d+$/ guard auth_init       - \\
+          // - applies — a non-numeric value would inject an attacker-chosen path/query into the      - \\
+          // - economy.roblox.com URL. reject here; non-numeric ids fall through to the Place #id      - \\
+          // - label below. encodeURIComponent is belt-and-suspenders once the id is known numeric.    - \\
+          if (!/^\d{1,20}$/.test(place_id)) return null
           const res = await fetch(
-            `${__roblox_asset_api}/${place_id}/details`,
+            `${__roblox_asset_api}/${encodeURIComponent(place_id)}/details`,
             { headers: { 'Accept': 'application/json' }, signal: AbortSignal.timeout(5000) },
           )
           if (!res.ok) return null

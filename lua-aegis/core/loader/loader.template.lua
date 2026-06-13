@@ -443,6 +443,29 @@ end
 -- - max wait (s) buat race-probe node di __sync_nodes pas region punya >1 relay. - \\
 local __sync_probe_timeout_s = 2.5
 
+-- - region probe overlap: GetCountryRegionForPlayerAsync yields (∞ on some executors). kick it off   - \\
+-- - early on a side thread so its latency overlaps the gate sweep + sync + cdn_preload instead of     - \\
+-- - blocking /init. __auth_init reads __region_value with a short bounded wait. 'XX' = server IP-geo.  - \\
+local __region_value   = 'XX'
+local __region_done    = false
+local __region_started = false
+local function __start_region_probe()
+    if __region_started then return end
+    __region_started = true
+    local function __probe()
+        lua_aegis.stdlib.pcall(function()
+            local __rr = game:GetService('LocalizationService'):GetCountryRegionForPlayerAsync(lua_aegis.services.player)
+            if lua_aegis.stdlib.type(__rr) == 'string' and #__rr == 2 then __region_value = __rr:upper() end
+        end)
+        __region_done = true
+    end
+    if type(task) == 'table' and type(task.spawn) == 'function' then
+        lua_aegis.stdlib.pcall(task.spawn, __probe)
+    else
+        __probe()
+    end
+end
+
 -- - debug.setsafeenv: a flag that flips to false when any global is replaced via getfenv. we set - \\
 -- - it true at load; anti_tamper re-reads getsafeenv to spot mid-session env tampering. cheap     - \\
 -- - executor-managed canary.                                                                      - \\
@@ -2320,9 +2343,11 @@ lua_aegis.security.anti_tamper = function()
     if stdlib.rawget(rawget_probe_table, '__k') ~= nil then return false, 'rawget_hooked' end
 
     -- - native C closure identity check — hookfunction with plain L-closure turns C builtins into L closures - \
+    -- - loadstring/load EXCLUDED: executors often implement them in Lua (iscclosure=false → false 24h ban). - \
+    -- - a hooked loadstring/load is still caught by the dedicated loadstring probe block above. - \
     if stdlib.type(iscclosure) == 'function' then
         local __native_functions = {
-            loadstring, load, pcall, error, type, tostring,
+            pcall, error, type, tostring,
             rawequal, rawget, rawset, setmetatable, getmetatable,
             pairs, ipairs, next,
         }
@@ -2346,10 +2371,11 @@ lua_aegis.security.anti_tamper = function()
     end
 
     -- - debug.getinfo what check — non-newcclosure plain Lua hooks expose 'Lua' source type - \
+    -- - loadstring/load EXCLUDED (same as native_lhook): Lua-implemented loaders report what=='Lua' w/o a hook. - \
     if stdlib.type(debug) == 'table' then
         local getinfo_function = stdlib.rawget(debug, 'getinfo')
         if stdlib.type(getinfo_function) == 'function' then
-            local __c_builtin_functions = { loadstring, load, pcall, error, type, tostring }
+            local __c_builtin_functions = { pcall, error, type, tostring }
             for _, builtin_function in stdlib.ipairs(__c_builtin_functions) do
                 local info_ok, function_info = stdlib.pcall(getinfo_function, builtin_function, 'S')
                 if info_ok and function_info and function_info.what == 'Lua' then return false, 'builtin_lua_wrap' end
@@ -3124,10 +3150,12 @@ lua_aegis.bootstrapper = {}
 -- - __send_tamper_report — fire-and-forget /v9/init carrying a `tamper` field; server reroutes to - \
 -- - the ban path. wire shape is indistinguishable from a real /init; errors swallowed via pcall.   - \
 --   tamper_type 4 = bsdata HMAC fail at __validate_bsdata        (24h ban)
---   tamper_type 5 = anti-tamper hook detected at gated_anti_tamper (42h ban)
+--   tamper_type 5 = anti-tamper hook detected at gated_anti_tamper (24h ban)
+--   tamper_type 6 = owner LGS_BLACKLIST (permanent ban; reason_override → server ban reason)
 -- - user_key_override CRITICAL: callers after __resolve_user_key MUST pass their user_key, else the - \
 -- - server can't resolve the user → only HWID banned, user_ban skipped.                             - \
-lua_aegis.bootstrapper.__send_tamper_report = function(tamper_type, user_key_override)
+-- - reason_override (type 6 only): owner's custom ban reason, sent as body.tr.                       - \
+lua_aegis.bootstrapper.__send_tamper_report = function(tamper_type, user_key_override, reason_override)
 
     pcall(function()
 
@@ -3175,6 +3203,10 @@ lua_aegis.bootstrapper.__send_tamper_report = function(tamper_type, user_key_ove
             u      = __player_name,
             tamper = tamper_type,
         }
+        -- - owner-blacklist (type 6) ships its custom reason in `tr`; server uses it as the ban reason. - \
+        if stdlib.type(reason_override) == 'string' and #reason_override > 0 then
+            __body.tr = reason_override:sub(1, 200)
+        end
 
         local __envelope_str = lua_aegis._bs_seal(__body)
         local __token        = lua_aegis.ak1.encrypt(__envelope_str, __k)
@@ -3351,19 +3383,18 @@ lua_aegis.bootstrapper.init_macros = function(ctx)
     __m.LGS_SecondsLeft       = __m.LGS_TimeLeft
     __m.LGS_IsUserPremium     = __m.LGS_PREMIUM
 
-    -- - LGS_BLACKLIST(reason) — function macro: fire-and-forget POST to server's blacklist     - \
-    -- - endpoint (server may implement /api/v3/blacklist later, 404 is silent), then fire the   - \
-    -- - 4-prong kick. security.kick never returns, so neither does LGS_BLACKLIST.                - \
+    -- - LGS_BLACKLIST(reason) — owner anti-cheat ban. routes through the tamper-report path        - \
+    -- - (type 6 = owner blacklist) so the server PERMANENTLY bans this session's HWID + user with  - \
+    -- - `reason`, then fires the kick. the old /api/v3/blacklist POST was a no-op (route never      - \
+    -- - existed) → kick-only → the player just rejoined. security.kick never returns, nor does this. - \
     do
-        local __bl_base_url   = __resolved_base_url
-        local __bl_session_id = ctx.session_id
+        local __bl_user_key = ctx.user_key
         __m.LGS_BLACKLIST = function(reason)
             local __reason = stdlib.type(reason) == 'string' and reason or 'Blacklisted by script'
+            -- - real ban: report type 6 with the owner's reason + user_key (so the user row, not just - \
+            -- - HWID, is banned). blocks up to ~5s inside the helper so the ban lands before the kick. - \
             stdlib.pcall(function()
-                lua_aegis.http.get_raw(string.format(
-                    '%s/api/v3/blacklist?session_id=%s',
-                    __bl_base_url, __bl_session_id
-                ), { ['x-blacklist-reason'] = __reason })
+                lua_aegis.bootstrapper.__send_tamper_report(6, __bl_user_key, __reason)
             end)
             lua_aegis.security.kick('Blacklisted', __reason)
         end
@@ -3851,29 +3882,35 @@ lua_aegis.bootstrapper.steps = {
     __cdn_preload = function(ctx)
 
         local stdlib = ctx.stdlib
-        local config = ctx.config
         local bsdata = ctx.bsdata
 
-        -- - step 0: cdn pre-fetch — double-encrypted with separate wire keys per token - \\
-        lua_aegis.dev.section('STEP 0 — cdn preload')
+        -- - step 0: cdn pre-fetch — kicked off ASYNC so the blob download overlaps the auth handshake   - \\
+        -- - (/init + /start) instead of adding its own serial RTT. JOINED in __execute_script right      - \\
+        -- - before decrypt. the gate sweep already ran, so a hooked env never reaches here; failure      - \\
+        -- - handling (script_fetch_failed) lives at the join. double-encrypted with separate wire keys.  - \\
+        lua_aegis.dev.section('STEP 0 — cdn preload (async)')
         local __cdn_s_param   = lua_aegis.ak1.encrypt(bsdata[17] or '', bsdata[19] or '')
         local __cdn_gyj_param = lua_aegis.ak1.encrypt(bsdata[18] or '', bsdata[20] or '')
-        lua_aegis.dev.log('cdn', 'GET ' .. __resolved_base_url .. '/api/v9/pl?s=...')
-        local __cdn_blob, __cdn_error = lua_aegis.http.get_raw(
-            __resolved_base_url .. '/api/v9/pl?s=' .. __cdn_s_param,
-            { ['gyj'] = __cdn_gyj_param }
-        )
-        if not __cdn_blob or #__cdn_blob < 34 then
-            local __err_str = stdlib.tostring(__cdn_error or 'empty_response')
-            lua_aegis.dev.log('cdn', 'FATAL: preload failed ' .. __err_str)
-            -- warn('[aegis] preload: ' .. __err_str)
-            -- - server may return a recognizable code (script_inactive, rate_limit, ...) that maps to - \
-            -- - a specific kick_message entry; otherwise fall back to the generic fetch failure msg.   - \
-            __sealed_kick_by_server_code(__err_str, 'script_fetch_failed')
-            return false
+        lua_aegis.dev.log('cdn', 'GET ' .. __resolved_base_url .. '/api/v9/pl?s=... (async)')
+
+        ctx.cdn_done = false
+        local function __cdn_fetch()
+            local __blob, __err = lua_aegis.http.get_raw(
+                __resolved_base_url .. '/api/v9/pl?s=' .. __cdn_s_param,
+                { ['gyj'] = __cdn_gyj_param }
+            )
+            ctx.cdn_blob  = __blob
+            ctx.cdn_error = __err
+            ctx.cdn_done  = true
         end
 
-        ctx.cdn_blob = __cdn_blob
+        -- - no scheduler → run synchronously (rare; still correct, just no overlap). - \\
+        if stdlib.type(task) == 'table' and stdlib.type(task.spawn) == 'function' then
+            task.spawn(__ncl_wrap(__cdn_fetch))
+        else
+            __cdn_fetch()
+        end
+
         return true
 
     end,
@@ -3896,26 +3933,17 @@ lua_aegis.bootstrapper.steps = {
         -- - Async call yields and can hang forever on some executors (Delta iOS); pcall can't stop  - \\
         -- - an infinite yield, so probe on a side thread with a 3s deadline. on hang → 'XX' and the  - \\
         -- - server resolves region from the request IP instead.                                      - \\
-        local __player_region = 'XX'
-        local __region_done   = false
-        local __region_probe  = function()
-            stdlib.pcall(function()
-                local region_result = game:GetService('LocalizationService'):GetCountryRegionForPlayerAsync(lua_aegis.services.player)
-                if stdlib.type(region_result) == 'string' and #region_result == 2 then
-                    __player_region = region_result:upper()
-                end
-            end)
-            __region_done = true
-        end
-        if stdlib.type(task) == 'table' and stdlib.type(task.spawn) == 'function' and stdlib.type(task.wait) == 'function' then
-            task.spawn(__region_probe)
+        -- - region resolved by the early __start_region_probe (overlaps gate sweep + sync + cdn preload). - \\
+        -- - by now it's almost always done → ~0 wait; the 1s cap is a safety bound. 'XX' → server resolves - \\
+        -- - region from the request IP. removes the up-to-3s block that used to sit on the /init path.      - \\
+        __start_region_probe()
+        if stdlib.type(task) == 'table' and stdlib.type(task.wait) == 'function' then
             local __region_elapsed = 0
-            while not __region_done and __region_elapsed < 3 do
+            while not __region_done and __region_elapsed < 1 do
                 __region_elapsed = __region_elapsed + (task.wait(0.1) or 0.1)
             end
-        else
-            __region_probe()
         end
+        local __player_region = __region_value
         -- - u = roblox username; data-only label so server can stash it on the session metadata + - \\
         -- - any subsequent project_banned_hwids row. helps admins identify WHO got banned without   - \\
         -- - cross-referencing users by hwid_hash. wrapped in pcall in case Player object is weird.   - \\
@@ -4467,6 +4495,24 @@ lua_aegis.bootstrapper.steps = {
         -- - synchronous full-GC sweep (variable 50-200ms on a loaded heap) is EXCLUDED — that GC      - \\
         -- - stall was the false-positive source (legit work tripping >2 frames → wrongful ban).        - \\
         lua_aegis.dev.section('STEP 3.5 — decrypt cdn blob')
+
+        -- - JOIN the async cdn preload (kicked off in step 4). it overlapped the auth handshake, so it's - \\
+        -- - normally already done → ~0 wait; bound to 25s (the fetch has its own ~20s timeout). only wait - \\
+        -- - while a fetch is explicitly in progress (cdn_done == false).                                  - \\
+        if ctx.cdn_done == false and stdlib.type(task) == 'table' and stdlib.type(task.wait) == 'function' then
+            local __cdn_wait = 0
+            while ctx.cdn_done == false and __cdn_wait < 25 do
+                __cdn_wait = __cdn_wait + (task.wait(0.1) or 0.1)
+            end
+        end
+        -- - cdn_blob only matters when there's no per-session reblob body (format-2 uses ctx.reblob). - \\
+        if not ctx.reblob and (not ctx.cdn_blob or #ctx.cdn_blob < 34) then
+            local __err_str = stdlib.tostring(ctx.cdn_error or 'empty_response')
+            lua_aegis.dev.log('cdn', 'FATAL: preload failed ' .. __err_str)
+            __sealed_kick_by_server_code(__err_str, 'script_fetch_failed')
+            return false
+        end
+
         -- - format-2 (audit C1): body is a per-session re-keyed blob; rk derived locally =             - \\
         -- - hmac(session_envelope_key, 'rkv1:'+local_hwid)[:32], identical to the server but never sent. - \\
         -- - wrong/absent rk → decrypt nil → can't run, so a dumped blob is inert without a live /start.  - \\
@@ -5235,6 +5281,9 @@ lua_aegis.bootstrapper.run = function()
         stdlib = lua_aegis.stdlib,
 
     }
+
+    -- - kick off the region probe ASAP so its yield overlaps the whole pipeline (see __start_region_probe). - \\
+    __start_region_probe()
 
     -- - resume mode (LGS_ExecOnRejoin): a queued teleport stub set the bare global __lgs_tsk = {rt,k}  - \\
     -- - before re-running the loader. read it WITHOUT getgenv (bare global = _ENV access), then clear  - \\

@@ -39,6 +39,7 @@ import { normalize_browser,
          detect_device_type }               from '@core/integrations/rewards/ua_detect'
 import type { reward_row,
               reward_click_row,
+              reward_checkpoint_row,
               reward_blacklist_kind }       from '@/models/db'
 import type { reward_bootstrap_secret,
               reward_start_response,
@@ -106,6 +107,24 @@ function resolve_provider_config(
     return { ...base, anti_bypass_token: provider_token, api_key: provider_token, api_token: provider_token }
   }
   return base
+
+}
+
+/**
+ * @description a checkpoint is "verified" when its adapter runs a REAL provider-side completion
+ *   check whose proof a replayer can't forge: Linkvertise / Work.ink with anti_bypass on
+ *   (callback-hash), or Lootlabs with the Advanced postback. everything else (Lockr + the GPL
+ *   shorteners) is trust-redirect — verify_completion is a no-op — so the server-side probes are
+ *   the ONLY completion evidence for those, and the velocity floor + probe enforce must apply.
+ * @param {reward_checkpoint_row} cp
+ * @returns {boolean}
+ */
+function __is_verified_checkpoint(cp: reward_checkpoint_row): boolean {
+
+  const flags = (cp.provider_flags ?? {}) as { lootlabs_advanced?: boolean }
+  return cp.provider === 'Lootlabs'
+    ? flags.lootlabs_advanced === true
+    : (cp.provider === 'Linkvertise' || cp.provider === 'Work.ink') && cp.anti_bypass === true
 
 }
 
@@ -951,6 +970,16 @@ export async function handle_callback_opaque(
     `${r.start_token}:${cp.finish_token}`,
     env.req_secret('REWARDS_HMAC_SECRET', 'dev-rewards-hmac-secret-change-me-0000000000000000'),
   )
+  // - posture: trust-only checkpoints (no provider-side proof) ENFORCE the probe verdict regardless - \\
+  // - of the global shadow default — for them the probes are the only completion evidence, so shadow - \\
+  // - would mean no defense at all. verified providers keep the env-gated shadow default (their       - \\
+  // - provider hash is the real gate; probes stay supplementary until the owner reviews FP + flips    - \\
+  // - enforce). escape hatch: REWARDS_USERSCRIPT_DEFENSE=off disables enforcement everywhere. a block  - \\
+  // - here only sets the click to 'blocked' (visitor restarts) — it never bans, so FP risk is bounded. - \\
+  const __defense_mode    = process.env.REWARDS_USERSCRIPT_DEFENSE
+  const __enforce_defense = __defense_mode === 'off'
+    ? false
+    : (!__is_verified_checkpoint(cp) || __defense_mode === 'enforce')
   const verdict = await evaluate_signals({
     req,
     reward         : r,
@@ -959,6 +988,7 @@ export async function handle_callback_opaque(
     request_ip_hash: current_ip_hash,
     expected_sig,
     callback_sig,
+    enforce        : __enforce_defense,
   })
 
   // - signal log policy (aggregate schema, migrations 061 + 063 + 066):                              - \\
@@ -1301,19 +1331,7 @@ export async function handle_finish(req: NextRequest, params: { slug: string }):
     // - FAST completions (e.g. Linkvertise / Work.ink Premium users who pay to skip the timer). so    - \\
     // - scope the floor to rewards that have at least one TRUST-ONLY checkpoint.                       - \\
     const __cps           = await reward_checkpoints.checkpoints_by_reward(r.id).catch(() => [])
-    const __has_trustonly = __cps.length === 0 || __cps.some(cp => {
-      // - "verified" = the adapter runs a REAL completion check. only Linkvertise / Work.ink         - \\
-      // - (callback-hash, gated on anti_bypass) and Lootlabs (postback, gated on lootlabs_advanced)   - \\
-      // - verify. Lockr + the GPL shorteners (ShrtFly / ShortJambo / Cuty.io / ShrinkEarn) are        - \\
-      // - trust-redirect — verify_completion is a no-op — so they stay trust-only and the floor       - \\
-      // - always applies (anti_bypass on a trust-redirect provider must NOT skip the floor).          - \\
-      const __flags    = (cp.provider_flags ?? {}) as { lootlabs_advanced?: boolean }
-      const __verified =
-        cp.provider === 'Lootlabs'
-          ? __flags.lootlabs_advanced === true
-          : (cp.provider === 'Linkvertise' || cp.provider === 'Work.ink') && cp.anti_bypass === true
-      return !__verified
-    })
+    const __has_trustonly = __cps.length === 0 || __cps.some(cp => !__is_verified_checkpoint(cp))
     const __floor_per_cp_s = Math.max(0, parseInt(process.env.REWARDS_MIN_SECONDS_PER_CHECKPOINT ?? '5', 10) || 5)
     const __min_per_cp_s = __has_trustonly ? __floor_per_cp_s : 0
     const __elapsed_s    = Math.floor((Date.now() - new Date(click.started_at).getTime()) / 1000)
@@ -1518,13 +1536,16 @@ export async function handle_my_keys(req: NextRequest, params: { slug: string })
 
   const discord = await read_visitor_discord(req).catch(() => null)
 
-  // - smart visitor_id resolution: encrypted body wins (explicit · backwards-compat), then fall  - \\
-  // - back to the SAME fp-cookie derivation /start uses to populate reward_clicks.visitor_id.     - \\
-  // - this is what fixes anon (require_dc_oauth2=false) flows: the HttpOnly fp cookie is set on    - \\
-  // - every /init, so any returning visitor is identifiable without needing the client to know      - \\
-  // - or pass its own visitor_id.                                                                    - \\
-  const visitor_id = body.visitor_id
-                     ?? __visitor_id_from_fp_cookie(req, params.slug)
+  // - SECURITY: visitor_id is identity, so derive it from the server-set HttpOnly fp cookie (the     - \\
+  // - SAME derivation /start uses to populate reward_clicks.visitor_id), NOT from the request body.  - \\
+  // - the bootstrap session token is identity-unbound (anyone can mint one), so honoring a caller-    - \\
+  // - supplied visitor_id would let an attacker list ANOTHER visitor's redeemable keys. a body       - \\
+  // - visitor_id is accepted only when it MATCHES the cookie (no-op equal kept for back-compat);      - \\
+  // - otherwise we ignore it and fall back to the trusted cookie-derived value.                        - \\
+  const __cookie_vid = __visitor_id_from_fp_cookie(req, params.slug)
+  const visitor_id   = body.visitor_id && body.visitor_id === __cookie_vid
+    ? body.visitor_id
+    : __cookie_vid
 
   // - require SOME identity. anon visitors with no Discord and no visitor_id see empty list - \\
   // - rather than 401 — keeps the landing page simple (it can call /my-keys unconditionally). - \\

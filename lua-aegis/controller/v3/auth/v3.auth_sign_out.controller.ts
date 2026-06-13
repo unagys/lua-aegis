@@ -1,6 +1,7 @@
-import { NextResponse }  from 'next/server'
-import * as models        from '@/models'
-import * as cookies       from '@core/security/cookies'
+import { NextRequest, NextResponse }  from 'next/server'
+import * as models                     from '@/models'
+import * as cookies                    from '@core/security/cookies'
+import { env }                         from '@/lib/env'
 
 /**
  * @description POST /api/v3/auth/sign-out — clear all session cookies + scrub browser-side state.
@@ -13,7 +14,17 @@ import * as cookies       from '@core/security/cookies'
  *   shared parent-domain cookies set on luaegis.net via Domain=.luaegis.net.
  * @returns {NextResponse} 200
  */
-export async function handle_auth_sign_out(): Promise<NextResponse> {
+export async function handle_auth_sign_out(req: NextRequest): Promise<NextResponse> {
+
+  // - CSRF: /api/v3/auth/* is in middleware __public_paths, so the double-submit CSRF gate doesn't  - \\
+  // - run here, and sign-out takes no JSON body (no content-type preflight to lean on like sign-in  - \\
+  // - does). a cross-site simple POST could otherwise silently log a victim out. reject any request - \\
+  // - whose Origin is set and not same-site. a missing Origin is allowed (non-browser callers; a    - \\
+  // - cross-site browser POST always sends one).                                                     - \\
+  const __origin = req.headers.get('origin')
+  if (__origin && !env.cors_allowed_origins.includes(__origin)) {
+    return NextResponse.json(models.err_response('Cross-site sign-out is not allowed', 'FORBIDDEN'), { status: 403 })
+  }
 
   const res = NextResponse.json(models.msg_response('Signed out'), { status: 200 })
   cookies.clear_auth_cookies(res)

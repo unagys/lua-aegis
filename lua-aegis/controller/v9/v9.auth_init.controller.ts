@@ -51,9 +51,11 @@ interface v9_init_body {
   j     ?: string             // - DATA-ONLY: Roblox game.JobId (server-instance UUID). stashed on    - \\
                               // - session.metadata.job_id for inclusion in execution-log webhooks.    - \\
                               // - empty string in Studio; server treats as "unknown" in payload.       - \\
-  tamper?: number             // - LOADER-SIDE TAMPER REPORT (4=bsdata hmac fail, 5=anti-tamper hook). - \\
-                              // - presence of this field reroutes the request from normal /init to    - \\
-                              // - the tamper-ban path. opaque on the wire (envelope-encrypted).        - \\
+  tamper?: number             // - LOADER-SIDE TAMPER REPORT (4=bsdata hmac fail, 5=anti-tamper hook,  - \\
+                              // - 6=owner LGS_BLACKLIST). presence reroutes the request from normal   - \\
+                              // - /init to the tamper-ban path. opaque on the wire (envelope-encrypted). - \\
+  tr     ?: string            // - OWNER-BLACKLIST REASON (tamper=6 only): custom ban reason from       - \\
+                              // - LGS_BLACKLIST(reason). ignored for other tamper types.                - \\
   kr     ?: { c: string; m?: string } // - LOADER-REPORTED KICK (telemetry only): c=reason code,      - \\
                               // - m=kick-card message. fired fire-and-forget for EVERY local kick so    - \\
                               // - the operator log sees kicks the server never decided. never bans.     - \\
@@ -520,13 +522,20 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
   // - user_key let an attacker fire body.tamper=5 from any machine → 42h ban the owner.            - \\
   // - in hwidless mode or first-use (no prior binding), tamper signal is logged + ignored — loader - \\
   // - already exits on its end, so falling through to normal /init causes no client-side issue.     - \\
-  if (typeof body.tamper === 'number' && (body.tamper === 4 || body.tamper === 5)) {
+  if (typeof body.tamper === 'number' && (body.tamper === 4 || body.tamper === 5 || body.tamper === 6)) {
     if (__binding_proven) {
-      const __tamper_code = body.tamper as 4 | 5
-      // - ban duration sourced from core/blacklist/_tamper_blacklist.json via blacklist_config.    - \\
-      // - 24h fallback when config returns null (config never sets 4/5 permanent — loader signal    - \\
-      // - can't be fully trusted on when to escalate).                                               - \\
-      const __ttl_s       = blacklist.tamper_ban_seconds(__tamper_code) ?? 24 * 60 * 60
+      const __tamper_code = body.tamper as 4 | 5 | 6
+      // - type 6 = owner-initiated LGS_BLACKLIST: explicit owner decision → honour the JSON duration   - \\
+      // - as-is (null = permanent) + use the owner's custom reason (body.tr). types 4/5 = automatic    - \\
+      // - loader heuristics → 24h fallback when config returns null (a false auto-detect can't be     - \\
+      // - trusted to escalate to permanent), config/auto reason.                                       - \\
+      const __is_owner_bl = __tamper_code === 6
+      const __ttl_s       = __is_owner_bl
+        ? blacklist.tamper_ban_seconds(6)
+        : (blacklist.tamper_ban_seconds(__tamper_code) ?? 24 * 60 * 60)
+      const __reason_ovr  = __is_owner_bl && typeof body.tr === 'string' && body.tr.trim().length > 0
+        ? body.tr.trim().slice(0, 200)
+        : undefined
       return v9.v9_tamper_kick({
         type_code      : __tamper_code,
         opts,
@@ -536,7 +545,8 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
         user_id        : resolved.user_id ?? null,
         hwid_hash      : hwid_device,   // - ban writes against the real device (header), not the pin - \\
         roblox_username: __safe_username(body.u),
-        meta           : { reported_via: 'init', script_uuid, key_prefix: k.slice(0, 12) },
+        reason_override: __reason_ovr,
+        meta           : { reported_via: __is_owner_bl ? 'owner_blacklist' : 'init', script_uuid, key_prefix: k.slice(0, 12) },
       })
     }
     audit.audit_log({

@@ -4,7 +4,8 @@
     "2": { "label": "bootstrap_forge",  "minutes": null, "reason": "Tampering detected — bootstrap forge" },
     "3": { "label": "session_probe",    "minutes": null, "reason": "Tampering detected — session probe" },
     "4": { "label": "bsdata_hmac_fail", "minutes": 1440, "reason": "Tampering detected — bootstrap data integrity failed" },
-    "5": { "label": "anti_tamper",      "minutes": 1440, "reason": "Tampering detected — anti-tamper hook" }
+    "5": { "label": "anti_tamper",      "minutes": 1440, "reason": "Tampering detected — anti-tamper hook" },
+    "6": { "label": "owner_blacklist",  "minutes": null, "reason": "Blacklisted by the script owner" }
   },
   "invalid_signature": { "minutes": 10, "reason": "Invalid signature" }
 }

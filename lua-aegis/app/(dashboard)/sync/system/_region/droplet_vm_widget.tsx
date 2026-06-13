@@ -13,7 +13,7 @@ import { toast }                     from '@hui-component/toast'
 import {
   Cloud, Cpu, CpuBolt, ServerSquare, SdCard, Pulse2, ShieldNetwork,
   Global, Bolt, Copy, Login, RefreshCircle, RestartSquare, CodeSquare,
-  Play, Pause, Stop, AltArrowDown, CheckCircle,
+  Play, Pause, Stop, AltArrowDown, CheckCircle, CloseCircle,
 }                                    from '@solar-icons/react'
 import { cn }                        from '@/lib/utils'
 import type { region_view }          from '../page'
@@ -504,9 +504,21 @@ function DropletVmWidget({ r, onClose, onViewConsole }: widget_props) {
 
       {/* ── header ── */}
       <div className="shrink-0 px-5 pt-5 pb-4">
-        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.3 }}>
-          <Cloud size={22} weight="Linear" color={__cloud_c} />
-        </motion.div>
+        <div className="flex items-start justify-between">
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.3 }}>
+            <Cloud size={22} weight="Linear" color={__cloud_c} />
+          </motion.div>
+          {/* - close affordance — always visible top-right so the modal is dismissable on mobile - \\ */}
+          {/* - where the bottom Stop button needs scrolling and the backdrop is hard to tap.     - \\ */}
+          <button
+            type      ="button"
+            onClick   ={onClose}
+            aria-label="Close"
+            className ="-mr-1.5 -mt-1.5 grid size-9 shrink-0 place-items-center rounded-xl text-foreground/40 transition-colors hover:bg-white/[0.06] hover:text-foreground/85"
+          >
+            <CloseCircle size={20} weight="Linear" color="currentColor" />
+          </button>
+        </div>
         <div className="mt-2 flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
@@ -639,7 +651,7 @@ interface region_widget_modal_props {
 
 /**
  * @description modal shell for the droplet-vm region widget. borderless dialog so the widget owns
- *   its surface; no close-X (Stop / backdrop / Esc dismiss). remounts per region for a fresh boot.
+ *   its surface; close via the top-right X, Stop, backdrop, or Esc. remounts per region for a fresh boot.
  * @param {region_widget_modal_props} props
  * @returns {JSX.Element}
  */
@@ -649,7 +661,7 @@ export function RegionWidgetModal({ state, r, onViewConsole }: region_widget_mod
     <HuiModal state={state}>
       <HuiModal.Backdrop isDismissable>
         <HuiModal.Container placement="center">
-          <HuiModal.Dialog className="!p-0 overflow-hidden w-full sm:!max-w-[384px] max-h-[calc(100dvh-2rem)] sm:max-h-[680px] flex flex-col bg-[#0d0d0f]">
+          <HuiModal.Dialog className="!p-0 overflow-hidden w-full sm:!max-w-[480px] max-h-[calc(100dvh-2rem)] sm:max-h-[680px] flex flex-col bg-[#0d0d0f] border border-white/15 shadow-2xl shadow-black/70">
             {r && (
               <DropletVmWidget key={r.key} r={r} onClose={state.close} onViewConsole={onViewConsole} />
             )}

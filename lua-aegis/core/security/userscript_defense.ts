@@ -60,19 +60,21 @@ export async function evaluate_signals(input: {
   request_ip_hash: string                  // - hashed at the callback handler via hash_ip() - \\
   expected_sig ?: string                   // - the HMAC the URL should carry; from the caller (P2.12) - \\
   callback_sig ?: string                   // - the HMAC the URL actually carried; from req.searchParams - \\
+  enforce      ?: boolean                  // - per-checkpoint posture override; see shadow_mode below - \\
 
 }): Promise<defense_verdict> {
 
-  const { req, reward, checkpoint, click, request_ip_hash, expected_sig, callback_sig } = input
+  const { req, reward, checkpoint, click, request_ip_hash, expected_sig, callback_sig, enforce } = input
   const probes: probe_result[] = []
 
-  // - shadow_mode: per-reward override stored in rewards.provider_flags. defaults to 'shadow' - \\
-  // - until owner explicitly flips to 'enforce'. we read directly off the reward row.          - \\
-  // - intentionally NOT reading checkpoint.provider_flags — defense is a reward-level posture.   - \\
-  // - the provider_flags column lives on reward_checkpoints today; we use a sibling jsonb on    - \\
-  // - rewards via reward.blocked_browsers wouldn't fit. for now: opt-in by env override only,    - \\
-  // - safe default = shadow. a follow-up PR can add a rewards.userscript_defense column.          - \\
-  const shadow_mode = process.env.REWARDS_USERSCRIPT_DEFENSE !== 'enforce'
+  // - shadow_mode: every probe runs + logs, but block is forced false in shadow. the CALLER owns - \\
+  // - the posture: trust-only checkpoints (no provider-side completion proof) pass enforce=true so - \\
+  // - the probes — their ONLY completion evidence — actually block, while verified providers keep   - \\
+  // - the env-gated default ('shadow' until an owner flips 'enforce' after reviewing FP rate).       - \\
+  // - when the caller doesn't specify, fall back to the global env default for back-compat.          - \\
+  const shadow_mode = enforce !== undefined
+    ? !enforce
+    : process.env.REWARDS_USERSCRIPT_DEFENSE !== 'enforce'
 
   // ============================================================================
   // sv-hmac — callback URL signature check

@@ -9,7 +9,7 @@ import __ad_cfg     from './_ad_blacklist.json'
 // - `reason` is the ban label stored on the record / shown to ops.                                   - \\
 // - NOTE: configs are bundled at build time — changing a value needs a redeploy.                     - \\
 
-export type tamper_type_code = 1 | 2 | 3 | 4 | 5
+export type tamper_type_code = 1 | 2 | 3 | 4 | 5 | 6
 
 interface tamper_rule {
 

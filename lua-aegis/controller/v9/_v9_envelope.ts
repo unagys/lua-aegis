@@ -252,7 +252,7 @@ export function v9_user_kick(
 // - reserved for loader-side report endpoint (future):                                                 - \\
 // -   4 = bsdata HMAC fail (slot 21) — pre-loadstring _bsdata0 modified                              - \\
 // -   5 = anti-tamper hook detected  — loader's gated_anti_tamper rejected stdlib swap               - \\
-export type tamper_type_code = 1 | 2 | 3 | 4 | 5
+export type tamper_type_code = 1 | 2 | 3 | 4 | 5 | 6
 
 const __TAMPER_LABELS: Record<tamper_type_code, string> = {
   1: 'envelope_sig',
@@ -260,6 +260,7 @@ const __TAMPER_LABELS: Record<tamper_type_code, string> = {
   3: 'binding_mismatch',
   4: 'bsdata_hmac',
   5: 'anti_tamper',
+  6: 'owner_blacklist',
 }
 
 /**
