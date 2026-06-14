@@ -6,6 +6,9 @@
 // - run with `npm run dev:ws` (dev) or `npm run start:ws` (production). standard `next dev`/      - \\
 // - `next start` still work — they just won't accept WebSocket upgrades.                          - \\
 
+// - must be first: installs globalThis.AsyncLocalStorage before any Next module loads - \\
+import '@/lib/als_polyfill'
+
 import { createServer }              from 'node:http'
 import { parse }                     from 'node:url'
 import { timingSafeEqual, createHash, randomUUID } from 'node:crypto'
