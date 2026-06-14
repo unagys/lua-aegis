@@ -20,23 +20,31 @@ export const __PF_RT_CHANNEL = 'pf:rt'
 // - one connected, possibly-subscribed hub socket. `seal` is bound to the connection's script_key by  - \\
 // - the controller at register time so the hub can encrypt pushes without knowing the pepper/keys.     - \\
 export interface pf_ws_conn {
-  id          : string
-  ws          : WS
-  seal        : (body: unknown) => string
-  place_id    : number | null
-  exclude_job : string | null
-  name_hashes : Set<string>
-  tier_hashes : Set<string>
-  subscribed  : boolean
-  last_push   : Map<string, number>
-  last_pong_at: number
+  id           : string
+  ws           : WS
+  seal         : (body: unknown) => string
+  key_bucket   : string                            // - per-key cap bucket (k prefix) — NOT a security primitive - \\
+  place_id     : number | null
+  exclude_job  : string | null
+  name_hashes  : Set<string>
+  tier_hashes  : Set<string>
+  subscribed   : boolean
+  last_push    : Map<string, number>
+  last_pong_at : number
+  push_count   : number                            // - outbound match frames in the current rate window - \\
+  push_win_at  : number                            // - os-ms start of the current outbound rate window  - \\
 }
 
-// - bounds. connection cap is a backstop against a socket flood; per-conn push throttle stops a server - \\
-// - that re-syncs on every pet spawn from spamming one subscriber; the throttle map is itself capped.  - \\
-const __MAX_CONNS          = 50_000
-const __PUSH_THROTTLE_MS   = 2_000
-const __PUSH_MAP_CAP       = 256
+// - bounds. connection cap is a backstop against a socket flood; the per-key cap stops one key holding - \\
+// - thousands of sockets; the per-conn per-job throttle stops a server re-syncing on every spawn from   - \\
+// - spamming one subscriber; the per-conn OUTBOUND rate caps total pushes so a job-cycling attacker     - \\
+// - can't amplify past a fixed ceiling regardless of how many distinct job_ids fan in.                  - \\
+const __MAX_CONNS              = 50_000
+const __MAX_PER_KEY            = 16                 // - concurrent sockets per script_key               - \\
+const __PUSH_THROTTLE_MS       = 2_000             // - min gap between pushes of the SAME job to a conn - \\
+const __PUSH_MAP_CAP           = 256
+const __PUSH_RATE_MAX          = 40                // - max match pushes per conn per window (any job)   - \\
+const __PUSH_RATE_WINDOW_MS    = 10_000
 const __APP_ALIVE_THRESHOLD_MS = 60_000
 
 // - stash on globalThis so a Next dev hot-reload of this module doesn't orphan live connections, and   - \\
@@ -46,6 +54,8 @@ declare global {
   var __aegis_pf_conns   : Map<string, pf_ws_conn> | undefined
   // eslint-disable-next-line no-var
   var __aegis_pf_byplace : Map<number, Set<string>> | undefined
+  // eslint-disable-next-line no-var
+  var __aegis_pf_bykey   : Map<string, number> | undefined
 }
 
 function __conns(): Map<string, pf_ws_conn> {
@@ -58,38 +68,54 @@ function __by_place(): Map<number, Set<string>> {
   return globalThis.__aegis_pf_byplace
 }
 
+function __by_key(): Map<string, number> {
+  if (!globalThis.__aegis_pf_bykey) globalThis.__aegis_pf_bykey = new Map<string, number>()
+  return globalThis.__aegis_pf_bykey
+}
+
 /**
  * @description register a freshly-accepted Pet Finder WS connection. returns the connection state
- *   (no subscription yet), or null when the connection cap is hit (caller closes the socket).
- * @param {string}   id   - random connection id
- * @param {WS}       ws   - the upgraded socket
+ *   (no subscription yet), or null when the GLOBAL cap or this key's PER-KEY cap is hit (caller closes
+ *   the socket). the per-key cap stops one valid key from holding thousands of sockets / place-index
+ *   entries / ping timers — a DoS the stateless HTTP path can't be used for.
+ * @param {string}   id         - random connection id
+ * @param {WS}       ws         - the upgraded socket
  * @param {(body: unknown) => string} seal - k-bound sealer (pf_seal bound to this caller's key)
+ * @param {string}   key_bucket - per-key cap bucket (caller's k prefix)
  * @returns {pf_ws_conn | null}
  */
-export function pf_ws_register(id: string, ws: WS, seal: (body: unknown) => string): pf_ws_conn | null {
+export function pf_ws_register(id: string, ws: WS, seal: (body: unknown) => string, key_bucket: string): pf_ws_conn | null {
 
   const __map = __conns()
   if (__map.size >= __MAX_CONNS) return null
+
+  const __keys     = __by_key()
+  const __key_live = __keys.get(key_bucket) ?? 0
+  if (__key_live >= __MAX_PER_KEY) return null
 
   const __conn: pf_ws_conn = {
     id,
     ws,
     seal,
-    place_id    : null,
-    exclude_job : null,
-    name_hashes : new Set<string>(),
-    tier_hashes : new Set<string>(),
-    subscribed  : false,
-    last_push   : new Map<string, number>(),
-    last_pong_at: Date.now(),
+    key_bucket,
+    place_id     : null,
+    exclude_job  : null,
+    name_hashes  : new Set<string>(),
+    tier_hashes  : new Set<string>(),
+    subscribed   : false,
+    last_push    : new Map<string, number>(),
+    last_pong_at : Date.now(),
+    push_count   : 0,
+    push_win_at  : Date.now(),
   }
   __map.set(id, __conn)
+  __keys.set(key_bucket, __key_live + 1)
   return __conn
 
 }
 
 /**
- * @description drop a connection from the registry + its place index. idempotent.
+ * @description drop a connection from the registry, its place index, and its per-key counter. idempotent.
  * @param {string} id
  * @returns {void}
  */
@@ -99,6 +125,11 @@ export function pf_ws_unregister(id: string): void {
   if (!__conn) return
   __unindex(__conn)
   __conns().delete(id)
+
+  const __keys     = __by_key()
+  const __key_live = __keys.get(__conn.key_bucket) ?? 0
+  if (__key_live <= 1) __keys.delete(__conn.key_bucket)
+  else __keys.set(__conn.key_bucket, __key_live - 1)
 
 }
 
@@ -284,8 +315,11 @@ async function __fanout(payload: string): Promise<void> {
   const __evt_names = Array.isArray(__evt.name_hashes) ? __evt.name_hashes : []
   const __evt_tiers = Array.isArray(__evt.tier_hashes) ? __evt.tier_hashes : []
 
-  // - collect the connections this event actually matches BEFORE the async refetch, so we fetch the - \\
-  // - record at most once and only when at least one subscriber wants it.                            - \\
+  // - collect the matching connections BEFORE the async refetch (so we fetch the record at most once,  - \\
+  // - only when someone wants it). stamp the per-job throttle + per-conn outbound counter HERE, in the  - \\
+  // - synchronous pass, so two events for the same job racing across the await can't both slip through  - \\
+  // - (check-then-mark TOCTOU) and so a job-cycling flood is bounded by the outbound rate, not the      - \\
+  // - per-job throttle alone.                                                                            - \\
   const __targets: pf_ws_conn[] = []
   const __now = Date.now()
   for (const __id of __ids) {
@@ -294,6 +328,8 @@ async function __fanout(payload: string): Promise<void> {
     if (__conn.exclude_job && __conn.exclude_job === __evt.job_id) continue
     if (!__hash_intersects(__conn, __evt_names, __evt_tiers)) continue
     if (__push_throttled(__conn, __evt.job_id, __now)) continue
+    if (!__push_rate_ok(__conn, __now)) continue
+    __mark_pushed(__conn, __evt.job_id, __now)
     __targets.push(__conn)
   }
   if (__targets.length === 0) return
@@ -302,9 +338,23 @@ async function __fanout(payload: string): Promise<void> {
   if (!__server) return
 
   for (const __conn of __targets) {
-    __mark_pushed(__conn, __evt.job_id, __now)
     pf_ws_send(__conn, { t: 'match', server: __server })
   }
+
+}
+
+// - per-connection OUTBOUND match-push rate (fixed window). independent of the per-job throttle so a - \\
+// - subscriber can never be pushed faster than __PUSH_RATE_MAX/window no matter how many distinct jobs - \\
+// - fan in. consumes a token only when it returns true (callers stamp on accept). - \\
+function __push_rate_ok(conn: pf_ws_conn, now: number): boolean {
+
+  if (now - conn.push_win_at >= __PUSH_RATE_WINDOW_MS) {
+    conn.push_win_at = now
+    conn.push_count  = 0
+  }
+  if (conn.push_count >= __PUSH_RATE_MAX) return false
+  conn.push_count += 1
+  return true
 
 }
 

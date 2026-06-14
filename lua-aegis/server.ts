@@ -28,6 +28,7 @@ import {
   pf_ws_unregister,
   pf_ws_send,
   pf_ws_is_alive,
+  pf_ws_touch_pong,
   start_pet_finder_rt_subscriber,
 }                                    from '@core/realtime/pet_finder_hub'
 import { handle_pf_ws_frame,
@@ -381,13 +382,21 @@ async function __boot() {
           if (!(await pf_key_is_valid(__pf_k))) { socket.destroy(); return }
           __wss.handleUpgrade(req, socket, head, (ws) => {
             const __pf_id = randomUUID()
-            const __conn  = pf_ws_register(__pf_id, ws, pf_ws_sealer(__pf_k))
+            const __conn  = pf_ws_register(__pf_id, ws, pf_ws_sealer(__pf_k), __pf_k.slice(0, 16))
             if (!__conn) { try { ws.close(1013, 'overloaded') } catch { /* drop */ }; return }
             console.log(`[ - SERVER - ] PF-WS connect id=${__pf_id.slice(0, 8)}… (total live=${ws_count()}+pf)`)
 
-            // - 25s app-level ping + liveness gate: a vanished client (crash / netdrop, no FIN) leaves - \\
-            // - the socket OPEN for minutes. pf_ws_is_alive goes false after ~60s of no frame, then we   - \\
-            // - terminate the zombie so the registry + place index don't leak.                           - \\
+            // - protocol-level pong (auto-sent by the client lib in reply to ws.ping()) also refreshes  - \\
+            // - liveness, so a TCP-healthy socket isn't reaped on a transient app-frame hiccup.          - \\
+            ws.on('pong', () => pf_ws_touch_pong(__conn))
+
+            // - 25s tick: app-level ping + liveness gate + periodic key re-validation. a vanished client - \\
+            // - (crash / netdrop, no FIN) leaves the socket OPEN for minutes — pf_ws_is_alive goes false  - \\
+            // - after ~60s of no frame, then we terminate the zombie. re-validating the key closes the    - \\
+            // - socket soon after it's banned/expired/revoked — without it a long-lived socket would      - \\
+            // - outlive revocation for its whole lifetime. only every 5th tick (~2min) so idle sockets    - \\
+            // - don't each hit Redis every 25s; revocation still lands well inside the HTTP path's window. - \\
+            let __pf_tick = 0
             const __pf_ping_iv = setInterval(() => {
               if (ws.readyState !== ws.OPEN) { clearInterval(__pf_ping_iv); return }
               if (!pf_ws_is_alive(__conn)) {
@@ -397,6 +406,13 @@ async function __boot() {
               }
               try { ws.ping() } catch { /* drop */ }
               pf_ws_send(__conn, { t: 'ping' })
+              // - revoked/banned/expired key → drop the socket (cached check; the client falls to HTTP, - \\
+              // - where the same validity gate then rejects it). - \\
+              if (++__pf_tick % 5 === 0) {
+                void pf_key_is_valid(__pf_k).then((__ok) => {
+                  if (!__ok) { try { ws.close(1008, 'key_revoked') } catch { /* drop */ } }
+                }).catch(() => { /* best-effort — never let a Redis blip kill a live socket */ })
+              }
             }, 25_000)
 
             ws.on('close', () => { clearInterval(__pf_ping_iv); pf_ws_unregister(__pf_id) })

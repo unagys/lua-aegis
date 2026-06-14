@@ -6,9 +6,11 @@
 
 // - one pet as the hub reports it. name = display name, tier = rarity label. both are free-text   - \\
 // - from the game, so the store normalizes + hashes them before they ever become a Redis key.     - \\
+// - price = the wild-pet buy cost (PetData.BasePrice), optional — display only, never indexed.     - \\
 export interface pet_entry {
-  name: string
-  tier: string
+  name  : string
+  tier  : string
+  price?: number
 }
 
 // - decoded body of GET /api/v1/pet_finder/sync (inside the sealed `d` param). - \\

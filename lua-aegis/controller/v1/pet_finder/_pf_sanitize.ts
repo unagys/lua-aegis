@@ -12,6 +12,7 @@ export const __pf_max_pets       = 50
 export const __pf_max_name_len   = 64
 export const __pf_max_tier_len   = 32
 export const __pf_player_ceiling = 200
+export const __pf_price_ceiling  = 1e15    // - wild-pet buy cost upper bound (anti-garbage); display only - \\
 export const __pf_max_terms      = 25      // - cap names[]/tiers[] each (anti index-fanout) - \\
 export const __pf_max_results    = 25      // - hard ceiling on `max`                         - \\
 export const __pf_max_age_s      = 120     // - hard ceiling on `max_age` (= record TTL)      - \\
@@ -102,7 +103,11 @@ export function pf_sanitize_sync(body: unknown): pet_server_record | null {
       const __name = typeof __p.name === 'string' ? __p.name.trim() : ''
       const __tier = typeof __p.tier === 'string' ? __p.tier.trim() : ''
       if (!__name || !__tier) continue
-      __pets.push({ name: __name.slice(0, __pf_max_name_len), tier: __tier.slice(0, __pf_max_tier_len) })
+      // - price is optional + display-only (never indexed). drop it when absent/garbage. - \\
+      const __price = pf_clamp_int_or_null(__p.price, 0, __pf_price_ceiling)
+      const __entry: pet_entry = { name: __name.slice(0, __pf_max_name_len), tier: __tier.slice(0, __pf_max_tier_len) }
+      if (__price !== null) __entry.price = __price
+      __pets.push(__entry)
     }
   }
 

@@ -353,6 +353,7 @@ end
 --   pets_aegis.ws.on_match    = function(server) ... upsert your panel row ... end
 --   pets_aegis.ws.is_active   = function() return your_hub_is_loaded end          -- supervisor gate
 --   pets_aegis.ws_start()                                                          -- bring the socket up
+--   pets_aegis.ws_stop()                                                           -- on hub unload: close + disable
 -- Then route your transport: when pets_aegis.ws.active, sync via pets_aegis.ws_send_sync(record) and
 -- find via pets_aegis.ws_find(params, subscribe); otherwise use your HTTP path. Frames reuse aegis_seal/
 -- aegis_open, so the server opens them with scope 'pf_ws' exactly like the HTTP `d`.
@@ -479,6 +480,29 @@ function pets_aegis.ws_find(params, subscribe)
     return pending.servers or {}
 end
 
+-- Close + drop the current socket (best-effort). Call before replacing it on reconnect and on
+-- teardown so a dead socket's OnMessage can't keep firing and the TCP connection doesn't leak.
+function pets_aegis.ws_close_socket()
+    local ws = pets_aegis.ws
+    local prev = ws.obj
+    if not prev then return end
+    ws.obj = nil
+    pcall(function()
+        local close_fn = prev.Close or prev.close
+        if type(close_fn) == "function" then close_fn(prev) end
+    end)
+end
+
+-- Stop the transport entirely: disable the supervisor + close the socket. Call from your hub's unload.
+function pets_aegis.ws_stop()
+    local ws = pets_aegis.ws
+    ws.enabled    = false
+    ws.active     = false
+    ws.subscribed = false
+    ws.generation = (ws.generation or 0) + 1
+    pets_aegis.ws_close_socket()
+end
+
 -- Connect once + wire OnMessage / OnClose / watchdog. Generation guard ignores stale events.
 function pets_aegis.ws_connect_and_wire()
     local ws  = pets_aegis.ws
@@ -488,6 +512,9 @@ function pets_aegis.ws_connect_and_wire()
 
     ws.generation = (ws.generation or 0) + 1
     local my_gen  = ws.generation
+
+    -- close any previous socket before replacing it (stop its OnMessage, free the TCP connection).
+    pets_aegis.ws_close_socket()
 
     local ok, obj = pcall(lib.connect, pets_aegis.ws_url())
     if not ok or not obj then return false end
@@ -500,6 +527,9 @@ function pets_aegis.ws_connect_and_wire()
     local on_message = obj.OnMessage or obj.MessageReceived or obj.Message
     if on_message and type(on_message.Connect) == "function" then
         on_message:Connect(function(raw)
+            -- drop frames from a socket we've already replaced so a lingering OnMessage on an old
+            -- socket can't reset THIS generation's watchdog or mutate stale state.
+            if my_gen ~= ws.generation then return end
             pcall(function() pets_aegis.ws_handle_frame(raw) end)
         end)
     end
