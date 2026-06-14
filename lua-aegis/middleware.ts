@@ -61,9 +61,11 @@ const __is_ads_path = (p: string): boolean =>
   p.startsWith('/api/v3/r/')    ||
   p.startsWith('/ads/')
 
-// - api subdomain owns /api/v3/* EXCEPT /api/v3/r/* (reward public, lives on ads.luaegis.net). - \\
+// - api subdomain owns /api/v3/* EXCEPT /api/v3/r/* (reward public, lives on ads.luaegis.net),    - \\
+// - plus the Pet Finder v1 surface (/api/v1/pet_finder/*) which the in-game hub calls on api.*.     - \\
 const __is_api_path = (p: string): boolean =>
-  p.startsWith('/api/v3/') && !p.startsWith('/api/v3/r/')
+  (p.startsWith('/api/v3/') && !p.startsWith('/api/v3/r/')) ||
+  p.startsWith('/api/v1/pet_finder/')
 
 // - auth subdomain (regional auth node) owns exactly what the loader fetches against a resolved node: - \\
 // -   /api/v9/*           — v9 auth flow (init/start/heartbeat/pl/proxy/script_serve)                 - \\
@@ -786,6 +788,7 @@ export const config = {
     '/sync/:path*',                       // - operator-only exec-fingerprint logs dashboard (cookie-auth) - \\
     '/ad-reward/:path*',                  // - public reward landing + done pages (allowlisted via __public_paths) - \\
     '/ads/:path*',                        // - opaque /ads/callback/<...>/<...> + /ads/postback/<...> (public)     - \\
+    '/api/v1/pet_finder/:path*',          // - Pet Finder (write-on-GET): needs middleware for no-store + api host-routing - \\
     '/api/v3/:path*',
     '/api/v4/:path*',                     // - PR-2: middleware needs to see /api/v4/* for host routing + 301 redirect to loader.* - \\
     '/api/v8/:path*',                     // - deprecation header injection + cache no-store - \\

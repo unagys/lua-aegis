@@ -18,7 +18,7 @@ import { get_redis }    from '@core/cache/redis'
 
 // !!! TYPES !!! \\
 
-export type nonce_scope = 'init' | 'start' | 'heartbeat' | 'preload' | 'proxy' | 'rt' | 'resume'
+export type nonce_scope = 'init' | 'start' | 'heartbeat' | 'preload' | 'proxy' | 'rt' | 'resume' | 'pf_sync' | 'pf_get'
 
 // !!! M-3 fix: in-process bounded-set safety net !!! \\
 // - first-pass replay catch BEFORE Redis/PG. if Redis is down AND the cron sweep stalls, the PG     - \\
