@@ -47,22 +47,23 @@ function __attr_hash(value: string): string {
  * @param {string} action   - bucket namespace, e.g. 'sync' | 'get'
  * @param {string} bucket   - per-key or per-job discriminator
  * @param {number} window_s - window size in seconds
+ * @param {number} max      - max requests allowed per window
  * @returns {Promise<boolean>}
  */
-export async function pf_rate_ok(action: string, bucket: string, window_s: number): Promise<boolean> {
+export async function pf_rate_ok(action: string, bucket: string, window_s: number, max: number): Promise<boolean> {
 
   const redis = get_redis()
   if (!redis) {
-    return check_rate_limit(`pf:${action}:${bucket}`, window_s * 1000, 1).allowed
+    return check_rate_limit(`pf:${action}:${bucket}`, window_s * 1000, max).allowed
   }
 
   try {
     const __key   = `pf:rl:${action}:${bucket}`
     const __count = await redis.incr(__key)
     if (__count === 1) await redis.expire(__key, window_s)
-    return __count <= 1
+    return __count <= max
   } catch {
-    return check_rate_limit(`pf:${action}:${bucket}`, window_s * 1000, 1).allowed
+    return check_rate_limit(`pf:${action}:${bucket}`, window_s * 1000, max).allowed
   }
 
 }

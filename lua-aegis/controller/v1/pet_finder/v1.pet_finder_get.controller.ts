@@ -24,7 +24,8 @@ const __max_results    = 25                              // - hard ceiling on `m
 const __max_age_s      = 120                             // - hard ceiling on `max_age` (= record TTL)     - \\
 const __default_max    = 25
 const __default_age_s  = 90
-const __rate_window_s  = 3                               // - ~1 get / 3s per key                          - \\
+const __rate_window_s  = 20                              // - rate-limit window                            - \\
+const __rate_max       = 60                              // - 60 gets / 20s per key                        - \\
 
 /**
  * @description handle GET /api/v1/pet_finder/get. validates the caller key (cached), opens the sealed
@@ -48,7 +49,7 @@ export async function handle_v1_pet_finder_get(req: NextRequest): Promise<NextRe
     // - Redis-only feature: no Redis configured → off, never fall through to Supabase. - \\
     if (!get_redis())                   return __empty()
 
-    if (!(await pf_rate_ok('get', k.slice(0, 16), __rate_window_s))) return __empty()
+    if (!(await pf_rate_ok('get', k.slice(0, 16), __rate_window_s, __rate_max))) return __empty()
     if (!(await pf_key_is_valid(k)))    return __empty()
 
     const __opened = await pf_open<pf_get_body>(d, k, 'pf_get')

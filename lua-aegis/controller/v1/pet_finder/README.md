@@ -186,8 +186,8 @@ The real gate is the server: a valid `k` + single-use nonce + rate limits + a gl
   charged, so normal traffic isn't affected.
 - **Nonce** (`core/security/nonce_store.ts`): each `d` carries a single-use nonce, consumed under the
   `pf_sync` / `pf_get` scope. A replayed `d` is rejected; the two scopes can't cross-replay.
-- **Rate limits** (`pf_rate_ok`, Redis `INCR`+`EX`, in-memory fallback): `sync` is ~1 / 5s per key and
-  ~1 / 5s per job; `get` is ~1 / 3s per key.
+- **Rate limits** (`pf_rate_ok`, Redis `INCR`+`EX`, in-memory fallback): `sync` is 60 / 20s per key and
+  60 / 20s per job; `get` is 60 / 20s per key.
 
 ---
 

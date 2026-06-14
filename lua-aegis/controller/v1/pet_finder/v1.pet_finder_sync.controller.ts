@@ -20,7 +20,8 @@ const __max_pets       = 50
 const __max_name_len   = 64
 const __max_tier_len   = 32
 const __player_ceiling = 200
-const __rate_window_s  = 5                               // - ~1 sync / 5s per key AND per job          - \\
+const __rate_window_s  = 20                              // - rate-limit window                          - \\
+const __rate_max       = 60                              // - 60 syncs / 20s, per key AND per job        - \\
 
 /**
  * @description handle GET /api/v1/pet_finder/sync. validates the caller key (cached), opens the
@@ -48,7 +49,7 @@ export async function handle_v1_pet_finder_sync(req: NextRequest): Promise<NextR
     if (!get_redis())                              return __fail()
 
     // - per-key brake first (cheap, sheds load before crypto). - \\
-    if (!(await pf_rate_ok('sync', k.slice(0, 16), __rate_window_s))) return __fail()
+    if (!(await pf_rate_ok('sync', k.slice(0, 16), __rate_window_s, __rate_max))) return __fail()
 
     if (!(await pf_key_is_valid(k)))               return __fail()
 
@@ -59,7 +60,7 @@ export async function handle_v1_pet_finder_sync(req: NextRequest): Promise<NextR
     if (!__record)                                 return __fail()
 
     // - per-job brake: stop a single server instance from spamming the table. - \\
-    if (!(await pf_rate_ok('sync_job', __record.job_id, __rate_window_s))) return __fail()
+    if (!(await pf_rate_ok('sync_job', __record.job_id, __rate_window_s, __rate_max))) return __fail()
 
     const __ok = await pf_sync_upsert(__record)
     return pf_response(pf_seal({ ok: __ok }, k))
