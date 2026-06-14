@@ -63,3 +63,78 @@ export interface pf_sync_response {
 export interface pf_get_response {
   servers: pet_server_result[]
 }
+
+// !!! WEBSOCKET WIRE — sealed frames (super-realtime transport) !!! \\
+
+// - both directions seal the SAME way as the HTTP `d` param (AK1 + signed envelope via pf_seal /   - \\
+// - pf_open), so the WS frames inherit the HTTP path's tamper-evidence + replay defense. the only   - \\
+// - addition is a `t` discriminator on the inner body so one socket can carry sync + find + push.   - \\
+
+// - inbound CLIENT → SERVER frame bodies (after pf_open with scope 'pf_ws'). the hub seals each     - \\
+// - with a fresh nonce, so every frame is single-use even on a long-lived socket.                   - \\
+export interface pf_ws_hello_frame {
+  t: 'hello'
+}
+
+export interface pf_ws_sync_frame {
+  t          : 'sync'
+  job_id     : string
+  place_id   : number
+  players    : number
+  max_players: number
+  pets       : pet_entry[]
+}
+
+// - subscribe = live-find: server replies with an initial `result` snapshot, then PUSHES `match`    - \\
+// - frames as other servers in the same place report a matching pet. query = one-shot find (no push). - \\
+export interface pf_ws_subscribe_frame {
+  t           : 'subscribe'
+  rid         : string
+  names      ?: string[]
+  tiers      ?: string[]
+  exclude_job?: string
+  max        ?: number
+  max_age    ?: number
+}
+
+export interface pf_ws_query_frame {
+  t           : 'query'
+  rid         : string
+  names      ?: string[]
+  tiers      ?: string[]
+  exclude_job?: string
+  max        ?: number
+  max_age    ?: number
+}
+
+export interface pf_ws_unsubscribe_frame {
+  t: 'unsubscribe'
+}
+
+// - ping = client keepalive (server replies pong). pong = client's reply to the server's 25s ping. - \\
+export interface pf_ws_ping_frame {
+  t: 'ping'
+}
+
+export interface pf_ws_pong_frame {
+  t: 'pong'
+}
+
+export type pf_ws_inbound_frame =
+  | pf_ws_hello_frame
+  | pf_ws_sync_frame
+  | pf_ws_subscribe_frame
+  | pf_ws_query_frame
+  | pf_ws_unsubscribe_frame
+  | pf_ws_ping_frame
+  | pf_ws_pong_frame
+
+// - the cross-node fanout event published on the `pf:rt` Redis channel whenever a server syncs. the - \\
+// - hashes are precomputed so a subscriber node can match WITHOUT refetching the record — it only    - \\
+// - fetches the full row when a target intersects (then pushes it as a `match`).                     - \\
+export interface pf_rt_sync_event {
+  place_id    : number
+  job_id      : string
+  name_hashes : string[]
+  tier_hashes : string[]
+}

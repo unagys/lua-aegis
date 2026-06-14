@@ -7,6 +7,11 @@
 -- - material is derived from your script_key + a baked pepper that MUST match _pf_envelope.ts on the   --
 -- - server. NOTE: the pepper is not a real secret (it ships in this script); it only raises the bar    --
 -- - above "knows the key + the algorithm". the real gate is server-side (valid key + nonce + limits).  --
+-- -                                                                                                     --
+-- - WEBSOCKET (super-realtime): the optional `pets_aegis.ws` block near the bottom adds a persistent    --
+-- - socket that PUSHES sync + STREAMS live matches (wss://<host>/ws/pet_finder?k=...). every WS frame   --
+-- - is sealed with the SAME aegis_seal/aegis_open (just a `t` discriminator added), so it inherits the  --
+-- - HTTP path's tamper-evidence + replay defense. it auto-reconnects and falls back to HTTP on any drop. --
 
 local http_service = game:GetService("HttpService")
 
@@ -341,8 +346,220 @@ function pets_aegis.aegis_open(raw)
 end
 --#endregion ══════════════════════════════════════════════════════════════════════════════
 
+--#region ══╗ WebSocket transport (optional — super-realtime) ╔══════════════════════════════
+-- Self-contained, framework-agnostic. Wire it to your hub:
+--   pets_aegis.key            = <script_key>
+--   pets_aegis.ws.base_url    = "https://api.luaegis.net/api"   -- http(s) → ws(s), trailing /api stripped
+--   pets_aegis.ws.on_match    = function(server) ... upsert your panel row ... end
+--   pets_aegis.ws.is_active   = function() return your_hub_is_loaded end          -- supervisor gate
+--   pets_aegis.ws_start()                                                          -- bring the socket up
+-- Then route your transport: when pets_aegis.ws.active, sync via pets_aegis.ws_send_sync(record) and
+-- find via pets_aegis.ws_find(params, subscribe); otherwise use your HTTP path. Frames reuse aegis_seal/
+-- aegis_open, so the server opens them with scope 'pf_ws' exactly like the HTTP `d`.
+pets_aegis.ws = {
+    enabled            = true,
+    base_url           = "",      -- e.g. "https://api.luaegis.net/api"
+    obj                = nil,
+    active             = false,
+    subscribed         = false,
+    generation         = 0,
+    supervisor_running = false,
+    last_frame_at      = 0,
+    silence_threshold  = 60,      -- drop + reconnect if no server frame within N seconds
+    max_reconnect      = 3,
+    rid_seq            = 0,
+    pending            = {},      -- rid -> { done, servers, need_sync }
+    on_match           = nil,     -- function(server)               — a live match push
+    on_result          = nil,     -- function(rid, servers, need_sync) — a find snapshot (optional)
+    is_active          = function() return true end,                -- supervisor keep-alive gate
+}
+
+-- Derive the wss endpoint: strip a trailing /api, swap http→ws, append the channel + the key.
+function pets_aegis.ws_url()
+    local base = tostring(pets_aegis.ws.base_url or "")
+    base = base:gsub("/+$", ""):gsub("/api$", ""):gsub("^http", "ws")
+    local key = tostring(pets_aegis.key or "")
+    local enc = key:gsub("[^%w%-_%.~]", function(c) return string.format("%%%02X", string.byte(c)) end)
+    return base .. "/ws/pet_finder?k=" .. enc
+end
+
+-- Resolve the executor's WebSocket library (Potassium-style WebSocket.connect). nil ⇒ stay on HTTP.
+function pets_aegis.ws_lib()
+    if type(WebSocket) == "table" and type(WebSocket.connect) == "function" then return WebSocket end
+    if type(websocket) == "table" and type(websocket.connect) == "function" then return websocket end
+    return nil
+end
+
+function pets_aegis.ws_next_rid()
+    pets_aegis.ws.rid_seq = (pets_aegis.ws.rid_seq or 0) + 1
+    return "r" .. tostring(pets_aegis.ws.rid_seq)
+end
+
+-- Seal a { t = ..., ... } frame with aegis_seal, then Send. false ⇒ socket down (caller uses HTTP).
+function pets_aegis.ws_send_frame(frame)
+    local ws = pets_aegis.ws
+    if not ws.active or not ws.obj then return false end
+    local sealed  = pets_aegis.aegis_seal(frame)
+    local send_fn = ws.obj.Send or ws.obj.send
+    if type(send_fn) ~= "function" then return false end
+    return pcall(send_fn, ws.obj, sealed) == true
+end
+
+-- Fire-and-forget sync over the socket. record = { job_id, place_id, players, max_players, pets }.
+function pets_aegis.ws_send_sync(record)
+    return pets_aegis.ws_send_frame({
+        t           = "sync",
+        job_id      = record.job_id,
+        place_id    = record.place_id,
+        players     = record.players,
+        max_players = record.max_players,
+        pets        = record.pets,
+    })
+end
+
+-- Open + dispatch one inbound frame. ANY frame resets the watchdog. result wakes the matching pending
+-- find; match calls on_match; ping is reciprocated.
+function pets_aegis.ws_handle_frame(raw)
+    local ws = pets_aegis.ws
+    ws.last_frame_at = os.clock()
+    if type(raw) ~= "string" then return end
+    local body = pets_aegis.aegis_open(raw)
+    if type(body) ~= "table" or type(body.t) ~= "string" then return end
+
+    if body.t == "ping" then
+        pets_aegis.ws_send_frame({ t = "pong" })
+    elseif body.t == "result" then
+        local pending = type(body.rid) == "string" and ws.pending[body.rid]
+        if pending then
+            pending.servers   = body.servers or {}
+            pending.need_sync = body.need_sync and true or false
+            pending.done      = true
+        end
+        if type(ws.on_result) == "function" then
+            pcall(ws.on_result, body.rid, body.servers or {}, body.need_sync and true or false)
+        end
+    elseif body.t == "match" then
+        if type(body.server) == "table" and type(ws.on_match) == "function" then
+            pcall(ws.on_match, body.server)
+        end
+    end
+end
+
+-- Find over the socket. params = { names, tiers, exclude_job, max, max_age }. subscribe=true also
+-- registers a live push subscription. Waits up to ~4s for the snapshot; returns servers or nil (so the
+-- caller falls back to HTTP). need_sync is surfaced via on_result — the integrator syncs then retries.
+function pets_aegis.ws_find(params, subscribe)
+    local ws = pets_aegis.ws
+    if not ws.active then return nil end
+
+    local rid = pets_aegis.ws_next_rid()
+    local pending = { done = false }
+    ws.pending[rid] = pending
+
+    local sent = pets_aegis.ws_send_frame({
+        t           = subscribe and "subscribe" or "query",
+        rid         = rid,
+        names       = params.names,
+        tiers       = params.tiers,
+        exclude_job = params.exclude_job,
+        max         = params.max,
+        max_age     = params.max_age,
+    })
+    if not sent then ws.pending[rid] = nil; return nil end
+
+    local waited = 0
+    while not pending.done and waited < 4 do
+        task.wait(0.1)
+        waited = waited + 0.1
+    end
+    ws.pending[rid] = nil
+    if not pending.done then return nil end
+    if pending.need_sync then return nil, "need_sync" end   -- integrator: sync once, then retry
+    if subscribe then ws.subscribed = true end
+    return pending.servers or {}
+end
+
+-- Connect once + wire OnMessage / OnClose / watchdog. Generation guard ignores stale events.
+function pets_aegis.ws_connect_and_wire()
+    local ws  = pets_aegis.ws
+    local lib = pets_aegis.ws_lib()
+    if not lib then return false end
+    if #tostring(pets_aegis.key or "") ~= 32 then return false end
+
+    ws.generation = (ws.generation or 0) + 1
+    local my_gen  = ws.generation
+
+    local ok, obj = pcall(lib.connect, pets_aegis.ws_url())
+    if not ok or not obj then return false end
+
+    ws.obj           = obj
+    ws.active        = true
+    ws.subscribed    = false
+    ws.last_frame_at = os.clock()
+
+    local on_message = obj.OnMessage or obj.MessageReceived or obj.Message
+    if on_message and type(on_message.Connect) == "function" then
+        on_message:Connect(function(raw)
+            pcall(function() pets_aegis.ws_handle_frame(raw) end)
+        end)
+    end
+
+    local on_close = obj.OnClose or obj.Closed
+    if on_close and type(on_close.Connect) == "function" then
+        on_close:Connect(function()
+            if my_gen ~= ws.generation then return end
+            ws.active     = false
+            ws.subscribed = false
+        end)
+    end
+
+    pcall(function() pets_aegis.ws_send_frame({ t = "hello" }) end)
+
+    task.spawn(function()
+        while ws.active and my_gen == ws.generation do
+            task.wait(5)
+            if not ws.active or my_gen ~= ws.generation then return end
+            if (os.clock() - ws.last_frame_at) > ws.silence_threshold then
+                ws.active     = false
+                ws.subscribed = false
+                return
+            end
+        end
+    end)
+
+    return true
+end
+
+-- Supervisor: first connect + reconnect-with-backoff, then a ~30s cool-down (HTTP fills every gap).
+function pets_aegis.ws_start()
+    local ws = pets_aegis.ws
+    if ws.supervisor_running then return end
+    if not ws.enabled then return end
+    if not pets_aegis.ws_lib() then return end
+    ws.supervisor_running = true
+    task.spawn(function()
+        local attempt = 0
+        while ws.is_active() and ws.enabled do
+            local connected = pets_aegis.ws_connect_and_wire()
+            if connected then
+                attempt = 0
+                while ws.active and ws.is_active() and ws.enabled do task.wait(1) end
+                if not (ws.is_active() and ws.enabled) then break end
+            end
+            attempt = attempt + 1
+            local cooldown = (attempt > ws.max_reconnect) and 30 or (2 ^ attempt)
+            if attempt > ws.max_reconnect then attempt = 0 end
+            local waited = 0
+            while waited < cooldown and ws.is_active() and ws.enabled do task.wait(1); waited = waited + 1 end
+        end
+        ws.supervisor_running = false
+    end)
+end
+--#endregion ══════════════════════════════════════════════════════════════════════════════
+
 -- - wire into the hub: set the key, then point the two hooks at these.            --
 -- -   pets_aegis.key = <your script_key>                                          --
 -- -   pets_funcs.__function.aegis_seal = pets_aegis.aegis_seal                    --
 -- -   pets_funcs.__function.aegis_open = pets_aegis.aegis_open                    --
+-- - (optional) wire the realtime socket — see the WebSocket transport region above. --
 return pets_aegis

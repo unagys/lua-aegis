@@ -41,6 +41,37 @@ function __attr_hash(value: string): string {
 }
 
 /**
+ * @description exported attribute hash — same normalization as the index keys. the realtime hub uses
+ *   it to turn a subscriber's target names/tiers into the hash buckets it matches sync events against.
+ * @param {string} value - raw pet name or tier
+ * @returns {string} 16-char lowercase hex
+ */
+export function pf_attr_hash(value: string): string {
+
+  return __attr_hash(value)
+
+}
+
+/**
+ * @description compute the deduped name + tier hash sets for a record — exactly the buckets it gets
+ *   indexed under on upsert. published on the `pf:rt` fanout event so subscriber nodes can match
+ *   without recomputing or refetching.
+ * @param {pet_server_record} rec
+ * @returns {{ name_hashes: string[]; tier_hashes: string[] }}
+ */
+export function pf_record_hashes(rec: pet_server_record): { name_hashes: string[]; tier_hashes: string[] } {
+
+  const __names = new Set<string>()
+  const __tiers = new Set<string>()
+  for (const __p of rec.pets) {
+    __names.add(__attr_hash(__p.name))
+    __tiers.add(__attr_hash(__p.tier))
+  }
+  return { name_hashes: Array.from(__names), tier_hashes: Array.from(__tiers) }
+
+}
+
+/**
  * @description fixed-window rate-limit (1 op per window) keyed in Redis (INCR + EX) so the limit is
  *   shared across all app nodes. falls back to the in-memory limiter when Redis is down. returns true
  *   when the request is allowed.
@@ -128,6 +159,36 @@ export async function pf_place_for_job(job_id: string): Promise<number | null> {
     if (!__raw) return null
     const __rec = JSON.parse(__raw) as pet_server_record
     return typeof __rec.place_id === 'number' ? __rec.place_id : null
+  } catch {
+    return null
+  }
+
+}
+
+/**
+ * @description fetch ONE server's current snapshot as a result row (with computed `age`), or null
+ *   when the record is gone / Redis is down. the realtime hub calls this when a sync event matches a
+ *   subscriber, to build the `match` frame it pushes — never trusts the event for the payload.
+ * @param {string} job_id
+ * @returns {Promise<pet_server_result | null>}
+ */
+export async function pf_record_for_job(job_id: string): Promise<pet_server_result | null> {
+
+  const redis = get_redis()
+  if (!redis) return null
+
+  try {
+    const __raw = await redis.get(__KEY_SRV(job_id))
+    if (!__raw) return null
+    const __rec = JSON.parse(__raw) as pet_server_record
+    return {
+      job_id     : __rec.job_id,
+      place_id   : __rec.place_id,
+      players    : __rec.players,
+      max_players: __rec.max_players,
+      pets       : __rec.pets,
+      age        : Math.max(0, Math.floor((Date.now() - __rec.updated_at_ms) / 1000)),
+    }
   } catch {
     return null
   }

@@ -31,3 +31,6 @@ backups/
 .agents/skills/
 .cursor/skills/
 .trae/skills/
+
+# - lua - \\
+atomic_srcv2/

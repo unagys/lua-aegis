@@ -8,7 +8,7 @@
 
 import { createServer }              from 'node:http'
 import { parse }                     from 'node:url'
-import { timingSafeEqual, createHash } from 'node:crypto'
+import { timingSafeEqual, createHash, randomUUID } from 'node:crypto'
 import { WebSocketServer, type WebSocket as WS } from 'ws'
 import next                          from 'next'
 import * as sessions_dal             from '@core/database/dal/sessions'
@@ -23,6 +23,16 @@ import {
   is_app_alive,
   ws_count,
 }                                    from '@core/realtime/ws_registry'
+import {
+  pf_ws_register,
+  pf_ws_unregister,
+  pf_ws_send,
+  pf_ws_is_alive,
+  start_pet_finder_rt_subscriber,
+}                                    from '@core/realtime/pet_finder_hub'
+import { handle_pf_ws_frame,
+         pf_ws_sealer }             from '@/controller/v1/pet_finder/v1.pet_finder_ws.controller'
+import { pf_key_is_valid }           from '@core/auth/key_validity'
 import {
   record_request,
   record_http,
@@ -259,6 +269,10 @@ async function __boot() {
   // - regional_auth OFF). tiap box regional evict cache lokalnya pas dashboard SG mutate project/script. - \\
   start_regional_invalidation_subscriber()
 
+  // - pet finder realtime: start the `pf:rt` fanout subscriber once per boot so a sync on ANY node     - \\
+  // - pushes a live `match` to the local WS subscribers it matches. no-op without Redis (feature off).  - \\
+  start_pet_finder_rt_subscriber()
+
   // - Next.js owns its own upgrade endpoints (HMR `_next/webpack-hmr`, on-demand entries, etc).      - \\
   // - Forwarding non-/ws/* upgrades to this handler keeps Fast Refresh + dev runtime alive — without - \\
   // - it the dev client never hydrates and every interactive element on the page becomes inert.      - \\
@@ -343,6 +357,58 @@ async function __boot() {
             // - snapshot awal: history + console terakhir biar tab langsung keisi tanpa nunggu REST. - \\
             try { ws.send(JSON.stringify({ type: 'snapshot', history: read_history(), console: read_console(500) })) }
             catch { /* drop */ }
+          })
+        } catch { try { socket.destroy() } catch { /* drop */ } }
+      })()
+      return
+    }
+
+    // - Pet Finder realtime channel: k-gated (NOT ws_token — pet finder has no session). the `k` rides - \\
+    // - in the query just like the HTTP path; every frame is additionally sealed (AK1 + envelope) so a   - \\
+    // - non-key holder can't talk on the socket. validity is checked (cached) before accepting; invalid  - \\
+    // - keys never get a socket. Redis-only: no Redis → feature off → refuse so the hub stays on HTTP.    - \\
+    if (__url.pathname === '/ws/pet_finder') {
+      const __xff_p = req.headers['x-forwarded-for']
+      const __ip_p  = typeof __xff_p === 'string' && __xff_p.length > 0
+                        ? (__xff_p.split(',')[0]?.trim() ?? req.socket.remoteAddress ?? 'unknown')
+                        : (req.socket.remoteAddress ?? 'unknown')
+      if (!rate_limit.check_rate_limit(`ws_pf:${__ip_p}`, 60_000, 120).allowed) { socket.destroy(); return }
+      const __pf_k = __url.searchParams.get('k') ?? ''
+      if (__pf_k.length !== 32) { socket.destroy(); return }
+      if (!get_redis())         { socket.destroy(); return }
+      void (async () => {
+        try {
+          if (!(await pf_key_is_valid(__pf_k))) { socket.destroy(); return }
+          __wss.handleUpgrade(req, socket, head, (ws) => {
+            const __pf_id = randomUUID()
+            const __conn  = pf_ws_register(__pf_id, ws, pf_ws_sealer(__pf_k))
+            if (!__conn) { try { ws.close(1013, 'overloaded') } catch { /* drop */ }; return }
+            console.log(`[ - SERVER - ] PF-WS connect id=${__pf_id.slice(0, 8)}… (total live=${ws_count()}+pf)`)
+
+            // - 25s app-level ping + liveness gate: a vanished client (crash / netdrop, no FIN) leaves - \\
+            // - the socket OPEN for minutes. pf_ws_is_alive goes false after ~60s of no frame, then we   - \\
+            // - terminate the zombie so the registry + place index don't leak.                           - \\
+            const __pf_ping_iv = setInterval(() => {
+              if (ws.readyState !== ws.OPEN) { clearInterval(__pf_ping_iv); return }
+              if (!pf_ws_is_alive(__conn)) {
+                try { ws.terminate() } catch { /* best-effort */ }
+                clearInterval(__pf_ping_iv)
+                return
+              }
+              try { ws.ping() } catch { /* drop */ }
+              pf_ws_send(__conn, { t: 'ping' })
+            }, 25_000)
+
+            ws.on('close', () => { clearInterval(__pf_ping_iv); pf_ws_unregister(__pf_id) })
+            ws.on('error', () => { clearInterval(__pf_ping_iv); pf_ws_unregister(__pf_id) })
+
+            // - inbound frames: AK1+envelope sealed `{t,...}`. size-capped (mirrors the HTTP `d` cap +    - \\
+            // - headroom for a 50-pet sync). the controller opens + dispatches; bad/replayed frames drop. - \\
+            ws.on('message', (data) => {
+              const __raw = typeof data === 'string' ? data : data.toString()
+              if (!__raw || __raw.length === 0 || __raw.length > 16 * 1024) return
+              void handle_pf_ws_frame(__conn, __pf_k, __raw).catch(() => { /* drop */ })
+            })
           })
         } catch { try { socket.destroy() } catch { /* drop */ } }
       })()
