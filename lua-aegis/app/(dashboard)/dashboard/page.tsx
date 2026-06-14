@@ -102,12 +102,12 @@ function ExecTooltipContent({
       ? date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
       : date.toLocaleDateString('en-GB', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
   return (
-    <div className="rounded-xl border border-white/[0.08] bg-surface-secondary px-3 py-2.5 shadow-xl text-xs min-w-[160px]">
+    <div className="rounded-xl border border-foreground/[0.08] bg-surface-secondary px-3 py-2.5 shadow-xl text-xs min-w-[160px]">
       {date_str && (
-        <div className="text-foreground/40 mb-2 pb-1.5 border-b border-white/[0.06]">{date_str}</div>
+        <div className="text-foreground/40 mb-2 pb-1.5 border-b border-foreground/[0.06]">{date_str}</div>
       )}
       {top.length > 0 && (
-        <div className="flex flex-col gap-1 pb-2 mb-2 border-b border-white/[0.06]">
+        <div className="flex flex-col gap-1 pb-2 mb-2 border-b border-foreground/[0.06]">
           {top.map(e => (
             <div key={e.executor} className="flex items-center justify-between gap-4">
               <span className="text-foreground/60">{e.executor}</span>
@@ -131,7 +131,7 @@ function ExecTooltipContent({
           </div>
         ))}
       </div>
-      <div className="flex items-center border-t border-white/[0.06] pt-1.5 mt-1.5 text-foreground/50">
+      <div className="flex items-center border-t border-foreground/[0.06] pt-1.5 mt-1.5 text-foreground/50">
         Total
         <span className="ml-auto font-medium text-foreground">
           {total}<span className="font-normal text-foreground/40 ml-0.5">execs</span>
@@ -170,9 +170,9 @@ function ScriptsTooltipContent({
     ? date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
     : date.toLocaleDateString('en-GB', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
   return (
-    <div className="rounded-xl border border-white/[0.08] bg-surface-secondary px-3 py-2.5 shadow-xl text-xs min-w-[160px]">
+    <div className="rounded-xl border border-foreground/[0.08] bg-surface-secondary px-3 py-2.5 shadow-xl text-xs min-w-[160px]">
       {date_str && (
-        <div className="text-foreground/40 mb-2 pb-1.5 border-b border-white/[0.06]">{date_str}</div>
+        <div className="text-foreground/40 mb-2 pb-1.5 border-b border-foreground/[0.06]">{date_str}</div>
       )}
       <div className="flex flex-col gap-1">
         {payload.map((p, i) => (
@@ -187,7 +187,7 @@ function ScriptsTooltipContent({
           </div>
         ))}
       </div>
-      <div className="flex items-center border-t border-white/[0.06] pt-1.5 mt-1.5 text-foreground/50">
+      <div className="flex items-center border-t border-foreground/[0.06] pt-1.5 mt-1.5 text-foreground/50">
         Total
         <span className="ml-auto font-medium text-foreground">
           {total}<span className="font-normal text-foreground/40 ml-0.5">execs</span>
@@ -220,7 +220,7 @@ function BarTooltip({
     ? new Date(label * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
     : String(label ?? '')
   return (
-    <div className="rounded-xl border border-white/[0.08] bg-surface-secondary px-3 py-2.5 shadow-xl text-xs min-w-[140px]">
+    <div className="rounded-xl border border-foreground/[0.08] bg-surface-secondary px-3 py-2.5 shadow-xl text-xs min-w-[140px]">
       <p className="text-foreground/50 mb-1.5">{label_str}</p>
       {payload.map((p, i) => (
         <div key={i} className="flex items-center gap-2">
@@ -251,7 +251,7 @@ function PieTooltip({
   if (!active || !payload?.length) return null
   const p = payload[0]
   return (
-    <div className="rounded-xl border border-white/[0.08] bg-surface-secondary px-3 py-2 shadow-xl text-xs">
+    <div className="rounded-xl border border-foreground/[0.08] bg-surface-secondary px-3 py-2 shadow-xl text-xs">
       <span className="text-foreground/60">{p.name}</span>
       <span className="ml-3 font-medium text-foreground">{p.value.toLocaleString()}</span>
       <span className="ml-1.5 text-foreground/40">({(p.payload.percent * 100).toFixed(1)}%)</span>
@@ -540,8 +540,8 @@ export default function DashboardPage() {
 
       {/* - header - */}
       <div className="flex items-center gap-2.5">
-        <GraphNewUp size={18} color="rgba(255,255,255,0.5)" />
-        <span className="text-base font-medium text-white/80" style={{ letterSpacing: '-0.3px' }}>
+        <GraphNewUp size={18} color="currentColor" className="text-foreground/50" />
+        <span className="text-base font-medium text-foreground/80" style={{ letterSpacing: '-0.3px' }}>
           Analytics
         </span>
       </div>
@@ -722,7 +722,7 @@ export default function DashboardPage() {
                       <stop offset="95%" stopColor="var(--color-mobile)" stopOpacity={0.02} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid vertical={false} stroke="rgba(255,255,255,0.04)" />
+                  <CartesianGrid vertical={false} stroke="color-mix(in oklab, var(--foreground) 4%, transparent)" />
                   <XAxis
                     dataKey      ="t_unix"
                     tickLine     ={false}
@@ -730,7 +730,7 @@ export default function DashboardPage() {
                     tickMargin   ={8}
                     minTickGap   ={32}
                     tickFormatter={__exec_tick_fmt}
-                    tick={{ fill: 'rgba(255,255,255,0.18)', fontSize: 11 }}
+                    tick={{ fill: 'color-mix(in oklab, var(--foreground) 18%, transparent)', fontSize: 11 }}
                   />
                   <RechartsTooltip
                     cursor={false}
@@ -793,7 +793,7 @@ export default function DashboardPage() {
                       </linearGradient>
                     ))}
                   </defs>
-                  <CartesianGrid vertical={false} stroke="rgba(255,255,255,0.04)" />
+                  <CartesianGrid vertical={false} stroke="color-mix(in oklab, var(--foreground) 4%, transparent)" />
                   <YAxis hide domain={[0, 'auto']} padding={{ top: 8, bottom: 4 }} />
                   <XAxis
                     dataKey      ="t_unix"
@@ -802,7 +802,7 @@ export default function DashboardPage() {
                     tickMargin   ={8}
                     minTickGap   ={32}
                     tickFormatter={__exec_tick_fmt}
-                    tick={{ fill: 'rgba(255,255,255,0.18)', fontSize: 11 }}
+                    tick={{ fill: 'color-mix(in oklab, var(--foreground) 18%, transparent)', fontSize: 11 }}
                   />
                   <RechartsTooltip
                     cursor ={false}
@@ -877,7 +877,7 @@ export default function DashboardPage() {
                   barCategoryGap={daily_period === '24h' ? '15%' : '30%'}
                   onMouseLeave  ={() => set_active_bar_idx(null)}
                 >
-                  <CartesianGrid vertical={false} stroke="rgba(255,255,255,0.04)" />
+                  <CartesianGrid vertical={false} stroke="color-mix(in oklab, var(--foreground) 4%, transparent)" />
                   <XAxis
                     dataKey      ={daily_period === '24h' ? 'ts' : 'date'}
                     axisLine     ={false}
@@ -892,7 +892,7 @@ export default function DashboardPage() {
                             y        ={y + 8}
                             textAnchor="middle"
                             fontSize ={10}
-                            fill     ={payload.value === __daily_now_ts ? 'rgba(99,179,237,0.9)' : 'rgba(255,255,255,0.3)'}
+                            fill     ={payload.value === __daily_now_ts ? 'rgba(99,179,237,0.9)' : 'color-mix(in oklab, var(--foreground) 30%, transparent)'}
                           >
                             {payload.value === __daily_now_ts
                               ? 'now'
@@ -903,7 +903,7 @@ export default function DashboardPage() {
                   />
                   <RechartsTooltip
                     content={<BarTooltip is_intraday={daily_period === '24h'} />}
-                    cursor ={{ fill: 'rgba(255,255,255,0.03)', radius: 4 }}
+                    cursor ={{ fill: 'color-mix(in oklab, var(--foreground) 3%, transparent)', radius: 4 }}
                   />
                   <Bar
                     dataKey   ="total"
@@ -970,7 +970,7 @@ export default function DashboardPage() {
           <Card.Content>
             {loading ? (
               <>
-                <div className="mx-auto rounded-full animate-pulse w-[160px] h-[160px]" style={{ border: '24px solid rgba(255,255,255,0.07)' }} />
+                <div className="mx-auto rounded-full animate-pulse w-[160px] h-[160px]" style={{ border: '24px solid color-mix(in oklab, var(--foreground) 7%, transparent)' }} />
                 <div className="flex flex-col gap-2 mt-4">
                   {[1, 2].map(i => (
                     <div key={i} className="flex items-center gap-2">
@@ -1036,7 +1036,7 @@ export default function DashboardPage() {
                   layout="vertical"
                   margin={{ left: 4, right: 16, top: 4, bottom: 4 }}
                 >
-                  <CartesianGrid horizontal={false} vertical stroke="rgba(255,255,255,0.04)" />
+                  <CartesianGrid horizontal={false} vertical stroke="color-mix(in oklab, var(--foreground) 4%, transparent)" />
                   <XAxis
                     type        ="number"
                     dataKey     ="count"
@@ -1044,7 +1044,7 @@ export default function DashboardPage() {
                     tickLine    ={false}
                     tickMargin  ={8}
                     tickCount   ={5}
-                    tick        ={{ fill: 'rgba(255,255,255,0.35)', fontSize: 11 }}
+                    tick        ={{ fill: 'color-mix(in oklab, var(--foreground) 35%, transparent)', fontSize: 11 }}
                   />
                   <YAxis
                     dataKey   ="region"
@@ -1053,14 +1053,14 @@ export default function DashboardPage() {
                     axisLine  ={false}
                     tickMargin={8}
                     width     ={44}
-                    tick      ={{ fill: 'rgba(255,255,255,0.55)', fontSize: 12 }}
+                    tick      ={{ fill: 'color-mix(in oklab, var(--foreground) 55%, transparent)', fontSize: 12 }}
                   />
                   <RechartsTooltip
-                    cursor ={{ fill: 'rgba(255,255,255,0.03)' }}
+                    cursor ={{ fill: 'color-mix(in oklab, var(--foreground) 3%, transparent)' }}
                     content={({ active, payload, label }) => {
                       if (!active || !payload?.length) return null
                       return (
-                        <div className="rounded-xl border border-white/[0.08] bg-surface-secondary px-3 py-2 shadow-xl text-xs">
+                        <div className="rounded-xl border border-foreground/[0.08] bg-surface-secondary px-3 py-2 shadow-xl text-xs">
                           <span className="text-foreground/60">{label}</span>
                           <span className="ml-3 font-medium text-foreground">{payload[0].value?.toLocaleString()}</span>
                           <span className="ml-1.5 text-foreground/40">
@@ -1086,7 +1086,7 @@ export default function DashboardPage() {
           <Card.Content>
             {loading ? (
               <>
-                <div className="mx-auto rounded-full animate-pulse w-[136px] h-[136px]" style={{ border: '20px solid rgba(255,255,255,0.07)' }} />
+                <div className="mx-auto rounded-full animate-pulse w-[136px] h-[136px]" style={{ border: '20px solid color-mix(in oklab, var(--foreground) 7%, transparent)' }} />
                 <div className="flex flex-col gap-2 mt-4">
                   {[1, 2, 3, 4].map(i => (
                     <div key={i} className="flex items-center gap-2">
@@ -1163,7 +1163,7 @@ export default function DashboardPage() {
                         key  ={game.name}
                         className={cn(
                           'flex items-center gap-3 px-3 py-3 rounded-xl',
-                          idx % 2 === 0 ? 'bg-white/[0.02]' : '',
+                          idx % 2 === 0 ? 'bg-foreground/[0.02]' : '',
                         )}
                       >
                         {/* - icon with matching color dropshadow — src from roblox api - */}
@@ -1178,7 +1178,7 @@ export default function DashboardPage() {
                               className="absolute inset-0 w-full h-full rounded-lg object-cover blur-[6px] opacity-60 scale-110"
                             />
                           )}
-                          <div className="relative w-9 h-9 rounded-lg overflow-hidden bg-white/[0.06]">
+                          <div className="relative w-9 h-9 rounded-lg overflow-hidden bg-foreground/[0.06]">
                             {game_icons[game.pid] ? (
                               <Image
                                 src   ={game_icons[game.pid]}
@@ -1188,7 +1188,7 @@ export default function DashboardPage() {
                                 className="object-cover w-full h-full"
                               />
                             ) : (
-                              <div className="w-full h-full animate-pulse bg-white/[0.08] rounded-lg" />
+                              <div className="w-full h-full animate-pulse bg-foreground/[0.08] rounded-lg" />
                             )}
                           </div>
                         </div>
@@ -1209,7 +1209,7 @@ export default function DashboardPage() {
                             value     ={bar}
                             minValue  ={0}
                             maxValue  ={100}
-                            className ="w-full [&_[data-slot=track]]:h-1 [&_[data-slot=track]]:rounded-full [&_[data-slot=track]]:bg-white/[0.05] [&_[data-slot=fill]]:bg-emerald-500/70 [&_[data-slot=fill]]:rounded-full"
+                            className ="w-full [&_[data-slot=track]]:h-1 [&_[data-slot=track]]:rounded-full [&_[data-slot=track]]:bg-foreground/[0.05] [&_[data-slot=fill]]:bg-emerald-500/70 [&_[data-slot=fill]]:rounded-full"
                           >
                             <ProgressBar.Track>
                               <ProgressBar.Fill />
@@ -1289,7 +1289,7 @@ export default function DashboardPage() {
                           <Table.Cell>
                             <div className="min-w-[160px]">
                               <span className="text-[13px] text-foreground/70 font-medium">{srv.region}</span>
-                              <div className="mt-1.5 h-1 w-full rounded-full bg-white/6 overflow-hidden">
+                              <div className="mt-1.5 h-1 w-full rounded-full bg-foreground/[0.06] overflow-hidden">
                                 <div
                                   className={cn('h-full rounded-full transition-all duration-500', load_color)}
                                   style={{ width: `${Math.min(srv.load_pct, 100)}%` }}

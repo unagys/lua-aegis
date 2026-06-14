@@ -162,7 +162,7 @@ export function AddUserModal({ state, project, on_added }: add_user_modal_props)
                       autoComplete ="off"
                       aria-invalid ={__show_id_error}
                       aria-describedby={__show_id_error ? 'add-user-discord-id-error' : undefined}
-                      className    ="bg-white/[0.06]"
+                      className    ="bg-foreground/[0.06]"
                     />
                     {__show_id_error && (
                       <p id="add-user-discord-id-error" className="text-[11px] text-danger/80">
@@ -188,7 +188,7 @@ export function AddUserModal({ state, project, on_added }: add_user_modal_props)
                         value      ={days}
                         onChange   ={e => set_days(e.target.value)}
                         onKeyDown  ={on_enter}
-                        className  ="bg-white/[0.06]"
+                        className  ="bg-foreground/[0.06]"
                       />
                     </div>
 
@@ -203,7 +203,7 @@ export function AddUserModal({ state, project, on_added }: add_user_modal_props)
                         value      ={note}
                         onChange   ={e => set_note(e.target.value)}
                         onKeyDown  ={on_enter}
-                        className  ="bg-white/[0.06]"
+                        className  ="bg-foreground/[0.06]"
                       />
                     </div>
 

@@ -45,7 +45,8 @@ export function CursorGlowLayers({ radius = 'rounded-2xl' }: cursor_glow_props) 
         className={layer}
         style    ={{
           padding             : '1px',
-          background          : 'radial-gradient(140px circle at var(--gx,50%) var(--gy,50%), rgba(140,150,255,0.55), transparent 65%)',
+          // - hue via --glow-rgb (set per theme in globals.css) so the ring reads on light + dark. - \\
+          background          : 'radial-gradient(140px circle at var(--gx,50%) var(--gy,50%), rgb(var(--glow-rgb, 140 150 255) / 0.55), transparent 65%)',
           WebkitMask          : 'linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0)',
           WebkitMaskComposite : 'xor',
           maskComposite       : 'exclude',
@@ -54,7 +55,7 @@ export function CursorGlowLayers({ radius = 'rounded-2xl' }: cursor_glow_props) 
       <span
         aria-hidden
         className={layer}
-        style    ={{ background: 'radial-gradient(120px circle at var(--gx,50%) var(--gy,50%), rgba(140,150,255,0.12), transparent 70%)' }}
+        style    ={{ background: 'radial-gradient(120px circle at var(--gx,50%) var(--gy,50%), rgb(var(--glow-rgb, 140 150 255) / 0.12), transparent 70%)' }}
       />
     </>
   )

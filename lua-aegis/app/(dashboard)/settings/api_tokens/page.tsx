@@ -160,7 +160,7 @@ export default function ApiTokensPage() {
       {/* - with the label (pl-6.5 = 16px icon + 10px gap) so it reads as part of the header block.       - */}
       <div>
         <div className="flex items-center gap-2.5">
-          <Key size={16} color="rgba(255,255,255,0.45)" weight="Bold" />
+          <Key size={16} color="currentColor" weight="Bold" className="text-foreground/45" />
           <span className="text-[15px] font-medium text-foreground/80" style={{ letterSpacing: '-0.3px' }}>
             API tokens
           </span>
@@ -199,7 +199,7 @@ export default function ApiTokensPage() {
               </p>
             </div>
             <div className="flex items-stretch gap-2">
-              <code className="flex-1 min-w-0 bg-foreground/[0.035] border border-white/[0.05] rounded-lg px-3 py-2.5 text-[12.5px] text-foreground/75 font-mono truncate">
+              <code className="flex-1 min-w-0 bg-foreground/[0.035] border border-foreground/[0.05] rounded-lg px-3 py-2.5 text-[12.5px] text-foreground/75 font-mono truncate">
                 {new_token}
               </code>
               <Button
@@ -236,8 +236,8 @@ export default function ApiTokensPage() {
         {tokens.length === 0 && !is_loading_tokens ? (
           <Card.Content>
             <div className="py-10 flex flex-col items-center text-center">
-              <div className="w-12 h-12 rounded-2xl bg-foreground/3 border border-white/5 flex items-center justify-center mb-4">
-                <Key size={20} color="rgba(255,255,255,0.28)" weight="Bold" />
+              <div className="w-12 h-12 rounded-2xl bg-foreground/3 border border-foreground/5 flex items-center justify-center mb-4">
+                <Key size={20} color="currentColor" weight="Bold" className="text-foreground/[0.28]" />
               </div>
               <p className="text-[14px] font-medium text-foreground/70">No tokens yet</p>
               <p className="text-[12.5px] text-foreground/35 mt-1.5 max-w-70 leading-relaxed">
@@ -289,8 +289,8 @@ export default function ApiTokensPage() {
                             <Table.Row key={token.id} id={token.id}>
                               <Table.Cell>
                                 <div className="flex items-center gap-2.5">
-                                  <Key size={14} color="rgba(255,255,255,0.45)" weight="Bold" className="shrink-0" />
-                                  <span className="text-[13.5px] font-medium text-white">{token.name}</span>
+                                  <Key size={14} color="currentColor" weight="Bold" className="shrink-0 text-foreground/45" />
+                                  <span className="text-[13.5px] font-medium text-foreground">{token.name}</span>
                                 </div>
                               </Table.Cell>
                               <Table.Cell>
@@ -420,7 +420,7 @@ export default function ApiTokensPage() {
                     )}>
                       {checked && (
                         <svg width="8" height="8" viewBox="0 0 8 8" fill="none" aria-hidden>
-                          <path d="M1 4L3 6L7 2" stroke="#0c0c0e" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                          <path d="M1 4L3 6L7 2" stroke="var(--color-background)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
                         </svg>
                       )}
                     </span>

@@ -169,7 +169,7 @@ function SectionHeader({ icon, title, count }: { icon: React.ReactNode; title: s
   return (
     <div className="flex items-center gap-2.5">
       {icon}
-      <span className="text-base font-medium text-white/80" style={{ letterSpacing: '-0.3px' }}>{title}</span>
+      <span className="text-base font-medium text-foreground/80" style={{ letterSpacing: '-0.3px' }}>{title}</span>
       {typeof count === 'number' && <Chip size="sm" variant="soft" className="ml-1">{count}</Chip>}
     </div>
   )
@@ -575,7 +575,7 @@ export default function ExecFingerprintLogsPage() {
       {/* ───────── SECTION 1: executor fingerprint logs ───────── */}
       <section className="space-y-4">
         <SectionHeader
-          icon ={<History size={18} color="rgba(255,255,255,0.5)" />}
+          icon ={<History size={18} color="currentColor" className="text-foreground/50" />}
           title="Executor fingerprint logs"
         />
         {group_list.length === 0 ? (
@@ -605,7 +605,7 @@ export default function ExecFingerprintLogsPage() {
       {/* ───────── SECTION 2: loader error logs ───────── */}
       <section className="space-y-4">
         <SectionHeader
-          icon ={<DangerTriangle size={18} color="rgba(255,255,255,0.5)" weight="Bold" />}
+          icon ={<DangerTriangle size={18} color="currentColor" className="text-foreground/50" weight="Bold" />}
           title="Error logs (loader)"
           count={errors.length}
         />
@@ -619,7 +619,7 @@ export default function ExecFingerprintLogsPage() {
       {/* ───────── SECTION 3: kick logs ───────── */}
       <section className="space-y-4">
         <SectionHeader
-          icon ={<Forbidden size={18} color="rgba(255,255,255,0.5)" weight="Bold" />}
+          icon ={<Forbidden size={18} color="currentColor" className="text-foreground/50" weight="Bold" />}
           title="Kick logs"
           count={kicks.length}
         />
@@ -647,7 +647,7 @@ export default function ExecFingerprintLogsPage() {
       {/* ───────── SECTION 5: websocket / session lifecycle events ───────── */}
       <section className="space-y-4">
         <SectionHeader
-          icon ={<History size={18} color="rgba(255,255,255,0.5)" weight="Bold" />}
+          icon ={<History size={18} color="currentColor" className="text-foreground/50" weight="Bold" />}
           title="WebSocket / session events"
           count={ws_events.length}
         />
@@ -661,7 +661,7 @@ export default function ExecFingerprintLogsPage() {
       {/* ───────── SECTION 6: websocket messages (send/receive payloads) ───────── */}
       <section className="space-y-4">
         <SectionHeader
-          icon ={<History size={18} color="rgba(255,255,255,0.5)" weight="Bold" />}
+          icon ={<History size={18} color="currentColor" className="text-foreground/50" weight="Bold" />}
           title="WebSocket messages"
           count={ws_msgs.length}
         />

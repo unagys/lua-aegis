@@ -36,7 +36,7 @@ function ToggleRow({
   badge  ?: string | null
 }) {
   return (
-    <div className="flex items-center justify-between gap-4 py-3.5 border-b border-white/[0.05] last:border-0">
+    <div className="flex items-center justify-between gap-4 py-3.5 border-b border-foreground/[0.05] last:border-0">
       <div className="min-w-0">
         <div className="flex items-center gap-2 flex-wrap">
           <span className="text-sm text-foreground/80 font-medium">{label}</span>
@@ -84,7 +84,7 @@ function WebhookInput({
         value      ={value}
         onChange   ={e => onChange(e.target.value)}
         placeholder={placeholder}
-        className  ="bg-white/[0.04] w-full pr-9"
+        className  ="bg-foreground/[0.04] w-full pr-9"
       />
       <button
         type      ="button"
@@ -163,7 +163,7 @@ export default function ProjectSectionPage() {
                 <Input
                   value    ={proj_config.name}
                   onChange ={e => set_proj_config(p => ({ ...p, name: e.target.value }))}
-                  className="bg-white/[0.04] w-full"
+                  className="bg-foreground/[0.04] w-full"
                 />
               </FieldGroup>
               <FieldGroup label="Project Description" hint="Shown on the dashboard.">
@@ -172,7 +172,7 @@ export default function ProjectSectionPage() {
                   onChange   ={e => set_proj_config(p => ({ ...p, description: e.target.value }))}
                   rows       ={4}
                   placeholder="Describe what this project does..."
-                  className  ="bg-white/[0.04] w-full resize-none"
+                  className  ="bg-foreground/[0.04] w-full resize-none"
                 />
               </FieldGroup>
             </div>
@@ -195,7 +195,7 @@ export default function ProjectSectionPage() {
                     type    ="number"
                     value   ={String(script_cfg.instance_limit)}
                     onChange={e => set_script_cfg(p => ({ ...p, instance_limit: Number(e.target.value) }))}
-                    className="bg-white/[0.04] w-full"
+                    className="bg-foreground/[0.04] w-full"
                   />
                 </FieldGroup>
                 <FieldGroup label="Roblox Account Limit" hint="Accounts allowed per key.">
@@ -203,7 +203,7 @@ export default function ProjectSectionPage() {
                     type    ="number"
                     value   ={String(script_cfg.roblox_account_limit)}
                     onChange={e => set_script_cfg(p => ({ ...p, roblox_account_limit: Number(e.target.value) }))}
-                    className="bg-white/[0.04] w-full"
+                    className="bg-foreground/[0.04] w-full"
                   />
                 </FieldGroup>
               </div>
@@ -213,7 +213,7 @@ export default function ProjectSectionPage() {
                     type    ="number"
                     value   ={String(script_cfg.hwid_reset_cooldown)}
                     onChange={e => set_script_cfg(p => ({ ...p, hwid_reset_cooldown: Number(e.target.value) }))}
-                    className="bg-white/[0.04] w-full"
+                    className="bg-foreground/[0.04] w-full"
                   />
                   <span className="text-sm text-foreground/35 shrink-0">hours</span>
                 </div>

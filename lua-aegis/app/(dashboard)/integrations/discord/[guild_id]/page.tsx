@@ -142,11 +142,11 @@ function DropdownPicker({
       aria-label   ={aria_label}
       className    ="w-full"
     >
-      <Autocomplete.Trigger className="w-full justify-between bg-white/[0.06] border border-white/[0.08] hover:bg-white/[0.08]">
+      <Autocomplete.Trigger className="w-full justify-between bg-foreground/[0.06] border border-foreground/[0.08] hover:bg-foreground/[0.08]">
         {/* - render-prop so we can supply our own placeholder copy + dimmer color when nothing's picked. - */}
         <Autocomplete.Value>
           {({ defaultChildren, isPlaceholder }) => (
-            <span className={cn('truncate', isPlaceholder ? 'text-white/40' : 'text-white')}>
+            <span className={cn('truncate', isPlaceholder ? 'text-foreground/40' : 'text-foreground')}>
               {isPlaceholder ? placeholder : defaultChildren}
             </span>
           )}
@@ -446,18 +446,18 @@ export default function ManageServerPage({ params }: { params: Promise<{ guild_i
           <div className="p-6 flex items-center gap-3">
             <div className={cn(
               'w-10 h-10 rounded-xl flex items-center justify-center shrink-0',
-              state === 'not_found' ? 'bg-white/[0.06]' : 'bg-danger/15',
+              state === 'not_found' ? 'bg-foreground/[0.06]' : 'bg-danger/15',
             )}>
               {state === 'not_found'
-                ? <FolderError  size={20} color="rgba(255,255,255,0.55)" weight="Bold" />
+                ? <FolderError  size={20} color="currentColor" weight="Bold" className="text-foreground/55" />
                 : <DangerCircle size={20} color="rgb(248,113,113)"        weight="Bold" />
               }
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-[14px] font-medium text-white">
+              <p className="text-[14px] font-medium text-foreground">
                 {state === 'not_found' ? 'Server not found' : "Couldn't load this server"}
               </p>
-              <p className="text-[12px] text-white/50">
+              <p className="text-[12px] text-foreground/50">
                 {state === 'not_found'
                   ? "You don't have access here, or this server isn't connected to your account."
                   : (error ?? 'Unknown error.')}
@@ -484,12 +484,12 @@ export default function ManageServerPage({ params }: { params: Promise<{ guild_i
       {/* - HEADER - */}
       <div className="space-y-3">
         <div>
-          <h1 className="text-lg font-semibold text-white" style={{ letterSpacing: '-0.3px' }}>
+          <h1 className="text-lg font-semibold text-foreground" style={{ letterSpacing: '-0.3px' }}>
             Manage server
           </h1>
-          <p className="text-[13px] text-white/55 mt-1">
+          <p className="text-[13px] text-foreground/55 mt-1">
             Manage your projects and bot settings in{' '}
-            <span className="text-white/85 font-medium">{detail.guild?.name ?? 'this server'}</span>.
+            <span className="text-foreground/85 font-medium">{detail.guild?.name ?? 'this server'}</span>.
           </p>
         </div>
       </div>
@@ -503,13 +503,13 @@ export default function ManageServerPage({ params }: { params: Promise<{ guild_i
         {detail.panels.length === 0 ? (
           <Card>
             <div className="p-5 flex items-start gap-3">
-              <div className="w-9 h-9 rounded-xl bg-white/[0.06] flex items-center justify-center shrink-0">
-                <InfoCircle size={18} color="rgba(255,255,255,0.55)" weight="Bold" />
+              <div className="w-9 h-9 rounded-xl bg-foreground/[0.06] flex items-center justify-center shrink-0">
+                <InfoCircle size={18} color="currentColor" weight="Bold" className="text-foreground/55" />
               </div>
               <div>
-                <p className="text-[14px] font-medium text-white">No projects linked yet</p>
-                <p className="text-[12.5px] text-white/45 mt-1 leading-relaxed">
-                  Use <code className="text-white/65 bg-white/[0.06] px-1.5 py-0.5 rounded text-[11.5px]">/set_panel</code> in Discord to wire a project to a channel.
+                <p className="text-[14px] font-medium text-foreground">No projects linked yet</p>
+                <p className="text-[12.5px] text-foreground/45 mt-1 leading-relaxed">
+                  Use <code className="text-foreground/65 bg-foreground/[0.06] px-1.5 py-0.5 rounded text-[11.5px]">/set_panel</code> in Discord to wire a project to a channel.
                 </p>
               </div>
             </div>
@@ -530,13 +530,13 @@ export default function ManageServerPage({ params }: { params: Promise<{ guild_i
                   <Accordion.Heading>
                     <Accordion.Trigger>
                       <div className="flex-1 min-w-0 text-left">
-                        <p className="text-[14px] font-medium text-white truncate flex items-center gap-2">
+                        <p className="text-[14px] font-medium text-foreground truncate flex items-center gap-2">
                           {channel ? __format_channel(channel) : `#${panel.channel_id}`}
                           {has_draft && (
                             <span className="inline-flex h-1.5 w-1.5 rounded-full bg-amber-400 shrink-0" title="Unsaved changes" />
                           )}
                         </p>
-                        <p className="text-[11.5px] text-white/40">
+                        <p className="text-[11.5px] text-foreground/40">
                           Panel · created {new Date(panel.created_at).toLocaleDateString()}
                         </p>
                       </div>
@@ -601,10 +601,10 @@ export default function ManageServerPage({ params }: { params: Promise<{ guild_i
             <div className="flex-1 min-w-[260px]">
               <div className="flex items-center gap-1.5">
                 <DangerTriangle size={14} color="rgb(248,113,113)" weight="Bold" className="shrink-0" />
-                <p className="text-[14px] font-medium text-white leading-none">Logout from this server</p>
+                <p className="text-[14px] font-medium text-foreground leading-none">Logout from this server</p>
               </div>
-              <p className="text-[12.5px] text-white/55 mt-1.5 leading-relaxed">
-                Disconnects this server from your account. The bot stays in Discord but stops answering to you. If you're still admin, the next scan reconnects it (same as <code className="text-white/70 bg-white/[0.05] px-1.5 py-0.5 rounded text-[11.5px]">/logout</code>). To remove the bot completely, kick it from the server.
+              <p className="text-[12.5px] text-foreground/55 mt-1.5 leading-relaxed">
+                Disconnects this server from your account. The bot stays in Discord but stops answering to you. If you're still admin, the next scan reconnects it (same as <code className="text-foreground/70 bg-foreground/[0.05] px-1.5 py-0.5 rounded text-[11.5px]">/logout</code>). To remove the bot completely, kick it from the server.
               </p>
             </div>
             <Button variant="danger-soft" size="md" onPress={logout_modal.open}>
@@ -628,7 +628,7 @@ export default function ManageServerPage({ params }: { params: Promise<{ guild_i
           </>
         }
       >
-        <div className="space-y-3 text-[13.5px] text-white/70 leading-relaxed">
+        <div className="space-y-3 text-[13.5px] text-foreground/70 leading-relaxed">
           <p>
             This removes the API key on this server. Anything that uses it (HWID reset, key checks) will stop working until you add a new API key.
           </p>
@@ -653,7 +653,7 @@ export default function ManageServerPage({ params }: { params: Promise<{ guild_i
               transition={{ type: 'spring', stiffness: 380, damping: 32, mass: 0.7 }}
               className ="fixed bottom-6 inset-x-2 sm:inset-x-4 z-[60] flex justify-center pointer-events-none"
             >
-              <div className="pointer-events-auto max-w-full rounded-full bg-[#0c0c0e]/95 backdrop-blur border border-white/10 shadow-[0_8px_24px_-4px_rgba(0,0,0,0.6)]">
+              <div className="pointer-events-auto max-w-full rounded-full bg-background/95 backdrop-blur border border-foreground/10 shadow-[0_8px_24px_-4px_rgba(0,0,0,0.6)]">
                 <div className="px-3 py-2 pl-4 flex items-center gap-2.5">
 
                   {/* - red status dot — pulses gently to signal pending changes - */}
@@ -666,7 +666,7 @@ export default function ManageServerPage({ params }: { params: Promise<{ guild_i
                     <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-red-500" />
                   </span>
 
-                  <span className="text-[12.5px] text-white/75 whitespace-nowrap min-w-0 truncate">
+                  <span className="text-[12.5px] text-foreground/75 whitespace-nowrap min-w-0 truncate">
                     You have {dirty_count} unsaved {dirty_count === 1 ? 'setting' : 'settings'}.
                   </span>
 
@@ -720,7 +720,7 @@ function PanelCard({
       {/* roles */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="flex flex-col gap-1.5">
-          <label className="text-[11px] text-white/50">Manager role</label>
+          <label className="text-[11px] text-foreground/50">Manager role</label>
           <DropdownPicker
             value      ={eff('manager_role_id') ?? null}
             items      ={roles.map(r => ({ id: r.id, label: r.name }))}
@@ -730,7 +730,7 @@ function PanelCard({
           />
         </div>
         <div className="flex flex-col gap-1.5">
-          <label className="text-[11px] text-white/50">Buyer role</label>
+          <label className="text-[11px] text-foreground/50">Buyer role</label>
           <DropdownPicker
             value      ={eff('buyer_role_id') ?? null}
             items      ={roles.map(r => ({ id: r.id, label: r.name }))}
@@ -743,39 +743,39 @@ function PanelCard({
 
       {/* title — flex-col so the Input stretches to full width via flex stretch */}
       <div className="flex flex-col gap-1.5">
-        <label className="text-[11px] text-white/50">Panel title</label>
+        <label className="text-[11px] text-foreground/50">Panel title</label>
         <Input
           value      ={eff('panel_title') ?? ''}
           onChange   ={(e) => on_change({ panel_title: e.target.value })}
           placeholder="Get your script"
           aria-label ="Panel title"
-          className  ="bg-white/[0.06]"
+          className  ="bg-foreground/[0.06]"
         />
       </div>
 
       {/* description */}
       <div className="flex flex-col gap-1.5">
-        <label className="text-[11px] text-white/50">Panel description</label>
+        <label className="text-[11px] text-foreground/50">Panel description</label>
         <textarea
           value      ={eff('panel_description') ?? ''}
           onChange   ={(e) => on_change({ panel_description: e.target.value })}
           placeholder="Body text for the embed. Markdown works here."
           rows       ={3}
           aria-label ="Panel description"
-          className  ="w-full bg-white/[0.06] border border-white/10 rounded-lg px-3 py-2 text-[13px] text-white placeholder:text-white/30 focus:outline-none focus:border-white/25 transition-colors resize-y"
+          className  ="w-full bg-foreground/[0.06] border border-foreground/10 rounded-lg px-3 py-2 text-[13px] text-foreground placeholder:text-foreground/30 focus:outline-none focus:border-foreground/25 transition-colors resize-y"
         />
       </div>
 
       {/* loader script */}
       <div className="flex flex-col gap-1.5">
-        <label className="text-[11px] text-white/50">Loader script (overrides the project default)</label>
+        <label className="text-[11px] text-foreground/50">Loader script (overrides the project default)</label>
         <textarea
           value      ={eff('loader_script_text') ?? ''}
           onChange   ={(e) => on_change({ loader_script_text: e.target.value })}
           placeholder="Empty falls back to the project's loader."
           rows       ={4}
           aria-label ="Loader script"
-          className  ="w-full bg-white/[0.06] border border-white/10 rounded-lg px-3 py-2 text-[12px] font-mono text-white placeholder:text-white/30 focus:outline-none focus:border-white/25 transition-colors resize-y"
+          className  ="w-full bg-foreground/[0.06] border border-foreground/10 rounded-lg px-3 py-2 text-[12px] font-mono text-foreground placeholder:text-foreground/30 focus:outline-none focus:border-foreground/25 transition-colors resize-y"
         />
       </div>
 
@@ -785,7 +785,7 @@ function PanelCard({
           type      ="button"
           onClick   ={on_remove}
           aria-label="Remove panel"
-          className ="inline-flex items-center gap-1.5 text-[12px] text-white/45 hover:text-danger transition-colors px-2 py-1 rounded-md hover:bg-danger/10"
+          className ="inline-flex items-center gap-1.5 text-[12px] text-foreground/45 hover:text-danger transition-colors px-2 py-1 rounded-md hover:bg-danger/10"
         >
           <TrashBinTrash size={13} color="currentColor" weight="Bold" />
           Remove panel
@@ -819,7 +819,7 @@ function UtilitySection({
         <div className="flex flex-col sm:flex-row sm:items-end gap-3">
 
           <div className="flex-1 flex flex-col gap-1.5">
-            <label className="text-[11px] text-white/50">Channel</label>
+            <label className="text-[11px] text-foreground/50">Channel</label>
             <DropdownPicker
               value      ={eff_channel ?? null}
               items      ={channels.map(c => ({ id: c.id, label: __format_channel(c) }))}
@@ -832,24 +832,24 @@ function UtilitySection({
 
           {/* OR divider — just the text, no lines - */}
           <div className="flex items-center justify-center sm:pb-2 shrink-0">
-            <span className="text-[10px] font-medium text-white/35 uppercase tracking-wider">or</span>
+            <span className="text-[10px] font-medium text-foreground/35 uppercase tracking-wider">or</span>
           </div>
 
           <div className="flex-1 flex flex-col gap-1.5">
-            <label className="text-[11px] text-white/50">Webhook URL</label>
+            <label className="text-[11px] text-foreground/50">Webhook URL</label>
             <Input
               value      ={eff_webhook ?? ''}
               onChange   ={(e) => on_change({ modlog_webhook_url: e.target.value || null, modlog_channel_id: null })}
               placeholder="https://discord.com/api/webhooks/..."
               disabled   ={(eff_channel ?? '').length > 0}
               aria-label ="Mod log webhook URL"
-              className  ="bg-white/[0.06]"
+              className  ="bg-foreground/[0.06]"
             />
           </div>
 
         </div>
 
-        <p className="text-[11.5px] text-white/40">
+        <p className="text-[11.5px] text-foreground/40">
           Pick one. Choosing the other clears this.
         </p>
 
@@ -940,11 +940,11 @@ function BotSettingsSection({
 
       {/* - LOCKED OVERLAY for non-Max plans. neutral lock; amber lives only in the Chip badge above. - */}
       {!unlocked && (
-        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 backdrop-blur-sm bg-[#0c0c0e]/60">
-          <Lock size={22} color="rgba(255,255,255,0.7)" weight="Bold" />
+        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 backdrop-blur-sm bg-background/60">
+          <Lock size={22} color="currentColor" weight="Bold" className="text-foreground/70" />
           <div className="text-center max-w-xs px-4">
-            <p className="text-[14px] font-medium text-white">Max plan feature</p>
-            <p className="text-[12px] text-white/55 mt-1 leading-relaxed">
+            <p className="text-[14px] font-medium text-foreground">Max plan feature</p>
+            <p className="text-[12px] text-foreground/55 mt-1 leading-relaxed">
               Give the bot a different avatar, banner, or nickname just for this server. Other servers stay as-is.
             </p>
           </div>
@@ -953,7 +953,7 @@ function BotSettingsSection({
 
       <div className={cn('p-5', !unlocked && 'select-none')}>
 
-        <p className="text-[11.5px] text-white/45 leading-relaxed max-w-md mb-4">
+        <p className="text-[11.5px] text-foreground/45 leading-relaxed max-w-md mb-4">
           The bot's profile in this server. PNG, JPG, or GIF up to 8 MB.
         </p>
 
@@ -992,11 +992,11 @@ function BotSettingsSection({
 
             {/* read-only current state — Discord-style identity card: name then bio, no labels. */}
             <div className="px-1 space-y-0.5">
-              <p className="text-[15px] font-semibold text-white truncate" style={{ letterSpacing: '-0.2px' }}>
+              <p className="text-[15px] font-semibold text-foreground truncate" style={{ letterSpacing: '-0.2px' }}>
                 {bot_member?.current_username ?? '—'}
               </p>
               {bot_member?.current_bio && (
-                <p className="text-[12px] text-white/55 leading-snug whitespace-pre-line">
+                <p className="text-[12px] text-foreground/55 leading-snug whitespace-pre-line">
                   {bot_member.current_bio}
                 </p>
               )}
@@ -1008,7 +1008,7 @@ function BotSettingsSection({
           <div className="flex flex-col gap-4">
 
             <div className="flex flex-col gap-1.5">
-              <label className="text-[11px] text-white/50">Server nickname</label>
+              <label className="text-[11px] text-foreground/50">Server nickname</label>
               <Input
                 value      ={eff_nick}
                 onChange   ={(e) => on_change({ nick: e.target.value })}
@@ -1016,15 +1016,15 @@ function BotSettingsSection({
                 maxLength  ={__nick_max_chars}
                 disabled   ={!unlocked}
                 aria-label ="Bot server nickname"
-                className  ="bg-white/[0.06]"
+                className  ="bg-foreground/[0.06]"
               />
-              <p className="text-[11px] text-white/35">
+              <p className="text-[11px] text-foreground/35">
                 {eff_nick.length}/{__nick_max_chars} characters
               </p>
             </div>
 
             <div className="flex flex-col gap-1.5">
-              <label className="text-[11px] text-white/50">Server description</label>
+              <label className="text-[11px] text-foreground/50">Server description</label>
               <textarea
                 value     ={eff_desc}
                 onChange  ={(e) => on_change({ desc: e.target.value })}
@@ -1032,7 +1032,7 @@ function BotSettingsSection({
                 placeholder={bot_member?.current_bio || 'Short bio for the bot.'}
                 rows      ={4}
                 aria-label="Bot server description"
-                className ="w-full bg-white/[0.06] border border-white/10 rounded-lg px-3 py-2 text-[13px] text-white placeholder:text-white/30 focus:outline-none focus:border-white/25 transition-colors resize-y disabled:opacity-50 disabled:cursor-not-allowed"
+                className ="w-full bg-foreground/[0.06] border border-foreground/10 rounded-lg px-3 py-2 text-[13px] text-foreground placeholder:text-foreground/30 focus:outline-none focus:border-foreground/25 transition-colors resize-y disabled:opacity-50 disabled:cursor-not-allowed"
               />
             </div>
 
@@ -1078,7 +1078,7 @@ function FileSlot({
   // - avatar gets the thick ring-offset (matches card bg) so when it overlaps the banner edge it - \\
   // - reads as a floated/inset shape, like Discord's own member profile.                          - \\
   const clip_cn = is_avatar
-    ? 'rounded-full ring-4 ring-[#141416]'
+    ? 'rounded-full ring-4 ring-surface'
     : 'rounded-xl'
 
   return (
@@ -1089,10 +1089,10 @@ function FileSlot({
       <div
         className={cn(
           'absolute inset-0 overflow-hidden',
-          'ring-1 ring-white/10',
-          'bg-white/[0.04]',
+          'ring-1 ring-foreground/10',
+          'bg-foreground/[0.04]',
           'transition-[transform,box-shadow] duration-200 ease-out',
-          is_avatar ? 'hover:scale-[1.04]' : 'hover:ring-white/20',
+          is_avatar ? 'hover:scale-[1.04]' : 'hover:ring-foreground/20',
           disabled && 'opacity-60',
           clip_cn,
         )}
@@ -1110,10 +1110,10 @@ function FileSlot({
         ) : (
           <div className={cn(
             'w-full h-full flex items-center justify-center',
-            !is_avatar && 'border border-dashed border-white/[0.08]',
-            is_avatar  && 'bg-white/[0.06]',
+            !is_avatar && 'border border-dashed border-foreground/[0.08]',
+            is_avatar  && 'bg-foreground/[0.06]',
           )}>
-            <Camera size={is_avatar ? 22 : 32} color="rgba(255,255,255,0.4)" weight="Bold" />
+            <Camera size={is_avatar ? 22 : 32} color="currentColor" weight="Bold" className="text-foreground/40" />
           </div>
         )}
 
@@ -1127,9 +1127,9 @@ function FileSlot({
             'absolute inset-0',
             'flex items-center justify-center gap-1.5',
             'bg-black/0 group-hover:bg-black/55 transition-colors duration-150',
-            'text-[11px] font-medium text-transparent group-hover:text-white',
+            'text-[11px] font-medium text-transparent group-hover:text-foreground',
             'cursor-pointer disabled:cursor-not-allowed',
-            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 focus-visible:bg-black/55 focus-visible:text-white',
+            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/40 focus-visible:bg-black/55 focus-visible:text-foreground',
           )}
         >
           <Camera size={is_avatar ? 14 : 18} color="currentColor" weight="Bold" />
@@ -1150,11 +1150,11 @@ function FileSlot({
           className={cn(
             'absolute z-20',
             'w-6 h-6 rounded-full flex items-center justify-center shrink-0',
-            'bg-[#141416] ring-1 ring-white/20 text-white/80',
-            'hover:text-white hover:bg-[#1a1a1c] hover:ring-white/35',
+            'bg-surface ring-1 ring-foreground/20 text-foreground/80',
+            'hover:text-foreground hover:bg-default hover:ring-foreground/35',
             'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
             'transition-opacity duration-150',
-            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40',
+            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/40',
             'disabled:cursor-not-allowed disabled:opacity-40',
             is_avatar
               ? '-bottom-1 -right-1'    // - hangs off the bottom-right of the circle - \\

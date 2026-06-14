@@ -97,8 +97,8 @@ function DashboardMobileDrawerInner({
         className={cn(
           'flex items-center gap-2.5 w-full pl-9 pr-3 py-2 rounded-xl text-[13.5px] font-normal transition-colors',
           sub.active
-            ? 'text-white/85'
-            : 'text-white/45 hover:text-white/75',
+            ? 'text-foreground/85'
+            : 'text-foreground/45 hover:text-foreground/75',
         )}
       >
         <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={cn('shrink-0', sub.active ? 'opacity-80' : 'opacity-60')}>
@@ -124,8 +124,8 @@ function DashboardMobileDrawerInner({
             className={cn(
               'flex items-center gap-3.5 w-full px-3 py-3 rounded-2xl text-[15px] font-normal transition-colors',
               active
-                ? 'bg-white/7 text-white'
-                : 'text-white/50 hover:bg-white/4 hover:text-white/70',
+                ? 'bg-foreground/[0.07] text-foreground'
+                : 'text-foreground/50 hover:bg-foreground/[0.04] hover:text-foreground/70',
             )}
           >
             {item.icon(active)}
@@ -145,7 +145,7 @@ function DashboardMobileDrawerInner({
     <aside
       aria-hidden={!open}
       className={cn(
-        'fixed inset-0 z-30 bg-[#050506] sm:hidden',
+        'fixed inset-0 z-30 bg-background sm:hidden',
         !open && 'pointer-events-none',
       )}
     >
@@ -166,8 +166,8 @@ function DashboardMobileDrawerInner({
 
       {/* - HEADER ROW — logo + brand name - */}
       <motion.div variants={__panel_item} className="shrink-0 flex items-center gap-2.5">
-        <AegisLogo className="w-6 h-6 text-white" />
-        <span className="text-[17px] font-normal text-white" style={{ letterSpacing: '-0.7px' }}>Lua Aegis</span>
+        <AegisLogo className="w-6 h-6 text-foreground" />
+        <span className="text-[17px] font-normal text-foreground" style={{ letterSpacing: '-0.7px' }}>Lua Aegis</span>
       </motion.div>
 
       {/* - BODY — scrollable nav + resources, nested stagger. Settings is now a regular nav row with - */}
@@ -179,7 +179,7 @@ function DashboardMobileDrawerInner({
               <motion.p
                 variants={__panel_item}
                 className={cn(
-                  'px-3 pb-1 text-[11px] font-medium text-white/40 tracking-wide',
+                  'px-3 pb-1 text-[11px] font-medium text-foreground/40 tracking-wide',
                   idx > 0 ? 'pt-5' : 'pt-2',
                 )}
               >
@@ -190,7 +190,7 @@ function DashboardMobileDrawerInner({
           </Fragment>
         ))}
 
-        <motion.p variants={__panel_item} className="px-3 pb-1 pt-5 text-[11px] font-medium text-white/40 tracking-wide">
+        <motion.p variants={__panel_item} className="px-3 pb-1 pt-5 text-[11px] font-medium text-foreground/40 tracking-wide">
           Resources
         </motion.p>
         {__resource_items.map(render_row)}
@@ -210,7 +210,7 @@ function DashboardMobileDrawerInner({
                   e.currentTarget.style.setProperty('--gx', `${e.clientX - r.left}px`)
                   e.currentTarget.style.setProperty('--gy', `${e.clientY - r.top}px`)
                 }}
-                className   ="group relative overflow-hidden flex items-center gap-3 w-full px-3 py-2.5 rounded-2xl bg-white/[0.04] hover:bg-white/[0.07] transition-colors"
+                className   ="group relative overflow-hidden flex items-center gap-3 w-full px-3 py-2.5 rounded-2xl bg-foreground/[0.04] hover:bg-foreground/[0.07] transition-colors"
               >
                 {/* cursor-following glow — border ring + soft spotlight fill (fades in on hover) */}
                 <span
@@ -218,7 +218,7 @@ function DashboardMobileDrawerInner({
                   className="pointer-events-none absolute inset-0 rounded-2xl opacity-0 group-hover:opacity-100 transition-opacity duration-300"
                   style    ={{
                     padding            : '1px',
-                    background          : 'radial-gradient(140px circle at var(--gx,50%) var(--gy,50%), rgba(140,150,255,0.55), transparent 65%)',
+                    background          : 'radial-gradient(140px circle at var(--gx,50%) var(--gy,50%), rgb(var(--glow-rgb, 140 150 255) / 0.55), transparent 65%)',
                     WebkitMask          : 'linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0)',
                     WebkitMaskComposite : 'xor',
                     maskComposite       : 'exclude',
@@ -227,14 +227,14 @@ function DashboardMobileDrawerInner({
                 <span
                   aria-hidden
                   className="pointer-events-none absolute inset-0 rounded-2xl opacity-0 group-hover:opacity-100 transition-opacity duration-300"
-                  style    ={{ background: 'radial-gradient(120px circle at var(--gx,50%) var(--gy,50%), rgba(140,150,255,0.12), transparent 70%)' }}
+                  style    ={{ background: 'radial-gradient(120px circle at var(--gx,50%) var(--gy,50%), rgb(var(--glow-rgb, 140 150 255) / 0.12), transparent 70%)' }}
                 />
                 <Avatar size="sm" className="w-8 h-8 text-[12px] shrink-0 relative">
                   <DiscordAvatarImage src={avatar_url} discord_id={user.discord_id} alt={user.username} />
                   <Avatar.Fallback>{user.username[0]?.toUpperCase() ?? '?'}</Avatar.Fallback>
                 </Avatar>
                 <div className="relative min-w-0 flex flex-col items-start flex-1">
-                  <span className="text-[14px] font-medium text-white/85 truncate leading-none">{user.username}</span>
+                  <span className="text-[14px] font-medium text-foreground/85 truncate leading-none">{user.username}</span>
                 </div>
                 <Chip variant="soft" size="sm" className="relative shrink-0">{get_plan(user)}</Chip>
               </button>
@@ -263,7 +263,7 @@ function DashboardMobileDrawerInner({
           <Link
             href     ="/login"
             onClick  ={on_close}
-            className="flex items-center justify-center w-full px-4 py-3 rounded-full text-[14px] font-semibold bg-white text-[#0f0f11] hover:bg-white/90 transition-colors"
+            className="flex items-center justify-center w-full px-4 py-3 rounded-full text-[14px] font-semibold bg-foreground text-background hover:bg-foreground/90 transition-colors"
           >
             Sign in
           </Link>

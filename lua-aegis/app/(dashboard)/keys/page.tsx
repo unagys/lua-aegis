@@ -64,7 +64,7 @@ function CopyButton({ text }: { text: string }) {
     <button
       aria-label={copied ? 'Copied' : 'Copy'}
       onClick={() => { navigator.clipboard.writeText(text).then(() => { set_copied(true); setTimeout(() => set_copied(false), 1800) }).catch(() => {}) }}
-      className="flex items-center justify-center w-6 h-6 rounded-lg text-white/20 hover:text-white/60 hover:bg-white/[0.06] transition-all shrink-0"
+      className="flex items-center justify-center w-6 h-6 rounded-lg text-foreground/20 hover:text-foreground/60 hover:bg-foreground/[0.06] transition-all shrink-0"
     >
       {copied ? (
         <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
@@ -87,7 +87,7 @@ function CopyButton({ text }: { text: string }) {
  */
 function KeyStatusBadge({ status }: { status: key_status }) {
   const map: Record<key_status, { label: string; cls: string }> = {
-    no_hwid : { label: 'No HWID',  cls: 'text-white/40   bg-white/[0.05]  border-white/[0.1]'     },
+    no_hwid : { label: 'No HWID',  cls: 'text-foreground/40   bg-foreground/[0.05]  border-foreground/[0.1]'     },
     assigned: { label: 'Assigned', cls: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/25' },
     expired : { label: 'Expired',  cls: 'text-amber-400  bg-amber-500/10  border-amber-500/25'    },
     banned  : { label: 'Banned',   cls: 'text-red-400    bg-red-500/10    border-red-500/25'      },
@@ -128,7 +128,7 @@ export default function KeysPage() {
     <div className="space-y-5">
 
       {/* - inner tabs - */}
-      <div className="flex items-center gap-0.5 p-0.5 w-fit rounded-xl border border-white/[0.08] bg-white/[0.02]">
+      <div className="flex items-center gap-0.5 p-0.5 w-fit rounded-xl border border-foreground/[0.08] bg-foreground/[0.02]">
         {([
           { id: 'licenses', label: 'Licenses'     },
           { id: 'hwid',     label: 'HWID Manager' },
@@ -138,7 +138,7 @@ export default function KeysPage() {
             onClick={() => set_active_tab(t.id)}
             className={cn(
               'px-4 py-2 rounded-[10px] text-sm font-medium transition-all duration-150',
-              active_tab === t.id ? 'bg-[#1c1c1f] text-white shadow-sm' : 'text-white/35 hover:text-white/60',
+              active_tab === t.id ? 'bg-surface text-foreground shadow-sm' : 'text-foreground/35 hover:text-foreground/60',
             )}
           >
             {t.label}
@@ -150,14 +150,14 @@ export default function KeysPage() {
       {active_tab === 'licenses' && (
         <div className="space-y-4">
           <div className="flex items-center gap-2.5">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <circle cx="6" cy="8" r="3.5" stroke="rgba(255,255,255,0.45)" strokeWidth="1.3"/>
-              <path d="M9.5 8H14M12 6.5V8" stroke="rgba(255,255,255,0.45)" strokeWidth="1.3" strokeLinecap="round"/>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" className="text-foreground/45">
+              <circle cx="6" cy="8" r="3.5" stroke="currentColor" strokeWidth="1.3"/>
+              <path d="M9.5 8H14M12 6.5V8" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round"/>
             </svg>
-            <span className="text-[15px] font-semibold text-white/80" style={{ letterSpacing: '-0.3px' }}>
+            <span className="text-[15px] font-semibold text-foreground/80" style={{ letterSpacing: '-0.3px' }}>
               Licenses
             </span>
-            <span className="ml-1 text-[11px] text-white/25 px-2 py-0.5 rounded-full border border-white/[0.07] bg-white/[0.03]">
+            <span className="ml-1 text-[11px] text-foreground/25 px-2 py-0.5 rounded-full border border-foreground/[0.07] bg-foreground/[0.03]">
               {__mock_keys.length} total
             </span>
           </div>
@@ -165,7 +165,7 @@ export default function KeysPage() {
           {/* - search + filter - */}
           <div className="flex items-center gap-2 flex-wrap">
             <div className="relative flex-1 min-w-[200px]">
-              <svg className="absolute left-3 top-1/2 -translate-y-1/2 text-white/25" width="13" height="13" viewBox="0 0 13 13" fill="none">
+              <svg className="absolute left-3 top-1/2 -translate-y-1/2 text-foreground/25" width="13" height="13" viewBox="0 0 13 13" fill="none">
                 <circle cx="5.5" cy="5.5" r="4" stroke="currentColor" strokeWidth="1.4"/>
                 <path d="M9 9L12 12" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/>
               </svg>
@@ -174,17 +174,17 @@ export default function KeysPage() {
                 value={keys_search}
                 onChange={e => set_keys_search(e.target.value)}
                 placeholder="Search by label or key…"
-                className="w-full bg-white/[0.04] border border-white/[0.08] rounded-xl pl-9 pr-4 py-2.5 text-[13px] text-white/80 placeholder:text-white/20 outline-none focus:border-white/[0.18] transition-colors"
+                className="w-full bg-foreground/[0.04] border border-foreground/[0.08] rounded-xl pl-9 pr-4 py-2.5 text-[13px] text-foreground/80 placeholder:text-foreground/20 outline-none focus:border-foreground/[0.18] transition-colors"
               />
             </div>
-            <div className="flex items-center gap-0.5 p-0.5 rounded-xl border border-white/[0.08] bg-white/[0.02]">
+            <div className="flex items-center gap-0.5 p-0.5 rounded-xl border border-foreground/[0.08] bg-foreground/[0.02]">
               {(['all', 'no_hwid', 'assigned', 'expired', 'banned'] as const).map(f => (
                 <button
                   key={f}
                   onClick={() => set_keys_filter(f)}
                   className={cn(
                     'px-2.5 py-1.5 rounded-[10px] text-xs font-medium transition-all duration-150',
-                    keys_filter === f ? 'bg-[#1c1c1f] text-white shadow-sm' : 'text-white/35 hover:text-white/60',
+                    keys_filter === f ? 'bg-surface text-foreground shadow-sm' : 'text-foreground/35 hover:text-foreground/60',
                   )}
                 >
                   {f === 'no_hwid' ? 'No HWID' : f === 'all' ? 'All' : f[0].toUpperCase() + f.slice(1)}
@@ -194,38 +194,38 @@ export default function KeysPage() {
           </div>
 
           {/* - key table - */}
-          <div className="rounded-2xl border border-white/[0.07] bg-[#111113] overflow-hidden">
-            <div className="grid grid-cols-[1fr_auto_auto_auto_auto] gap-4 px-5 py-2.5 border-b border-white/[0.05]">
-              <span className="text-[11px] text-white/20 font-medium uppercase tracking-wider">Key / Label</span>
-              <span className="text-[11px] text-white/20 font-medium uppercase tracking-wider hidden sm:block">HWID</span>
-              <span className="text-[11px] text-white/20 font-medium uppercase tracking-wider hidden md:block">Expires</span>
-              <span className="text-[11px] text-white/20 font-medium uppercase tracking-wider">Status</span>
-              <span className="text-[11px] text-white/20 font-medium uppercase tracking-wider">Exec</span>
+          <div className="rounded-2xl border border-foreground/[0.07] bg-surface overflow-hidden">
+            <div className="grid grid-cols-[1fr_auto_auto_auto_auto] gap-4 px-5 py-2.5 border-b border-foreground/[0.05]">
+              <span className="text-[11px] text-foreground/20 font-medium uppercase tracking-wider">Key / Label</span>
+              <span className="text-[11px] text-foreground/20 font-medium uppercase tracking-wider hidden sm:block">HWID</span>
+              <span className="text-[11px] text-foreground/20 font-medium uppercase tracking-wider hidden md:block">Expires</span>
+              <span className="text-[11px] text-foreground/20 font-medium uppercase tracking-wider">Status</span>
+              <span className="text-[11px] text-foreground/20 font-medium uppercase tracking-wider">Exec</span>
             </div>
             {filtered_keys.length === 0 ? (
               <div className="px-5 py-10 text-center">
-                <p className="text-[13px] text-white/20">No licenses match your filter.</p>
+                <p className="text-[13px] text-foreground/20">No licenses match your filter.</p>
               </div>
             ) : (
-              <div className="divide-y divide-white/[0.03]">
+              <div className="divide-y divide-foreground/[0.03]">
                 {filtered_keys.map(k => (
-                  <div key={k.id} className="grid grid-cols-[1fr_auto_auto_auto_auto] gap-4 items-center px-5 py-3.5 hover:bg-white/[0.02] transition-colors">
+                  <div key={k.id} className="grid grid-cols-[1fr_auto_auto_auto_auto] gap-4 items-center px-5 py-3.5 hover:bg-foreground/[0.02] transition-colors">
                     <div className="min-w-0">
-                      <p className="text-[13px] font-medium text-white/80 truncate">{k.label}</p>
+                      <p className="text-[13px] font-medium text-foreground/80 truncate">{k.label}</p>
                       <div className="flex items-center gap-1.5 mt-0.5">
-                        <span className="text-[11px] text-white/25 font-mono">{k.key.slice(0, 10)}••••-••••</span>
+                        <span className="text-[11px] text-foreground/25 font-mono">{k.key.slice(0, 10)}••••-••••</span>
                         <CopyButton text={k.key} />
                       </div>
                     </div>
                     <div className="hidden sm:block">
                       {k.hwid
-                        ? <span className="text-[12px] text-white/40 font-mono">{k.hwid}</span>
-                        : <span className="text-[12px] text-white/18 italic">Not bound</span>
+                        ? <span className="text-[12px] text-foreground/40 font-mono">{k.hwid}</span>
+                        : <span className="text-[12px] text-foreground/18 italic">Not bound</span>
                       }
                     </div>
-                    <span className="text-[12px] text-white/35 hidden md:block tabular-nums">{k.expires_at ?? '—'}</span>
+                    <span className="text-[12px] text-foreground/35 hidden md:block tabular-nums">{k.expires_at ?? '—'}</span>
                     <KeyStatusBadge status={k.status} />
-                    <span className="text-[13px] text-white/50 font-medium tabular-nums text-right">{k.executions.toLocaleString()}</span>
+                    <span className="text-[13px] text-foreground/50 font-medium tabular-nums text-right">{k.executions.toLocaleString()}</span>
                   </div>
                 ))}
               </div>
@@ -238,37 +238,37 @@ export default function KeysPage() {
       {active_tab === 'hwid' && (
         <div className="space-y-4">
           <div className="flex items-center gap-2.5">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <rect x="2" y="4" width="12" height="9" rx="1.5" stroke="rgba(255,255,255,0.45)" strokeWidth="1.3"/>
-              <path d="M5 4V3a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1" stroke="rgba(255,255,255,0.45)" strokeWidth="1.3"/>
-              <path d="M7 8h2M5 10h6" stroke="rgba(255,255,255,0.3)" strokeWidth="1.1" strokeLinecap="round"/>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" className="text-foreground/45">
+              <rect x="2" y="4" width="12" height="9" rx="1.5" stroke="currentColor" strokeWidth="1.3"/>
+              <path d="M5 4V3a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1" stroke="currentColor" strokeWidth="1.3"/>
+              <path d="M7 8h2M5 10h6" stroke="currentColor" strokeOpacity="0.67" strokeWidth="1.1" strokeLinecap="round"/>
             </svg>
-            <span className="text-[15px] font-semibold text-white/80" style={{ letterSpacing: '-0.3px' }}>
+            <span className="text-[15px] font-semibold text-foreground/80" style={{ letterSpacing: '-0.3px' }}>
               HWID Manager
             </span>
-            <span className="ml-1 text-[11px] text-white/25 px-2 py-0.5 rounded-full border border-white/[0.07] bg-white/[0.03]">
+            <span className="ml-1 text-[11px] text-foreground/25 px-2 py-0.5 rounded-full border border-foreground/[0.07] bg-foreground/[0.03]">
               {hwids.length} registered
             </span>
           </div>
 
-          <div className="rounded-2xl border border-white/[0.07] bg-[#111113] overflow-hidden">
-            <div className="grid grid-cols-[1fr_auto_auto_auto] gap-4 px-5 py-2.5 border-b border-white/[0.05]">
-              <span className="text-[11px] text-white/20 font-medium uppercase tracking-wider">HWID / Label</span>
-              <span className="text-[11px] text-white/20 font-medium uppercase tracking-wider hidden sm:block">Last seen</span>
-              <span className="text-[11px] text-white/20 font-medium uppercase tracking-wider">Status</span>
-              <span className="text-[11px] text-white/20 font-medium uppercase tracking-wider">Actions</span>
+          <div className="rounded-2xl border border-foreground/[0.07] bg-surface overflow-hidden">
+            <div className="grid grid-cols-[1fr_auto_auto_auto] gap-4 px-5 py-2.5 border-b border-foreground/[0.05]">
+              <span className="text-[11px] text-foreground/20 font-medium uppercase tracking-wider">HWID / Label</span>
+              <span className="text-[11px] text-foreground/20 font-medium uppercase tracking-wider hidden sm:block">Last seen</span>
+              <span className="text-[11px] text-foreground/20 font-medium uppercase tracking-wider">Status</span>
+              <span className="text-[11px] text-foreground/20 font-medium uppercase tracking-wider">Actions</span>
             </div>
-            <div className="divide-y divide-white/[0.03]">
+            <div className="divide-y divide-foreground/[0.03]">
               {hwids.map(h => (
-                <div key={h.hwid} className="grid grid-cols-[1fr_auto_auto_auto] gap-4 items-center px-5 py-3.5 hover:bg-white/[0.02] transition-colors">
+                <div key={h.hwid} className="grid grid-cols-[1fr_auto_auto_auto] gap-4 items-center px-5 py-3.5 hover:bg-foreground/[0.02] transition-colors">
                   <div className="min-w-0">
-                    <p className="text-[13px] font-medium text-white/75 truncate">{h.label}</p>
+                    <p className="text-[13px] font-medium text-foreground/75 truncate">{h.label}</p>
                     <div className="flex items-center gap-1.5 mt-0.5">
-                      <span className="text-[11px] text-white/25 font-mono">{h.hwid}</span>
+                      <span className="text-[11px] text-foreground/25 font-mono">{h.hwid}</span>
                       <CopyButton text={h.hwid} />
                     </div>
                   </div>
-                  <span className="text-[12px] text-white/30 hidden sm:block">{h.last_seen}</span>
+                  <span className="text-[12px] text-foreground/30 hidden sm:block">{h.last_seen}</span>
                   <span className={cn(
                     'inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium border',
                     h.status === 'active'

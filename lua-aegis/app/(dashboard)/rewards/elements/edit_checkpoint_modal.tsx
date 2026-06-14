@@ -456,7 +456,7 @@ function CheckpointModal({
                         placeholder="e.g. Step 1 — Linkvertise"
                         value      ={name}
                         onChange   ={e => set_name(e.target.value)}
-                        className  ="bg-white/[0.06]"
+                        className  ="bg-foreground/[0.06]"
                       />
                     </div>
 
@@ -472,7 +472,7 @@ function CheckpointModal({
                         placeholder="https://linkvertise.com/..."
                         value      ={url}
                         onChange   ={e => set_url(e.target.value)}
-                        className  ="bg-white/[0.06]"
+                        className  ="bg-foreground/[0.06]"
                       />
                       <p className="px-1 text-[11px] text-foreground/35">
                         {provider === 'Demo'
@@ -492,7 +492,7 @@ function CheckpointModal({
                           </div>
                         </div>
                         <Dropdown>
-                          <Button variant="secondary" size="sm" className="w-44 justify-between shrink-0 bg-white/[0.06] hover:bg-white/[0.09]">
+                          <Button variant="secondary" size="sm" className="w-44 justify-between shrink-0 bg-foreground/[0.06] hover:bg-foreground/[0.09]">
                             <span className="truncate text-foreground/70">{provider ?? 'Select...'}</span>
                             <AltArrowDown size={13} className="opacity-40 shrink-0" />
                           </Button>
@@ -564,7 +564,7 @@ function CheckpointModal({
                                   value      ={provider_token}
                                   onChange   ={e => set_provider_token(e.target.value)}
                                   disabled   ={panel.mode === 'callback-hash' && !anti_bypass}
-                                  className  ="bg-white/[0.06] font-mono text-[12px]"
+                                  className  ="bg-foreground/[0.06] font-mono text-[12px]"
                                 />
                                 {panel.token_help && (
                                   <p className="text-[11px] text-foreground/40 leading-relaxed">{panel.token_help}</p>
@@ -595,7 +595,7 @@ function CheckpointModal({
                               placeholder="paste token..."
                               value      ={provider_token}
                               onChange   ={e => set_provider_token(e.target.value)}
-                              className  ="bg-white/[0.06] font-mono text-[12px]"
+                              className  ="bg-foreground/[0.06] font-mono text-[12px]"
                             />
                             {panel.token_help && (
                               <p className="text-[11px] text-foreground/40 leading-relaxed">{panel.token_help}</p>
@@ -612,7 +612,7 @@ function CheckpointModal({
                               <code className="font-mono truncate flex-1 text-foreground/80">{callback_url}</code>
                               <button
                                 onClick   ={() => on_copy('callback', callback_url)}
-                                className ="shrink-0 rounded-md px-2 py-1 text-[10.5px] uppercase tracking-wide bg-white/[0.06] hover:bg-white/[0.10] text-foreground/70 hover:text-foreground/90 transition flex items-center gap-1"
+                                className ="shrink-0 rounded-md px-2 py-1 text-[10.5px] uppercase tracking-wide bg-foreground/[0.06] hover:bg-foreground/[0.10] text-foreground/70 hover:text-foreground/90 transition flex items-center gap-1"
                                 aria-label="Copy callback URL"
                               >
                                 <Copy size={11} color="currentColor" weight="Bold" />
@@ -670,7 +670,7 @@ function CheckpointModal({
                                     placeholder="paste token..."
                                     value      ={provider_token}
                                     onChange   ={e => set_provider_token(e.target.value)}
-                                    className  ="bg-white/[0.06] font-mono text-[12px]"
+                                    className  ="bg-foreground/[0.06] font-mono text-[12px]"
                                   />
                                   {panel.token_help && (
                                     <p className="text-[11px] text-foreground/40 leading-relaxed">{panel.token_help}</p>
@@ -707,7 +707,7 @@ function CheckpointModal({
                               <code className="font-mono truncate flex-1 text-foreground/80">{postback_url}</code>
                               <button
                                 onClick   ={() => on_copy('postback', postback_url)}
-                                className ="shrink-0 rounded-md px-2 py-1 text-[10.5px] uppercase tracking-wide bg-white/[0.06] hover:bg-white/[0.10] text-foreground/70 hover:text-foreground/90 transition flex items-center gap-1"
+                                className ="shrink-0 rounded-md px-2 py-1 text-[10.5px] uppercase tracking-wide bg-foreground/[0.06] hover:bg-foreground/[0.10] text-foreground/70 hover:text-foreground/90 transition flex items-center gap-1"
                                 aria-label="Copy postback URL"
                               >
                                 <Copy size={11} color="currentColor" weight="Bold" />

@@ -104,7 +104,7 @@ const __numeric_to_alpha2: Record<string, string> = Object.fromEntries(
 
 const __scale_from = [42, 24, 81]       // - #2a1851 - \\
 const __scale_to   = [139, 92, 246]     // - #8b5cf6 - \\
-const __scale_zero = 'rgba(255, 255, 255, 0.06)'
+const __scale_zero = 'color-mix(in oklab, var(--foreground) 6%, transparent)'   // - no-data dots: foreground-tinted so they show on light + dark - \\
 
 function __color_for(count: number, max: number): string {
 
@@ -148,7 +148,7 @@ interface __hover_state {
 // - level 0 = neutral (no data). 1..5 = increasing violet intensity from log-scaled count.     - \\
 
 const __LEVEL_FILLS = [
-  'rgba(255, 255, 255, 0.10)',   // - level 0 · no data, soft gray dots - \\
+  'color-mix(in oklab, var(--foreground) 10%, transparent)',   // - level 0 · no data, foreground-tinted dots (light + dark) - \\
   '#3a2566',                       // - level 1 · darkest violet         - \\
   '#553a8d',                       // - level 2                            - \\
   '#6f4ec0',                       // - level 3                            - \\
@@ -269,7 +269,7 @@ export function RegionMap({ data }: region_map_props) {
           ) : (
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <Earth size={15} color="rgba(255,255,255,0.4)" />
+                <Earth size={15} color="currentColor" className="text-foreground/40" />
                 <Card.Title style={{ letterSpacing: '-0.3px' }}>
                   <span key="top-region" className="t-text-swap-in">Top Region</span>
                 </Card.Title>
@@ -403,8 +403,8 @@ export function RegionMap({ data }: region_map_props) {
                   ? 'sm:!max-w-[640px] !my-4 !mr-4 !h-[calc(100dvh-2rem)]'    // - wider so HeroUI Table's default chrome fits with breathing room - \\
                   : '!mx-4 !mb-4 !max-h-[85dvh]',
                 '!rounded-3xl !overflow-hidden',                          // - all-corner radius                  - \\
-                '!border !border-white/[0.08]',                           // - hairline edge for depth            - \\
-                '!bg-neutral-950/95',                                     // - near-opaque fill, no backdrop blur - \\
+                '!border !border-foreground/[0.08]',                       // - hairline edge for depth            - \\
+                '!bg-background/95',                                      // - near-opaque fill, no backdrop blur - \\
                 '!shadow-[0_25px_60px_-15px_rgba(0,0,0,0.7)]',            // - soft drop shadow                   - \\
               )}
             >
@@ -431,7 +431,7 @@ export function RegionMap({ data }: region_map_props) {
                 {/* - subtitle (which sit at Drawer.Header's default padding, slightly less than Body's). the - */}
                 {/* - bar effectively extends leftward to "align with the desc" per the design ask.            - */}
                 <div className="flex flex-col gap-1 -mx-3">
-                  <div className="grid grid-cols-3 gap-3 items-center rounded-xl bg-white/[0.04] px-4 py-2.5 mb-2 text-[13px] text-foreground/80">
+                  <div className="grid grid-cols-3 gap-3 items-center rounded-xl bg-foreground/[0.04] px-4 py-2.5 mb-2 text-[13px] text-foreground/80">
                     <div className="truncate">Country</div>
                     <div>Total Visitor</div>
                     <div>Percentage</div>
@@ -447,7 +447,7 @@ export function RegionMap({ data }: region_map_props) {
                       return (
                         <div
                           key      ={row.region}
-                          className="grid grid-cols-3 gap-3 items-center px-4 py-2 rounded-lg hover:bg-white/[0.03] text-[13px] transition-colors duration-150"
+                          className="grid grid-cols-3 gap-3 items-center px-4 py-2 rounded-lg hover:bg-foreground/[0.03] text-[13px] transition-colors duration-150"
                         >
                           <div className="flex items-center gap-2 min-w-0">
                             <span className="text-base leading-none shrink-0 w-5">{opt?.flag ?? ''}</span>

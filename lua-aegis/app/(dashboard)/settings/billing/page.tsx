@@ -204,7 +204,7 @@ function BillingPageInner() {
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2.5">
-        <WalletMoney size={16} color="rgba(255,255,255,0.45)" weight="Bold" />
+        <WalletMoney size={16} color="currentColor" weight="Bold" className="text-foreground/45" />
         <span className="text-[15px] font-medium text-foreground/80" style={{ letterSpacing: '-0.3px' }}>
           Billing
         </span>

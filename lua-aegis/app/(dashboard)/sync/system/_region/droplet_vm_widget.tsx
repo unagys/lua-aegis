@@ -30,7 +30,7 @@ const __STEPS = ['Reserve connection', 'Open secure channel', 'Authenticate sess
 const __DURS  = [180, 300, 240, 360, 280, 220]
 const __RING  = 60                       // - live-metric history length (≈ last 60s) - \\
 
-const __SPEC_ICON: Record<vm_icon, React.ComponentType<{ size?: number; color?: string }>> = {
+const __SPEC_ICON: Record<vm_icon, React.ComponentType<{ size?: number; color?: string; className?: string }>> = {
   cpu: CpuBolt, ram: ServerSquare, load: Pulse2, net: Global,
 }
 
@@ -106,12 +106,12 @@ function SpecChip({ icon, main, unit, caption, dim }: {
   const __Icon = __SPEC_ICON[icon]
   return (
     <div className={cn(
-      'flex flex-col gap-1 rounded-xl border border-white/[0.06] bg-white/[0.02] px-2.5 py-2 transition-opacity',
+      'flex flex-col gap-1 rounded-xl border border-foreground/[0.06] bg-foreground/[0.02] px-2.5 py-2 transition-opacity',
       dim && 'opacity-45',
     )}>
-      <__Icon size={12} color="rgba(255,255,255,0.35)" />
+      <__Icon size={12} className="text-foreground/35" color="currentColor" />
       <div className="flex items-baseline gap-1 leading-none">
-        <span className="text-[13px] font-semibold tabular-nums text-white/90">{main}</span>
+        <span className="text-[13px] font-semibold tabular-nums text-foreground/90">{main}</span>
         <span className="text-[10px] text-foreground/40">{unit}</span>
       </div>
       <span className="text-[9px] tracking-wide text-foreground/35">{caption}</span>
@@ -122,7 +122,7 @@ function SpecChip({ icon, main, unit, caption, dim }: {
 
 // - collapsible section row: header (icon + label + meta + chevron) → animated body. - \\
 function Section({ icon: Icon, label, meta, open, onToggle, children }: {
-  icon    : React.ComponentType<{ size?: number; color?: string }>
+  icon    : React.ComponentType<{ size?: number; color?: string; className?: string }>
   label   : string
   meta    : string
   open    : boolean
@@ -131,16 +131,16 @@ function Section({ icon: Icon, label, meta, open, onToggle, children }: {
 }) {
 
   return (
-    <div className="border-b border-white/[0.04] last:border-0">
+    <div className="border-b border-foreground/[0.04] last:border-0">
       <button
         onClick  ={onToggle}
-        className="flex w-full items-center gap-2.5 py-2.5 text-left transition-colors hover:bg-white/[0.015]"
+        className="flex w-full items-center gap-2.5 py-2.5 text-left transition-colors hover:bg-foreground/[0.015]"
       >
-        <Icon size={14} color="rgba(255,255,255,0.45)" />
+        <Icon size={14} color="currentColor" className="text-foreground/45" />
         <span className="text-[12.5px] text-foreground/80">{label}</span>
         <span className="ml-auto text-[11px] tabular-nums text-foreground/35">{meta}</span>
         <motion.span animate={{ rotate: open ? 180 : 0 }} transition={{ duration: 0.2 }}>
-          <AltArrowDown size={13} color="rgba(255,255,255,0.35)" />
+          <AltArrowDown size={13} color="currentColor" className="text-foreground/35" />
         </motion.span>
       </button>
       <AnimatePresence initial={false}>
@@ -175,15 +175,15 @@ function KvRow({ row }: { row: vm_kv }) {
 }
 
 function QuickAction({ icon: Icon, label, onPress }: {
-  icon: React.ComponentType<{ size?: number; color?: string }>; label: string; onPress: () => void
+  icon: React.ComponentType<{ size?: number; color?: string; className?: string }>; label: string; onPress: () => void
 }) {
 
   return (
     <button
       onClick  ={onPress}
-      className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-foreground/65 transition-colors hover:bg-white/[0.04] hover:text-foreground/90"
+      className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-foreground/65 transition-colors hover:bg-foreground/[0.04] hover:text-foreground/90"
     >
-      <Icon size={14} color="rgba(255,255,255,0.4)" />
+      <Icon size={14} color="currentColor" className="text-foreground/40" />
       <span className="truncate">{label}</span>
     </button>
   )
@@ -227,7 +227,7 @@ function BootChecklist({ r, status, done }: { r: region_view; status: vm_status;
                   transition={{ duration: 0.7, repeat: Infinity, ease: 'linear' }}
                 />
               ) : (
-                <span className="size-3.5 rounded-full border border-white/15" />
+                <span className="size-3.5 rounded-full border border-foreground/15" />
               )}
             </span>
             <span className={cn(
@@ -280,7 +280,7 @@ function LiveDashboard({ r, rings, metric, onMetric }: {
     <div className="px-4 pb-2">
 
       {/* terminal bar */}
-      <div className="flex items-center justify-between rounded-lg bg-white/[0.02] px-3 py-2 font-mono text-[11px]">
+      <div className="flex items-center justify-between rounded-lg bg-foreground/[0.02] px-3 py-2 font-mono text-[11px]">
         <span className="text-foreground/55">{vm_host(r)}</span>
         <span className="text-foreground/35">
           up {fmt_uptime_short(r.uptime)} · <span className="text-foreground/45">{region_code(r)}</span>
@@ -312,14 +312,14 @@ function LiveDashboard({ r, rings, metric, onMetric }: {
             onClick  ={() => onMetric(m.key)}
             className={cn(
               'flex flex-col gap-1 rounded-xl border px-2.5 py-2 text-left transition-colors',
-              metric === m.key ? 'border-white/15 bg-white/[0.03]' : 'border-white/[0.05] hover:bg-white/[0.02]',
+              metric === m.key ? 'border-foreground/15 bg-foreground/[0.03]' : 'border-foreground/[0.05] hover:bg-foreground/[0.02]',
             )}
           >
             <span className="flex items-center justify-between text-[10px] text-foreground/40">
               {m.label}
               <span className="size-1.5 rounded-full" style={{ background: m.color }} />
             </span>
-            <LiveValue text={m.text} className="text-[15px] font-semibold text-white/90" />
+            <LiveValue text={m.text} className="text-[15px] font-semibold text-foreground/90" />
             <div className="-mb-0.5 h-7"><MiniSpark values={rings[m.key]} color={m.color} /></div>
           </button>
         ))}
@@ -361,7 +361,7 @@ function LiveDashboard({ r, rings, metric, onMetric }: {
                   <span className="font-mono text-foreground/70">{v.name} <span className="text-foreground/35">{v.mount}</span></span>
                   <span className="tabular-nums text-foreground/55">{fmt_gb(v.used)} / {fmt_gb(v.total)} · {v.pct}%</span>
                 </div>
-                <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
+                <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-foreground/[0.06]">
                   <motion.div
                     className ="h-full rounded-full"
                     style     ={{ background: v.color }}
@@ -497,15 +497,15 @@ function DropletVmWidget({ r, onClose, onViewConsole }: widget_props) {
 
   const __specs    = vm_specs(r)
   const __is_boot  = status === 'connecting' || status === 'offline'
-  const __cloud_c  = status === 'offline' ? 'rgba(255,255,255,0.3)' : status === 'paused' ? '#fbbf24' : __VM_GREEN
+  const __cloud_c  = status === 'offline' ? 'currentColor' : status === 'paused' ? '#fbbf24' : __VM_GREEN
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-[#0d0d0f] text-foreground">
+    <div className="flex min-h-0 flex-1 flex-col bg-background text-foreground">
 
       {/* ── header ── */}
       <div className="shrink-0 px-5 pt-5 pb-4">
         <div className="flex items-start justify-between">
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.3 }}>
+          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.3 }} className={status === 'offline' ? 'text-foreground/30' : undefined}>
             <Cloud size={22} weight="Linear" color={__cloud_c} />
           </motion.div>
           {/* - close affordance — always visible top-right so the modal is dismissable on mobile - \\ */}
@@ -514,7 +514,7 @@ function DropletVmWidget({ r, onClose, onViewConsole }: widget_props) {
             type      ="button"
             onClick   ={onClose}
             aria-label="Close"
-            className ="-mr-1.5 -mt-1.5 grid size-9 shrink-0 place-items-center rounded-xl text-foreground/40 transition-colors hover:bg-white/[0.06] hover:text-foreground/85"
+            className ="-mr-1.5 -mt-1.5 grid size-9 shrink-0 place-items-center rounded-xl text-foreground/40 transition-colors hover:bg-foreground/[0.06] hover:text-foreground/85"
           >
             <CloseCircle size={20} weight="Linear" color="currentColor" />
           </button>
@@ -522,8 +522,8 @@ function DropletVmWidget({ r, onClose, onViewConsole }: widget_props) {
         <div className="mt-2 flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h2 className="truncate text-[15px] font-semibold text-white/90" style={{ letterSpacing: '-0.2px' }}>{r.name}</h2>
-              <span className="shrink-0 rounded-md bg-white/[0.05] px-1.5 py-0.5 text-[10px] text-foreground/45">{r.host}</span>
+              <h2 className="truncate text-[15px] font-semibold text-foreground/90" style={{ letterSpacing: '-0.2px' }}>{r.name}</h2>
+              <span className="shrink-0 rounded-md bg-foreground/[0.05] px-1.5 py-0.5 text-[10px] text-foreground/45">{r.host}</span>
             </div>
             <p className="mt-1 text-[12px] leading-snug text-foreground/45">
               Live server metrics for this edge region.<br />Connection and streaming run automatically.
@@ -541,7 +541,7 @@ function DropletVmWidget({ r, onClose, onViewConsole }: widget_props) {
       </div>
 
       {/* ── body (scrolls) ── */}
-      <div className="relative min-h-0 flex-1 overflow-y-auto border-t border-white/[0.05]">
+      <div className="relative min-h-0 flex-1 overflow-y-auto border-t border-foreground/[0.05]">
         <AnimatePresence mode="wait" initial={false}>
           {__is_boot ? (
             <motion.div key="boot" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} className="py-3">
@@ -552,7 +552,7 @@ function DropletVmWidget({ r, onClose, onViewConsole }: widget_props) {
               <LiveDashboard r={r} rings={rings} metric={metric} onMetric={set_metric} />
 
               {/* quick actions */}
-              <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5 border-t border-white/[0.05] px-4 pt-3">
+              <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5 border-t border-foreground/[0.05] px-4 pt-3">
                 <QuickAction icon={Copy}          label="Copy host"    onPress={() => copy_text(vm_host(r), 'Host')} />
                 <QuickAction icon={Login}         label="Copy SSH"     onPress={() => copy_text(`ssh ${vm_host(r)}`, 'SSH command')} />
                 <QuickAction icon={Pulse2}        label="Health check" onPress={__health_url} />
@@ -569,12 +569,12 @@ function DropletVmWidget({ r, onClose, onViewConsole }: widget_props) {
           {status === 'paused' && (
             <motion.div
               initial   ={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-              className ="pointer-events-none absolute inset-0 grid place-items-center bg-[#0d0d0f]/55 backdrop-blur-[2px]"
+              className ="pointer-events-none absolute inset-0 grid place-items-center bg-background/55 backdrop-blur-[2px]"
             >
               <motion.div
                 initial   ={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.95, opacity: 0 }}
                 transition={{ type: 'spring', stiffness: 420, damping: 26 }}
-                className ="inline-flex items-center gap-2 rounded-full border border-white/10 bg-[#16161a] px-3.5 py-1.5 text-[12px] font-medium text-amber-300 shadow-lg shadow-black/40"
+                className ="inline-flex items-center gap-2 rounded-full border border-foreground/10 bg-surface px-3.5 py-1.5 text-[12px] font-medium text-amber-300 shadow-lg shadow-black/40"
               >
                 <Pause size={13} weight="Bold" color="#fbbf24" /> Live updates paused
               </motion.div>
@@ -584,7 +584,7 @@ function DropletVmWidget({ r, onClose, onViewConsole }: widget_props) {
       </div>
 
       {/* ── footer ── */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-t border-white/[0.05] px-4 py-3">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-t border-foreground/[0.05] px-4 py-3">
         <span className="truncate font-mono text-[11px] text-foreground/35">
           {status === 'connecting' ? `${elapsed.toFixed(2)}s`
             : status === 'offline'  ? 'Server offline'
@@ -621,7 +621,7 @@ function DropletVmWidget({ r, onClose, onViewConsole }: widget_props) {
 // - footer pill button, color-toned per action. - \\
 function FooterBtn({ tone, icon: Icon, label, onPress }: {
   tone: 'amber' | 'rose' | 'green' | 'neutral'
-  icon: React.ComponentType<{ size?: number; color?: string }>
+  icon: React.ComponentType<{ size?: number; color?: string; className?: string }>
   label: string
   onPress: () => void
 }) {
@@ -630,9 +630,9 @@ function FooterBtn({ tone, icon: Icon, label, onPress }: {
     amber  : 'text-amber-300 bg-amber-500/10 hover:bg-amber-500/20',
     rose   : 'text-rose-400 bg-rose-500/10 hover:bg-rose-500/20',
     green  : 'text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20',
-    neutral: 'text-foreground/70 bg-white/[0.06] hover:bg-white/[0.1]',
+    neutral: 'text-foreground/70 bg-foreground/[0.06] hover:bg-foreground/[0.1]',
   }[tone]
-  const __ic = { amber: '#fcd34d', rose: '#fb7185', green: '#34d399', neutral: 'rgba(255,255,255,0.7)' }[tone]
+  const __ic = { amber: '#fcd34d', rose: '#fb7185', green: '#34d399', neutral: 'currentColor' }[tone]
 
   return (
     <button onClick={onPress} className={cn('inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-medium transition-colors', __c)}>
@@ -661,7 +661,7 @@ export function RegionWidgetModal({ state, r, onViewConsole }: region_widget_mod
     <HuiModal state={state}>
       <HuiModal.Backdrop isDismissable>
         <HuiModal.Container placement="center">
-          <HuiModal.Dialog className="!p-0 overflow-hidden w-full sm:!max-w-[480px] max-h-[calc(100dvh-2rem)] sm:max-h-[680px] flex flex-col bg-[#0d0d0f] border border-white/15 shadow-2xl shadow-black/70">
+          <HuiModal.Dialog className="!p-0 overflow-hidden liquid-glass-border w-full sm:!max-w-[480px] max-h-[calc(100dvh-2rem)] sm:max-h-[680px] flex flex-col bg-background shadow-2xl shadow-black/70">
             {r && (
               <DropletVmWidget key={r.key} r={r} onClose={state.close} onViewConsole={onViewConsole} />
             )}

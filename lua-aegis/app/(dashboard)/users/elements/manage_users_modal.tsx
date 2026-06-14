@@ -2,7 +2,7 @@
 
 // - project-level manage modal — bulk key generate, export, import, and mass tools.        - \\
 // - shell layout mirrors UserDetailModal: HuiModal primitives, custom header, tabbed body.   - \\
-// - inputs use the themed HUI <Input> (bg-white/[0.06]) so fields read as real form controls, - \\
+// - inputs use the themed HUI <Input> (bg-foreground/[0.06]) so fields read as real form controls, - \\
 // - not the transparent inline rows used by UserDetailModal's Manage tab.                     - \\
 import { useEffect, useRef, useState,
          type ReactNode }                 from 'react'
@@ -492,7 +492,7 @@ export function ManageUsersModal({ state, project, on_completed }: manage_users_
                             placeholder="e.g. 10"
                             value      ={gen_amount}
                             onChange   ={e => set_gen_amount(e.target.value)}
-                            className  ="bg-white/[0.06]"
+                            className  ="bg-foreground/[0.06]"
                           />
                         </div>
 
@@ -507,7 +507,7 @@ export function ManageUsersModal({ state, project, on_completed }: manage_users_
                             placeholder="Perpetual if blank"
                             value      ={gen_days}
                             onChange   ={e => set_gen_days(e.target.value)}
-                            className  ="bg-white/[0.06]"
+                            className  ="bg-foreground/[0.06]"
                           />
                         </div>
 
@@ -523,7 +523,7 @@ export function ManageUsersModal({ state, project, on_completed }: manage_users_
                           placeholder="e.g. Batch 1 — April 2026"
                           value      ={gen_note}
                           onChange   ={e => set_gen_note(e.target.value)}
-                          className  ="bg-white/[0.06]"
+                          className  ="bg-foreground/[0.06]"
                         />
                       </div>
 
@@ -710,7 +710,7 @@ export function ManageUsersModal({ state, project, on_completed }: manage_users_
                               onSelectionChange={k => k && set_map_discord_id(String(k))}
                               className        ="w-44 shrink-0"
                             >
-                              <Select.Trigger className="bg-white/[0.06] hover:bg-white/[0.09] whitespace-nowrap">
+                              <Select.Trigger className="bg-foreground/[0.06] hover:bg-foreground/[0.09] whitespace-nowrap">
                                 <Select.Value />
                                 <Select.Indicator />
                               </Select.Trigger>
@@ -738,7 +738,7 @@ export function ManageUsersModal({ state, project, on_completed }: manage_users_
                               onSelectionChange={k => k && set_map_note(String(k))}
                               className        ="w-44 shrink-0"
                             >
-                              <Select.Trigger className="bg-white/[0.06] hover:bg-white/[0.09] whitespace-nowrap">
+                              <Select.Trigger className="bg-foreground/[0.06] hover:bg-foreground/[0.09] whitespace-nowrap">
                                 <Select.Value />
                                 <Select.Indicator />
                               </Select.Trigger>
@@ -766,7 +766,7 @@ export function ManageUsersModal({ state, project, on_completed }: manage_users_
                               onSelectionChange={k => k && set_map_expire_days(String(k))}
                               className        ="w-44 shrink-0"
                             >
-                              <Select.Trigger className="bg-white/[0.06] hover:bg-white/[0.09] whitespace-nowrap">
+                              <Select.Trigger className="bg-foreground/[0.06] hover:bg-foreground/[0.09] whitespace-nowrap">
                                 <Select.Value />
                                 <Select.Indicator />
                               </Select.Trigger>
@@ -794,7 +794,7 @@ export function ManageUsersModal({ state, project, on_completed }: manage_users_
                               onSelectionChange={k => k && set_map_expire_unix(String(k))}
                               className        ="w-44 shrink-0"
                             >
-                              <Select.Trigger className="bg-white/[0.06] hover:bg-white/[0.09] whitespace-nowrap">
+                              <Select.Trigger className="bg-foreground/[0.06] hover:bg-foreground/[0.09] whitespace-nowrap">
                                 <Select.Value />
                                 <Select.Indicator />
                               </Select.Trigger>
@@ -863,7 +863,7 @@ export function ManageUsersModal({ state, project, on_completed }: manage_users_
                             placeholder="Days to add to every user&apos;s key"
                             value      ={comp_days}
                             onChange   ={e => set_comp_days(e.target.value)}
-                            className  ="flex-1 bg-white/[0.06]"
+                            className  ="flex-1 bg-foreground/[0.06]"
                           />
                           <Button
                             variant   ="primary"

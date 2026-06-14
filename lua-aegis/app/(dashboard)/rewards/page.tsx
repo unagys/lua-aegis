@@ -234,7 +234,7 @@ function BarTooltip({
 }) {
   if (!active || !payload?.length) return null
   return (
-    <div className="rounded-xl border border-white/[0.08] bg-surface-secondary px-3 py-2.5 shadow-xl text-xs min-w-[140px]">
+    <div className="rounded-xl border border-foreground/[0.08] bg-surface-secondary px-3 py-2.5 shadow-xl text-xs min-w-[140px]">
       <p className="text-foreground/50 mb-1.5">{label}</p>
       {payload.map((p, i) => (
         <div key={i} className="flex items-center gap-2">
@@ -265,7 +265,7 @@ function PieTooltip({
   if (!active || !payload?.length) return null
   const p = payload[0]
   return (
-    <div className="rounded-xl border border-white/[0.08] bg-surface-secondary px-3 py-2 shadow-xl text-xs">
+    <div className="rounded-xl border border-foreground/[0.08] bg-surface-secondary px-3 py-2 shadow-xl text-xs">
       <span className="text-foreground/60">{p.name}</span>
       <span className="ml-3 font-medium text-foreground">{p.value.toLocaleString()}</span>
       <span className="ml-1.5 text-foreground/40">({(p.payload.percent * 100).toFixed(1)}%)</span>
@@ -305,12 +305,12 @@ function PieLegend({ items }: { items: { name: string; value: number; color: str
  * @returns {JSX.Element}
  */
 function RewardsSkeleton() {
-  const sk = 'rounded bg-white/[0.07] animate-pulse'
+  const sk = 'rounded bg-foreground/[0.07] animate-pulse'
 
   const donut = (size: number, ring: number) => (
     <div
-      className="mx-auto rounded-full animate-pulse"
-      style={{ width: size, height: size, border: `${ring}px solid rgba(255,255,255,0.07)` }}
+      className="mx-auto rounded-full animate-pulse border-foreground/[0.07]"
+      style={{ width: size, height: size, borderWidth: ring }}
     />
   )
 
@@ -464,7 +464,7 @@ function RewardsSkeleton() {
 
           {/* - table header - */}
           <div
-            className="flex items-center gap-4 px-4 border-b border-white/[0.05]"
+            className="flex items-center gap-4 px-4 border-b border-foreground/[0.05]"
             style={{ paddingTop: 12, paddingBottom: 12 }}
           >
             <div className={cn(sk, 'h-3 w-10 shrink-0')} />
@@ -479,7 +479,7 @@ function RewardsSkeleton() {
           {[0, 1].map(i => (
             <div
               key      ={i}
-              className="flex items-center gap-4 px-4 border-b border-white/[0.04]"
+              className="flex items-center gap-4 px-4 border-b border-foreground/[0.04]"
               style={{ paddingTop: 14, paddingBottom: 14 }}
             >
               <div className={cn(sk, 'h-4 w-4 shrink-0')} />
@@ -699,8 +699,8 @@ export default function RewardsPage() {
 
       {/* - page header - */}
       <div className="flex items-center gap-2.5">
-        <Gift size={18} color="rgba(255,255,255,0.5)" />
-        <span className="text-base font-medium text-white/80" style={{ letterSpacing: '-0.3px' }}>
+        <Gift size={18} className="text-foreground/50" color="currentColor" />
+        <span className="text-base font-medium text-foreground/80" style={{ letterSpacing: '-0.3px' }}>
           Rewards
         </span>
       </div>
@@ -818,17 +818,17 @@ export default function RewardsPage() {
                 barCategoryGap="30%"
                 onMouseLeave={() => set_active_bar_idx(null)}
               >
-                <CartesianGrid vertical={false} stroke="rgba(255,255,255,0.04)" />
+                <CartesianGrid vertical={false} stroke="rgba(128,128,128,0.15)" />
                 <XAxis
                   dataKey   ="date"
-                  tick      ={{ fill: 'rgba(255,255,255,0.3)', fontSize: 10 }}
+                  tick      ={{ fill: 'rgba(128,128,128,0.6)', fontSize: 10 }}
                   axisLine  ={false}
                   tickLine  ={false}
                   tickMargin={8}
                 />
                 <RechartsTooltip
                   content={<BarTooltip />}
-                  cursor={{ fill: 'rgba(255,255,255,0.03)', radius: 4 }}
+                  cursor={{ fill: 'rgba(128,128,128,0.08)', radius: 4 }}
                 />
                 <Bar
                   dataKey   ="finished"
@@ -1053,7 +1053,7 @@ export default function RewardsPage() {
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-foreground/90" style={{ letterSpacing: '-0.2px' }}>{rw.name}</p>
                       <div className="flex items-center gap-1 mt-0.5">
-                        <LinkRound size={10} color="rgba(255,255,255,0.2)" />
+                        <LinkRound size={10} className="text-foreground/20" color="currentColor" />
                         <span className="text-[11px] text-foreground/30 truncate">{rw.link}</span>
                       </div>
                     </div>
@@ -1158,7 +1158,7 @@ export default function RewardsPage() {
                                       :                       'text-amber-400',
                                     )}>{cp.canceled.toLocaleString()}</span>
                                   </div>
-                                  <div className="mt-1.5 h-1 w-32 rounded-full overflow-hidden flex bg-white/[0.06]">
+                                  <div className="mt-1.5 h-1 w-32 rounded-full overflow-hidden flex bg-foreground/[0.06]">
                                     <div className="h-full bg-emerald-500" style={{ width: `${done_pct}%` }} />
                                     <div className="h-full bg-rose-500"    style={{ width: `${cancel_pct}%` }} />
                                   </div>
@@ -1168,7 +1168,7 @@ export default function RewardsPage() {
                               {/* - avg time - */}
                               <Table.Cell>
                                 <div className="flex items-center gap-1.5">
-                                  <Hourglass size={12} color="rgba(255,255,255,0.3)" />
+                                  <Hourglass size={12} className="text-foreground/30" color="currentColor" />
                                   <span className="text-xs text-foreground/50 whitespace-nowrap">{fmt_time(cp.avg_time_s)}</span>
                                 </div>
                               </Table.Cell>
@@ -1314,7 +1314,7 @@ export default function RewardsPage() {
           </>
         }
       >
-        <div className="flex flex-col gap-4 [&_input:focus]:ring-0 [&_input:focus]:!border-white/[0.08]">
+        <div className="flex flex-col gap-4 [&_input:focus]:ring-0 [&_input:focus]:!border-foreground/[0.08]">
 
           <div className="flex flex-col gap-1.5">
             <label className="text-xs text-foreground/50">Reward Name</label>
@@ -1332,7 +1332,7 @@ export default function RewardsPage() {
             <Dropdown>
               <Button
                 variant  ="secondary"
-                className="w-full justify-between text-sm font-normal px-3 h-9 border border-white/[0.08]"
+                className="w-full justify-between text-sm font-normal px-3 h-9 border border-foreground/[0.08]"
               >
                 <span className="truncate text-foreground/60">
                   {create_rw_project_id

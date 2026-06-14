@@ -40,7 +40,7 @@ const __C = {
   ops   : '#9aa0aa',
 }
 
-const __dot = '!h-1.5 !w-1.5 !min-w-0 !rounded-full !border-0 !bg-white/20'
+const __dot = '!h-1.5 !w-1.5 !min-w-0 !rounded-full !border-0 !bg-foreground/20'
 
 // - role-tinted card: faint accent wash + accent-tinted border, leading accent dot. NO side-stripe.   - \\
 function FlowNode({ data }: NodeProps<Node<flow_node_data>>) {
@@ -49,7 +49,7 @@ function FlowNode({ data }: NodeProps<Node<flow_node_data>>) {
     <div
       className="w-[158px] rounded-[10px] border px-3 py-2.5"
       style    ={{
-        background  : `color-mix(in oklab, ${data.accent} 7%, #111116)`,
+        background  : `color-mix(in oklab, ${data.accent} 7%, var(--heroui-surface))`,
         borderColor : `color-mix(in oklab, ${data.accent} 24%, transparent)`,
         boxShadow   : '0 1px 2px rgba(0,0,0,0.4)',
       }}
@@ -58,11 +58,11 @@ function FlowNode({ data }: NodeProps<Node<flow_node_data>>) {
       <Handle id="l" type="target" position={Position.Left}   className={__dot} />
       <div className="flex items-center gap-2">
         <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: data.accent, boxShadow: `0 0 6px ${data.accent}` }} />
-        <span className="text-[12.5px] font-medium leading-none text-white/90">{data.title}</span>
+        <span className="text-[12.5px] font-medium leading-none text-foreground/90">{data.title}</span>
       </div>
-      {data.sub && <p className="mt-1.5 text-[10.5px] leading-snug text-white/40">{data.sub}</p>}
+      {data.sub && <p className="mt-1.5 text-[10.5px] leading-snug text-foreground/40">{data.sub}</p>}
       {data.lines?.map((l, i) => (
-        <p key={i} className="mt-1 text-[10.5px] leading-snug tabular-nums text-white/55">{l}</p>
+        <p key={i} className="mt-1 text-[10.5px] leading-snug tabular-nums text-foreground/55">{l}</p>
       ))}
       <Handle id="r" type="source" position={Position.Right}  className={__dot} />
       <Handle id="b" type="source" position={Position.Bottom} className={__dot} />
@@ -75,7 +75,7 @@ function FlowNode({ data }: NodeProps<Node<flow_node_data>>) {
 function LaneNode({ data }: NodeProps<Node<lane_node_data>>) {
 
   return (
-    <div className="select-none text-[11px] font-medium text-white/25" style={{ letterSpacing: '0.04em' }}>
+    <div className="select-none text-[11px] font-medium text-foreground/25" style={{ letterSpacing: '0.04em' }}>
       {data.label}
     </div>
   )
@@ -131,7 +131,7 @@ function build_nodes(p: flow_props): Node<flow_node_data | lane_node_data>[] {
 
 function edge(id: string, source: string, target: string, opts?: { label?: string; animated?: boolean; sh?: string; th?: string; dashed?: boolean; color?: string }): Edge {
 
-  const __color = opts?.color ?? 'rgba(255,255,255,0.16)'
+  const __color = opts?.color ?? 'color-mix(in srgb, currentColor 16%, transparent)'
   return {
     id,
     source,
@@ -141,8 +141,8 @@ function edge(id: string, source: string, target: string, opts?: { label?: strin
     animated    : opts?.animated ?? false,
     label       : opts?.label,
     labelShowBg : true,
-    labelStyle  : { fill: 'rgba(255,255,255,0.6)', fontSize: 10, fontWeight: 500 },
-    labelBgStyle: { fill: '#0c0c11', fillOpacity: 0.85 },
+    labelStyle  : { fill: 'color-mix(in srgb, currentColor 60%, transparent)', fontSize: 10, fontWeight: 500 },
+    labelBgStyle: { fill: 'var(--heroui-background)', fillOpacity: 0.85 },
     labelBgPadding: [5, 2],
     labelBgBorderRadius: 4,
     style       : { stroke: __color, strokeWidth: 1.4, strokeDasharray: opts?.dashed ? '5 4' : undefined },
@@ -178,7 +178,7 @@ const __edges: Edge[] = [
 export default function RedisFlow(props: flow_props) {
 
   return (
-    <div className="h-[600px] overflow-hidden rounded-2xl border border-white/[0.06]" style={{ background: '#0a0a0e' }}>
+    <div className="h-[600px] overflow-hidden rounded-2xl border border-foreground/[0.06] bg-background">
       <ReactFlow
         nodes              ={build_nodes(props)}
         edges              ={__edges}
@@ -192,12 +192,12 @@ export default function RedisFlow(props: flow_props) {
         elementsSelectable ={false}
         proOptions         ={{ hideAttribution: true }}
       >
-        <Background color="rgba(255,255,255,0.045)" gap={24} size={1} />
-        <Controls showInteractive={false} className="!gap-px !rounded-lg !border !border-white/10 !shadow-none [&_button]:!border-white/5 [&_button]:!bg-[#15151b] [&_button:hover]:!bg-[#1d1d24] [&_button]:!fill-white/55" />
+        <Background color="color-mix(in srgb, currentColor 4.5%, transparent)" gap={24} size={1} />
+        <Controls showInteractive={false} className="!gap-px !rounded-lg !border !border-foreground/10 !shadow-none [&_button]:!border-foreground/5 [&_button]:!bg-surface [&_button:hover]:!bg-default [&_button]:!fill-foreground/55" />
         <Panel position="top-right">
-          <div className="flex items-center gap-3 rounded-lg border border-white/[0.07] bg-[#101015]/80 px-2.5 py-1.5 text-[10.5px] text-white/45 backdrop-blur-sm">
-            <span className="flex items-center gap-1.5"><span className="h-px w-4 bg-white/45" />live</span>
-            <span className="flex items-center gap-1.5"><span className="h-px w-4 border-t border-dashed border-white/45" />lifecycle</span>
+          <div className="flex items-center gap-3 rounded-lg border border-foreground/[0.07] bg-background/80 px-2.5 py-1.5 text-[10.5px] text-foreground/45 backdrop-blur-sm">
+            <span className="flex items-center gap-1.5"><span className="h-px w-4 bg-foreground/45" />live</span>
+            <span className="flex items-center gap-1.5"><span className="h-px w-4 border-t border-dashed border-foreground/45" />lifecycle</span>
           </div>
         </Panel>
       </ReactFlow>

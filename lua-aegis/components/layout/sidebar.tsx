@@ -64,8 +64,8 @@ function SubLink({ item }: { item: resolved_sub_item }) {
       className={cn(
         'sidebar-sub-row flex items-center gap-2 pl-5 pr-3 py-1.5 rounded-lg text-[12.5px] font-normal transition-colors',
         item.active
-          ? 'text-white/85'
-          : 'text-white/45 hover:text-white/75',
+          ? 'text-foreground/85'
+          : 'text-foreground/45 hover:text-foreground/75',
       )}
     >
       <SubItemConnector className={cn('shrink-0', item.active ? 'opacity-80' : 'opacity-60')} />
@@ -116,7 +116,7 @@ function ProfileHero() {
             className ="absolute inset-0 w-full h-full rounded-2xl object-cover scale-125 opacity-35 blur-[10px]"
           />
         )}
-        <div className="relative w-16 h-16 rounded-2xl overflow-hidden bg-white/6 flex items-center justify-center transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.04]">
+        <div className="relative w-16 h-16 rounded-2xl overflow-hidden bg-foreground/[0.06] flex items-center justify-center transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.04]">
           {avatar_url ? (
             <img
               src      ={avatar_url}
@@ -126,19 +126,19 @@ function ProfileHero() {
               className="w-full h-full object-cover"
             />
           ) : (
-            <span className="text-xl text-white/35 font-medium">
+            <span className="text-xl text-foreground/35 font-medium">
               {user.username[0]?.toUpperCase() ?? '?'}
             </span>
           )}
         </div>
       </div>
       <div className="min-w-0">
-        <p className="text-[20px] font-medium text-white/90 truncate group-hover:text-white transition-colors" style={{ letterSpacing: '-0.25px' }}>
+        <p className="text-[20px] font-medium text-foreground/90 truncate group-hover:text-foreground transition-colors" style={{ letterSpacing: '-0.25px' }}>
           {user.username}
         </p>
         <div className="flex items-center gap-2 mt-1.5">
           {user.handle && user.handle !== user.username && (
-            <span className="text-[13px] text-white/40 truncate min-w-0">{user.handle}</span>
+            <span className="text-[13px] text-foreground/40 truncate min-w-0">{user.handle}</span>
           )}
           <Chip variant="soft" size="sm" className="shrink-0">{get_plan(user)}</Chip>
         </div>
@@ -179,7 +179,7 @@ function SidebarInner() {
           <div key={item.href}>
             {item.section_title && (
               <div className={cn('px-3 pb-1', idx > 0 ? 'pt-5' : 'pt-0')}>
-                <span className="text-[10px] font-medium text-white/40 tracking-wide">
+                <span className="text-[10px] font-medium text-foreground/40 tracking-wide">
                   {item.section_title}
                 </span>
               </div>
@@ -194,7 +194,7 @@ function SidebarInner() {
                 size="sm"
                 className={cn(
                   'w-full justify-start font-normal transition-colors duration-200',
-                  active ? 'text-white' : 'text-white/50',
+                  active ? 'text-foreground' : 'text-foreground/50',
                 )}
               >
                 {item.icon(active)}
@@ -307,7 +307,7 @@ export function MobileTrigger({ items }: { items: nav_item[] }) {
                       <div key={item.href}>
                         {item.section_title && (
                           <p className={cn(
-                            'px-3 pb-1 text-[11px] font-medium text-white/40 tracking-wide',
+                            'px-3 pb-1 text-[11px] font-medium text-foreground/40 tracking-wide',
                             idx > 0 ? 'pt-4' : 'pt-2',
                           )}>
                             {item.section_title}
@@ -319,8 +319,8 @@ export function MobileTrigger({ items }: { items: nav_item[] }) {
                           className={cn(
                             'flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-[14px] font-normal transition-colors',
                             is_active
-                              ? 'bg-white/7 text-white'
-                              : 'text-white/50 hover:bg-white/4 hover:text-white/70',
+                              ? 'bg-foreground/[0.07] text-foreground'
+                              : 'text-foreground/50 hover:bg-foreground/[0.04] hover:text-foreground/70',
                           )}
                         >
                           {item.icon(is_active)}

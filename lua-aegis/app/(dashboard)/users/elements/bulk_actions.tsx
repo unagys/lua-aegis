@@ -73,12 +73,12 @@ export function BulkActionBar({ count, onAction, onClear }: bulk_action_bar_prop
           exit      ={{ opacity: 0, y: 16, scale: 0.97 }}
           transition={{ type: 'spring', stiffness: 320, damping: 32 }}
         >
-          <div className="pointer-events-auto flex items-center gap-1 max-w-full overflow-x-auto scrollbar-hide rounded-full bg-[#0c0c0e]/95 backdrop-blur border border-white/10 shadow-[0_8px_24px_-4px_rgba(0,0,0,0.6)] pl-4 pr-2 py-1.5">
+          <div className="pointer-events-auto flex items-center gap-1 max-w-full overflow-x-auto scrollbar-hide rounded-full bg-background/95 backdrop-blur border border-foreground/10 shadow-[0_8px_24px_-4px_rgba(0,0,0,0.6)] pl-4 pr-2 py-1.5">
 
-            <span className="text-[13px] text-white/70 font-medium whitespace-nowrap shrink-0 pr-1">
+            <span className="text-[13px] text-foreground/70 font-medium whitespace-nowrap shrink-0 pr-1">
               {count} selected
             </span>
-            <div className="h-4 w-px bg-white/10 shrink-0 mx-0.5" />
+            <div className="h-4 w-px bg-foreground/10 shrink-0 mx-0.5" />
 
             {__actions.map(({ kind, label, tip, Icon, danger }) => (
               <div
@@ -89,7 +89,7 @@ export function BulkActionBar({ count, onAction, onClear }: bulk_action_bar_prop
               >
                 {/* hover tooltip — explains what the action does */}
                 {hovered === kind && (
-                  <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2.5 py-1.5 rounded-xl bg-[#161618] border border-white/10 shadow-[0_4px_12px_-2px_rgba(0,0,0,0.6)] text-[11px] text-white/80 whitespace-nowrap pointer-events-none z-20">
+                  <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2.5 py-1.5 rounded-xl bg-surface border border-foreground/10 shadow-[0_4px_12px_-2px_rgba(0,0,0,0.6)] text-[11px] text-foreground/80 whitespace-nowrap pointer-events-none z-20">
                     {tip}
                   </div>
                 )}
@@ -106,12 +106,12 @@ export function BulkActionBar({ count, onAction, onClear }: bulk_action_bar_prop
             ))}
 
             {/* clear — pure X glyph at the right, no circle */}
-            <div className="h-4 w-px bg-white/10 shrink-0 mx-0.5" />
+            <div className="h-4 w-px bg-foreground/10 shrink-0 mx-0.5" />
             <button
               type      ="button"
               aria-label="Clear selection"
               onClick   ={onClear}
-              className ="shrink-0 flex items-center justify-center px-1.5 text-white/40 hover:text-white transition-colors"
+              className ="shrink-0 flex items-center justify-center px-1.5 text-foreground/40 hover:text-foreground transition-colors"
             >
               <Xmark className="w-4 h-4" />
             </button>

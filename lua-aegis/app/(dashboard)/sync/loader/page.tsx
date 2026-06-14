@@ -427,8 +427,8 @@ export default function LoaderPage() {
 
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h1 className="text-lg font-semibold text-white" style={{ letterSpacing: '-0.3px' }}>Loader</h1>
-          <p className="mt-1 text-[13px] text-white/55">Build, stage, and publish the loader served to your executors.</p>
+          <h1 className="text-lg font-semibold text-foreground" style={{ letterSpacing: '-0.3px' }}>Loader</h1>
+          <p className="mt-1 text-[13px] text-foreground/55">Build, stage, and publish the loader served to your executors.</p>
         </div>
         <Button size="sm" variant="secondary" isDisabled={busy === 'rebuild'} onPress={() => void rebuild()}>
           {busy === 'rebuild' ? 'Rebuilding…' : 'Rebuild now'}
@@ -497,7 +497,7 @@ export default function LoaderPage() {
                         <Table.Cell><span className="text-foreground/60">{is_auto_note(b.note) ? '—' : (b.note || '—')}</span></Table.Cell>
                         <Table.Cell>
                           <Button isIconOnly size="sm" variant="ghost" aria-label="Details" onPress={() => open_detail(b)}>
-                            <PenNewSquare size={15} color="rgba(255,255,255,0.55)" />
+                            <PenNewSquare size={15} color="currentColor" className="text-foreground/55" />
                           </Button>
                         </Table.Cell>
                       </Table.Row>
@@ -532,12 +532,12 @@ export default function LoaderPage() {
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="flex flex-col gap-1.5">
-                <label className="text-[11px] text-white/50">Scripts</label>
-                <Input value={scripts_text} onChange={e => { set_scripts_text((e as React.ChangeEvent<HTMLInputElement>).target.value); set_scope_dirty(true) }} placeholder="script-uuid" aria-label="Scripts" className="bg-white/[0.06]" />
+                <label className="text-[11px] text-foreground/50">Scripts</label>
+                <Input value={scripts_text} onChange={e => { set_scripts_text((e as React.ChangeEvent<HTMLInputElement>).target.value); set_scope_dirty(true) }} placeholder="script-uuid" aria-label="Scripts" className="bg-foreground/[0.06]" />
               </div>
               <div className="flex flex-col gap-1.5">
-                <label className="text-[11px] text-white/50">Keys</label>
-                <Input value={keys_text} onChange={e => { set_keys_text((e as React.ChangeEvent<HTMLInputElement>).target.value); set_scope_dirty(true) }} placeholder="key-id" aria-label="Keys" className="bg-white/[0.06]" />
+                <label className="text-[11px] text-foreground/50">Keys</label>
+                <Input value={keys_text} onChange={e => { set_keys_text((e as React.ChangeEvent<HTMLInputElement>).target.value); set_scope_dirty(true) }} placeholder="key-id" aria-label="Keys" className="bg-foreground/[0.06]" />
               </div>
             </div>
             {scope_dirty && (
@@ -563,16 +563,16 @@ export default function LoaderPage() {
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div className="flex flex-col gap-1.5">
-                <label className="text-[11px] text-white/50">Scripts</label>
-                <Input value={dev_scripts} onChange={e => { set_dev_scripts((e as React.ChangeEvent<HTMLInputElement>).target.value); set_dev_dirty(true) }} placeholder="script-uuid" aria-label="Dev scripts" className="bg-white/[0.06]" />
+                <label className="text-[11px] text-foreground/50">Scripts</label>
+                <Input value={dev_scripts} onChange={e => { set_dev_scripts((e as React.ChangeEvent<HTMLInputElement>).target.value); set_dev_dirty(true) }} placeholder="script-uuid" aria-label="Dev scripts" className="bg-foreground/[0.06]" />
               </div>
               <div className="flex flex-col gap-1.5">
-                <label className="text-[11px] text-white/50">Keys</label>
-                <Input value={dev_keys} onChange={e => { set_dev_keys((e as React.ChangeEvent<HTMLInputElement>).target.value); set_dev_dirty(true) }} placeholder="key-id" aria-label="Dev keys" className="bg-white/[0.06]" />
+                <label className="text-[11px] text-foreground/50">Keys</label>
+                <Input value={dev_keys} onChange={e => { set_dev_keys((e as React.ChangeEvent<HTMLInputElement>).target.value); set_dev_dirty(true) }} placeholder="key-id" aria-label="Dev keys" className="bg-foreground/[0.06]" />
               </div>
               <div className="flex flex-col gap-1.5">
-                <label className="text-[11px] text-white/50">Roblox IDs</label>
-                <Input value={dev_roblox} onChange={e => { set_dev_roblox((e as React.ChangeEvent<HTMLInputElement>).target.value); set_dev_dirty(true) }} placeholder="any" aria-label="Dev roblox IDs" className="bg-white/[0.06]" />
+                <label className="text-[11px] text-foreground/50">Roblox IDs</label>
+                <Input value={dev_roblox} onChange={e => { set_dev_roblox((e as React.ChangeEvent<HTMLInputElement>).target.value); set_dev_dirty(true) }} placeholder="any" aria-label="Dev roblox IDs" className="bg-foreground/[0.06]" />
               </div>
             </div>
             {dev_dirty && (
@@ -581,9 +581,9 @@ export default function LoaderPage() {
               </div>
             )}
 
-            <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-4">
+            <div className="flex flex-wrap items-center gap-2 border-t border-foreground/[0.06] pt-4">
               <Button size="sm" variant="secondary" onPress={() => __luraph_modal.open()}>
-                <Command size={14} weight="Linear" color="rgba(255,255,255,0.55)" />
+                <Command size={14} weight="Linear" color="currentColor" className="text-foreground/55" />
                 <span>Luraph settings</span>
               </Button>
               {dev?.dev_version != null ? (
@@ -598,16 +598,16 @@ export default function LoaderPage() {
               )}
             </div>
 
-            <div className="space-y-2 border-t border-white/[0.06] pt-4">
+            <div className="space-y-2 border-t border-foreground/[0.06] pt-4">
               <div className="flex items-center justify-between">
-                <label className="text-[11px] text-white/50">Dev snippet</label>
+                <label className="text-[11px] text-foreground/50">Dev snippet</label>
                 <Button size="sm" variant="secondary" isDisabled={busy === 'dev-token' || !dev?.enabled || !dev?.script_ids?.length} onPress={() => void gen_dev_token()}>
                   {busy === 'dev-token' ? 'Generating…' : 'Generate'}
                 </Button>
               </div>
               {dev_snippet && (
                 <div className="space-y-1.5">
-                  <div className="rounded-lg bg-white/[0.04] px-3 py-2 font-mono text-[11px] break-all text-foreground/70">{dev_snippet}</div>
+                  <div className="rounded-lg bg-foreground/[0.04] px-3 py-2 font-mono text-[11px] break-all text-foreground/70">{dev_snippet}</div>
                   <div className="flex items-center justify-between gap-3">
                     <span className="text-[11px] text-foreground/35">Replace YOUR_SCRIPT_KEY. Expires in 1 hour.</span>
                     <CopyButton text={dev_snippet} variant="dark" />
@@ -627,9 +627,9 @@ export default function LoaderPage() {
           <div className="p-5 space-y-4">
 
           <div className="flex flex-wrap items-center gap-2">
-            <InputGroup className="flex-1 min-w-[200px] bg-white/[0.06] hover:bg-white/[0.08]">
+            <InputGroup className="flex-1 min-w-[200px] bg-foreground/[0.06] hover:bg-foreground/[0.08]">
               <InputGroup.Prefix>
-                <Magnifer size={15} color="rgba(255,255,255,0.4)" />
+                <Magnifer size={15} color="currentColor" className="text-foreground/40" />
               </InputGroup.Prefix>
               <InputGroup.Input
                 value      ={search}
@@ -671,7 +671,7 @@ export default function LoaderPage() {
             </UITooltip>
           </div>
 
-          <div className="relative overflow-hidden rounded-2xl bg-white/[0.03]">
+          <div className="relative overflow-hidden rounded-2xl bg-foreground/[0.03]">
             <ScrollShadow
               ref      ={__scroll_ref}
               onScroll ={recompute_scroll}
@@ -679,7 +679,7 @@ export default function LoaderPage() {
               className="console-mono h-[46vh] text-[12px] leading-relaxed"
             >
               {__view_lines.map(l => (
-                <div key={l.__k} className={cn('flex gap-2 px-3 py-0.5 hover:bg-white/[0.02]', l.__fresh && 't-logline')}>
+                <div key={l.__k} className={cn('flex gap-2 px-3 py-0.5 hover:bg-foreground/[0.02]', l.__fresh && 't-logline')}>
                   <span className="shrink-0 text-foreground/25 tabular-nums">{fmt_clock(l.ts)}</span>
                   <span className="shrink-0 text-sky-300/70">[{l.tag}]</span>
                   {l.session_id && <span className="shrink-0 text-foreground/35">{l.session_id.slice(0, 8)}</span>}
@@ -696,7 +696,7 @@ export default function LoaderPage() {
             {__view_lines.length === 0 && (
               <div className="pointer-events-none absolute inset-0 grid place-items-center" style={{ fontFamily: 'var(--font-sans)' }}>
                 <div className="flex flex-col items-center gap-2 text-foreground/40">
-                  <Command size={28} weight="Linear" color="rgba(255,255,255,0.4)" />
+                  <Command size={28} weight="Linear" color="currentColor" className="text-foreground/40" />
                   <p className="text-[14px]">{(testing?.enabled || dev?.enabled) ? 'Waiting for sessions' : 'Off'}</p>
                 </div>
               </div>
@@ -706,7 +706,7 @@ export default function LoaderPage() {
               <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
                 <button
                   onClick  ={jump_to_bottom}
-                  className="pointer-events-auto inline-flex items-center gap-1.5 h-7 pl-2.5 pr-3 rounded-full bg-white/[0.08] backdrop-blur-md border border-white/[0.14] text-foreground/90 text-[12px] font-medium shadow-lg shadow-black/40 transition-colors hover:bg-white/[0.14]"
+                  className="pointer-events-auto inline-flex items-center gap-1.5 h-7 pl-2.5 pr-3 rounded-full bg-foreground/[0.08] backdrop-blur-md border border-foreground/[0.14] text-foreground/90 text-[12px] font-medium shadow-lg shadow-black/40 transition-colors hover:bg-foreground/[0.14]"
                 >
                   <AltArrowDown size={13} weight="Linear" color="currentColor" />
                   {unseen} new {unseen === 1 ? 'log' : 'logs'}
@@ -789,7 +789,7 @@ export default function LoaderPage() {
                 onChange   ={e => set_note_draft((e as React.ChangeEvent<HTMLInputElement>).target.value)}
                 placeholder="e.g. anti-tamper fix, base_url bump…"
                 aria-label ="Loader note"
-                className  ="w-full bg-white/[0.06] hover:bg-white/[0.08]"
+                className  ="w-full bg-foreground/[0.06] hover:bg-foreground/[0.08]"
               />
               <div className="flex justify-end">
                 <Button size="sm" variant="secondary" isDisabled={busy === `note:${detail.version}` || note_draft === (detail.note ?? '')} onPress={() => save_note()}>
@@ -799,7 +799,7 @@ export default function LoaderPage() {
             </div>
 
             {/* actions */}
-            <div className="flex flex-wrap gap-2 border-t border-white/[0.06] pt-4">
+            <div className="flex flex-wrap gap-2 border-t border-foreground/[0.06] pt-4">
               {detail.status === 'pending' && (
                 <Button size="sm" variant="primary" isDisabled={busy === `promote:${detail.version}`} onPress={() => void make_live('promote', detail.version).then(ok => { if (ok) __detail_modal.close() })}>
                   {busy === `promote:${detail.version}` ? 'Updating…' : 'Promote (go live)'}

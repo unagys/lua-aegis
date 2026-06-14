@@ -95,7 +95,7 @@ export function LogPagination({ state }: LogPaginationProps) {
           onSelectionChange={key => { if (key) set_page_size(Number(key)) }}
           className="w-32 min-w-0"
         >
-          <Select.Trigger className="bg-white/[0.06] hover:bg-white/[0.09] whitespace-nowrap">
+          <Select.Trigger className="bg-foreground/[0.06] hover:bg-foreground/[0.09] whitespace-nowrap">
             <Select.Value />
             <Select.Indicator />
           </Select.Trigger>

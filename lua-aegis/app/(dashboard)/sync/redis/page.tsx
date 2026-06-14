@@ -513,7 +513,7 @@ export default function RedisPage() {
     <div className="space-y-6">
 
       <SectionHeader
-        icon ={<ServerSquare size={18} color="rgba(255,255,255,0.5)" weight="Bold" />}
+        icon ={<ServerSquare size={18} color="currentColor" weight="Bold" className="text-foreground/50" />}
         title="Redis"
         right={
           __h
@@ -564,7 +564,7 @@ export default function RedisPage() {
                 <div className="flex items-center gap-3">
                   <ProgressBar
                     aria-label="Redis memory used" value={__mem_pct} minValue={0} maxValue={100}
-                    className ={cn('flex-1 min-w-0 [&_[data-slot=track]]:h-1.5 [&_[data-slot=track]]:rounded-full [&_[data-slot=track]]:bg-white/[0.06] [&_[data-slot=fill]]:rounded-full [&_[data-slot=fill]]:transition-[width] [&_[data-slot=fill]]:duration-500', __mem_fill)}
+                    className ={cn('flex-1 min-w-0 [&_[data-slot=track]]:h-1.5 [&_[data-slot=track]]:rounded-full [&_[data-slot=track]]:bg-foreground/[0.06] [&_[data-slot=fill]]:rounded-full [&_[data-slot=fill]]:transition-[width] [&_[data-slot=fill]]:duration-500', __mem_fill)}
                   >
                     <ProgressBar.Track><ProgressBar.Fill /></ProgressBar.Track>
                   </ProgressBar>
@@ -721,7 +721,7 @@ export default function RedisPage() {
                         <button
                           type   ="button"
                           onClick={() => __ks_toggle(f.folder)}
-                          className="group flex w-full items-center gap-2.5 px-2.5 py-2.5 rounded-lg text-left transition-[background-color,transform] duration-150 ease-out hover:bg-white/[0.04] active:scale-[0.99]"
+                          className="group flex w-full items-center gap-2.5 px-2.5 py-2.5 rounded-lg text-left transition-[background-color,transform] duration-150 ease-out hover:bg-foreground/[0.04] active:scale-[0.99]"
                         >
                           <span className="text-foreground/30 transition-transform duration-200 ease-out" style={{ transform: __open ? 'rotate(0deg)' : 'rotate(-90deg)' }}>
                             <AltArrowDown size={14} weight="Bold" />
@@ -739,8 +739,8 @@ export default function RedisPage() {
                           <div className="overflow-hidden">
                             <div className="pt-0.5">
                               {f.children.map(c => (
-                                <div key={c.name} className="flex items-center gap-2.5 py-2 pr-2.5 pl-10 rounded-lg transition-colors duration-150 hover:bg-white/[0.03]">
-                                  <DocumentText size={16} color="rgba(255,255,255,0.4)" weight="Bold" />
+                                <div key={c.name} className="flex items-center gap-2.5 py-2 pr-2.5 pl-10 rounded-lg transition-colors duration-150 hover:bg-foreground/[0.03]">
+                                  <DocumentText size={16} color="currentColor" weight="Bold" className="text-foreground/40" />
                                   <span className="flex-1 truncate text-[13px] text-foreground/65">{c.label}</span>
                                   <span className="w-16 shrink-0 text-right text-[12px] tabular-nums text-foreground/30">{fmt_num(c.count)} keys</span>
                                   <span className="w-20 shrink-0 text-right text-[13px] tabular-nums text-foreground/45">{fmt_bytes(c.bytes)}</span>
@@ -754,8 +754,8 @@ export default function RedisPage() {
                   })}
 
                   {__ks_tree.standalone.map(c => (
-                    <div key={c.name} className="flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-colors duration-150 hover:bg-white/[0.03]">
-                      <DocumentText size={18} color="rgba(255,255,255,0.4)" weight="Bold" />
+                    <div key={c.name} className="flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-colors duration-150 hover:bg-foreground/[0.03]">
+                      <DocumentText size={18} color="currentColor" weight="Bold" className="text-foreground/40" />
                       <span className="flex-1 truncate text-[13px] text-foreground/85">{c.label}</span>
                       <span className="w-16 shrink-0 text-right text-[12px] tabular-nums text-foreground/35">{fmt_num(c.count)} keys</span>
                       <span className="w-20 shrink-0 text-right text-[13px] tabular-nums text-foreground/55">{fmt_bytes(c.bytes)}</span>

@@ -1,11 +1,20 @@
 import type { Metadata }     from 'next'
 import localFont              from 'next/font/local'
+import { cookies }            from 'next/headers'
 import { TopbarProvider }     from '@/components/layout/topbar'
 import { ToastProvider }      from '@hui-component/toast'
 import { SystemGuard }        from '@/components/layout/system_guard'
 import { ConsoleSilencer }    from '@/components/system/console_silencer'
+import { ThemeProvider }      from '@/components/layout/theme'
+import { __THEME_COOKIE,
+         parse_theme_pref }   from '@/lib/theme_cookie'
 import { get_session_user }   from '@core/security/session'
 import './globals.css'
+
+// - no-flash theme bootstrap: runs synchronously before first paint. reads the theme cookie, falls - \\
+// - back to the OS preference when it's 'system' / absent, and writes the resolved .light/.dark     - \\
+// - class onto <html>. dashboard-only: marketing + auth subtrees force their own .dark wrapper.     - \\
+const __theme_boot = `!function(){try{var e=document.documentElement,m=document.cookie.match(/(?:^|;\\s*)__atmc__theme=([^;]+)/),p=m?decodeURIComponent(m[1]):"system",d="dark"===p||("light"!==p&&window.matchMedia("(prefers-color-scheme: dark)").matches);e.classList.remove("light","dark");e.classList.add(d?"dark":"light")}catch(t){}}()`
 
 // - cache-bust epoch: changing this value forces Turbopack to regenerate ALL chunk hashes because    - \\
 // - the root layout transitively imports everything. used to invalidate browser-cached 404 entries   - \\
@@ -55,16 +64,25 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   // - read session on server — topbar rendered with correct user, zero flash - \\
   const initial_user = await get_session_user()
 
+  // - seed the theme from the cookie so the server-rendered <html> class matches the no-flash    - \\
+  // - script. 'system' (and first-visit) render dark on the server, then the script + ThemeProvider - \\
+  // - correct to the OS preference before paint. - \\
+  const __theme_pref = parse_theme_pref((await cookies()).get(__THEME_COOKIE)?.value)
+  const __html_class = __theme_pref === 'light' ? 'light' : 'dark'
+
   return (
-    <html lang="en" className={`dark ${__font.variable}`} suppressHydrationWarning>
-      <body className="font-sans antialiased">
+    <html lang="en" className={`${__html_class} ${__font.variable}`} suppressHydrationWarning>
+      <body className="font-sans antialiased bg-background text-foreground">
+        <script dangerouslySetInnerHTML={{ __html: __theme_boot }} />
         <ConsoleSilencer />
         <SystemGuard>
-          <TopbarProvider initial_user={initial_user}>
-            {/* - z-400 keeps the toast region above the user-detail modal (backdrop=z-299, content=z-300) - */}
-            <ToastProvider className="z-400" />
-            {children}
-          </TopbarProvider>
+          <ThemeProvider initial={__theme_pref}>
+            <TopbarProvider initial_user={initial_user}>
+              {/* - z-400 keeps the toast region above the user-detail modal (backdrop=z-299, content=z-300) - */}
+              <ToastProvider className="z-400" />
+              {children}
+            </TopbarProvider>
+          </ThemeProvider>
         </SystemGuard>
       </body>
     </html>

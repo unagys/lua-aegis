@@ -468,7 +468,9 @@ function DashboardShell({
   // - layouts inside (e.g. the marketing navbar). a plain div keeps fixed/sticky relative to the         - \\
   // - viewport. the push-drawer transform only matters on dashboard routes, so it stays scoped there.    - \\
   if (!is_dashboard) {
-    return <div className="relative min-h-screen bg-[#0c0c0e]">{children}</div>
+    // - non-dashboard routes (marketing + auth) stay dark regardless of the user's dashboard theme: - \\
+    // - force `.dark` here so HeroUI tokens resolve dark even when <html> is .light. - \\
+    return <div className="dark relative min-h-screen bg-[#0c0c0e]">{children}</div>
   }
 
   return (
@@ -486,7 +488,7 @@ function DashboardShell({
         ref      ={scroll_ref}
         onClick  ={open ? () => nav_state.close() : undefined}
         className={cn(
-          'bg-[#0c0c0e]',
+          'bg-background',
           open
             ? 'fixed inset-0 z-40 overflow-hidden cursor-pointer'
             : 'fixed inset-0 z-40 overflow-y-auto',
@@ -621,7 +623,7 @@ const UserSection = memo(function UserSection({
   if (!user) {
     return (
       <Link href="/login" className="hidden sm:block">
-        <button className="px-4 py-1.5 rounded-full text-[13px] font-semibold bg-white text-[#0f0f11] hover:bg-white/90 active:bg-white/80 transition-colors">
+        <button className="px-4 py-1.5 rounded-full text-[13px] font-semibold bg-foreground text-background hover:bg-foreground/90 active:bg-foreground/80 transition-colors">
           Sign in
         </button>
       </Link>
@@ -640,10 +642,10 @@ const UserSection = memo(function UserSection({
       {/* - user popover - */}
       <Popover>
         <Popover.Trigger>
-          <button aria-label={`User menu for ${user.username}`} className="flex items-center gap-2 px-1.5 py-1 rounded-full hover:bg-white/[0.05] transition-colors">
+          <button aria-label={`User menu for ${user.username}`} className="flex items-center gap-2 px-1.5 py-1 rounded-full text-foreground/70 hover:bg-foreground/[0.05] transition-colors">
             <AvatarImg avatar_url={avatar_url} username={user.username} size={24} />
-            <span className="text-xs text-white/70 font-medium pr-1 truncate max-w-[8rem]">{user.handle ?? user.username}</span>
-            <AltArrowDown size={14} color="rgba(255,255,255,0.4)" />
+            <span className="text-xs font-medium pr-1 truncate max-w-[8rem]">{user.handle ?? user.username}</span>
+            <AltArrowDown size={14} color="currentColor" className="opacity-60" />
           </button>
         </Popover.Trigger>
         <Popover.Content placement="bottom end" aria-label="User menu">
@@ -736,7 +738,7 @@ export function Topbar({
   const __is_landing  = pathname === '/'
   const __nav_surface = __is_landing
     ? 'border border-white/[0.08] bg-white/[0.04] backdrop-blur-xl backdrop-saturate-150 shadow-[0_8px_32px_rgba(0,0,0,0.45)]'
-    : 'border border-white/[0.09] bg-[#111113] shadow-[0_2px_24px_rgba(0,0,0,0.55)]'
+    : 'border border-foreground/[0.09] bg-surface shadow-[var(--topbar-shadow)]'
 
   return (
     <motion.header
@@ -746,6 +748,9 @@ export function Topbar({
       style={{ transformOrigin: '50% 50vh' }}
       className={cn(
         'fixed top-0 left-0 right-0 z-50 py-4',
+        // - marketing + auth topbar stays dark even when the dashboard theme is light (sibling of - \\
+        // - the force-dark DashboardShell branch, so it needs its own .dark on non-dashboard routes). - \\
+        !is_dashboard_drawer && 'dark',
         // - while the push drawer is open the topbar doesn't hide — it rides along with the page    - \\
         // - card (same spring x + scale + origin) so it stays pinned to the top of the scaled card. - \\
         // - made inert so a tap anywhere (incl. the topbar) closes the drawer; the scrim below dims - \\
@@ -785,8 +790,8 @@ export function Topbar({
 
           {/* - left: logo + brand - */}
           <Link href="/" className="flex items-center gap-2.5 pl-1 shrink-0">
-            <AegisLogo className="w-4 h-4 text-white" />
-            <span className="text-sm text-white/80" style={{ letterSpacing: '-0.1px', fontWeight: 600 }}>
+            <AegisLogo className="w-4 h-4 text-foreground" />
+            <span className="text-sm text-foreground/80" style={{ letterSpacing: '-0.1px', fontWeight: 600 }}>
               Lua Aegis
             </span>
           </Link>
@@ -803,7 +808,7 @@ export function Topbar({
           )}
 
           {/* - separator — desktop only - */}
-          <div className="mx-3.5 w-px h-4 hidden sm:block bg-white/[0.15] shrink-0" />
+          <div className="mx-3.5 w-px h-4 hidden sm:block bg-foreground/[0.15] shrink-0" />
 
           {/* - nav links — desktop only - */}
           <div className="hidden sm:flex items-center gap-0.5">
@@ -814,8 +819,8 @@ export function Topbar({
                 className={cn(
                   'px-3.5 py-1.5 rounded-full text-[13px] font-medium transition-all duration-150',
                   pathname.startsWith(link.href)
-                    ? 'text-white/90 bg-white/[0.1]'
-                    : 'text-white/45 hover:text-white/75 hover:bg-white/[0.05]',
+                    ? 'text-foreground/90 bg-foreground/[0.1]'
+                    : 'text-foreground/45 hover:text-foreground/75 hover:bg-foreground/[0.05]',
                 )}
               >
                 {link.label}
@@ -945,7 +950,7 @@ export function TrackerSidebar<T extends string = string>({
             <div key={item.id}>
               {item.section_title && (
                 <div className={cn('px-3 pb-1', idx > 0 ? 'pt-5' : 'pt-0')}>
-                  <span className="text-[10px] font-medium text-white/20 tracking-wide">
+                  <span className="text-[10px] font-medium text-foreground/20 tracking-wide">
                     {item.section_title}
                   </span>
                 </div>
@@ -955,8 +960,8 @@ export function TrackerSidebar<T extends string = string>({
                 className ={cn(
                   'w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm transition-all duration-150',
                   is_active
-                    ? 'bg-white/[0.08] text-white'
-                    : 'text-white/40 hover:bg-white/[0.04] hover:text-white/70',
+                    ? 'bg-foreground/[0.08] text-foreground'
+                    : 'text-foreground/40 hover:bg-foreground/[0.04] hover:text-foreground/70',
                 )}
               >
                 <div className="flex items-center gap-2.5">
@@ -1012,17 +1017,17 @@ export function TrackerMobileTrigger<T extends string = string>({
           open ? 'translate-y-0' : 'translate-y-full',
         )}
       >
-        <div className="flex justify-center pb-2 pt-3 rounded-t-3xl border-t border-x border-white/[0.08] bg-[#111113] shrink-0">
-          <div className="w-10 h-1 rounded-full bg-white/20" />
+        <div className="flex justify-center pb-2 pt-3 rounded-t-3xl border-t border-x border-foreground/[0.08] bg-surface shrink-0">
+          <div className="w-10 h-1 rounded-full bg-foreground/20" />
         </div>
-        <div className="border-x border-white/[0.08] bg-[#111113] px-4 pt-2 pb-10 space-y-1 overflow-y-auto">
+        <div className="border-x border-foreground/[0.08] bg-surface px-4 pt-2 pb-10 space-y-1 overflow-y-auto">
           {items.map((item, idx) => {
             const is_active = item.id === active
             return (
               <div key={item.id}>
                 {item.section_title && (
                   <div className={cn('px-4 pb-1', idx > 0 ? 'pt-4' : 'pt-0')}>
-                    <span className="text-[11px] font-medium text-white/20 tracking-wide">
+                    <span className="text-[11px] font-medium text-foreground/20 tracking-wide">
                       {item.section_title}
                     </span>
                   </div>
@@ -1032,8 +1037,8 @@ export function TrackerMobileTrigger<T extends string = string>({
                   className ={cn(
                     'w-full flex items-center gap-4 px-4 py-4 rounded-2xl text-base transition-colors',
                     is_active
-                      ? 'bg-white/[0.07] text-white'
-                      : 'text-white/40 hover:bg-white/[0.04] hover:text-white/70',
+                      ? 'bg-foreground/[0.07] text-foreground'
+                      : 'text-foreground/40 hover:bg-foreground/[0.04] hover:text-foreground/70',
                   )}
                 >
                   {item.icon(is_active)}
@@ -1051,15 +1056,15 @@ export function TrackerMobileTrigger<T extends string = string>({
     <div className="sm:hidden ml-auto">
       <button
         onClick   ={() => set_open(v => !v)}
-        className ="w-8 h-8 flex items-center justify-center rounded-xl hover:bg-white/[0.05] transition-colors"
+        className ="w-8 h-8 flex items-center justify-center rounded-xl hover:bg-foreground/[0.05] transition-colors"
         aria-label="Toggle navigation"
       >
         {open ? (
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" className="text-white/50">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" className="text-foreground/50">
             <path d="M2 2L12 12M12 2L2 12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/>
           </svg>
         ) : (
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" className="text-white/50">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" className="text-foreground/50">
             <path d="M2 3.5h10M2 7h10M2 10.5h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/>
           </svg>
         )}

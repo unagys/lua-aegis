@@ -64,9 +64,18 @@
     font-family: var(--font-sans);
   }
 
+  /* - theme-aware native chrome: scrollbars, form controls, etc. follow the .light/.dark class. - */
+  /* - --glow-rgb tints the cursor-follow glow (components/layout/cursor_glow.tsx) per theme:    - */
+  /* - periwinkle on dark, indigo-500 on light so the ring stays visible on a light surface.     - */
+  /* - --topbar-shadow: the floating topbar pill drop-shadow. dark = deep; light = soft + thin   - */
+  /* - so it doesn't read as a heavy slab on a bright surface.                                    - */
+  .light { color-scheme: light; --glow-rgb: 99 102 241;  --topbar-shadow: 0 1px 6px rgba(0,0,0,0.04); }
+  .dark  { color-scheme: dark;  --glow-rgb: 140 150 255; --topbar-shadow: 0 2px 24px rgba(0,0,0,0.55); }
+
   ::-webkit-scrollbar       { width: 4px; height: 4px; }
   ::-webkit-scrollbar-track { background: transparent; }
-  ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 9999px; }
+  /* - tied to --foreground (not hardcoded white) so the thumb stays visible in light mode too. - */
+  ::-webkit-scrollbar-thumb { background: color-mix(in oklab, var(--foreground) 15%, transparent); border-radius: 9999px; }
 }
 
 /* - login page mobile glow — pseudo-element on parent, paints above bg but below content - */
@@ -94,12 +103,13 @@
     inset          : 0;
     border-radius  : inherit;
     padding        : 1.2px;
+    /* - stroke tied to --foreground so it inverts to a dark hairline ring in light mode. - */
     background     : linear-gradient(
       135deg,
-      rgba(255,255,255,0.18) 0%,
-      rgba(255,255,255,0.03) 30%,
-      rgba(255,255,255,0.03) 70%,
-      rgba(255,255,255,0.18) 100%
+      color-mix(in oklab, var(--foreground) 18%, transparent) 0%,
+      color-mix(in oklab, var(--foreground) 3%, transparent)  30%,
+      color-mix(in oklab, var(--foreground) 3%, transparent)  70%,
+      color-mix(in oklab, var(--foreground) 18%, transparent) 100%
     );
     -webkit-mask           : linear-gradient(#fff 0 0) content-box,
                              linear-gradient(#fff 0 0);

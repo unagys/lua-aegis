@@ -334,7 +334,7 @@ export function ScriptDetailModal({ script, project_uuid, state }: script_detail
                   {/* - header: script name + status chip + version - */}
                   <div className="px-5 pt-5">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <DocumentText size={18} color="rgba(255,255,255,0.5)" weight="Bold" className="shrink-0" />
+                      <DocumentText size={18} color="currentColor" weight="Bold" className="shrink-0 text-foreground/50" />
                       <p className="text-[17px] font-normal text-foreground/100 truncate leading-tight" style={{ letterSpacing: '-0.2px' }}>
                         {script.name}
                       </p>

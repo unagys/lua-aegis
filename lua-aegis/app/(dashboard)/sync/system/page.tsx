@@ -294,7 +294,7 @@ function BarRow({ label, count, max, color }: {
   return (
     <div className="flex items-center gap-3">
       <div className="w-12 shrink-0 text-[12px] text-foreground/70">{label}</div>
-      <div className="flex-1 h-2 rounded-full bg-white/[0.05] overflow-hidden">
+      <div className="flex-1 h-2 rounded-full bg-foreground/[0.05] overflow-hidden">
         <div className="h-full rounded-full" style={{ width: `${__pct}%`, background: color }} />
       </div>
       <span className="w-12 shrink-0 text-right text-[12px] tabular-nums text-foreground/55">{fmt_num(count)}</span>
@@ -518,7 +518,7 @@ function TrendChart({ data, series }: {
             </linearGradient>
           ))}
         </defs>
-        <CartesianGrid vertical={false} stroke="rgba(255,255,255,0.04)" />
+        <CartesianGrid vertical={false} stroke="color-mix(in oklab, var(--foreground) 4%, transparent)" />
         <XAxis
           dataKey      ="ts"
           tickLine     ={false}
@@ -526,9 +526,9 @@ function TrendChart({ data, series }: {
           tickMargin   ={8}
           minTickGap   ={40}
           tickFormatter={(t) => new Date(Number(t)).toLocaleTimeString('en-GB', { hour12: false }).slice(0, 5)}
-          tick         ={{ fill: 'rgba(255,255,255,0.18)', fontSize: 11 }}
+          tick         ={{ fill: 'color-mix(in oklab, var(--foreground) 18%, transparent)', fontSize: 11 }}
         />
-        <Tooltip content={<ChartTooltip />} cursor={{ stroke: 'rgba(255,255,255,0.14)', strokeWidth: 1 }} />
+        <Tooltip content={<ChartTooltip />} cursor={{ stroke: 'color-mix(in oklab, var(--foreground) 14%, transparent)', strokeWidth: 1 }} />
         {series.map(s => (
           <Area
             key              ={String(s.field)}
@@ -554,7 +554,7 @@ function SectionHeader({ icon, title, right }: { icon: React.ReactNode; title: s
   return (
     <div className="flex items-center gap-2.5">
       {icon}
-      <span className="text-base font-medium text-white/80" style={{ letterSpacing: '-0.3px' }}>{title}</span>
+      <span className="text-base font-medium text-foreground/80" style={{ letterSpacing: '-0.3px' }}>{title}</span>
       {right && <span className="ml-auto">{right}</span>}
     </div>
   )
@@ -820,7 +820,7 @@ export default function SystemPage() {
     <div className="space-y-6">
 
       <SectionHeader
-        icon ={<Pulse2 size={18} color="rgba(255,255,255,0.5)" weight="Bold" />}
+        icon ={<Pulse2 size={18} color="currentColor" weight="Bold" className="text-foreground/50" />}
         title="System"
       />
 
@@ -925,7 +925,7 @@ export default function SystemPage() {
                           minValue  ={0}
                           maxValue  ={100}
                           className ={cn(
-                            'flex-1 min-w-0 [&_[data-slot=track]]:h-1.5 [&_[data-slot=track]]:rounded-full [&_[data-slot=track]]:bg-white/[0.06] [&_[data-slot=fill]]:rounded-full',
+                            'flex-1 min-w-0 [&_[data-slot=track]]:h-1.5 [&_[data-slot=track]]:rounded-full [&_[data-slot=track]]:bg-foreground/[0.06] [&_[data-slot=fill]]:rounded-full',
                             __ram_fill,
                           )}
                         >
@@ -1053,7 +1053,7 @@ export default function SystemPage() {
                 </Card.Header>
                 <Card.Content className="space-y-4">
                   <div className="space-y-2.5">
-                    <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-white/[0.05]">
+                    <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-foreground/[0.05]">
                       {(() => {
                         const __ct = __classes.reduce((a, b) => a + b.count, 0) || 1
                         return __classes.filter(d => d.count > 0).map(d => (
@@ -1186,7 +1186,7 @@ export default function SystemPage() {
         <div className="pt-5 space-y-4">
 
           <SectionHeader
-            icon ={<ServerSquare size={16} color="rgba(255,255,255,0.5)" weight="Bold" />}
+            icon ={<ServerSquare size={16} color="currentColor" weight="Bold" className="text-foreground/50" />}
             title="Regions"
             right={<Chip size="sm" variant="soft">{(live ? 1 : 0) + nodes.filter(n => n.metrics).length}</Chip>}
           />
@@ -1195,9 +1195,9 @@ export default function SystemPage() {
             const __days_left = Math.ceil((Date.parse(__RELAY_CREDIT_EXPIRES_ISO) - Date.now()) / 86_400_000)
             const __urgent    = __days_left <= 30
             return (
-              <Card className={cn('border', __urgent ? 'border-amber-500/40' : 'border-white/5')}>
+              <Card className={cn('border', __urgent ? 'border-amber-500/40' : 'border-foreground/5')}>
                 <Card.Content className="flex items-center gap-3 px-4 py-3">
-                  <DangerTriangle size={16} color={__urgent ? '#f59e0b' : 'rgba(255,255,255,0.35)'} weight="Bold" />
+                  <DangerTriangle size={16} color={__urgent ? '#f59e0b' : 'currentColor'} weight="Bold" className={__urgent ? undefined : 'text-foreground/35'} />
                   <p className="text-[13px] text-foreground/60">
                     Relay node hosting credit expires on <span className="text-foreground/85">{__RELAY_CREDIT_EXPIRES_ISO}</span>
                     {' '}({__days_left > 0 ? `${__days_left} days left` : 'expired'}) — upgrade the hosting account to keep regional nodes online.
@@ -1209,7 +1209,7 @@ export default function SystemPage() {
 
           {/* pemanis: peta dunia dotted 2D + arc antar region online, di atas tabel detail. - \\ */}
           {regions.length >= 1 && (
-            <Card className="overflow-hidden border border-white/5">
+            <Card className="overflow-hidden border border-foreground/5">
               <Card.Content className="p-3 sm:p-5">
                 <SystemGlobe regions={regions} />
               </Card.Content>
@@ -1239,12 +1239,12 @@ export default function SystemPage() {
                             id        ={r.key}
                             key       ={r.key}
                             onAction  ={() => { set_sel_key(r.key); region_modal.open() }}
-                            className ="cursor-pointer transition-colors duration-150 hover:bg-white/[0.03]"
+                            className ="cursor-pointer transition-colors duration-150 hover:bg-foreground/[0.03]"
                           >
                             <Table.Cell>
                               <span className="inline-flex items-center gap-2">
                                 <span className={cn('size-2 rounded-full', r.online ? 'bg-emerald-400' : 'bg-rose-400')} />
-                                <span className="font-medium text-white/85">{r.name}</span>
+                                <span className="font-medium text-foreground/85">{r.name}</span>
                                 <Chip size="sm" variant="soft">{r.host}</Chip>
                               </span>
                             </Table.Cell>
@@ -1275,7 +1275,7 @@ export default function SystemPage() {
           <div className="flex flex-wrap items-center gap-2">
             <InputGroup className="flex-1 min-w-[200px]">
               <InputGroup.Prefix>
-                <Magnifer size={15} color="rgba(255,255,255,0.4)" />
+                <Magnifer size={15} color="currentColor" className="text-foreground/40" />
               </InputGroup.Prefix>
               <InputGroup.Input
                 value      ={search}
@@ -1326,7 +1326,7 @@ export default function SystemPage() {
               {__view_lines.map(l => (
                   <div
                     key      ={l.__k}
-                    className={cn('flex gap-2 px-3 py-0.5 hover:bg-white/[0.02]', l.__fresh && 't-logline')}
+                    className={cn('flex gap-2 px-3 py-0.5 hover:bg-foreground/[0.02]', l.__fresh && 't-logline')}
                   >
                     <span className="shrink-0 text-foreground/25 tabular-nums">{fmt_clock(l.ts)}</span>
                     <span className={cn(
@@ -1349,7 +1349,7 @@ export default function SystemPage() {
                 style={{ fontFamily: 'var(--font-sans)' }}
               >
                 <div className="flex flex-col items-start gap-2 text-foreground/40">
-                  <Command size={28} weight="Linear" color="rgba(255,255,255,0.4)" />
+                  <Command size={28} weight="Linear" color="currentColor" className="text-foreground/40" />
                   <p className="text-[14px]">No console output captured yet.</p>
                 </div>
               </div>
@@ -1359,7 +1359,7 @@ export default function SystemPage() {
               <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
                 <button
                   onClick  ={jump_to_bottom}
-                  className="t-newpill pointer-events-auto inline-flex items-center gap-1.5 h-7 pl-2.5 pr-3 rounded-full bg-white/[0.08] backdrop-blur-md border border-white/[0.14] text-foreground/90 text-[12px] font-medium shadow-lg shadow-black/40 transition-colors hover:bg-white/[0.14]"
+                  className="t-newpill pointer-events-auto inline-flex items-center gap-1.5 h-7 pl-2.5 pr-3 rounded-full bg-foreground/[0.08] backdrop-blur-md border border-foreground/[0.14] text-foreground/90 text-[12px] font-medium shadow-lg shadow-black/40 transition-colors hover:bg-foreground/[0.14]"
                 >
                   <AltArrowDown size={13} weight="Linear" color="currentColor" />
                   {unseen} new {unseen === 1 ? 'log' : 'logs'}

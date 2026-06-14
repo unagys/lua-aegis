@@ -477,8 +477,8 @@ export default function ScriptsPage() {
   if (loading) return (
     <div className="space-y-5">
       <div className="flex items-center gap-2.5">
-        <FolderOpen size={18} color="rgba(255,255,255,0.5)" />
-        <span className="text-base font-medium text-white/80" style={{ letterSpacing: '-0.3px' }}>Projects</span>
+        <FolderOpen size={18} color="currentColor" className="text-foreground/50" />
+        <span className="text-base font-medium text-foreground/80" style={{ letterSpacing: '-0.3px' }}>Projects</span>
       </div>
       <PageSkeleton />
     </div>
@@ -489,8 +489,8 @@ export default function ScriptsPage() {
 
       {/* - header - */}
       <div className="flex items-center gap-2.5">
-        <FolderOpen size={18} color="rgba(255,255,255,0.5)" />
-        <span className="text-base font-medium text-white/80" style={{ letterSpacing: '-0.3px' }}>
+        <FolderOpen size={18} color="currentColor" className="text-foreground/50" />
+        <span className="text-base font-medium text-foreground/80" style={{ letterSpacing: '-0.3px' }}>
           Projects
         </span>
       </div>
@@ -594,8 +594,8 @@ export default function ScriptsPage() {
       {projects.length === 0 && (
         <Card>
           <Card.Content className="flex flex-col items-center justify-center gap-4 py-16">
-            <div className="flex items-center justify-center w-12 h-12 rounded-2xl bg-white/[0.04]">
-              <FolderOpen size={22} color="rgba(255,255,255,0.2)" />
+            <div className="flex items-center justify-center w-12 h-12 rounded-2xl bg-foreground/[0.04]">
+              <FolderOpen size={22} color="currentColor" className="text-foreground/20" />
             </div>
             <div className="text-center">
               <p className="text-sm font-medium text-foreground/50">No projects yet</p>
@@ -691,7 +691,7 @@ export default function ScriptsPage() {
                                     <Switch.Thumb />
                                   </Switch.Control>
                                 </Switch>
-                                <DocumentText size={16} color="rgba(255,255,255,0.25)" className="shrink-0" />
+                                <DocumentText size={16} color="currentColor" className="shrink-0 text-foreground/25" />
                                 <div className="min-w-0">
                                   <p className="text-sm text-foreground/80 font-normal truncate" style={{ letterSpacing: '-0.2px' }}>
                                     {script.name}

@@ -21,14 +21,15 @@ import { Chip }                         from '@hui-component/chip'
 import { AlertDialog, useOverlayState } from '@hui-component/alert-dialog'
 
 import { UserRounded, WalletMoney,
-         Key, Logout }                  from '@solar-icons/react'
+         Key, Palette, Logout }         from '@solar-icons/react'
 
 // - sidebar items — used ONLY for the mobile topbar drawer config now (desktop nav lives in the    - \\
 // - shared dashboard Sidebar, which expands Settings into these same sub-tabs via useResolvedNav).  - \\
 type solar_icon = React.ComponentType<{
-  size   ?: number
-  color  ?: string
-  weight ?: 'Bold' | 'Linear' | 'Outline' | 'BoldDuotone'
+  size     ?: number
+  color    ?: string
+  weight   ?: 'Bold' | 'Linear' | 'Outline' | 'BoldDuotone'
+  className?: string
 }>
 
 interface sidebar_item {
@@ -42,6 +43,7 @@ const __sidebar_items: sidebar_item[] = [
   { id: 'profile',    label: 'Profile',    href: '/settings/profile',    Icon: UserRounded },
   { id: 'billing',    label: 'Billing',    href: '/settings/billing',    Icon: WalletMoney },
   { id: 'api_tokens', label: 'API tokens', href: '/settings/api_tokens', Icon: Key         },
+  { id: 'theme',      label: 'Theme',      href: '/settings/theme',      Icon: Palette     },
 ]
 
 // - LAYOUT - \\
@@ -83,7 +85,7 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
     __sidebar_items.map(item => ({
       id       : item.id,
       label    : item.label,
-      icon     : <item.Icon size={16} color={active_id === item.id ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.28)'} weight="Bold" />,
+      icon     : <item.Icon size={16} color="currentColor" weight="Bold" className={active_id === item.id ? 'text-foreground/75' : 'text-foreground/28'} />,
       is_active: active_id === item.id,
       on_click : () => router.push(item.href),
     }))
@@ -119,7 +121,7 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
               className="absolute inset-0 w-full h-full rounded-2xl object-cover scale-[1.25] opacity-35 blur-[10px]"
             />
           )}
-          <div className="relative w-[56px] h-[56px] rounded-2xl overflow-hidden bg-white/[0.06] flex items-center justify-center">
+          <div className="relative w-[56px] h-[56px] rounded-2xl overflow-hidden bg-foreground/[0.06] flex items-center justify-center">
             {avatar_url ? (
               <img
                 src={avatar_url}
@@ -129,7 +131,7 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
                 className="w-full h-full object-cover"
               />
             ) : (
-              <span className="text-xl text-white/35 font-medium">
+              <span className="text-xl text-foreground/35 font-medium">
                 {user?.username?.[0]?.toUpperCase() ?? '?'}
               </span>
             )}
@@ -137,13 +139,13 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <p className="text-[16px] font-medium text-white/90 truncate" style={{ letterSpacing: '-0.25px' }}>
+            <p className="text-[16px] font-medium text-foreground/90 truncate" style={{ letterSpacing: '-0.25px' }}>
               {user?.username ?? '—'}
             </p>
             <Chip variant="soft" size="sm" className="shrink-0">{get_plan(account)}</Chip>
           </div>
           {user?.handle && (
-            <p className="text-[12px] text-white/30 mt-0.5">@{user.handle}</p>
+            <p className="text-[12px] text-foreground/30 mt-0.5">@{user.handle}</p>
           )}
         </div>
       </div>
@@ -152,15 +154,15 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
       {children}
 
       {/* - footer — mt-auto pins it to the bottom of the viewport-filling column - */}
-      <footer className="mt-auto pt-12 border-t border-white/[0.05]">
+      <footer className="mt-auto pt-12 border-t border-foreground/[0.05]">
         <div className="py-5 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <AegisLogo className="w-4 h-4 text-white/25" />
-            <span className="text-[12px] text-white/20">Lua Aegis</span>
+            <AegisLogo className="w-4 h-4 text-foreground/25" />
+            <span className="text-[12px] text-foreground/20">Lua Aegis</span>
           </div>
           <div className="flex items-center gap-5">
-            <Link href="/privacy-policy"   className="text-[12px] text-white/20 hover:text-white/45 transition-colors">Privacy</Link>
-            <Link href="/terms-of-service" className="text-[12px] text-white/20 hover:text-white/45 transition-colors">Terms</Link>
+            <Link href="/privacy-policy"   className="text-[12px] text-foreground/20 hover:text-foreground/45 transition-colors">Privacy</Link>
+            <Link href="/terms-of-service" className="text-[12px] text-foreground/20 hover:text-foreground/45 transition-colors">Terms</Link>
           </div>
         </div>
       </footer>

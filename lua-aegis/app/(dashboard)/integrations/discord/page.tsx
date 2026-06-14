@@ -97,10 +97,10 @@ function ConnectServerCard({ bot_app_id, variant = 'hero' }: { bot_app_id: strin
     <Card className={variant === 'hero' ? 'p-6' : 'p-5'}>
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex-1 min-w-[260px] space-y-1.5">
-          <p className={cn('font-medium text-white', variant === 'hero' ? 'text-[15px]' : 'text-[14px]')}>
+          <p className={cn('font-medium text-foreground', variant === 'hero' ? 'text-[15px]' : 'text-[14px]')}>
             {variant === 'hero' ? 'Connect a Discord server' : 'Add another server'}
           </p>
-          <p className="text-[13px] text-white/45 max-w-xl leading-relaxed">
+          <p className="text-[13px] text-foreground/45 max-w-xl leading-relaxed">
             Pick a server in Discord and authorize the bot. We'll find it and link it here automatically.
           </p>
         </div>
@@ -114,7 +114,7 @@ function ConnectServerCard({ bot_app_id, variant = 'hero' }: { bot_app_id: strin
             'bg-[#5865F2] hover:bg-[#4752c4] active:bg-[#3c45a5]',
             'transition-colors duration-150',
             'px-5 py-2.5 text-[14px]',
-            'focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5865F2]/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0c0c0e]',
+            'focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5865F2]/60 focus-visible:ring-offset-2 focus-visible:ring-offset-background',
             disabled && 'opacity-50 cursor-not-allowed hover:bg-[#5865F2]',
           )}
         >
@@ -211,8 +211,8 @@ export default function DiscordBotPage() {
 
       {/* - page header — same pattern as Users / Rewards tabs; icon matches sidebar nav (LinkCircle) - */}
       <div className="flex items-center gap-2.5">
-        <LinkCircle size={18} color="rgba(255,255,255,0.5)" weight="Bold" />
-        <span className="text-base font-medium text-white/80" style={{ letterSpacing: '-0.3px' }}>
+        <LinkCircle size={18} color="currentColor" weight="Bold" className="text-foreground/50" />
+        <span className="text-base font-medium text-foreground/80" style={{ letterSpacing: '-0.3px' }}>
           Discord Bot
         </span>
       </div>
@@ -236,8 +236,8 @@ export default function DiscordBotPage() {
               <DangerCircle size={20} color="rgb(248,113,113)" weight="Bold" />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-[13.5px] font-medium text-white">Couldn't load your servers</p>
-              <p className="text-[12px] text-white/50 truncate">{error ?? 'Unknown error.'}</p>
+              <p className="text-[13.5px] font-medium text-foreground">Couldn't load your servers</p>
+              <p className="text-[12px] text-foreground/50 truncate">{error ?? 'Unknown error.'}</p>
             </div>
             <Button variant="danger-soft" size="sm" onPress={() => fetch_bots(true)}>
               <Refresh size={14} color="currentColor" weight="Bold" />
@@ -252,10 +252,10 @@ export default function DiscordBotPage() {
         <Card>
           <div className="p-6 flex flex-wrap items-center justify-between gap-4">
             <div className="flex-1 min-w-[260px] flex items-start gap-3">
-              <Lock size={22} color="rgba(255,255,255,0.9)" weight="Bold" className="shrink-0 mt-0.5" />
+              <Lock size={22} color="currentColor" weight="Bold" className="shrink-0 mt-0.5 text-foreground/90" />
               <div className="space-y-1">
-                <p className="text-[15px] font-medium text-white">Grant access to your Discord servers</p>
-                <p className="text-[13px] text-white/45 leading-relaxed max-w-md">
+                <p className="text-[15px] font-medium text-foreground">Grant access to your Discord servers</p>
+                <p className="text-[13px] text-foreground/45 leading-relaxed max-w-md">
                   Sign in again to let us read your Discord server list. We'll connect the bot for you.
                 </p>
               </div>
@@ -269,7 +269,7 @@ export default function DiscordBotPage() {
                 'bg-[#5865F2] hover:bg-[#4752c4] active:bg-[#3c45a5]',
                 'transition-colors duration-150',
                 'px-5 py-2.5 text-[14px]',
-                'focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5865F2]/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0c0c0e]',
+                'focus:outline-none focus-visible:ring-2 focus-visible:ring-[#5865F2]/60 focus-visible:ring-offset-2 focus-visible:ring-offset-background',
               )}
             >
               <DiscordLogo size={18} />
@@ -285,13 +285,13 @@ export default function DiscordBotPage() {
           <div className="t-panel-slide" data-open="true">
             <div className="space-y-2">
               <div className="flex items-center justify-between px-1">
-                <p className="text-[12px] font-medium text-white/55">
+                <p className="text-[12px] font-medium text-foreground/55">
                   Connected servers
                 </p>
                 <button
                   type     ="button"
                   onClick  ={() => fetch_bots(true)}
-                  className="text-[12px] font-medium text-white/40 hover:text-white/70 transition-colors flex items-center gap-1.5"
+                  className="text-[12px] font-medium text-foreground/40 hover:text-foreground/70 transition-colors flex items-center gap-1.5"
                   aria-label="Rescan servers"
                 >
                   <Refresh size={11} color="currentColor" weight="Bold" />
@@ -302,27 +302,27 @@ export default function DiscordBotPage() {
                 <ul className="p-2 space-y-0.5">
                   {guilds.map((g) => (
                     <li key={g.guild_id}>
-                      <div className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-white/[0.04] transition-colors">
+                      <div className="flex items-center gap-3 px-3 py-2.5 rounded-xl hover:bg-foreground/[0.04] transition-colors">
                         {g.guild_icon_url ? (
                           <Image
                             src   ={g.guild_icon_url}
                             alt   ={`${g.guild_name} icon`}
                             width ={36}
                             height={36}
-                            className="w-9 h-9 rounded-full shrink-0 ring-1 ring-white/10 object-cover"
+                            className="w-9 h-9 rounded-full shrink-0 ring-1 ring-foreground/10 object-cover"
                             unoptimized
                           />
                         ) : (
                           <div
                             aria-hidden="true"
-                            className="w-9 h-9 rounded-full shrink-0 ring-1 ring-white/10 flex items-center justify-center text-[12px] font-medium text-white/80"
+                            className="w-9 h-9 rounded-full shrink-0 ring-1 ring-foreground/10 flex items-center justify-center text-[12px] font-medium text-foreground/80"
                             style={{ background: __guild_gradient(g.guild_id) }}
                           >
                             {g.guild_name.slice(0, 1).toUpperCase()}
                           </div>
                         )}
                         <div className="flex-1 min-w-0">
-                          <p className="text-[13.5px] font-medium text-white truncate flex items-center gap-2">
+                          <p className="text-[13.5px] font-medium text-foreground truncate flex items-center gap-2">
                             {g.guild_name}
                             {g.status === 'conflict' && (
                               <span className="inline-flex items-center gap-1 text-[10px] font-medium text-amber-300 bg-amber-500/10 ring-1 ring-amber-500/30 px-1.5 py-0.5 rounded">
@@ -331,7 +331,7 @@ export default function DiscordBotPage() {
                               </span>
                             )}
                           </p>
-                          <p className="text-[12px] text-white/40 truncate">
+                          <p className="text-[12px] text-foreground/40 truncate">
                             {g.status === 'conflict'
                               ? 'Ask support to release this binding.'
                               : g.project_uuid
@@ -344,10 +344,10 @@ export default function DiscordBotPage() {
                           size      ="sm"
                           onPress   ={() => open_manage(g)}
                           isDisabled={g.status === 'conflict'}
-                          className ="!text-white/85 hover:!text-white"
+                          className ="!text-foreground/85 hover:!text-foreground"
                         >
                           Manage
-                          <AltArrowRight size={14} color="rgba(255,255,255,0.85)" />
+                          <AltArrowRight size={14} color="currentColor" />
                         </Button>
                       </div>
                     </li>

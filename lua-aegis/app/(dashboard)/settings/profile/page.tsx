@@ -161,7 +161,7 @@ export default function ProfilePage() {
   return (
     <div className="space-y-5">
       <div className="flex items-center gap-2.5">
-        <UserRounded size={16} color="rgba(255,255,255,0.45)" weight="Bold" />
+        <UserRounded size={16} color="currentColor" weight="Bold" className="text-foreground/45" />
         <span className="text-[15px] font-medium text-foreground/80" style={{ letterSpacing: '-0.3px' }}>
           Profile
         </span>
@@ -246,8 +246,8 @@ export default function ProfilePage() {
                   className="shrink-0 w-7 h-7 rounded-lg flex items-center justify-center hover:bg-foreground/[0.06] transition-colors"
                 >
                   {api_key_reveal
-                    ? <EyeClosed size={13} color="rgba(255,255,255,0.5)" weight="Bold" />
-                    : <Eye       size={13} color="rgba(255,255,255,0.5)" weight="Bold" />
+                    ? <EyeClosed size={13} color="currentColor" weight="Bold" className="text-foreground/50" />
+                    : <Eye       size={13} color="currentColor" weight="Bold" className="text-foreground/50" />
                   }
                 </button>
                 <button
@@ -255,7 +255,7 @@ export default function ProfilePage() {
                   onClick={handle_copy_key}
                   className="shrink-0 w-7 h-7 rounded-lg flex items-center justify-center hover:bg-foreground/[0.06] transition-colors"
                 >
-                  <Copy size={13} color={api_key_copied ? 'rgb(34,197,94)' : 'rgba(255,255,255,0.5)'} weight="Bold" />
+                  <Copy size={13} color={api_key_copied ? 'rgb(34,197,94)' : 'currentColor'} weight="Bold" className="text-foreground/50" />
                 </button>
                 <button
                   aria-label={on_cooldown ? `Cooldown — ${cooldown_label} remaining` : 'Regenerate login key'}
@@ -264,7 +264,7 @@ export default function ProfilePage() {
                   disabled={api_key_busy || on_cooldown}
                   className="shrink-0 w-7 h-7 rounded-lg flex items-center justify-center hover:bg-foreground/[0.06] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                 >
-                  <Restart size={13} color="rgba(255,255,255,0.5)" weight="Bold" />
+                  <Restart size={13} color="currentColor" weight="Bold" className="text-foreground/50" />
                 </button>
                 {on_cooldown && (
                   <span className="text-[11px] text-foreground/30 shrink-0 font-mono">

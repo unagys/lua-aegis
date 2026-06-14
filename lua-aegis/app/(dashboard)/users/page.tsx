@@ -325,7 +325,7 @@ const UserRow = memo(function UserRow({
       {/* - checkbox - */}
       <Table.Cell className="pr-0">
         <Checkbox slot="selection" aria-label={`Select ${user.display_name}`}>
-          <Checkbox.Control className="bg-white/[0.07]"><Checkbox.Indicator /></Checkbox.Control>
+          <Checkbox.Control className="bg-foreground/[0.07]"><Checkbox.Indicator /></Checkbox.Control>
         </Checkbox>
       </Table.Cell>
 
@@ -1085,8 +1085,8 @@ export default function UsersPage() {
 
         {/* - page header - */}
         <div className="flex items-center gap-2.5">
-          <UserRounded size={18} color="rgba(255,255,255,0.5)" />
-          <span className="text-base font-medium text-white/80" style={{ letterSpacing: '-0.3px' }}>Users</span>
+          <UserRounded size={18} color="currentColor" className="text-foreground/50" />
+          <span className="text-base font-medium text-foreground/80" style={{ letterSpacing: '-0.3px' }}>Users</span>
         </div>
 
         {/* - two project cards - */}
@@ -1108,7 +1108,7 @@ export default function UsersPage() {
             </Card.Header>
 
             {/* - toolbar — search row above selects row on mobile, inline on sm+ - */}
-            <div className="flex flex-col sm:flex-row sm:items-center gap-2 px-4 py-3 border-b border-white/[0.05]">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2 px-4 py-3 border-b border-foreground/[0.05]">
               <Skeleton className="h-9 w-full sm:flex-1 sm:max-w-[260px] rounded-lg" />
               <div className="flex items-center gap-2 w-full sm:w-auto">
                 <Skeleton className="h-9 flex-1 sm:flex-none sm:w-40 rounded-lg" />
@@ -1122,7 +1122,7 @@ export default function UsersPage() {
                 <table className="w-full text-sm">
 
                   <thead>
-                    <tr className="border-b border-white/[0.05]">
+                    <tr className="border-b border-foreground/[0.05]">
                       <th className="w-8 px-3 py-3"><Skeleton className="size-4 rounded" /></th>
                       <th className="px-3 py-3 text-left"><Skeleton className="h-3 w-16 rounded" /></th>
                       <th className="px-3 py-3 text-left"><Skeleton className="h-3 w-14 rounded" /></th>
@@ -1137,7 +1137,7 @@ export default function UsersPage() {
 
                   <tbody>
                     {Array.from({ length: row_count }).map((_, ri) => (
-                      <tr key={ri} className="border-b border-white/[0.04] last:border-0">
+                      <tr key={ri} className="border-b border-foreground/[0.04] last:border-0">
                         <td className="px-3 py-3"><Skeleton className="size-4 rounded" /></td>
                         <td className="px-3 py-3">
                           <div className="flex items-center gap-1">
@@ -1186,8 +1186,8 @@ export default function UsersPage() {
     return (
       <div className="space-y-6">
         <div className="flex items-center gap-2.5">
-          <UserRounded size={18} color="rgba(255,255,255,0.5)" />
-          <span className="text-base font-medium text-white/80" style={{ letterSpacing: '-0.3px' }}>Users</span>
+          <UserRounded size={18} color="currentColor" className="text-foreground/50" />
+          <span className="text-base font-medium text-foreground/80" style={{ letterSpacing: '-0.3px' }}>Users</span>
         </div>
         <Card>
           <Card.Content className="px-5 py-14 text-center">
@@ -1204,8 +1204,8 @@ export default function UsersPage() {
       {/* - page header - */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <UserRounded size={18} color="rgba(255,255,255,0.5)" />
-          <span className="text-base font-medium text-white/80" style={{ letterSpacing: '-0.3px' }}>
+          <UserRounded size={18} color="currentColor" className="text-foreground/50" />
+          <span className="text-base font-medium text-foreground/80" style={{ letterSpacing: '-0.3px' }}>
             Users
           </span>
         </div>
@@ -1215,8 +1215,8 @@ export default function UsersPage() {
       {projects.length === 0 && (
         <Card>
           <Card.Content className="flex flex-col items-center justify-center gap-4 py-16">
-            <div className="flex items-center justify-center w-12 h-12 rounded-2xl bg-white/[0.04]">
-              <FolderError weight="Linear" size={22} color="rgba(255,255,255,0.2)" />
+            <div className="flex items-center justify-center w-12 h-12 rounded-2xl bg-foreground/[0.04]">
+              <FolderError weight="Linear" size={22} color="currentColor" className="text-foreground/20" />
             </div>
             <div className="text-center">
               <p className="text-sm font-medium text-foreground/50">No projects yet</p>
@@ -1344,7 +1344,7 @@ export default function UsersPage() {
                   onKeyDown={e => {
                     if (e.key === 'Enter') handle_server_search(uuid)
                   }}
-                  className="pl-7 w-full rounded-full bg-white/[0.06] hover:bg-white/[0.08]"
+                  className="pl-7 w-full rounded-full bg-foreground/[0.06] hover:bg-foreground/[0.08]"
                 />
               </div>
 
@@ -1362,7 +1362,7 @@ export default function UsersPage() {
                   }}
                   className="shrink-0 w-auto sm:w-40"
                 >
-                  <Select.Trigger className="rounded-full aspect-square px-0 justify-center sm:aspect-auto sm:px-3 sm:justify-between bg-white/[0.06] hover:bg-white/[0.09] whitespace-nowrap">
+                  <Select.Trigger className="rounded-full aspect-square px-0 justify-center sm:aspect-auto sm:px-3 sm:justify-between bg-foreground/[0.06] hover:bg-foreground/[0.09] whitespace-nowrap">
                     <Filter size={16} className="sm:hidden" />
                     <Select.Value     className="hidden sm:block" />
                     <Select.Indicator className="hidden sm:flex" />
@@ -1387,7 +1387,7 @@ export default function UsersPage() {
                   }}
                   className="shrink-0 w-auto sm:w-32"
                 >
-                  <Select.Trigger className="rounded-full aspect-square px-0 justify-center sm:aspect-auto sm:px-3 sm:justify-between bg-white/[0.06] hover:bg-white/[0.09] whitespace-nowrap">
+                  <Select.Trigger className="rounded-full aspect-square px-0 justify-center sm:aspect-auto sm:px-3 sm:justify-between bg-foreground/[0.06] hover:bg-foreground/[0.09] whitespace-nowrap">
                     <List size={16} className="sm:hidden" />
                     <Select.Value     className="hidden sm:block" />
                     <Select.Indicator className="hidden sm:flex" />
@@ -1430,7 +1430,7 @@ export default function UsersPage() {
                       <Table.Header>
                         <Table.Column className="pr-0 w-8 overflow-visible">
                           <Checkbox slot="selection" aria-label="Select all">
-                            <Checkbox.Control className="bg-white/[0.07]"><Checkbox.Indicator /></Checkbox.Control>
+                            <Checkbox.Control className="bg-foreground/[0.07]"><Checkbox.Indicator /></Checkbox.Control>
                           </Checkbox>
                         </Table.Column>
                         <Table.Column id="script_key" isRowHeader allowsSorting className="after:hidden whitespace-nowrap">

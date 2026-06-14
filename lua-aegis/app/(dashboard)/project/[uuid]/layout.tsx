@@ -166,11 +166,11 @@ export default function ProjectLayout({ children }: { children: ReactNode }) {
   if (loading) return (
     <div className="w-full space-y-5 animate-pulse">
       <div className="flex items-center gap-2.5">
-        <div className="w-5 h-5 rounded-md bg-white/[0.05]" />
-        <div className="h-5 w-40 rounded-md bg-white/[0.05]" />
+        <div className="w-5 h-5 rounded-md bg-foreground/[0.05]" />
+        <div className="h-5 w-40 rounded-md bg-foreground/[0.05]" />
       </div>
-      <div className="h-3 w-full max-w-md rounded-md bg-white/[0.03]" />
-      <div className="h-48 w-full rounded-xl bg-white/[0.03]" />
+      <div className="h-3 w-full max-w-md rounded-md bg-foreground/[0.03]" />
+      <div className="h-48 w-full rounded-xl bg-foreground/[0.03]" />
     </div>
   )
 
@@ -190,8 +190,8 @@ export default function ProjectLayout({ children }: { children: ReactNode }) {
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
-              <FolderOpen size={18} color="rgba(255,255,255,0.5)" weight="Bold" />
-              <span className="text-base font-medium text-white/80 truncate" style={{ letterSpacing: '-0.3px' }}>
+              <FolderOpen size={18} color="currentColor" className="text-foreground/50" weight="Bold" />
+              <span className="text-base font-medium text-foreground/80 truncate" style={{ letterSpacing: '-0.3px' }}>
                 {proj_config.name || 'Project'}
               </span>
             </div>
@@ -205,7 +205,7 @@ export default function ProjectLayout({ children }: { children: ReactNode }) {
                       : saving ? 'Saving...' : 'Save Changes'}
             </Button>
           </div>
-          <p className="text-[13px] text-white/45 leading-relaxed">
+          <p className="text-[13px] text-foreground/45 leading-relaxed">
             {proj_config.description?.trim()
               ? proj_config.description
               : 'Configure your project, scripts, webhooks, and Halo Functions.'}

@@ -184,7 +184,7 @@ export function ProjectDetailModal({ project, state }: project_detail_modal_prop
                 {/* - header: project name + active sessions chip + created - */}
                 <div className="px-5 pt-5 pb-4 border-b border-separator">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <FolderOpen size={18} color="rgba(255,255,255,0.5)" weight="Bold" className="shrink-0" />
+                    <FolderOpen size={18} color="currentColor" weight="Bold" className="shrink-0 text-foreground/50" />
                     <p className="text-[17px] font-normal text-foreground/100 truncate leading-tight" style={{ letterSpacing: '-0.2px' }}>
                       {project.name}
                     </p>

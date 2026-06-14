@@ -540,7 +540,7 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
                             placeholder="e.g. Access to Free"
                             value      ={name}
                             onChange   ={e => set_name(e.target.value)}
-                            className  ="bg-white/[0.06]"
+                            className  ="bg-foreground/[0.06]"
                           />
                           <p className="px-1 text-[11px] text-foreground/35">Shown on every checkpoint page.</p>
                         </div>
@@ -559,7 +559,7 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
                               </div>
                             </div>
                             <Dropdown>
-                              <Button variant="secondary" size="sm" className="w-44 justify-between shrink-0 bg-white/[0.06] hover:bg-white/[0.09]">
+                              <Button variant="secondary" size="sm" className="w-44 justify-between shrink-0 bg-foreground/[0.06] hover:bg-foreground/[0.09]">
                                 <span className="truncate text-foreground/70">
                                   {target_proj
                                     ? (projects.find(p => p.uuid === target_proj)?.name ?? '—')
@@ -609,7 +609,7 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
                                 const n = parseFloat(v)
                                 if (!isNaN(n)) set_settings(p => ({ ...p, reward_duration: Math.round(n * 3600) }))
                               }}
-                              className  ="bg-white/[0.06]"
+                              className  ="bg-foreground/[0.06]"
                             />
                           </div>
 
@@ -623,7 +623,7 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
                               type       ="number"
                               value      ={String(settings.max_keys)}
                               onChange   ={e => set_settings(p => ({ ...p, max_keys: Number(e.target.value) }))}
-                              className  ="bg-white/[0.06]"
+                              className  ="bg-foreground/[0.06]"
                             />
                           </div>
 
@@ -644,7 +644,7 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
                                 const n = parseFloat(v)
                                 if (!isNaN(n)) set_settings(p => ({ ...p, cooldown: Math.round(n * 3600) }))
                               }}
-                              className  ="bg-white/[0.06]"
+                              className  ="bg-foreground/[0.06]"
                             />
                           </div>
 
@@ -664,7 +664,7 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
                                 const n = parseFloat(v)
                                 if (!isNaN(n)) set_settings(p => ({ ...p, max_hours: n }))
                               }}
-                              className  ="bg-white/[0.06]"
+                              className  ="bg-foreground/[0.06]"
                             />
                           </div>
 
@@ -750,7 +750,7 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
 
                                           {discord_guilds.length > 0 ? (
                                             /* connected servers — identity row (real guild icon) + Change */
-                                            <div className="flex items-center gap-2.5 rounded-xl bg-white/[0.04] border border-separator px-3 py-2.5">
+                                            <div className="flex items-center gap-2.5 rounded-xl bg-foreground/[0.04] border border-separator px-3 py-2.5">
                                               {selected_discord_guild?.guild_icon_url ? (
                                                 <span
                                                   style    ={{ backgroundImage: `url(${selected_discord_guild.guild_icon_url})` }}
@@ -771,7 +771,7 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
                                                 </span>
                                               </div>
                                               <Dropdown>
-                                                <Button variant="secondary" size="sm" className="shrink-0 bg-white/[0.06] hover:bg-white/[0.09] px-3 gap-1.5">
+                                                <Button variant="secondary" size="sm" className="shrink-0 bg-foreground/[0.06] hover:bg-foreground/[0.09] px-3 gap-1.5">
                                                   <span className="text-[12px] text-foreground/70">Change</span>
                                                   <AltArrowDown size={13} className="opacity-40" />
                                                 </Button>
@@ -829,7 +829,7 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
                                                 fullWidth
                                                 value      ={settings.discord_server_invite ?? ''}
                                                 onChange   ={e => set_settings(p => ({ ...p, discord_server_invite: e.target.value }))}
-                                                className  ="bg-white/[0.06] pr-9"
+                                                className  ="bg-foreground/[0.06] pr-9"
                                               />
                                               <AnimatePresence initial={false} mode="wait">
                                                 {invite_filled && (
@@ -929,7 +929,7 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
                               </div>
                             </div>
                             <Dropdown>
-                              <Button variant="secondary" size="sm" className="w-44 justify-between shrink-0 bg-white/[0.06] hover:bg-white/[0.09]">
+                              <Button variant="secondary" size="sm" className="w-44 justify-between shrink-0 bg-foreground/[0.06] hover:bg-foreground/[0.09]">
                                 <span className="truncate text-foreground/70">
                                   {settings.blocked_browsers.length > 0
                                     ? `${settings.blocked_browsers.length} selected`
@@ -969,7 +969,7 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
                               </div>
                             </div>
                             <Dropdown>
-                              <Button variant="secondary" size="sm" className="w-44 justify-between shrink-0 bg-white/[0.06] hover:bg-white/[0.09]">
+                              <Button variant="secondary" size="sm" className="w-44 justify-between shrink-0 bg-foreground/[0.06] hover:bg-foreground/[0.09]">
                                 <span className="truncate text-foreground/70">
                                   {settings.blocked_countries.length > 0
                                     ? `${settings.blocked_countries.length} selected`
