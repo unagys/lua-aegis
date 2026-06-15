@@ -803,9 +803,22 @@ lua_aegis.ak1.sbox = (function()
 end)()
 
 -- - cooperative yield for heavy decrypt loops: spreads a big blob across frames so the 30s watchdog - \\
--- - never fires. pure scheduling — bytes byte-identical; pcall'd → degrades to synchronous on old exec. - \\
+-- - never fires. TIME-BUDGETED (same pattern as the getgc anti_tamper scan ~L2374): only parks a     - \\
+-- - frame when >=12ms of compute elapsed since the last park, so a ~500KB blob yields ~(compute_ms/12) - \\
+-- - times with an even one-frame cadence instead of ~32 fixed-iteration full-frame parks — that       - \\
+-- - fixed-count parking was the visible "patah2" stutter (and wasted ~0.5-1.5s of scheduler wait).    - \\
+-- - pure scheduling: output BYTE-IDENTICAL, watchdog still resets (yields whenever a 12ms batch fills),- \\
+-- - assembly invariant untouched (the XOR loop never calls __yield). os.clock stubbed/absent → old    - \\
+-- - always-yield fallback so it can never busy-run a huge blob without yielding.                        - \\
+lua_aegis.ak1.__yield_clock = (type(os) == 'table' and type(os.clock) == 'function') and os.clock or nil
+lua_aegis.ak1.__yield_last  = 0
 lua_aegis.ak1.__yield = function()
-    if type(task) == 'table' and type(task.wait) == 'function' then pcall(task.wait) end
+    if type(task) ~= 'table' or type(task.wait) ~= 'function' then return end
+    local __clk = lua_aegis.ak1.__yield_clock
+    if not __clk then pcall(task.wait) ; return end
+    if (__clk() - lua_aegis.ak1.__yield_last) < 0.012 then return end
+    pcall(task.wait)
+    lua_aegis.ak1.__yield_last = __clk()
 end
 
 -- - Luau `buffer` (C-backed bytes), captured once as a local. enables decrypt_b64's fast-path:      - \\
