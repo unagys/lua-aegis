@@ -146,16 +146,12 @@ const __default_options: LuraphOptionList = {
   // - other - \\
   SMALL_INTEGERS           : false,
 
-  // - explicit BALANCED optimization. Level 2 hits the sweet spot of strong codegen without          - \\
-  // - the aggressive transforms in Level 3 that broke compatibility with some executors (Delta       - \\
-  // - executor reported "failed to authenticate" on Level 3 builds — symptom of loader failing to     - \\
-  // - parse/run before reaching /api/v9/auth/init, so executor showed its generic loader-failed       - \\
-  // - message). safe with our wrapper because STATIC_ENVIRONMENT=false + HARDCODE_GLOBALS=false       - \\
-  // - above lock the optimizer out of assumptions that would break setfenv(1,...).                     - \\
-  // - valid values per node revision (npx tsx scripts/inspect_luraph_node.ts):                          - \\
-  // -   ["Level 1", "Level 2", "Level 3"]                                                                - \\
-  // - override via LURAPH_OPTIONS env to bump or drop (e.g. drop back to Level 1 if other executors    - \\
-  // - report compat issues later).                                                                       - \\
+  // - Level 3 = max optimization (fastest runtime + codegen). CONFIRMED Delta-safe live on        - \\
+  // - TARGET_VERSION='Luau' + Level 3. (history: an old 'Roblox'-target Level 3 build once failed  - \\
+  // - Delta auth; the Luau baseline fixed it — NOT lowering the level.) safe with our wrapper      - \\
+  // - because STATIC_ENVIRONMENT=false + HARDCODE_GLOBALS=false lock the optimizer out of          - \\
+  // - assumptions that would break setfenv(1,...). choices: ["Level 1","Level 2","Level 3"];       - \\
+  // - drop a step via LURAPH_OPTIONS only if a NEW executor reports compat issues.                  - \\
   OPTIMIZATION_LEVEL       : 'Level 3',
 
 }

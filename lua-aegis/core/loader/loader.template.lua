@@ -2391,12 +2391,14 @@ lua_aegis.security.anti_tamper = function(__fast)
                             for _, c in stdlib.ipairs(consts) do
                                 if stdlib.type(c) == 'string' then
                                     local lc = c:lower()
-                                    if lc == 'loadstring' or lc:find('loadstring_', 1, true) then has_loadstring_id = true end
-                                    if lc:find('_dump',  1, true) or lc:find('dump_', 1, true) or lc == 'dump' or lc:find('logs.txt', 1, true) then has_dump_token = true end
-                                    if lc == 'writefile' then has_writefile_id = true end
-                                    if lc == 'hookfunction' or lc == 'newcclosure' then has_hookfunc_id = true end
-                                    if lc:find('lua_aegis', 1, true) or lc:find('luaegisinit', 1, true) or lc:find('aegis', 1, true) then has_aegis_marker = true end
+                                    if not has_loadstring_id and (lc == 'loadstring' or lc:find('loadstring_', 1, true)) then has_loadstring_id = true end
+                                    if not has_dump_token and (lc:find('_dump',  1, true) or lc:find('dump_', 1, true) or lc == 'dump' or lc:find('logs.txt', 1, true)) then has_dump_token = true end
+                                    if not has_writefile_id and lc == 'writefile' then has_writefile_id = true end
+                                    if not has_hookfunc_id and (lc == 'hookfunction' or lc == 'newcclosure') then has_hookfunc_id = true end
+                                    if lc:find('lua_aegis', 1, true) or lc:find('luaegisinit', 1, true) or lc:find('aegis', 1, true) then has_aegis_marker = true; break end
                                 end
+                                -- - all five sticky-true: no later const can change the verdict, stop scanning - \
+                                if has_loadstring_id and has_dump_token and has_writefile_id and has_hookfunc_id and has_aegis_marker then break end
                             end
                             if not has_aegis_marker then
                                 if has_loadstring_id and has_dump_token   then return false, 'gc_dump_loadstring' end
@@ -4109,10 +4111,13 @@ lua_aegis.bootstrapper.steps = {
                     return false
                 end
 
-                -- - cache-bust the refetch so CF edge + executor HTTP cache are bypassed — always pull   - \\
-                -- - the freshly-built bootstrap from origin (the whole point of the self-heal).          - \\
+                -- - cache-bust the refetch (CF edge + executor HTTP cache bypassed) AND pull from        - \\
+                -- - __sealed_base_url (ORIGIN), NOT __resolved_base_url. a swapped relay node can serve a  - \\
+                -- - stale loader.obfuscated.luau (edge desync) or be unreachable → the heal would re-loop  - \\
+                -- - OUTDATED or fail. origin is the authoritative source of the freshly-promoted build,    - \\
+                -- - so the version refetch always resolves the mismatch in one shot.                       - \\
                 local __cb        = stdlib.tostring(os.time()) .. stdlib.tostring(math.random(100000, 999999))
-                local __fresh_src = lua_aegis.http.get_raw(__resolved_base_url .. '/scripts/v4/req/luaegisinit.luau?cb=' .. __cb)
+                local __fresh_src = lua_aegis.http.get_raw(__sealed_base_url .. '/scripts/v4/req/luaegisinit.luau?cb=' .. __cb)
                 if __fresh_src then
                     local __fresh_fn = stdlib.loadstring(__fresh_src)
                     if type(__fresh_fn) == 'function' then
@@ -4568,6 +4573,31 @@ lua_aegis.bootstrapper.steps = {
         -- - stuck bar. pure UX — anti-tamper still runs in full, decrypt still runs in full.          - \\
         lua_aegis.debug.edit(2.7, 3, 'Executing script')
 
+        -- - format-2 (audit C1): body is a per-session re-keyed blob; rk derived locally =             - \\
+        -- - hmac(session_envelope_key, 'rkv1:'+local_hwid)[:32], identical to the server but never sent. - \\
+        -- - wrong/absent rk → decrypt nil → can't run, so a dumped blob is inert without a live /start.  - \\
+        -- - legacy format-1 (ctx.reblob nil) → decrypt with cdn_key. compute rk once if reblob or weave  - \\
+        -- - key `g` needs it. hoisted ABOVE the cdn-join wait so this pure key-derivation overlaps the    - \\
+        -- - fetch's residual RTT (the task.wait yields below) instead of adding to the critical path; all - \\
+        -- - inputs are read-only from /init onward, output byte-identical, decrypt still happens later.    - \\
+        local __rk
+        if ctx.reblob or ctx.weave_g then
+            __rk = lua_aegis.hmac_sha256.hex(ctx.session_envelope_key, 'rkv1:' .. stdlib.tostring(ctx.local_hwid)):sub(1, 32)
+        end
+
+        -- - JOIN the async cdn preload (kicked off in step 4). it overlapped the auth handshake, so it's - \\
+        -- - normally already done → ~0 wait; bound to 25s (the fetch has its own ~20s timeout). only wait - \\
+        -- - while a fetch is explicitly in progress (cdn_done == false). joined BEFORE the FULL anti-     - \\
+        -- - tamper scan below so any residual fetch RTT overlaps the scan's time-budgeted task.wait yields - \\
+        -- - (the spawned __cdn_fetch thread drains the socket during those yields); on the common case    - \\
+        -- - (cdn_done already true) this is a single false test → no-op, never adds time.                  - \\
+        if ctx.cdn_done == false and stdlib.type(task) == 'table' and stdlib.type(task.wait) == 'function' then
+            local __cdn_wait = 0
+            while ctx.cdn_done == false and __cdn_wait < 25 do
+                __cdn_wait = __cdn_wait + (task.wait(0.03) or 0.03)
+            end
+        end
+
         -- - second anti-tamper pass — catches hooks installed during the network round-trips. - \
         -- - runs for FFA too now (HWID-blacklist on detect). the window between cdn_blob decrypt   - \
         -- - and loadstring is where the plaintext script source briefly exists in memory, so an     - \
@@ -4600,15 +4630,6 @@ lua_aegis.bootstrapper.steps = {
         -- - stall was the false-positive source (legit work tripping >2 frames → wrongful ban).        - \\
         lua_aegis.dev.section('STEP 3.5 — decrypt cdn blob')
 
-        -- - JOIN the async cdn preload (kicked off in step 4). it overlapped the auth handshake, so it's - \\
-        -- - normally already done → ~0 wait; bound to 25s (the fetch has its own ~20s timeout). only wait - \\
-        -- - while a fetch is explicitly in progress (cdn_done == false).                                  - \\
-        if ctx.cdn_done == false and stdlib.type(task) == 'table' and stdlib.type(task.wait) == 'function' then
-            local __cdn_wait = 0
-            while ctx.cdn_done == false and __cdn_wait < 25 do
-                __cdn_wait = __cdn_wait + (task.wait(0.03) or 0.03)
-            end
-        end
         -- - cdn_blob only matters when there's no per-session reblob body (format-2 uses ctx.reblob). - \\
         if not ctx.reblob and (not ctx.cdn_blob or #ctx.cdn_blob < 34) then
             local __err_str = stdlib.tostring(ctx.cdn_error or 'empty_response')
@@ -4617,16 +4638,8 @@ lua_aegis.bootstrapper.steps = {
             return false
         end
 
-        -- - format-2 (audit C1): body is a per-session re-keyed blob; rk derived locally =             - \\
-        -- - hmac(session_envelope_key, 'rkv1:'+local_hwid)[:32], identical to the server but never sent. - \\
-        -- - wrong/absent rk → decrypt nil → can't run, so a dumped blob is inert without a live /start.  - \\
-        -- - legacy format-1 (ctx.reblob nil) → decrypt with cdn_key. compute rk once if reblob or weave  - \\
-        -- - key `g` needs it.                                                                            - \\
-        local __rk
-        if ctx.reblob or ctx.weave_g then
-            __rk = lua_aegis.hmac_sha256.hex(ctx.session_envelope_key, 'rkv1:' .. stdlib.tostring(ctx.local_hwid)):sub(1, 32)
-        end
-
+        -- - format-2 (audit C1): __rk (hmac(session_envelope_key,'rkv1:'+local_hwid)[:32]) is computed   - \\
+        -- - above the cdn-join wait so it overlaps the fetch's residual RTT. consumed here + at __build_uw. - \\
         local __decrypt_blob, __decrypt_key
         if ctx.reblob then
             __decrypt_blob, __decrypt_key = ctx.reblob, __rk
