@@ -11,9 +11,12 @@ import type { pet_server_record,
 // -                                                                                                     - \\
 // - layout (all keys prefixed pf:):                                                                      - \\
 // -   pf:srv:<job_id>          string(JSON pet_server_record)   SET EX 120 — refreshed each sync          - \\
-// -   pf:n:<place_id>:<hash>   zset (member=job_id, score=ms)   per-place index by pet NAME               - \\
-// -   pf:t:<place_id>:<hash>   zset (member=job_id, score=ms)   per-place index by pet TIER               - \\
+// -   pf:n:<game_id>:<hash>    zset (member=job_id, score=ms)   per-GAME index by pet NAME                 - \\
+// -   pf:t:<game_id>:<hash>    zset (member=job_id, score=ms)   per-GAME index by pet TIER                 - \\
 // -   pf:rl:<action>:<bucket>  counter (INCR+EX)                rate-limit                                 - \\
+// - keyed by game_id (UniverseId) NOT place_id: one game has many place_ids, so per-place keys split a   - \\
+// - single game into disjoint buckets and players never find each other. place_id stays on the record   - \\
+// - only as the teleport target.                                                                          - \\
 // - the name/tier index keys hash a NORMALIZED attribute → fixed length, no Redis-key injection, and   - \\
 // - bounded keyspace even when a malicious payload sends junk pet names.                                  - \\
 
@@ -23,8 +26,8 @@ const __IDX_WINDOW_MS   = __SRV_TTL_S * 1000             // - trim index entries
 const __UNION_CAP       = 200                            // - max candidate servers pulled before sort+slice (bounds MGET) - \\
 
 const __KEY_SRV = (job_id: string)                 => `pf:srv:${job_id}`
-const __KEY_N   = (place_id: string, h: string)    => `pf:n:${place_id}:${h}`
-const __KEY_T   = (place_id: string, h: string)    => `pf:t:${place_id}:${h}`
+const __KEY_N   = (game_id: string, h: string)     => `pf:n:${game_id}:${h}`
+const __KEY_T   = (game_id: string, h: string)     => `pf:t:${game_id}:${h}`
 
 /**
  * @description normalize + hash a free-text attribute (pet name or tier) into a fixed 16-hex token
@@ -114,7 +117,7 @@ export async function pf_sync_upsert(rec: pet_server_record): Promise<boolean> {
   try {
     const __now    = rec.updated_at_ms
     const __cutoff = __now - __IDX_WINDOW_MS
-    const __place  = String(rec.place_id)
+    const __scope  = String(rec.game_id)
     const __names  = new Set(rec.pets.map(p => __attr_hash(p.name)))
     const __tiers  = new Set(rec.pets.map(p => __attr_hash(p.tier)))
 
@@ -122,13 +125,13 @@ export async function pf_sync_upsert(rec: pet_server_record): Promise<boolean> {
     __pipe.set(__KEY_SRV(rec.job_id), JSON.stringify(rec), 'EX', __SRV_TTL_S)
 
     for (const __h of __names) {
-      const __key = __KEY_N(__place, __h)
+      const __key = __KEY_N(__scope, __h)
       __pipe.zadd(__key, __now, rec.job_id)
       __pipe.zremrangebyscore(__key, '-inf', __cutoff)
       __pipe.expire(__key, __IDX_TTL_S)
     }
     for (const __h of __tiers) {
-      const __key = __KEY_T(__place, __h)
+      const __key = __KEY_T(__scope, __h)
       __pipe.zadd(__key, __now, rec.job_id)
       __pipe.zremrangebyscore(__key, '-inf', __cutoff)
       __pipe.expire(__key, __IDX_TTL_S)
@@ -143,13 +146,13 @@ export async function pf_sync_upsert(rec: pet_server_record): Promise<boolean> {
 }
 
 /**
- * @description read the caller's own server record (by JobId) to derive the place_id we scope the
- *   query to. lets `get` stay same-game without the client sending place_id. null when the caller
+ * @description read the caller's own server record (by JobId) to derive the game_id we scope the
+ *   query to. lets `get` stay same-game without the client sending game_id. null when the caller
  *   hasn't synced (record gone) or Redis is down.
  * @param {string} job_id - the caller's JobId (exclude_job)
  * @returns {Promise<number | null>}
  */
-export async function pf_place_for_job(job_id: string): Promise<number | null> {
+export async function pf_game_for_job(job_id: string): Promise<number | null> {
 
   const redis = get_redis()
   if (!redis) return null
@@ -158,7 +161,7 @@ export async function pf_place_for_job(job_id: string): Promise<number | null> {
     const __raw = await redis.get(__KEY_SRV(job_id))
     if (!__raw) return null
     const __rec = JSON.parse(__raw) as pet_server_record
-    return typeof __rec.place_id === 'number' ? __rec.place_id : null
+    return typeof __rec.game_id === 'number' ? __rec.game_id : null
   } catch {
     return null
   }
@@ -196,7 +199,7 @@ export async function pf_record_for_job(job_id: string): Promise<pet_server_resu
 }
 
 export interface pf_query_input {
-  place_id   : number
+  game_id    : number
   names      : string[]
   tiers      : string[]
   exclude_job: string | null
@@ -205,9 +208,9 @@ export interface pf_query_input {
 }
 
 /**
- * @description find servers in the given place that hold any of the named pets OR any of the named
- *   tiers, seen within max_age_s, excluding the caller. union the per-attribute indexes (freshest
- *   first), cap the candidate set, MGET the records, drop expired/cross-place rows, sort by players
+ * @description find servers in the same GAME (game_id) that hold any of the named pets OR any of the
+ *   named tiers, seen within max_age_s, excluding the caller. union the per-attribute indexes (freshest
+ *   first), cap the candidate set, MGET the records, drop expired/cross-game rows, sort by players
  *   desc, and slice to max. returns [] on empty match or when Redis is down.
  * @param {pf_query_input} input
  * @returns {Promise<pet_server_result[]>}
@@ -221,11 +224,11 @@ export async function pf_query(input: pf_query_input): Promise<pet_server_result
   try {
     const __now       = Date.now()
     const __min_score = __now - input.max_age_s * 1000
-    const __place     = String(input.place_id)
+    const __scope     = String(input.game_id)
 
     const __idx_keys: string[] = []
-    for (const __n of input.names) __idx_keys.push(__KEY_N(__place, __attr_hash(__n)))
-    for (const __t of input.tiers) __idx_keys.push(__KEY_T(__place, __attr_hash(__t)))
+    for (const __n of input.names) __idx_keys.push(__KEY_N(__scope, __attr_hash(__n)))
+    for (const __t of input.tiers) __idx_keys.push(__KEY_T(__scope, __attr_hash(__t)))
 
     const __pipe = redis.pipeline()
     for (const __key of __idx_keys) __pipe.zrevrangebyscore(__key, '+inf', __min_score)
@@ -253,7 +256,7 @@ export async function pf_query(input: pf_query_input): Promise<pet_server_result
       if (!__raw) continue
       let __rec: pet_server_record
       try { __rec = JSON.parse(__raw) as pet_server_record } catch { continue }
-      if (__rec.place_id !== input.place_id) continue
+      if (__rec.game_id !== input.game_id) continue
       __out.push({
         job_id     : __rec.job_id,
         place_id   : __rec.place_id,

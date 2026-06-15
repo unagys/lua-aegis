@@ -1,6 +1,6 @@
 import { __auth_uuid_re }            from '@/lib/constants'
 import { pf_rate_ok,
-         pf_place_for_job,
+         pf_game_for_job,
          pf_query,
          pf_sync_upsert,
          pf_record_hashes,
@@ -138,7 +138,7 @@ async function __handle_sync(conn: pf_ws_conn, k: string, frame: pf_ws_inbound_f
   const __ok = await pf_sync_upsert(__record)
   if (__ok) {
     const { name_hashes, tier_hashes } = pf_record_hashes(__record)
-    pf_publish_sync_event({ place_id: __record.place_id, job_id: __record.job_id, name_hashes, tier_hashes })
+    pf_publish_sync_event({ game_id: __record.game_id, job_id: __record.job_id, name_hashes, tier_hashes })
   }
   pf_ws_send(conn, { t: 'ack', ok: __ok })
 
@@ -180,9 +180,9 @@ async function __handle_find(conn: pf_ws_conn, k: string, frame: pf_ws_inbound_f
     return
   }
 
-  const __place = await pf_place_for_job(__exclude)
-  if (__place === null) {
-    // - caller hasn't synced yet → no place to scope to. tell the hub to sync first + retry. - \\
+  const __game = await pf_game_for_job(__exclude)
+  if (__game === null) {
+    // - caller hasn't synced yet → no game to scope to. tell the hub to sync first + retry. - \\
     pf_ws_send(conn, { t: 'result', rid: __rid, servers: [] as pet_server_result[], need_sync: true })
     return
   }
@@ -194,7 +194,7 @@ async function __handle_find(conn: pf_ws_conn, k: string, frame: pf_ws_inbound_f
   // - reply isn't missed (the push just arrives right after the snapshot — the hub upserts by job).  - \\
   if (subscribe) {
     pf_ws_subscribe(conn, {
-      place_id   : __place,
+      game_id    : __game,
       exclude_job: __exclude,
       name_hashes: __names.map(pf_attr_hash),
       tier_hashes: __tiers.map(pf_attr_hash),
@@ -202,7 +202,7 @@ async function __handle_find(conn: pf_ws_conn, k: string, frame: pf_ws_inbound_f
   }
 
   const __servers = await pf_query({
-    place_id   : __place,
+    game_id    : __game,
     names      : __names,
     tiers      : __tiers,
     exclude_job: __exclude,

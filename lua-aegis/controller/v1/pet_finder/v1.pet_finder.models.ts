@@ -13,9 +13,13 @@ export interface pet_entry {
   price?: number
 }
 
-// - decoded body of GET /api/v1/pet_finder/sync (inside the sealed `d` param). - \\
+// - decoded body of GET /api/v1/pet_finder/sync (inside the sealed `d` param). game_id is the Roblox  - \\
+// - UniverseId (game.GameId) — the SCOPE key. place_id is kept only as the teleport target, because a   - \\
+// - single game (one game_id) is served by MANY place_ids, so scoping by place_id splits one game into  - \\
+// - disjoint buckets and players never see each other.                                                  - \\
 export interface pf_sync_body {
   job_id     : string
+  game_id    : number
   place_id   : number
   players    : number
   max_players: number
@@ -38,7 +42,8 @@ export interface pf_get_body {
 // - server-side write time used to compute `age` and to scope the freshness window on get.         - \\
 export interface pet_server_record {
   job_id       : string
-  place_id     : number
+  game_id      : number    // - scope key (UniverseId) — indexes + query + fanout key on this - \\
+  place_id     : number    // - teleport target only (TeleportToPlaceInstance)               - \\
   players      : number
   max_players  : number
   pets         : pet_entry[]
@@ -81,6 +86,7 @@ export interface pf_ws_hello_frame {
 export interface pf_ws_sync_frame {
   t          : 'sync'
   job_id     : string
+  game_id    : number
   place_id   : number
   players    : number
   max_players: number
@@ -135,7 +141,7 @@ export type pf_ws_inbound_frame =
 // - hashes are precomputed so a subscriber node can match WITHOUT refetching the record — it only    - \\
 // - fetches the full row when a target intersects (then pushes it as a `match`).                     - \\
 export interface pf_rt_sync_event {
-  place_id    : number
+  game_id     : number    // - scope key the subscriber buckets on (was place_id) - \\
   job_id      : string
   name_hashes : string[]
   tier_hashes : string[]

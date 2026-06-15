@@ -3,7 +3,7 @@ import { __auth_uuid_re }            from '@/lib/constants'
 import { get_redis }                 from '@core/cache/redis'
 import { pf_key_is_valid }           from '@core/auth/key_validity'
 import { pf_rate_ok,
-         pf_place_for_job,
+         pf_game_for_job,
          pf_query }                  from '@core/cache/pet_finder_store'
 import { pf_open, pf_seal,
          pf_response }               from './_pf_envelope'
@@ -60,11 +60,11 @@ export async function handle_v1_pet_finder_get(req: NextRequest): Promise<NextRe
     const __exclude = typeof __opened.body.exclude_job === 'string' ? __opened.body.exclude_job : ''
     if (!__auth_uuid_re.test(__exclude)) return __empty()
 
-    const __place = await pf_place_for_job(__exclude)
-    if (__place === null)               return __empty()
+    const __game = await pf_game_for_job(__exclude)
+    if (__game === null)                return __empty()
 
     const __servers = await pf_query({
-      place_id   : __place,
+      game_id    : __game,
       names      : __names,
       tiers      : __tiers,
       exclude_job: __exclude,

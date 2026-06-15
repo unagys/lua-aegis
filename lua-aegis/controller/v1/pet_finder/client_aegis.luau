@@ -406,11 +406,12 @@ function pets_aegis.ws_send_frame(frame)
     return pcall(send_fn, ws.obj, sealed) == true
 end
 
--- Fire-and-forget sync over the socket. record = { job_id, place_id, players, max_players, pets }.
+-- Fire-and-forget sync over the socket. record = { job_id, game_id, place_id, players, max_players, pets }.
 function pets_aegis.ws_send_sync(record)
     return pets_aegis.ws_send_frame({
         t           = "sync",
         job_id      = record.job_id,
+        game_id     = record.game_id,   -- scope key (UniverseId) — must match the HTTP sync path
         place_id    = record.place_id,
         players     = record.players,
         max_players = record.max_players,

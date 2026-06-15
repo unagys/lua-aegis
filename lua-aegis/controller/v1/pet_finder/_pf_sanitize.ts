@@ -91,6 +91,13 @@ export function pf_sanitize_sync(body: unknown): pet_server_record | null {
   const __place_id = __b.place_id
   if (typeof __place_id !== 'number' || !Number.isInteger(__place_id) || __place_id <= 0 || __place_id > 1e16) return null
 
+  // - game_id (UniverseId) is the scope key. older hubs that don't send it fall back to place_id so   - \\
+  // - they still work (degrading to the old per-place scoping) until every client carries game.GameId. - \\
+  const __game_raw = __b.game_id
+  const __game_id  = (typeof __game_raw === 'number' && Number.isInteger(__game_raw) && __game_raw > 0 && __game_raw <= 1e16)
+    ? __game_raw
+    : __place_id
+
   const __players     = pf_clamp_int_or_null(__b.players,     0, __pf_player_ceiling)
   const __max_players = pf_clamp_int_or_null(__b.max_players, 0, __pf_player_ceiling)
   if (__players === null || __max_players === null) return null
@@ -113,6 +120,7 @@ export function pf_sanitize_sync(body: unknown): pet_server_record | null {
 
   return {
     job_id       : __job_id,
+    game_id      : __game_id,
     place_id     : __place_id,
     players      : __players,
     max_players  : __max_players,

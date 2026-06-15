@@ -5,8 +5,9 @@ import { pf_record_for_job }           from '@core/cache/pet_finder_store'
 import type { pf_rt_sync_event }       from '@/controller/v1/pet_finder/v1.pet_finder.models'
 
 // - Pet Finder realtime hub — the live-push half of the WebSocket transport. holds every connected   - \\
-// - hub socket that has SUBSCRIBED to a target, indexed by place_id, and fans a sync event out to     - \\
-// - the matching subscribers in <1ms. cross-node: every sync (HTTP or WS, on ANY app node) publishes  - \\
+// - hub socket that has SUBSCRIBED to a target, indexed by game_id (UniverseId, NOT game_id — one    - \\
+// - game has many game_ids), and fans a sync event out to the matching subscribers in <1ms. cross-   - \\
+// - node: every sync (HTTP or WS, on ANY app node) publishes                                          - \\
 // - a small event on the `pf:rt` Redis channel; one dedicated subscriber per process receives EVERY   - \\
 // - event (its own + other nodes') and pushes a `match` frame to the local subscribers it matches.    - \\
 // -                                                                                                     - \\
@@ -24,7 +25,7 @@ export interface pf_ws_conn {
   ws           : WS
   seal         : (body: unknown) => string
   key_bucket   : string                            // - per-key cap bucket (k prefix) — NOT a security primitive - \\
-  place_id     : number | null
+  game_id     : number | null
   exclude_job  : string | null
   name_hashes  : Set<string>
   tier_hashes  : Set<string>
@@ -53,7 +54,7 @@ declare global {
   // eslint-disable-next-line no-var
   var __aegis_pf_conns   : Map<string, pf_ws_conn> | undefined
   // eslint-disable-next-line no-var
-  var __aegis_pf_byplace : Map<number, Set<string>> | undefined
+  var __aegis_pf_bygame : Map<number, Set<string>> | undefined
   // eslint-disable-next-line no-var
   var __aegis_pf_bykey   : Map<string, number> | undefined
 }
@@ -63,9 +64,9 @@ function __conns(): Map<string, pf_ws_conn> {
   return globalThis.__aegis_pf_conns
 }
 
-function __by_place(): Map<number, Set<string>> {
-  if (!globalThis.__aegis_pf_byplace) globalThis.__aegis_pf_byplace = new Map<number, Set<string>>()
-  return globalThis.__aegis_pf_byplace
+function __by_game(): Map<number, Set<string>> {
+  if (!globalThis.__aegis_pf_bygame) globalThis.__aegis_pf_bygame = new Map<number, Set<string>>()
+  return globalThis.__aegis_pf_bygame
 }
 
 function __by_key(): Map<string, number> {
@@ -98,7 +99,7 @@ export function pf_ws_register(id: string, ws: WS, seal: (body: unknown) => stri
     ws,
     seal,
     key_bucket,
-    place_id     : null,
+    game_id     : null,
     exclude_job  : null,
     name_hashes  : new Set<string>(),
     tier_hashes  : new Set<string>(),
@@ -136,16 +137,16 @@ export function pf_ws_unregister(id: string): void {
 // - remove a connection from the place index it currently sits in (if any). - \\
 function __unindex(conn: pf_ws_conn): void {
 
-  if (conn.place_id === null) return
-  const __set = __by_place().get(conn.place_id)
+  if (conn.game_id === null) return
+  const __set = __by_game().get(conn.game_id)
   if (!__set) return
   __set.delete(conn.id)
-  if (__set.size === 0) __by_place().delete(conn.place_id)
+  if (__set.size === 0) __by_game().delete(conn.game_id)
 
 }
 
 export interface pf_ws_subscription {
-  place_id    : number
+  game_id    : number
   exclude_job : string | null
   name_hashes : string[]
   tier_hashes : string[]
@@ -163,15 +164,15 @@ export function pf_ws_subscribe(conn: pf_ws_conn, sub: pf_ws_subscription): void
 
   __unindex(conn)
 
-  conn.place_id    = sub.place_id
+  conn.game_id    = sub.game_id
   conn.exclude_job = sub.exclude_job
   conn.name_hashes = new Set(sub.name_hashes)
   conn.tier_hashes = new Set(sub.tier_hashes)
   conn.subscribed  = true
   conn.last_push.clear()
 
-  let __set = __by_place().get(sub.place_id)
-  if (!__set) { __set = new Set<string>(); __by_place().set(sub.place_id, __set) }
+  let __set = __by_game().get(sub.game_id)
+  if (!__set) { __set = new Set<string>(); __by_game().set(sub.game_id, __set) }
   __set.add(conn.id)
 
 }
@@ -185,7 +186,7 @@ export function pf_ws_subscribe(conn: pf_ws_conn, sub: pf_ws_subscription): void
 export function pf_ws_unsubscribe(conn: pf_ws_conn): void {
 
   __unindex(conn)
-  conn.place_id   = null
+  conn.game_id   = null
   conn.subscribed = false
   conn.name_hashes.clear()
   conn.tier_hashes.clear()
@@ -307,9 +308,9 @@ async function __fanout(payload: string): Promise<void> {
 
   let __evt: pf_rt_sync_event
   try { __evt = JSON.parse(payload) as pf_rt_sync_event } catch { return }
-  if (!__evt || typeof __evt.place_id !== 'number' || typeof __evt.job_id !== 'string') return
+  if (!__evt || typeof __evt.game_id !== 'number' || typeof __evt.job_id !== 'string') return
 
-  const __ids = __by_place().get(__evt.place_id)
+  const __ids = __by_game().get(__evt.game_id)
   if (!__ids || __ids.size === 0) return
 
   const __evt_names = Array.isArray(__evt.name_hashes) ? __evt.name_hashes : []

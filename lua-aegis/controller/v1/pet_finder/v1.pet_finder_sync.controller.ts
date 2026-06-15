@@ -64,7 +64,7 @@ export async function handle_v1_pet_finder_sync(req: NextRequest): Promise<NextR
     if (__ok) {
       // - feed the realtime fanout so WS subscribers in this place see this server live. - \\
       const { name_hashes, tier_hashes } = pf_record_hashes(__record)
-      pf_publish_sync_event({ place_id: __record.place_id, job_id: __record.job_id, name_hashes, tier_hashes })
+      pf_publish_sync_event({ game_id: __record.game_id, job_id: __record.job_id, name_hashes, tier_hashes })
     }
     return pf_response(pf_seal({ ok: __ok }, k))
   } catch (e) {
