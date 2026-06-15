@@ -3410,6 +3410,14 @@ lua_aegis.bootstrapper.init_macros = function(ctx)
     __m.LGS_SessionID         = ctx.session_id
     __m.LGS_CurrentHWID       = ctx.local_hwid or lua_aegis.hwid.get()
 
+    -- - expose the resolved key INSIDE the script's PRIVATE env (__m is setfenv'd onto the user chunk) so - \
+    -- - a script that authenticates its OWN API calls (e.g. Pet Finder: GET ?k=script_key) can read it.    - \
+    -- - __resolve_user_key nilled script_key from the SHARED envs (_G / getgenv / getrenv / getsenv) for   - \
+    -- - anti-theft; this restores it ONLY in the script's own chunk env — a passive _G/getgenv scraper      - \
+    -- - still sees nil, and a sibling chunk doesn't share this env. read it as the global `script_key`.     - \
+    __m.script_key            = ctx.user_key
+    __m.LGS_ScriptKey         = ctx.user_key
+
     -- - operator testing/dev mode: arm (+ flush pre-/init buffer) when the server flagged this session - \
     -- - (testing OR dev). dev mode = operator + AND-allowlist; arms the same verbose stream as testing.  - \
     local __dev_on = init_response.__dev_mode
