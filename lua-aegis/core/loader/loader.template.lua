@@ -3168,26 +3168,35 @@ lua_aegis.debug.add = function(uuid)
 
     end
 
-    __try_bind()
+    pcall(__try_bind)
 
-    -- - reactive: any new MainView/ClientLog/msg under CoreGui = potential rebind point - \\
-    core_gui.DescendantAdded:Connect(function(descendant)
-        local descendant_name = descendant.Name
-        if descendant_name == 'MainView' or descendant_name == 'ClientLog' or descendant_name == 'msg' then
-            __try_bind()
-        end
+    -- - reactive: any new MainView/ClientLog/msg under CoreGui = potential rebind point. pcall the   - \\
+    -- - Connect: some executors (Velocity dll) restrict CoreGui signal access at the loader's thread  - \\
+    -- - identity → `:Connect` throws. unguarded, that throw would propagate out of debug.add and      - \\
+    -- - stall the WHOLE loader (entry busy-loop never sets __init_ok → infinite wait). cosmetic UI    - \\
+    -- - must never be able to brick the auth/exec pipeline.                                            - \\
+    pcall(function()
+        core_gui.DescendantAdded:Connect(function(descendant)
+            local descendant_name = descendant.Name
+            if descendant_name == 'MainView' or descendant_name == 'ClientLog' or descendant_name == 'msg' then
+                pcall(__try_bind)
+            end
+        end)
     end)
 
-    -- - polling safety net: clears stale refs, re-applies text if roblox overwrote it - \\
+    -- - polling safety net: clears stale refs, re-applies text if roblox overwrote it. body pcall'd   - \\
+    -- - so a restricted-CoreGui throw just skips a tick instead of killing the watcher thread.        - \\
     task.spawn(function()
         while task.wait(0.5) do
-            local state = lua_aegis.debug.state
-            if state.label and not state.label:IsDescendantOf(game) then state.label = nil end
-            if not state.label then
-                __try_bind()
-            elseif state.text and state.label.Text ~= (state.prefix .. state.text) then
-                lua_aegis.debug.apply()
-            end
+            pcall(function()
+                local state = lua_aegis.debug.state
+                if state.label and not state.label:IsDescendantOf(game) then state.label = nil end
+                if not state.label then
+                    __try_bind()
+                elseif state.text and state.label.Text ~= (state.prefix .. state.text) then
+                    lua_aegis.debug.apply()
+                end
+            end)
         end
     end)
 
@@ -3781,8 +3790,12 @@ lua_aegis.bootstrapper.steps = {
             lua_aegis.debug.state.silent = true
         end
 
-        -- - anchor print + bind watchers: subsequent debug.edit calls will update this entry - \\
-        lua_aegis.debug.add(config.script_uuid)
+        -- - anchor print + bind watchers: subsequent debug.edit calls will update this entry. pcall'd  - \\
+        -- - as the hard guarantee — debug.add touches CoreGui (devconsole bind), and on executors that - \\
+        -- - restrict CoreGui (Velocity dll) any throw here would otherwise stall the loader before     - \\
+        -- - /init ever fires (only the anchor uuid would print, then dead). best-effort: UI may fail,  - \\
+        -- - the pipeline must not.                                                                      - \\
+        pcall(lua_aegis.debug.add, config.script_uuid)
         lua_aegis.debug.edit(1, 5, 'Initializing bootstrapper...', 'y')
         lua_aegis.dev.log('debug', 'devconsole anchor printed: ' .. stdlib.tostring(config.script_uuid))
 
