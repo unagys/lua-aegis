@@ -16,8 +16,8 @@ import type { pf_get_body,
 
 // - GET /api/v1/pet_finder/get — list servers (same game as the caller) that currently hold a target - \\
 // - pet by name OR tier, so the hub can one-click teleport. wire: ?k=<script_key>&d=<sealed>. results - \\
-// - are scoped to the caller's place_id (derived from their own latest sync via exclude_job) so a     - \\
-// - match never teleports the player into a different game. response is a sealed { servers }.          - \\
+// - are scoped to the caller's game_id (UniverseId, derived from their own latest sync via exclude_job) - \\
+// - so a match never teleports the player into a different game. response is a sealed { servers }.       - \\
 
 const __max_d_chars    = 8 * 1024                        // - stays under nginx's 8K request-line buffer - \\
 const __rate_window_s  = 20                              // - rate-limit window                            - \\

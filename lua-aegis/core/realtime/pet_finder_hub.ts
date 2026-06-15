@@ -5,8 +5,8 @@ import { pf_record_for_job }           from '@core/cache/pet_finder_store'
 import type { pf_rt_sync_event }       from '@/controller/v1/pet_finder/v1.pet_finder.models'
 
 // - Pet Finder realtime hub — the live-push half of the WebSocket transport. holds every connected   - \\
-// - hub socket that has SUBSCRIBED to a target, indexed by game_id (UniverseId, NOT game_id — one    - \\
-// - game has many game_ids), and fans a sync event out to the matching subscribers in <1ms. cross-   - \\
+// - hub socket that has SUBSCRIBED to a target, indexed by game_id (UniverseId, NOT place_id — one   - \\
+// - game has many place_ids), and fans a sync event out to the matching subscribers in <1ms. cross-  - \\
 // - node: every sync (HTTP or WS, on ANY app node) publishes                                          - \\
 // - a small event on the `pf:rt` Redis channel; one dedicated subscriber per process receives EVERY   - \\
 // - event (its own + other nodes') and pushes a `match` frame to the local subscribers it matches.    - \\

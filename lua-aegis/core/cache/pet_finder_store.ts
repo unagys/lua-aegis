@@ -103,9 +103,9 @@ export async function pf_rate_ok(action: string, bucket: string, window_s: numbe
 }
 
 /**
- * @description upsert one server's snapshot + refresh its per-place name/tier indexes. all writes go
- *   out in a single pipeline; index zsets are trimmed by score and re-EXPIREd each call so memory
- *   stays bounded. returns false when Redis is unavailable (caller treats as a soft failure).
+ * @description upsert one server's snapshot + refresh its per-game (game_id) name/tier indexes. all
+ *   writes go out in a single pipeline; index zsets are trimmed by score and re-EXPIREd each call so
+ *   memory stays bounded. returns false when Redis is unavailable (caller treats as a soft failure).
  * @param {pet_server_record} rec - the server snapshot to store (updated_at_ms already stamped)
  * @returns {Promise<boolean>}
  */
