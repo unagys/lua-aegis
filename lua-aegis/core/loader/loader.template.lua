@@ -290,6 +290,13 @@ do
     -- - layer 3: belt-and-suspenders. flip `enabled` upvalue across every       - \\
     -- - HttpSpy-fingerprinted closure. only OUTER hook captures `enabled` as    - \\
     -- - upvalue so other closures absorbing the flip is harmless.               - \\
+    -- - PURE belt-and-suspenders: layers 1+2 already set lua_aegis.http_request to a private clone   - \\
+    -- - SYNCHRONOUSLY above (asserted below), so this getgc(true) heap scan gates NOTHING the loader  - \\
+    -- - needs — it only flips HttpSpy `enabled` flags to silence logging. on a mid-game inject the    - \\
+    -- - heap holds tens of thousands of fns → a synchronous scan here was a 50-200ms main-thread      - \\
+    -- - stall BEFORE the loading bar even rendered. defer it onto a side thread so it overlaps the     - \\
+    -- - gate sweep; cap at 12000 fns + 12ms-budget yield (mirrors layer-8b) so the deferred thread     - \\
+    -- - never freezes a frame either. detection of HttpSpy closures is byte-identical, just deferred.  - \\
     if __getgc and __getconstants and __getupvalues and __setupvalue then
         local __fingerprints = {
             ['%s.request(%s)\n\n']                       = true,
@@ -300,11 +307,27 @@ do
             ['game:%s(%s)\n\n']                          = true,
             ['syn.websocket.connect(%s)\n\n']            = true,
         }
-        local __gc_ok, __gc_objs = pcall(__getgc, true)
-        if __gc_ok and type(__gc_objs) == 'table' then
+        local function __layer3_scan()
+            local __gc_ok, __gc_objs = pcall(__getgc, true)
+            if not __gc_ok or type(__gc_objs) ~= 'table' then return end
+            -- - cap + 12ms-budget yield (os.clock-stubbed → every-1500-fn yield). - \\
+            local __scan_count = 0
+            local __can_yield  = type(task) == 'table' and type(task.wait) == 'function'
+            local __os         = rawget(_G, 'os')
+            local __clock      = (type(__os) == 'table' and type(__os.clock) == 'function') and __os.clock or nil
+            local __batch_t0   = (__can_yield and __clock) and __clock() or 0
             for __i = 1, #__gc_objs do
+                if __scan_count >= 12000 then break end
                 local __fn = __gc_objs[__i]
                 if type(__fn) == 'function' then
+                    __scan_count = __scan_count + 1
+                    if __can_yield then
+                        if __clock then
+                            if (__clock() - __batch_t0) >= 0.012 then pcall(task.wait) ; __batch_t0 = __clock() end
+                        elseif __scan_count % 1500 == 0 then
+                            pcall(task.wait)
+                        end
+                    end
                     local __c_ok, __consts = pcall(__getconstants, __fn)
                     if __c_ok and type(__consts) == 'table' then
                         local __hit = false
@@ -324,6 +347,11 @@ do
                     end
                 end
             end
+        end
+        if type(task) == 'table' and type(task.spawn) == 'function' then
+            pcall(task.spawn, __layer3_scan)
+        else
+            __layer3_scan()
         end
     end
 end
@@ -864,7 +892,8 @@ end
 -- - the frame. nil (default — encrypt + small weave-key decrypt) = no yield = byte-identical output.  - \\
 lua_aegis.ak1.gen_stream = function(state, length, yield_chunk)
 
-    local output  = {}
+    -- - pre-size the array part so the fill loop never rehashes a big keystream (Luau-only; {} fallback) - \\
+    local output  = (type(table.create) == 'function') and table.create(length) or {}
     local index_i = 0
     local index_j = 0
     -- - localize the hot refs: `lua_aegis.ak1.sbox` is 2 nested table lookups, ×2 per byte; bit32.*  - \\
@@ -903,7 +932,7 @@ lua_aegis.ak1.checksum = function(bytes, length, yield_chunk)
 
         accumulator = band(bor(lshift(accumulator, 1), rshift(accumulator, 15)), 0xffff)
         accumulator = bxor(accumulator, bytes[index + 1], sbox[band(index, 0xff)])
-        if yield_chunk and index % yield_chunk == 0 then lua_aegis.ak1.__yield() end
+        if yield_chunk and index > 0 and index % yield_chunk == 0 then lua_aegis.ak1.__yield() end
 
     end
 
@@ -1093,7 +1122,7 @@ lua_aegis.ak1.decrypt_b64 = function(encoded, key)
         for i = 0, (15 + plaintext_length) - 1 do
             acc = band(bor(lshift(acc, 1), rshift(acc, 15)), 0xffff)
             acc = bxor(acc, __ru(fb, i), sbox[band(i, 0xff)])
-            if __yc_fast and i % __yc_fast == 0 then lua_aegis.ak1.__yield() end
+            if __yc_fast and i > 0 and i % __yc_fast == 0 then lua_aegis.ak1.__yield() end
         end
         acc = band(acc, 0xffff)
         local given = bor(lshift(__ru(fb, 15 + plaintext_length), 8), __ru(fb, 16 + plaintext_length))
@@ -1466,9 +1495,10 @@ lua_aegis.http.request_timed = function(request_table, timeout_s)
     end)
 
     -- - poll until resolved or deadline. accumulate task.wait deltas (no os.clock dependency). - \\
+    -- - tight 30ms cadence so a real RTT isn't rounded up to the next 100ms boundary; timeout budget unchanged. - \\
     local elapsed = 0
     while not finished and elapsed < timeout_s do
-        elapsed = elapsed + (task.wait(0.1) or 0.1)
+        elapsed = elapsed + (task.wait(0.03) or 0.03)
     end
 
     if not finished then return false, 'request_timeout' end
@@ -4563,7 +4593,7 @@ lua_aegis.bootstrapper.steps = {
         if ctx.cdn_done == false and stdlib.type(task) == 'table' and stdlib.type(task.wait) == 'function' then
             local __cdn_wait = 0
             while ctx.cdn_done == false and __cdn_wait < 25 do
-                __cdn_wait = __cdn_wait + (task.wait(0.1) or 0.1)
+                __cdn_wait = __cdn_wait + (task.wait(0.03) or 0.03)
             end
         end
         -- - cdn_blob only matters when there's no per-session reblob body (format-2 uses ctx.reblob). - \\
@@ -5362,6 +5392,22 @@ lua_aegis.bootstrapper.run = function()
     if not __sealed_validate_bsdata(ctx)   then return end
     __emit_test('info', 'flow', 'bsdata validated')
 
+    -- - kick __sync_nodes off ASAP on a side thread so its /server/sync RTT overlaps the CPU-bound      - \\
+    -- - key resolution + anti-tamper gate instead of sitting serial on the critical path. it reads only - \\
+    -- - ctx.stdlib + the sealed base url (both ready now) and writes __resolved_base_url/__clock_offset, - \\
+    -- - which have no consumer until the JOIN right before __cdn_preload. mirrors the cdn preload async  - \\
+    -- - pattern; no scheduler → run synchronously at the join. never aborts the flow.                    - \\
+    ctx.sync_done = false
+    local function __sync_run()
+        __sealed_sync_nodes(ctx)
+        ctx.sync_done = true
+    end
+    if ctx.stdlib.type(task) == 'table' and ctx.stdlib.type(task.spawn) == 'function' then
+        task.spawn(__ncl_wrap(__sync_run))
+    else
+        __sync_run()
+    end
+
     if __resume then
         -- - resume path: user_key comes from the queued stub, not script_key resolution. - \\
         ctx.resume       = __resume
@@ -5394,8 +5440,16 @@ lua_aegis.bootstrapper.run = function()
 
     lua_aegis.dev.log('hwid', 'local_hwid=' .. ctx.stdlib.tostring(ctx.local_hwid) .. ' pin=' .. ctx.stdlib.tostring(ctx.device_pin ~= nil))
 
-    -- - sync sebelum request sesi pertama: set __resolved_base_url + __clock_offset. never aborts. - \\
-    __sealed_sync_nodes(ctx)
+    -- - JOIN the async __sync_nodes (kicked off above): set __resolved_base_url + __clock_offset. it    - \\
+    -- - overlapped the gate + key resolution, so it's normally already done → ~0 wait; bounded so a     - \\
+    -- - wedged sync thread can't hang startup. MUST land before __cdn_preload, which reads               - \\
+    -- - __resolved_base_url at url-build time. never aborts.                                             - \\
+    if ctx.sync_done == false and ctx.stdlib.type(task) == 'table' and ctx.stdlib.type(task.wait) == 'function' then
+        local __sync_wait = 0
+        while ctx.sync_done == false and __sync_wait < 25 do
+            __sync_wait = __sync_wait + (task.wait(0.03) or 0.03)
+        end
+    end
     __emit_test('info', 'flow', 'node sync done · base=' .. ctx.stdlib.tostring(__resolved_base_url))
 
     if not __sealed_cdn_preload(ctx)        then return end
