@@ -113,8 +113,9 @@ async function __kick_invalid_signature(
   const script_row = await projects_dal.script_by_id(script_uuid).catch(() => null)
   if (!script_row?.project_id) return v9.v9_unauthorized('envelope_sig', opts, ip_hash)
 
-  // - resolve key best-effort to learn whether THIS device is the bound one. - \\
-  const __resolved = await resolve_key(k, script_uuid, hwid).catch(() => null)
+  // - resolve key best-effort to learn whether THIS device is the bound one. reuse the script row - \\
+  // - already fetched above so resolve_key skips its internal script_by_id lookup (dedupe).        - \\
+  const __resolved = await resolve_key(k, script_uuid, hwid, script_row).catch(() => null)
 
   // - M-7 PARITY for the envelope_sig path: only ESCALATE to a user-level ban when the request proves - \\
   // - it came from the bound device (resolved key's stored hwid === the live header hwid). a forged    - \\
@@ -362,7 +363,19 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
     }
   }
 
-  const resolved = await resolve_key(k, script_uuid, hwid)
+  // - O1+O2: hand resolve_key the script row already fetched at the top (skips its internal          - \\
+  // - script_by_id), AND prefetch project settings IN PARALLEL with the resolve. key_row.project_id  - \\
+  // - is always == script_row.project_id (the resolver scopes its user/unused lookup to              - \\
+  // - script.project_id), so the settings read can key off script_row here and overlap the 30ms      - \\
+  // - resolve timing-floor. script_row null (rare transient fetch fail) → no prefetch + resolve       - \\
+  // - re-fetches internally (script_row ?? undefined preserves that second-chance).                   - \\
+  const __settings_pid = script_row?.project_id ?? null
+  const [resolved, __proj_settings_pre] = await Promise.all([
+    resolve_key(k, script_uuid, hwid, script_row ?? undefined),
+    __settings_pid
+      ? projects_dal.project_settings_by_id(__settings_pid).catch(() => null)
+      : Promise.resolve(null),
+  ])
 
   if (!resolved) {
 
@@ -475,10 +488,12 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
       { key_id: key_row.id, script_uuid })
   }
 
-  // - load project settings once. drives the next 4 enforcement blocks (hwidless, hwid binding,    - \\
-  // - cloned-keys, instance_limit). single fetch keeps the auth-init latency under control.        - \\
-  const __proj_settings = await projects_dal.project_settings_by_id(key_row.project_id).catch(() => null)
-  const __settings      = __proj_settings ?? null
+  // - project settings drive the next 4 enforcement blocks (hwidless, hwid binding, cloned-keys,   - \\
+  // - instance_limit). reuse the row prefetched in parallel with the resolve above; only the rare   - \\
+  // - script_row-null path (no prefetch) falls back to a fetch keyed on the resolved project_id.    - \\
+  const __settings = __settings_pid
+    ? __proj_settings_pre
+    : await projects_dal.project_settings_by_id(key_row.project_id).catch(() => null)
 
   // - hwidless: skip the bind/check entirely. anyone holding the key + the script's HMAC can run.  - \\
   // - we still keep the hashed `hwid` value flowing for audit + executor-fingerprint dedup, just    - \\
@@ -562,35 +577,44 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
   // - returned earlier without a user_id so this block is a no-op for FFA.                          - \\
   if (resolved.user_id && __settings) {
 
-    // - allow_hwid_cloned_keys = false (default): the key may only run on one physical machine at a  - \\
-    // - time. reject if any currently-active session for this user comes from a different ip_hash.   - \\
-    // - = true (server-hopping VPS scripts): skip the check, multiple IPs can run concurrently.       - \\
-    if (!__settings.allow_hwid_cloned_keys) {
-      const __other_ip = await sessions_dal.user_has_active_session_other_ip(
-        resolved.user_id, key_row.project_id, ip_hash,
-      ).catch(() => false)
-      if (__other_ip) {
-        return v9.v9_user_kick('hwid_mismatch', opts, ip_hash,
-          'This key is already in use on another device. Wait for the other session to end, or enable HWID cloned key sharing in your project settings.',
-          { key_id: key_row.id, script_uuid, reason: 'cloned_keys_off' })
-      }
+    // - O3: the two per-key concurrency reads are independent —                                       - \\
+    // -   allow_hwid_cloned_keys = false (default): key may only run on one physical machine at a time; - \\
+    // -     reject if any currently-active session for this user comes from a different ip_hash.        - \\
+    // -   instance_limit > 0: max concurrent active sessions per (user, project); reject when the count - \\
+    // -     already meets the cap (heartbeat must be on for the count to drain on disconnect).          - \\
+    // - fire whichever the settings enable TOGETHER so /init pays one RTT instead of two, then evaluate - \\
+    // - the kicks in the original order (cloned-keys first, instance-limit second).                     - \\
+    const __check_cloned   = !__settings.allow_hwid_cloned_keys
+    const __check_instance = __settings.instance_limit > 0
+    const [__other_ip, __active_count] = await Promise.all([
+      __check_cloned
+        ? sessions_dal.user_has_active_session_other_ip(resolved.user_id, key_row.project_id, ip_hash).catch(() => false)
+        : Promise.resolve(false),
+      __check_instance
+        ? sessions_dal.sessions_active_count_by_user_project(resolved.user_id, key_row.project_id).catch(() => 0)
+        : Promise.resolve(0),
+    ])
+
+    if (__check_cloned && __other_ip) {
+      return v9.v9_user_kick('hwid_mismatch', opts, ip_hash,
+        'This key is already in use on another device. Wait for the other session to end, or enable HWID cloned key sharing in your project settings.',
+        { key_id: key_row.id, script_uuid, reason: 'cloned_keys_off' })
     }
 
-    // - instance_limit: max concurrent active sessions per (user, project). reject when the count   - \\
-    // - already meets the cap. Heartbeat must be on for the count to drain on disconnect, otherwise  - \\
-    // - sessions only expire via TTL.                                                                 - \\
-    if (__settings.instance_limit > 0) {
-      const __active_count = await sessions_dal.sessions_active_count_by_user_project(
-        resolved.user_id, key_row.project_id,
-      ).catch(() => 0)
-      if (__active_count >= __settings.instance_limit) {
-        return v9.v9_user_kick('key_invalid', opts, ip_hash,
-          `Instance limit reached (${__active_count} / ${__settings.instance_limit}). Close one of your other sessions and try again.`,
-          { key_id: key_row.id, script_uuid, reason: 'instance_limit', count: __active_count, limit: __settings.instance_limit })
-      }
+    if (__check_instance && __active_count >= __settings.instance_limit) {
+      return v9.v9_user_kick('key_invalid', opts, ip_hash,
+        `Instance limit reached (${__active_count} / ${__settings.instance_limit}). Close one of your other sessions and try again.`,
+        { key_id: key_row.id, script_uuid, reason: 'instance_limit', count: __active_count, limit: __settings.instance_limit })
     }
 
   }
+
+  // - O4: kick off the Discord macro-feed read NOW so its RTT overlaps the session_create + metadata - \\
+  // - writes below instead of running serially after them. awaited at the response-build consumption  - \\
+  // - point. .catch here keeps it from floating-rejecting while in flight; the consumer handles null.  - \\
+  const __macro_feed_p = resolved.user_id
+    ? users_dal.user_macro_feed_by_id(resolved.user_id).catch(() => null)
+    : Promise.resolve(null)
 
   // - create 30s pre-auth session + bind ip/hwid/executor on top-level columns (migration 034). - \\
   // - the binding is enforced on every subsequent v9 heartbeat — leaked session_id is portable    - \\
@@ -651,7 +675,7 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
   let __total_sessions   = 0
   if (resolved.user_id) {
     try {
-      const __user_row = await users_dal.user_macro_feed_by_id(resolved.user_id)
+      const __user_row = await __macro_feed_p
       if (__user_row) {
         __discord_id     = __user_row.discord_id ?? ''
         __exec_ctx.discord_id = __user_row.discord_id ?? null

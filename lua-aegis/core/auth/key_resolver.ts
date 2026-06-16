@@ -7,6 +7,7 @@ import * as unused_keys   from '@core/database/dal/unused_keys'
 import * as projects      from '@core/database/dal/projects'
 import type { key_lookup_result } from '@/models/db'
 import type { key_status }        from '@/models'
+import type { script_row }        from '@core/database/dal/projects'
 
 export type key_source = 'users' | 'unused_keys'
 
@@ -31,21 +32,27 @@ const __resolve_min_latency_ms = 30
  *   the HWID arg is only consumed during claim from unused_keys (binds the HWID on first execution).
  *   for already-claimed users, HWID validation is the caller's responsibility.
  *
+ *   script_pre lets a caller that ALREADY fetched the script row pass it through so we skip the
+ *   internal script_by_id round-trip (dedupe). pass-through is by-value: undefined = not provided
+ *   (fetch internally, preserves every existing caller), any other value (incl. null) = trust it.
+ *
  * @param {string} key_value
  * @param {string} script_uuid
  * @param {string} hwid_for_claim - HWID hash to bind when claiming an unused key
+ * @param {script_row | null} [script_pre] - pre-fetched script row to reuse (skips the internal lookup)
  * @returns {Promise<resolved_key | null>}
  */
 export async function resolve_key(
   key_value      : string,
   script_uuid    : string,
   hwid_for_claim : string,
+  script_pre?    : script_row | null,
 ): Promise<resolved_key | null> {
 
   // - timing floor: even a quick "key not found" returns no sooner than the slow-path budget so - \\
   // - an attacker cannot distinguish "key exists" vs "key absent" by latency alone.              - \\
   const __floor = new Promise<void>(r => setTimeout(r, __resolve_min_latency_ms))
-  const __work  = __resolve_inner(key_value, script_uuid, hwid_for_claim)
+  const __work  = __resolve_inner(key_value, script_uuid, hwid_for_claim, script_pre)
   const [__result] = await Promise.all([__work, __floor])
   return __result
 
@@ -55,10 +62,12 @@ async function __resolve_inner(
   key_value      : string,
   script_uuid    : string,
   hwid_for_claim : string,
+  script_pre?    : script_row | null,
 ): Promise<resolved_key | null> {
 
-  // - need script_row for project_id + script meta (name/version/dev_consoles/...) - \\
-  const script = await projects.script_by_id(script_uuid).catch(() => null)
+  // - need script_row for project_id + script meta (name/version/dev_consoles/...). reuse the row - \\
+  // - the caller already fetched when it passes one (DRY) — only `undefined` triggers the lookup. - \\
+  const script = script_pre !== undefined ? script_pre : await projects.script_by_id(script_uuid).catch(() => null)
   if (!script) return null
 
   // - 1. existing user (already claimed) - \\

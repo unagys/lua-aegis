@@ -103,9 +103,16 @@ export async function handle_v9_script_serve(
   const __exec_fp  = middleware.get_executor_fingerprint(req)
   const probe_hwid = __exec_fp ? await hash.hash_hwid(__exec_fp.fingerprint, __sec) : body.hwid
 
-  const __binding = await sessions_dal.session_check_binding(
-    session_id, session.project_id ?? '', { ip_hash, hwid_hash: probe_hwid },
-  ).catch(() => 'not_found' as const)
+  // - O7: binding check (the security gate) + script row read are independent — fire together so serve - \\
+  // - pays one RTT instead of two. binding is EVALUATED FIRST below, so every reject path returns       - \\
+  // - before script_row is used and the actual R2 payload fetch stays gated behind a clean binding. the - \\
+  // - eager script_by_id read leaks nothing (identical reject either way) → safe to run up front.       - \\
+  const [__binding, script_row] = await Promise.all([
+    sessions_dal.session_check_binding(
+      session_id, session.project_id ?? '', { ip_hash, hwid_hash: probe_hwid },
+    ).catch(() => 'not_found' as const),
+    projects_dal.script_by_id(session.script_uuid).catch(() => null),
+  ])
   if (__binding === 'not_found') {
     return v9.v9_unauthorized('session_not_found', opts, ip_hash, { session_id, binding: __binding })
   }
@@ -120,7 +127,6 @@ export async function handle_v9_script_serve(
     exec_log.record_loader_error({ endpoint: 'v9.script_serve', reason: 'ip_roamed', ip_hash, session_id, detail: 'ip roamed (audit-only)' })
   }
 
-  const script_row = await projects_dal.script_by_id(session.script_uuid).catch(() => null)
   if (!script_row || script_row.status !== 'active' || !script_row.obfuscated_file_path) {
     return v9.v9_unauthorized('unknown', opts, ip_hash, { session_id, stage: 'script_state' })
   }

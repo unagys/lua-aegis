@@ -1511,7 +1511,7 @@ lua_aegis.http.request_timed = function(request_table, timeout_s)
     -- - tight 30ms cadence so a real RTT isn't rounded up to the next 100ms boundary; timeout budget unchanged. - \\
     local elapsed = 0
     while not finished and elapsed < timeout_s do
-        elapsed = elapsed + (task.wait(0.03) or 0.03)
+        elapsed = elapsed + (task.wait() or 0.03)
     end
 
     if not finished then return false, 'request_timeout' end
@@ -3707,7 +3707,7 @@ lua_aegis.bootstrapper.steps = {
                 end
                 local __waited = 0
                 while not __winner and __done < #__cands and __waited < __sync_probe_timeout_s do
-                    __waited = __waited + (task.wait(0.05) or 0.05)
+                    __waited = __waited + (task.wait() or 0.05)
                 end
                 __resolved_base_url = __winner or __cands[1]
             end
@@ -4044,13 +4044,15 @@ lua_aegis.bootstrapper.steps = {
         -- - an infinite yield, so probe on a side thread with a 3s deadline. on hang → 'XX' and the  - \\
         -- - server resolves region from the request IP instead.                                      - \\
         -- - region resolved by the early __start_region_probe (overlaps gate sweep + sync + cdn preload). - \\
-        -- - by now it's almost always done → ~0 wait; the 1s cap is a safety bound. 'XX' → server resolves - \\
-        -- - region from the request IP. removes the up-to-3s block that used to sit on the /init path.      - \\
+        -- - by now it's almost always done → ~0 wait. region is COSMETIC ('XX' → server resolves from the - \\
+        -- - request IP), so the join is capped tight at 0.2s @ per-frame poll (was 1s @ 100ms): catches the - \\
+        -- - already-done case, but a genuinely-hung GetCountryRegionForPlayerAsync no longer blocks /init   - \\
+        -- - up to a full second for a display-only label. saves up to ~0.8s on slow executors.             - \\
         __start_region_probe()
         if stdlib.type(task) == 'table' and stdlib.type(task.wait) == 'function' then
             local __region_elapsed = 0
-            while not __region_done and __region_elapsed < 1 do
-                __region_elapsed = __region_elapsed + (task.wait(0.1) or 0.1)
+            while not __region_done and __region_elapsed < 0.2 do
+                __region_elapsed = __region_elapsed + (task.wait() or 0.03)
             end
         end
         local __player_region = __region_value
@@ -4607,7 +4609,7 @@ lua_aegis.bootstrapper.steps = {
         if ctx.cdn_done == false and stdlib.type(task) == 'table' and stdlib.type(task.wait) == 'function' then
             local __cdn_wait = 0
             while ctx.cdn_done == false and __cdn_wait < 25 do
-                __cdn_wait = __cdn_wait + (task.wait(0.03) or 0.03)
+                __cdn_wait = __cdn_wait + (task.wait() or 0.03)
             end
         end
 
@@ -5486,7 +5488,7 @@ lua_aegis.bootstrapper.run = function()
     if ctx.sync_done == false and ctx.stdlib.type(task) == 'table' and ctx.stdlib.type(task.wait) == 'function' then
         local __sync_wait = 0
         while ctx.sync_done == false and __sync_wait < 25 do
-            __sync_wait = __sync_wait + (task.wait(0.03) or 0.03)
+            __sync_wait = __sync_wait + (task.wait() or 0.03)
         end
     end
     __emit_test('info', 'flow', 'node sync done · base=' .. ctx.stdlib.tostring(__resolved_base_url))

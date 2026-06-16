@@ -477,10 +477,26 @@ export async function handle_v9_auth_start(
     ? derive_ffa_cdn_key(updated.script_uuid, __bs_secret, __script?.obf_build ?? null)
     : derive_cdn_key(body.sd >>> 0, body.va >>> 0, body.vb >>> 0, __bs_secret)
 
-  // - C1: per-session re-key for format-2 scripts. null for format-1 → loader uses cdn_key path. - \\
-  const __reblob_wl = await rekey_core(__script, session_id, updated.hwid, __bs_secret)
-
+  // - O5: ws_token is just random bytes (no dependency), so generate it up front and let the metadata - \\
+  // - write that carries it run IN PARALLEL with the re-key. - \\
   const __ws_token = randomBytes(24).toString('base64url')
+
+  // - C1 re-key (format-2 → re-keyed blob; format-1 → null, loader uses cdn_key path) and the critical - \\
+  // - ws_token metadata write are mutually independent → run together so /start pays max(rekey, write)  - \\
+  // - instead of summing them. ws_token MUST land before the response returns — it's inside this AWAITED - \\
+  // - Promise.all, so that guarantee holds. metadata .catch keeps it non-fatal (WS upgrade just won't    - \\
+  // - authenticate) without rejecting the whole batch.                                                   - \\
+  const [__reblob_wl] = await Promise.all([
+    rekey_core(__script, session_id, updated.hwid, __bs_secret),
+    session_store.session_set_metadata(session_id, updated.project_id, {
+      executor: __executor,
+      uid     : session_info?.uid    != null ? String(session_info.uid)    : null,
+      device  : typeof session_info?.device === 'string' ? session_info.device : null,
+      region  : typeof session_info?.region === 'string' ? session_info.region : null,
+      place_id: session_info?.pid    != null ? String(session_info.pid)    : null,
+      ws_token: __ws_token,
+    }).catch(() => { /* non-fatal — WS upgrade just won't authenticate */ }),
+  ])
 
   // - back LGS_ScriptExecutions macro. runs for both whitelist + FFA-with-script_key paths in the    - \\
   // - whitelist branch. fire-and-forget. - \\
@@ -497,18 +513,6 @@ export async function handle_v9_auth_start(
     const __rbx_uid = __valid_roblox_uid(session_info?.uid)
     if (__rbx_uid) void users_dal.user_track_roblox_uid(updated.user_id, __rbx_uid)
   }
-
-  // - critical write: ws_token MUST land BEFORE the response returns. await this. - \\
-  try {
-    await session_store.session_set_metadata(session_id, updated.project_id, {
-      executor: __executor,
-      uid     : session_info?.uid    != null ? String(session_info.uid)    : null,
-      device  : typeof session_info?.device === 'string' ? session_info.device : null,
-      region  : typeof session_info?.region === 'string' ? session_info.region : null,
-      place_id: session_info?.pid    != null ? String(session_info.pid)    : null,
-      ws_token: __ws_token,
-    })
-  } catch { /* non-fatal — WS upgrade just won't authenticate */ }
 
   void activity_dal.activity_log_event({
     project_id: updated.project_id,

@@ -141,9 +141,15 @@ export async function handle_v9_heartbeat(req: NextRequest): Promise<NextRespons
 
   }
 
-  // - refresh TTL via session_store. pass the started flag from the row we already loaded above so   - \\
-  // - session_refresh skips its internal re-read (one fewer sessions round-trip on every beat).      - \\
-  const refreshed = await session_store.session_refresh(session_id, __hb_extend_s, __raw_session.started)
+  // - O6: refresh TTL + drain outbound toasts run TOGETHER — they're independent (TTL write vs toast   - \\
+  // - read) and the drain happens in BOTH the expired + ok branches anyway, so one parallel drain       - \\
+  // - serves both and /heartbeat (the highest-frequency endpoint) pays one RTT instead of two. pass the - \\
+  // - started flag from the row we already loaded so session_refresh skips its internal re-read. .catch  - \\
+  // - keeps a transient outbound-read blip from 500-ing a beat — matches this endpoint's retryable bias. - \\
+  const [refreshed, __messages] = await Promise.all([
+    session_store.session_refresh(session_id, __hb_extend_s, __raw_session.started),
+    outbound.outbound_drain_for_session(session_id).catch(() => [] as string[]),
+  ])
 
   if (!refreshed) {
     audit.audit_log({
@@ -151,17 +157,14 @@ export async function handle_v9_heartbeat(req: NextRequest): Promise<NextRespons
       ip_hash,
       metadata: { result: 'heartbeat_session_expired', protocol: 'v9', session_id },
     })
-    // - drain any pending toasts so the loader sees the kick reason on its 401 - \\
-    const __final_msgs = await outbound.outbound_drain_for_session(session_id).catch(() => [] as string[])
+    // - toasts already drained above — surface them so the loader sees the kick reason on its 401. - \\
     return v9.seal_v9_response(
-      { __status: 'expired', __messages: __final_msgs },
+      { __status: 'expired', __messages },
       __session_key,
       envelope_key,
       hdrs,
     )
   }
-
-  const __messages = await outbound.outbound_drain_for_session(session_id)
 
   return v9.seal_v9_response({
     __status    : 'ok',
