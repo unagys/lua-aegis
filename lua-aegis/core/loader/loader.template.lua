@@ -699,7 +699,14 @@ do
         if type(server_hwid) == 'string' and #server_hwid > 0 then
             __resolved_hwid = server_hwid
             if server_hwid:match('^[0-9a-f]+$') and #server_hwid == 64 then
-                __write_pin(server_hwid)
+                -- - W2: in-memory adopt (above) stays sync — every later hwid.get() needs it. the pin   - \\
+                -- - write is ~257 SetTutorialState engine calls that only matter for the NEXT run, so    - \\
+                -- - defer it off the critical path (overlaps the /start RTT). pcall-guarded + idempotent. - \\
+                if type(task) == 'table' and type(task.spawn) == 'function' then
+                    pcall(task.spawn, function() __write_pin(server_hwid) end)
+                else
+                    __write_pin(server_hwid)
+                end
             end
         end
     end

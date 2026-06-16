@@ -63,13 +63,28 @@ function __row_to_session(row: session_row): whitelist_session {
 /**
  * @description create a new whitelist session with TTL, persisted to sessions table
  * @param {Omit<whitelist_session, 'executions' | 'created_at' | 'started'>} data
+ * @param {Record<string, unknown>} [extra_metadata] - extra metadata folded straight into the INSERT
+ *   (e.g. v9 /init's loader_version / roblox_username / job_id) so the caller skips a follow-up
+ *   read-modify-write session_set_metadata round-trip. null / undefined values are dropped to mirror
+ *   session_set_metadata (never writes a clobbering null).
  * @returns {Promise<whitelist_session>}
  */
 export async function session_create(
 
-  data: Omit<whitelist_session, 'executions' | 'created_at' | 'started'>,
+  data           : Omit<whitelist_session, 'executions' | 'created_at' | 'started'>,
+  extra_metadata?: Record<string, unknown>,
 
 ): Promise<whitelist_session> {
+
+  // - base metadata stamped at insert time. fold any caller-supplied extras in here (dropping null /  - \\
+  // - undefined so a partial patch can't clobber) instead of a second UPDATE — the row is brand new,  - \\
+  // - so there is nothing to merge against and the read-modify-write is pure waste.                    - \\
+  const __metadata: Record<string, unknown> = { key: data.key, key_label: data.key_label }
+  if (extra_metadata) {
+    for (const [k, v] of Object.entries(extra_metadata)) {
+      if (v != null) __metadata[k] = v
+    }
+  }
 
   // - protocol_version is required by the DAL; default to 'v8' for legacy callers that haven't     - \\
   // - been updated yet (v8 paths). v9 callers MUST pass protocol_version: 'v9' on data so we tag    - \\
@@ -82,7 +97,7 @@ export async function session_create(
     key_id          : data.key_id,
     hwid_hash       : data.hwid,
     expires_at      : data.expires_at,
-    metadata        : { key: data.key, key_label: data.key_label },
+    metadata        : __metadata,
     protocol_version: data.protocol_version ?? 'v8',
   })
 

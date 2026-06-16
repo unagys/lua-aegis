@@ -387,6 +387,16 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
       const session_id = crypto.randomUUID()
       const expires_at = Math.floor(Date.now() / 1000) + __auth_pre_session_ttl_s
 
+      // - R1: fold the FFA metadata into the session_create INSERT below instead of a follow-up        - \\
+      // - read-modify-write session_set_metadata (fresh row, nothing to merge). roblox_username is     - \\
+      // - data-only so server-detected tampers later can label the banned_hwid row; job_id (Roblox     - \\
+      // - game.JobId) rides into the FFA exec webhook at /v9/start; loader_version (audit C1 rollout)   - \\
+      // - lets /start's format-2 guard tell whether this loader can decode a re-keyed body.             - \\
+      const __job_id_ffa = typeof body.j === 'string' && body.j.length > 0 ? body.j : null
+      const __meta_patch_ffa: Record<string, unknown> = { loader_version: __loader_ver }
+      if (__roblox_uname) __meta_patch_ffa.roblox_username = __roblox_uname
+      if (__job_id_ffa)   __meta_patch_ffa.job_id          = __job_id_ffa
+
       await session_store.session_create({
         session_id,
         script_uuid,
@@ -398,19 +408,7 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
         key_label       : 'ffa',
         expires_at,
         protocol_version: 'v9',
-      })
-
-      // - stash roblox username (data-only) so server-detected tampers later in the session lifecycle - \\
-      // - can label the resulting banned_hwid row. non-fatal — username is purely for admin visibility. - \\
-      // - also stash job_id (Roblox game.JobId) for inclusion in the FFA execution webhook payload at    - \\
-      // - /v9/start time. empty string from Studio testing maps to falsy in the webhook formatter.        - \\
-      const __job_id_ffa = typeof body.j === 'string' && body.j.length > 0 ? body.j : null
-      // - always stash loader_version so /start's format-2 guard can tell whether this loader is new   - \\
-      // - enough to decode a re-keyed body (audit C1 rollout). roblox_username / job_id stay optional.   - \\
-      const __meta_patch_ffa: Record<string, unknown> = { loader_version: __loader_ver }
-      if (__roblox_uname) __meta_patch_ffa.roblox_username = __roblox_uname
-      if (__job_id_ffa)   __meta_patch_ffa.job_id          = __job_id_ffa
-      await sessions_dal.session_set_metadata(session_id, script_row.project_id, __meta_patch_ffa).catch(() => {})
+      }, __meta_patch_ffa)
 
       if (Math.random() < 0.02) session_store.purge_expired().catch(() => {})
 
@@ -616,12 +614,23 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
     ? users_dal.user_macro_feed_by_id(resolved.user_id).catch(() => null)
     : Promise.resolve(null)
 
-  // - create 30s pre-auth session + bind ip/hwid/executor on top-level columns (migration 034). - \\
-  // - the binding is enforced on every subsequent v9 heartbeat — leaked session_id is portable    - \\
-  // - to no other (ip, hwid) tuple.                                                                 - \\
   const session_id = crypto.randomUUID()
   const expires_at = Math.floor(Date.now() / 1000) + __auth_pre_session_ttl_s
 
+  // - R1: build the session metadata up front and fold it into the session_create INSERT below      - \\
+  // - instead of a follow-up read-modify-write session_set_metadata — the row is brand new, nothing  - \\
+  // - to merge. roblox_username is data-only (labels server-detected tampers later: envelope sig,    - \\
+  // - binding mismatch, bsdata verifier → banned_hwid_add admin visibility); job_id rides into the   - \\
+  // - whitelisted /v9/start exec-log webhook; loader_version (audit C1 rollout) lets /start's         - \\
+  // - format-2 guard read it back.                                                                     - \\
+  const __job_id_wl = typeof body.j === 'string' && body.j.length > 0 ? body.j : null
+  const __meta_patch_wl: Record<string, unknown> = { loader_version: __loader_ver }
+  if (__roblox_uname) __meta_patch_wl.roblox_username = __roblox_uname
+  if (__job_id_wl)    __meta_patch_wl.job_id          = __job_id_wl
+
+  // - create 30s pre-auth session + bind ip/hwid/executor on top-level columns (migration 034). - \\
+  // - the binding is enforced on every subsequent v9 heartbeat — leaked session_id is portable    - \\
+  // - to no other (ip, hwid) tuple.                                                                 - \\
   await session_store.session_create({
     session_id,
     script_uuid,
@@ -633,24 +642,13 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
     key_label       : key_row.label,
     expires_at,
     protocol_version: 'v9',
-  })
+  }, __meta_patch_wl)
 
   // - back LGS_TotalSessions macro. whitelist-branch only; FFA has no user_id to attribute to. - \\
   // - fire-and-forget; counter drift on a failed write is acceptable.                           - \\
   if (resolved.user_id) {
     void users_dal.user_increment_total_sessions(resolved.user_id)
   }
-
-  // - stash roblox username (data-only). same rationale as the FFA branch — server-detected tampers - \\
-  // - that fire later (envelope sig, binding mismatch, bsdata verifier) read this back and pass to    - \\
-  // - banned_hwid_add for admin visibility. job_id captured here flows into the whitelisted exec-log   - \\
-  // - webhook payload at /v9/start time.                                                                - \\
-  const __job_id_wl = typeof body.j === 'string' && body.j.length > 0 ? body.j : null
-  // - always stash loader_version (audit C1 rollout) — see FFA branch. roblox_username / job_id optional. - \\
-  const __meta_patch_wl: Record<string, unknown> = { loader_version: __loader_ver }
-  if (__roblox_uname) __meta_patch_wl.roblox_username = __roblox_uname
-  if (__job_id_wl)    __meta_patch_wl.job_id          = __job_id_wl
-  await sessions_dal.session_set_metadata(session_id, key_row.project_id, __meta_patch_wl).catch(() => {})
 
   if (Math.random() < 0.02) session_store.purge_expired().catch(() => {})
 
