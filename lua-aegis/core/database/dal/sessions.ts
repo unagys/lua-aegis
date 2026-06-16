@@ -157,34 +157,27 @@ export async function session_set_metadata(
 
 ): Promise<void> {
 
-  const __sb = get_supabase()
-
-  // - read existing metadata (and verify project ownership) - \\
-  let __existing_query = __sb.from('sessions').select('metadata').eq('session_id', session_id)
-  if (project_id) __existing_query = __existing_query.eq('project_id', project_id)
-
-  const { data: __existing, error: __read_err } = await __existing_query.maybeSingle()
-  if (__read_err) throw __read_err
-  if (!__existing) return
-
-  // - drop null / undefined keys from patch so we don't clobber prior values - \\
+  // - drop null / undefined keys from patch so we don't clobber prior values. place_id STAYS in the - \\
+  // - patch (so metadata.place_id is written, same as before) AND is mirrored to the top-level column - \\
+  // - via p_place_id below.                                                                            - \\
   const __clean_patch: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(patch)) {
     if (v != null) __clean_patch[k] = v
   }
 
-  const __merged = { ...((__existing.metadata as Record<string, unknown> | null) ?? {}), ...__clean_patch }
+  // - top-level place_id column: only overwrite when supplied (non-empty string), else leave it as-is. - \\
+  const __place_id = (typeof patch.place_id === 'string' && patch.place_id.length > 0) ? patch.place_id : null
 
-  const __update: Record<string, unknown> = { metadata: __merged }
-  if (typeof patch.place_id === 'string' && patch.place_id.length > 0) {
-    __update.place_id = patch.place_id
-  }
-
-  let __update_query = __sb.from('sessions').update(__update).eq('session_id', session_id)
-  if (project_id) __update_query = __update_query.eq('project_id', project_id)
-
-  const { error: __write_err } = await __update_query
-  if (__write_err) throw __write_err
+  // - single atomic round-trip: Postgres merges metadata in-place via jsonb `||` (see migration 103),  - \\
+  // - collapsing the old SELECT-merge-UPDATE into one UPDATE. project_id falsy → null → no scoping     - \\
+  // - (matches the old `if (project_id)` guard); row absent / project mismatch → 0 rows, no error.      - \\
+  const { error } = await get_supabase().rpc('session_merge_metadata', {
+    p_session_id: session_id,
+    p_project_id: project_id || null,
+    p_patch     : __clean_patch,
+    p_place_id  : __place_id,
+  })
+  if (error) throw error
 
   // - P0.2: cached row's metadata/place_id is now stale. invalidate so next heartbeat re-pulls   - \\
   // - from PG. cheap (one DEL) vs the alternative of caching every mutation back into Redis.      - \\

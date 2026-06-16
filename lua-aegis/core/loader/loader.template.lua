@@ -1361,22 +1361,36 @@ do
         return table.concat(out)
     end
 
+    -- - memoize the HMAC key schedule. o_pad/i_pad depend only on `key`, never on `msg` — but the    - \
+    -- - same bsdata master key + session_envelope_key each drive ~3 HMACs on the auth path, so the    - \
+    -- - hex-decode + 64-iter pad build was repeated. cache the derived pads per-key. bounded (~2-3     - \
+    -- - distinct keys); the key already lives in ctx for the session, so caching its pads adds no new  - \
+    -- - lifetime exposure. output stays byte-identical (both sha256 passes over msg still run full).   - \
+    local __pad_cache = {}
+
     -- - HMAC-SHA256(key_hex_or_raw, message): returns hex digest. accepts either hex-encoded key   - \
     -- - (preferred — what envelope_key is) or raw string. block size 64 for SHA-256.                 - \
     function lua_aegis.hmac_sha256.hex(key, msg)
-        -- - assume hex if length is exactly 64 and all chars are hex; otherwise treat as raw bytes - \
-        local key_bytes = (#key == 64 and key:match('^[0-9a-fA-F]+$')) and hex_to_bytes(key) or key
-        if #key_bytes > 64 then key_bytes = sha256(key_bytes) end
-        if #key_bytes < 64 then key_bytes = key_bytes .. string.rep('\0', 64 - #key_bytes) end
+        local o_pad_s, i_pad_s
+        local __cached = __pad_cache[key]
+        if __cached then
+            o_pad_s, i_pad_s = __cached[1], __cached[2]
+        else
+            -- - assume hex if length is exactly 64 and all chars are hex; otherwise treat as raw bytes - \
+            local key_bytes = (#key == 64 and key:match('^[0-9a-fA-F]+$')) and hex_to_bytes(key) or key
+            if #key_bytes > 64 then key_bytes = sha256(key_bytes) end
+            if #key_bytes < 64 then key_bytes = key_bytes .. string.rep('\0', 64 - #key_bytes) end
 
-        local o_pad, i_pad = {}, {}
-        for i = 1, 64 do
-            local b = key_bytes:byte(i)
-            o_pad[i] = string.char(bxor(b, 0x5c))
-            i_pad[i] = string.char(bxor(b, 0x36))
+            local o_pad, i_pad = {}, {}
+            for i = 1, 64 do
+                local b = key_bytes:byte(i)
+                o_pad[i] = string.char(bxor(b, 0x5c))
+                i_pad[i] = string.char(bxor(b, 0x36))
+            end
+            o_pad_s = table.concat(o_pad)
+            i_pad_s = table.concat(i_pad)
+            __pad_cache[key] = { o_pad_s, i_pad_s }
         end
-        local o_pad_s = table.concat(o_pad)
-        local i_pad_s = table.concat(i_pad)
 
         return bytes_to_hex(sha256(o_pad_s .. sha256(i_pad_s .. msg)))
     end
@@ -4284,17 +4298,9 @@ lua_aegis.bootstrapper.steps = {
             user_key
         )
 
-        -- - step 2: auth_token includes bsdata seed/va/vb so /start can derive cdn_key - \
-        local signature_parts = {}
-        for index = 1, #session_id do
-            local xor_byte = bit32.bxor(session_id:byte(index), key_bytes[((index - 1) % key_length) + 1])
-            signature_parts[#signature_parts+1] = lua_aegis.ak1.alpha:sub(bit32.rshift(xor_byte, 4) + 1, bit32.rshift(xor_byte, 4) + 1)
-            signature_parts[#signature_parts+1] = lua_aegis.ak1.alpha:sub(bit32.band(xor_byte, 0xf) + 1, bit32.band(xor_byte, 0xf) + 1)
-        end
-        -- - signature/nonce/ts no longer go in body — envelope wrapper supplies HMAC + nonce + ts.   - \
-        -- - signature_parts is computed above and discarded; the envelope_key (per-session) replaces  - \
-        -- - the prove-knowledge-of-key check that v8's `s` signature provided.                        - \
-        local _ = signature_parts                                                                   -- - keep var alive for symmetry with v8 dev_mode dumps - \
+        -- - step 2: auth_token carries bsdata seed/va/vb so /start can derive cdn_key. signature/nonce/ts - \
+        -- - no longer go in the body — the envelope wrapper supplies HMAC + nonce + ts, and the per-session - \
+        -- - envelope_key replaces the prove-knowledge-of-key check that v8's `s` signature provided.        - \
         -- - h = PINNED-HWID: after /init, ctx.local_hwid IS the canonical __hwid (the pin). send it so - \\
         -- - /start commits the STABLE pin as the binding instead of re-hashing the drifting live       - \\
         -- - header — otherwise /start would overwrite the binding and /init would false-mismatch next  - \\

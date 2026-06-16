@@ -5,11 +5,17 @@ import type { exec_chart_point,
               top_game_entry,
               reward_pie_stat,
               reward_region_stat }      from '@/models/idx/analytics.models'
-import { resolve_place_names }          from '@core/database/dal/roblox_places'
+import { resolve_place_names,
+         resolve_place_universes }      from '@core/database/dal/roblox_places'
 
 // - analytics DAL — reads from pre-aggregated analytics rollup table - \\
 // - activity table is append-only raw log; only scanned for 24h hourly chart - \\
 // - rollup rows: one per (project_id, day); bounded growth = projects × retained_days - \\
+
+// - how many top places to resolve → universe before merging down to the top 10 games. wide enough  - \\
+// - that a universe whose executions are split across several places still surfaces (e.g. CDID's 3+   - \\
+// - places), bounded so a cold Redis cache makes at most this many Roblox api lookups per load.       - \\
+const __top_place_candidate_pool = 30
 
 // - result shape kept identical to old DAL so callers don't change - \\
 export interface analytics_overview_result {
@@ -239,17 +245,46 @@ export async function analytics_for_owner(
   const { hourly_exec_chart, hourly_script_chart, hourly_daily_chart } =
     __build_hourly_charts((hour_rows ?? []) as __activity_hour_row[])
 
-  // - top_games: top 10 place_ids with real roblox names - \\
+  // - top_games: dedupe by Roblox UNIVERSE (game), not place. one universe has many places —          - \\
+  // - e.g. CDID = "Jawa Timur" + "Car Driving Indonesia" + "Seasonal Map", and "Grow a Garden 2" runs  - \\
+  // - across several places — so grouping by place_id double-counts the same game. resolve a wider      - \\
+  // - candidate pool of places → universe, merge counts per universe (root_place_id drives the icon),   - \\
+  // - then take the top 10. places that don't resolve (Redis/api down, non-numeric) keep their legacy   - \\
+  // - per-place row via resolve_place_names so the widget never regresses.                              - \\
   const __top_place_entries = Array.from(place_map.entries())
     .sort(([, a], [, b]) => b - a)
+    .slice(0, __top_place_candidate_pool)
+
+  const __uni_map = await resolve_place_universes(__top_place_entries.map(([id]) => id))
+
+  // - merge: resolved places collapse into one bucket per universe_id; unresolved stay per-place. - \\
+  const __game_buckets = new Map<string, { name: string | null; pid: number; count: number; place_id: string }>()
+  for (const [place_id, count] of __top_place_entries) {
+    const __uni = __uni_map.get(place_id)
+    if (__uni) {
+      const __key = `u:${__uni.universe_id}`
+      const __cur = __game_buckets.get(__key)
+      if (__cur) __cur.count += count
+      else       __game_buckets.set(__key, { name: __uni.name, pid: __uni.root_place_id, count, place_id })
+    } else {
+      __game_buckets.set(`p:${place_id}`, { name: null, pid: Number(place_id), count, place_id })
+    }
+  }
+
+  const __ranked = Array.from(__game_buckets.values())
+    .sort((a, b) => b.count - a.count)
     .slice(0, 10)
 
-  const __place_name_map = await resolve_place_names(__top_place_entries.map(([id]) => id))
+  // - legacy place-name lookup only for the unresolved fallback rows that made the top 10 - \\
+  const __fallback_pids  = __ranked.filter(g => g.name == null).map(g => g.place_id)
+  const __place_name_map = __fallback_pids.length
+    ? await resolve_place_names(__fallback_pids)
+    : new Map<string, string>()
 
-  const top_games: top_game_entry[] = __top_place_entries.map(([place_id, count]) => ({
-    name : __place_name_map.get(place_id) ?? `Place #${place_id}`,
-    count: count,
-    pid  : Number(place_id),
+  const top_games: top_game_entry[] = __ranked.map((g) => ({
+    name : g.name ?? __place_name_map.get(g.place_id) ?? `Place #${g.place_id}`,
+    count: g.count,
+    pid  : g.pid,
   }))
 
   // - platform_pie: device distribution - \\
