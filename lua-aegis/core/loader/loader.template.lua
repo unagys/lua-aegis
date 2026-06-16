@@ -2376,6 +2376,9 @@ lua_aegis.security.anti_tamper = function(__fast)
         -- - 8b: getgc deep scan for hook/dumper Lua functions in memory - \
         local getgc_fn        = __resolve_global('getgc')
         local getconstants_fn = __resolve('getconstants')
+        -- - islclosure pre-filter: getconstants only reads Lua constants on lclosures; a dumper fn is - \\
+        -- - always an lclosure, so skipping cclosures cuts wasted calls with no detection loss.        - \\
+        local __islclosure_fn = (stdlib.type(islclosure) == 'function') and islclosure or nil
 
         -- - HEAVY (getgc(true) snapshot + ≤12000-fn scan) = THE freeze source. runs on the FULL pass only - \
         -- - (__fast=nil), placed by callers at pre-exec — the LAST pass before decrypt. it catches dumper - \
@@ -2390,7 +2393,7 @@ lua_aegis.security.anti_tamper = function(__fast)
                 -- - cooperative yield, TIME-BUDGETED (not fixed-count): this getgc deep-scan is the     - \
                 -- - biggest sync stall in the pre-/start sweep — on a loaded heap it blocks the Roblox  - \
                 -- - main thread = the freeze at 'Authenticating session'. yield ONLY when a batch has   - \
-                -- - burned >12ms (just under one 60fps frame). KEY: a light heap finishes under 12ms →  - \
+                -- - burned >8ms (about half a 60fps frame). KEY: a light heap finishes under 8ms →     - \
                 -- - ZERO yields → zero added load time; a heavy heap yields just enough to draw a frame, - \
                 -- - and each batch fills a frame so wall-clock ≈ the compute (no wasted frame-slack —    - \
                 -- - which is what a fixed every-N yield wastes on light heaps). detection is unchanged;  - \
@@ -2401,13 +2404,13 @@ lua_aegis.security.anti_tamper = function(__fast)
                 local __batch_t0  = (__can_yield and __clock) and __clock() or 0
                 for _, obj in stdlib.pairs(gc_objects) do
                     if fn_scan_count >= 12000 then break end
-                    if stdlib.type(obj) == 'function' then
+                    if stdlib.type(obj) == 'function' and (not __islclosure_fn or __islclosure_fn(obj)) then
                         fn_scan_count = fn_scan_count + 1
                         -- - yield to draw a frame: time-budgeted when os.clock exists, else fixed-count - \\
                         -- - fallback (executors that stub os → __clock nil would otherwise full-sync). - \\
                         if __can_yield then
                             if __clock then
-                                if (__clock() - __batch_t0) >= 0.012 then
+                                if (__clock() - __batch_t0) >= 0.008 then
                                     stdlib.pcall(task.wait)
                                     __batch_t0 = __clock()
                                 end
@@ -4723,11 +4726,19 @@ lua_aegis.bootstrapper.steps = {
             end
         end
 
-        -- - wipe plaintext source ASAP: nil it + force a GC cycle so the string is freed before another - \\
-        -- - coroutine can getgc-enumerate it. pcall'd (some executors stub collectgarbage). bytecode in  - \\
-        -- - __script_function needs getproto/getconstants to extract, which the newcclosure wrap defeats. - \\
+        -- - wipe plaintext source: drop the ref now (immediately collectible); DEFER the full GC to a - \\
+        -- - side thread (task.wait → next frame) so the 50-200ms collect doesn't hitch this frame. the - \\
+        -- - getgc + frame-gap scans that guard the plaintext already ran BEFORE decrypt, so the few-    - \\
+        -- - frame delay is safe. bytecode stays newcclosure-wrapped. no scheduler → collect sync.       - \\
         __script_source = nil
-        stdlib.pcall(collectgarbage, 'collect')
+        if stdlib.type(task) == 'table' and stdlib.type(task.spawn) == 'function' and stdlib.type(task.wait) == 'function' then
+            stdlib.pcall(task.spawn, function()
+                stdlib.pcall(task.wait)
+                stdlib.pcall(collectgarbage, 'collect')
+            end)
+        else
+            stdlib.pcall(collectgarbage, 'collect')
+        end
 
         if stdlib.type(__script_function) ~= 'function' then
             lua_aegis.dev.log('exec', 'FATAL loadstring: ' .. stdlib.tostring(__script_function_error))
