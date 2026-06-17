@@ -1,0 +1,17 @@
+/* - marketing: single soft emerald hero glow on the public landing. - */
+
+@layer utilities {
+  /* - marketing landing — single soft emerald radial centered above the headline. matches the    - */
+  /* - Sirius reference: pure black bg + one diffuse green halo + a wave at the bottom (separate). - */
+  .marketing-hero-glow {
+    position       : absolute;
+    inset          : 0;
+    pointer-events : none;
+    background     : radial-gradient(
+      ellipse 70% 55% at 50% 0%,
+      rgba(34,197,94,0.22) 0%,
+      rgba(34,197,94,0.06) 35%,
+      transparent          70%
+    );
+  }
+}

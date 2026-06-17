@@ -1,0 +1,63 @@
+/* - charts: bklit chart engine tokens (components/charts/*) — series palette + theme-tracked vars. - */
+
+/* - bklit chart tokens — the ported visx/motion chart engine (components/charts/*) reads these. - */
+/* - palette --chart-1..5 follows the dashboard brand (blue/cyan/amber/violet/emerald). support   - */
+/* - vars (grid/label/foreground) tie to --foreground/--background so charts track the active      - */
+/* - .light/.dark theme. the four tooltip/label tokens are also exposed as Tailwind color           - */
+/* - utilities (bg-chart-tooltip-background, text-chart-label, …) via @theme inline.                 - */
+@theme inline {
+  --color-chart-label             : var(--chart-label);
+  --color-chart-tooltip-background: var(--chart-tooltip-background);
+  --color-chart-tooltip-foreground: var(--chart-tooltip-foreground);
+  --color-chart-tooltip-muted     : var(--chart-tooltip-muted);
+  --color-chart-tooltip-border    : var(--chart-tooltip-border);
+}
+
+@layer base {
+  /* - shared across themes: brand series palette + dark glass tooltip (reads on both surfaces). - */
+  .light, .dark {
+    --chart-1: #3b82f6;
+    --chart-2: #06b6d4;
+    --chart-3: #f59e0b;
+    --chart-4: #8b5cf6;
+    --chart-5: #10b981;
+    --chart-line-primary      : var(--chart-1);
+    --chart-line-secondary    : var(--chart-2);
+    --chart-tooltip-background: color-mix(in oklab, #16181d 88%, transparent);
+    --chart-tooltip-foreground: oklch(0.985 0 0);
+    --chart-tooltip-muted     : oklch(0.70 0.01 260);
+    --chart-tooltip-border    : color-mix(in oklab, var(--chart-tooltip-foreground) 10%, transparent);
+    --chart-marker-foreground : var(--foreground);
+    --shimmering-color        : color-mix(in oklab, var(--foreground) 65%, transparent);
+  }
+
+  .dark {
+    --chart-background        : var(--background);
+    --chart-foreground        : color-mix(in oklab, var(--foreground) 55%, transparent);
+    --chart-foreground-muted  : color-mix(in oklab, var(--foreground) 32%, transparent);
+    --chart-label             : color-mix(in oklab, var(--foreground) 42%, transparent);
+    --chart-grid              : color-mix(in oklab, var(--foreground)  8%, transparent);
+    --chart-crosshair         : color-mix(in oklab, var(--foreground) 28%, transparent);
+    --chart-segment-background: color-mix(in oklab, var(--foreground)  6%, transparent);
+    --chart-segment-line      : color-mix(in oklab, var(--foreground) 20%, transparent);
+    --chart-ring-background   : color-mix(in oklab, var(--foreground) 10%, transparent);
+    --chart-marker-background : color-mix(in oklab, var(--foreground) 14%, var(--background));
+    --chart-marker-border     : color-mix(in oklab, var(--foreground) 28%, transparent);
+    --chart-brush-border      : var(--chart-grid);
+  }
+
+  .light {
+    --chart-background        : var(--background);
+    --chart-foreground        : color-mix(in oklab, var(--foreground) 60%, transparent);
+    --chart-foreground-muted  : color-mix(in oklab, var(--foreground) 40%, transparent);
+    --chart-label             : color-mix(in oklab, var(--foreground) 48%, transparent);
+    --chart-grid              : color-mix(in oklab, var(--foreground) 10%, transparent);
+    --chart-crosshair         : color-mix(in oklab, var(--foreground) 32%, transparent);
+    --chart-segment-background: color-mix(in oklab, var(--foreground)  7%, transparent);
+    --chart-segment-line      : color-mix(in oklab, var(--foreground) 22%, transparent);
+    --chart-ring-background   : color-mix(in oklab, var(--foreground) 12%, transparent);
+    --chart-marker-background : color-mix(in oklab, var(--foreground) 10%, var(--background));
+    --chart-marker-border     : color-mix(in oklab, var(--foreground) 30%, transparent);
+    --chart-brush-border      : var(--chart-grid);
+  }
+}

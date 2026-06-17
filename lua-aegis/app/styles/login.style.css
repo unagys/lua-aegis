@@ -1,0 +1,15 @@
+/* - login: mobile-only emerald glow under the login form. - */
+
+/* - login page mobile glow — pseudo-element on parent, paints above bg but below content - */
+@media (max-width: 639px) {
+  .login-mobile-glow::before {
+    content        : '';
+    position       : absolute;
+    bottom         : 0;
+    left           : 0;
+    right          : 0;
+    height         : 60vh;
+    background     : radial-gradient(ellipse 70% 90% at 50% 100%, rgba(74,222,128,0.18) 0%, rgba(74,222,128,0.06) 40%, transparent 75%);
+    pointer-events : none;
+  }
+}

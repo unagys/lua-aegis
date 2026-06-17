@@ -1,18 +1,35 @@
 'use client'
 
 // - overview dashboard — execution charts, platform breakdown, region, executor stats - \\
-import { useState, useEffect, useMemo } from 'react'
+// - charts rendered with the bklit chart engine (visx + motion) ported into             - \\
+// - components/charts/*. data source + fetch logic unchanged from the recharts version.  - \\
+import { useState, useEffect, useMemo, useCallback } from 'react'
 import Image                            from 'next/image'
-import { AreaChart, Area,
-         BarChart, Bar, Cell, LabelList,
-         PieChart, Pie,
-         CartesianGrid,
-         XAxis, YAxis,
-         ReferenceLine,
-         Tooltip as RechartsTooltip,
-         ResponsiveContainer }          from 'recharts'
-import { ChartContainer,
-         type ChartConfig }             from '@/components/ui/chart'
+import { AreaChart, Area }              from '@/components/charts/area-chart'
+import { AreaChartLoading }             from '@/components/charts/area-chart-loading'
+import { BarChart }                     from '@/components/charts/bar-chart'
+import { BarChartLoading }              from '@/components/charts/bar-chart-loading'
+import { Bar }                          from '@/components/charts/bar'
+import { BarXAxis }                     from '@/components/charts/bar-x-axis'
+import { RingChart }                    from '@/components/charts/ring-chart'
+import { RingChartLoading }             from '@/components/charts/ring-chart-loading'
+import type { RingData }                from '@/components/charts/ring-context'
+import { ChoroplethChart,
+         ChoroplethChartLoading,
+         ChoroplethFeatureComponent,
+         ChoroplethTooltip,
+         ChoroplethZoomControls }       from '@/components/charts/choropleth'
+import type { ChoroplethFeature,
+              ChoroplethFeatureProperties } from '@/components/charts/choropleth'
+import { Grid }                         from '@/components/charts/grid'
+import { XAxis }                        from '@/components/charts/x-axis'
+import { ChartTooltip }                 from '@/components/charts/tooltip'
+import { PieChart }                     from '@/components/charts/pie-chart'
+import { PieChartLoading }              from '@/components/charts/pie-chart-loading'
+import { PieCenter }                    from '@/components/charts/pie-center'
+import { StaticChartPreviewProvider }   from '@/components/charts/static-chart-preview-context'
+import type { FeatureCollection, Geometry } from 'geojson'
+import world_geo                        from '@/data/globe.json'
 import { cn }                           from '@/lib/utils'
 import { GraphNewUp,
          AltArrowUp,
@@ -29,6 +46,7 @@ import { useSession }                   from '@/components/layout/layout_compone
 import type { analytics_overview_response,
               top_executor_entry,
               top_game_entry,
+              exec_daily_point,
               server_status_entry,
               account_project,
               account_details_response,
@@ -37,27 +55,19 @@ import type { analytics_overview_response,
 
 // !!! TYPES !!! \\
 
-interface tooltip_payload_item {
-  dataKey: string
-  value  : number
-  color  : string
-  payload: Record<string, number>
+// - lightweight series descriptor — label + color per dataKey. replaces the old shadcn - \\
+// - ChartConfig now that the recharts wrapper is gone.                                   - \\
+interface series_meta {
+  label: string
+  color: string
 }
+type series_config = Record<string, series_meta>
 
-// !!! CHART CONFIGS !!! \\
+// !!! PALETTES !!! \\
 
-const __exec_line_config = {
+const __exec_series: series_config = {
   desktop: { label: 'Desktop', color: '#3b82f6' },
   mobile : { label: 'Mobile',  color: '#06b6d4' },
-} satisfies ChartConfig
-
-const __bar_daily_config: ChartConfig = {
-  total : { label: 'Total Execs',   color: '#3b82f6' },
-  unique: { label: 'FFA Execution', color: '#06b6d4' },
-}
-
-const __region_config: ChartConfig = {
-  count: { label: 'Executions', color: '#3b82f6' },
 }
 
 // - script line palette — cycles through for n scripts - \\
@@ -69,192 +79,60 @@ const __script_palette = [
 const __pie_platform_colors = ['#3b82f6', '#06b6d4']
 const __pie_exec_colors     = ['#3b82f6', '#06b6d4', '#f59e0b', '#8b5cf6', '#6b7280']
 
-// !!! TOOLTIP COMPONENTS !!! \\
+// !!! TOOLTIP CONTENT !!! \\
 
 /**
- * @description exec line chart tooltip — shows top executors for that hour
- * @param active   - recharts active state
- * @param payload  - recharts payload items
- * @param label    - x-axis label (unix timestamp)
- * @param exec_top - top executors per hour from API response
- * @returns {JSX.Element | null}
+ * @description custom tooltip body for the execution area chart — lists the top executors
+ *   for the hovered slot above the per-platform breakdown and a total. styled with the
+ *   shared bklit tooltip color tokens so it matches the engine's TooltipBox chrome.
+ * @param point    - hovered data row ({ date, desktop, mobile })
+ * @param exec_top - top executors keyed by unix-second timestamp
+ * @returns {JSX.Element}
  */
-function ExecTooltipContent({
-  active,
-  payload,
-  label,
+function ExecTooltipBody({
+  point,
   exec_top,
-  is_intraday,
 }: {
-  active      ?: boolean
-  payload     ?: tooltip_payload_item[]
-  label       ?: string | number
-  exec_top    ?: Record<string, top_executor_entry[]>
-  is_intraday ?: boolean
+  point   : Record<string, unknown>
+  exec_top: Record<string, top_executor_entry[]>
 }) {
-  if (!active || !payload?.length) return null
-  const top   = (exec_top ?? {})[String(label ?? '')] ?? []
-  const total = payload.reduce((s, p) => s + (p.value ?? 0), 0)
-  const date  = new Date(Number(label) * 1000)
-  const date_str = isNaN(date.getTime())
-    ? ''
-    : is_intraday
-      ? date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
-      : date.toLocaleDateString('en-GB', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+
+  const date    = point.date instanceof Date ? point.date : new Date(point.date as number)
+  const t_unix  = Math.floor(date.getTime() / 1000)
+  const top     = exec_top[String(t_unix)] ?? []
+  const desktop = Number(point.desktop ?? 0)
+  const mobile  = Number(point.mobile  ?? 0)
+  const total   = desktop + mobile
+
   return (
-    <div className="rounded-xl border border-foreground/[0.08] bg-surface-secondary px-3 py-2.5 shadow-xl text-xs min-w-[160px]">
-      {date_str && (
-        <div className="text-foreground/40 mb-2 pb-1.5 border-b border-foreground/[0.06]">{date_str}</div>
-      )}
+    <div className="px-3 py-2.5 text-xs min-w-[160px]">
       {top.length > 0 && (
-        <div className="flex flex-col gap-1 pb-2 mb-2 border-b border-foreground/[0.06]">
+        <div className="flex flex-col gap-1 pb-2 mb-2 border-b border-foreground/[0.08]">
           {top.map(e => (
             <div key={e.executor} className="flex items-center justify-between gap-4">
-              <span className="text-foreground/60">{e.executor}</span>
-              <span className="font-medium text-foreground">
-                {e.total}<span className="font-normal text-foreground/40">x</span>
+              <span className="text-chart-tooltip-muted">{e.executor}</span>
+              <span className="font-medium text-chart-tooltip-foreground tabular-nums">
+                {e.total}<span className="font-normal text-chart-tooltip-muted">x</span>
               </span>
             </div>
           ))}
         </div>
       )}
-      <div className="flex flex-col gap-1">
-        {payload.map((p, i) => (
-          <div key={i} className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-[2px] shrink-0" style={{ background: p.color }} />
-            <span className="text-foreground/60">
-              {__exec_line_config[p.dataKey as keyof typeof __exec_line_config]?.label ?? p.dataKey}
-            </span>
-            <span className="ml-auto font-medium text-foreground">
-              {p.value}<span className="font-normal text-foreground/40 ml-0.5">execs</span>
+      <div className="flex flex-col gap-1.5">
+        {[{ k: 'mobile', v: mobile }, { k: 'desktop', v: desktop }].map(row => (
+          <div key={row.k} className="flex items-center gap-2">
+            <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: __exec_series[row.k].color }} />
+            <span className="text-chart-tooltip-muted">{__exec_series[row.k].label}</span>
+            <span className="ml-auto font-medium text-chart-tooltip-foreground tabular-nums">
+              {row.v.toLocaleString()}
             </span>
           </div>
         ))}
       </div>
-      <div className="flex items-center border-t border-foreground/[0.06] pt-1.5 mt-1.5 text-foreground/50">
+      <div className="flex items-center border-t border-foreground/[0.08] pt-1.5 mt-1.5 text-chart-tooltip-muted">
         Total
-        <span className="ml-auto font-medium text-foreground">
-          {total}<span className="font-normal text-foreground/40 ml-0.5">execs</span>
-        </span>
+        <span className="ml-auto font-medium text-chart-tooltip-foreground tabular-nums">{total.toLocaleString()}</span>
       </div>
-    </div>
-  )
-}
-
-/**
- * @description scripts line chart tooltip — per-script execution count
- * @param active         - recharts active state
- * @param payload        - recharts payload items
- * @param scripts_config - dynamic config derived from project scripts
- * @returns {JSX.Element | null}
- */
-function ScriptsTooltipContent({
-  active,
-  payload,
-  label,
-  scripts_config,
-  is_intraday,
-}: {
-  active         ?: boolean
-  payload        ?: tooltip_payload_item[]
-  label          ?: string | number
-  scripts_config  : ChartConfig
-  is_intraday    ?: boolean
-}) {
-  if (!active || !payload?.length) return null
-  const total    = payload.reduce((s, p) => s + (p.value ?? 0), 0)
-  const date     = new Date(Number(label) * 1000)
-  const date_str = isNaN(date.getTime())
-    ? ''
-    : is_intraday
-    ? date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
-    : date.toLocaleDateString('en-GB', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
-  return (
-    <div className="rounded-xl border border-foreground/[0.08] bg-surface-secondary px-3 py-2.5 shadow-xl text-xs min-w-[160px]">
-      {date_str && (
-        <div className="text-foreground/40 mb-2 pb-1.5 border-b border-foreground/[0.06]">{date_str}</div>
-      )}
-      <div className="flex flex-col gap-1">
-        {payload.map((p, i) => (
-          <div key={i} className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-[2px] shrink-0" style={{ background: p.color }} />
-            <span className="text-foreground/60">
-              {scripts_config[p.dataKey as keyof typeof scripts_config]?.label ?? p.dataKey}
-            </span>
-            <span className="ml-auto font-medium text-foreground">
-              {p.value}<span className="font-normal text-foreground/40 ml-0.5">execs</span>
-            </span>
-          </div>
-        ))}
-      </div>
-      <div className="flex items-center border-t border-foreground/[0.06] pt-1.5 mt-1.5 text-foreground/50">
-        Total
-        <span className="ml-auto font-medium text-foreground">
-          {total}<span className="font-normal text-foreground/40 ml-0.5">execs</span>
-        </span>
-      </div>
-    </div>
-  )
-}
-
-/**
- * @description generic bar chart tooltip
- * @param active   - recharts active flag
- * @param payload  - recharts payload
- * @param label    - x-axis label
- * @returns {JSX.Element | null}
- */
-function BarTooltip({
-  active,
-  payload,
-  label,
-  is_intraday,
-}: {
-  active      ?: boolean
-  payload     ?: { dataKey: string; value: number; color: string }[]
-  label       ?: string | number
-  is_intraday ?: boolean
-}) {
-  if (!active || !payload?.length) return null
-  const label_str = is_intraday && typeof label === 'number'
-    ? new Date(label * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
-    : String(label ?? '')
-  return (
-    <div className="rounded-xl border border-foreground/[0.08] bg-surface-secondary px-3 py-2.5 shadow-xl text-xs min-w-[140px]">
-      <p className="text-foreground/50 mb-1.5">{label_str}</p>
-      {payload.map((p, i) => (
-        <div key={i} className="flex items-center gap-2">
-          <span className="w-2 h-2 rounded-[2px] shrink-0" style={{ background: p.color }} />
-          <span className="text-foreground/60">
-            {__bar_daily_config[p.dataKey as keyof typeof __bar_daily_config]?.label ?? p.dataKey}
-          </span>
-          <span className="ml-auto font-medium text-foreground">{p.value.toLocaleString()}</span>
-        </div>
-      ))}
-    </div>
-  )
-}
-
-/**
- * @description generic pie chart tooltip
- * @param active   - recharts active flag
- * @param payload  - recharts payload
- * @returns {JSX.Element | null}
- */
-function PieTooltip({
-  active,
-  payload,
-}: {
-  active ?: boolean
-  payload?: { name: string; value: number; payload: { percent: number } }[]
-}) {
-  if (!active || !payload?.length) return null
-  const p = payload[0]
-  return (
-    <div className="rounded-xl border border-foreground/[0.08] bg-surface-secondary px-3 py-2 shadow-xl text-xs">
-      <span className="text-foreground/60">{p.name}</span>
-      <span className="ml-3 font-medium text-foreground">{p.value.toLocaleString()}</span>
-      <span className="ml-1.5 text-foreground/40">({(p.payload.percent * 100).toFixed(1)}%)</span>
     </div>
   )
 }
@@ -262,18 +140,20 @@ function PieTooltip({
 // !!! PIE LEGEND !!! \\
 
 /**
- * @description small legend row for pie charts
- * @param {{ items: { name: string; value: number; color: string }[] }} props
+ * @description small legend row for pie charts — takes the bklit pie data shape directly
+ * @param {{ items: { label: string; value: number; color: string }[] }} props
  * @returns {JSX.Element}
  */
-function PieLegend({ items }: { items: { name: string; value: number; color: string }[] }) {
+function PieLegend({ items }: { items: { label: string; value: number; color: string }[] }) {
+
   const total = items.reduce((s, i) => s + i.value, 0)
+
   return (
     <div className="flex flex-col gap-1.5 mt-3">
       {items.map(item => (
-        <div key={item.name} className="flex items-center gap-2 text-xs">
+        <div key={item.label} className="flex items-center gap-2 text-xs">
           <span className="w-2 h-2 rounded-[2px] shrink-0" style={{ background: item.color }} />
-          <span className="text-foreground/60 flex-1">{item.name}</span>
+          <span className="text-foreground/60 flex-1">{item.label}</span>
           <span className="font-medium text-foreground">{item.value.toLocaleString()}</span>
           <span className="text-foreground/35 w-10 text-right">
             {total > 0 ? `${((item.value / total) * 100).toFixed(1)}%` : '—'}
@@ -312,22 +192,26 @@ function __fill_24h_slots(
 
 }
 
+// - intraday (24h) uses local time HH:mm; multi-day uses UTC date (timestamps are midnight UTC) - \\
+const __intraday_label = (ts: number) =>
+  new Date(ts * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+
 // !!! PAGE !!! \\
 
 /**
- * @description overview page — analytics dashboard
+ * @description overview page — analytics dashboard rendered with bklit charts
  * @returns {JSX.Element}
  */
 export default function DashboardPage() {
-  const [chart_inner,    set_chart_inner]    = useState<'chart' | 'scripts'>('chart')
-  const [period,         set_period]         = useState<'24h' | '7d' | '30d'>('30d')
-  const [daily_period,   set_daily_period]   = useState<'24h' | '7d'>('7d')
-  const [active_bar_idx, set_active_bar_idx] = useState<number | null>(null)
-  const [overview,       set_overview]       = useState<analytics_overview_response | null>(null)
-  const [projects,       set_projects]       = useState<account_project[]>([])
-  const [loading,        set_loading]        = useState(true)
-  const [game_icons,     set_game_icons]     = useState<Record<string, string>>({})
-  const [announcements,  set_announcements]  = useState<announcement_item[]>([])
+
+  const [chart_inner,   set_chart_inner]   = useState<'chart' | 'scripts'>('chart')
+  const [period,        set_period]        = useState<'24h' | '7d' | '30d'>('30d')
+  const [daily_period,  set_daily_period]  = useState<'24h' | '7d'>('7d')
+  const [overview,      set_overview]      = useState<analytics_overview_response | null>(null)
+  const [projects,      set_projects]      = useState<account_project[]>([])
+  const [loading,       set_loading]       = useState(true)
+  const [game_icons,    set_game_icons]    = useState<Record<string, string>>({})
+  const [announcements, set_announcements] = useState<announcement_item[]>([])
 
   const { user } = useSession()
 
@@ -395,18 +279,18 @@ export default function DashboardPage() {
     return () => __ctrl.abort()
   }, [user?.sub])
 
-  const exec_chart         = overview?.execution_chart          ?? []
-  const script_chart       = overview?.script_chart             ?? []
-  const exec_top           = overview?.top_executors ?? {}
-  const stats              = overview?.stats
-  const platform_pie       = overview?.platform_pie             ?? []
-  const executor_pie       = overview?.executor_pie             ?? []
-  const top_region         = overview?.top_region               ?? []
-  const daily_chart        = overview?.daily_chart              ?? []
-  const top_games          = overview?.top_games                ?? []
-  const hourly_exec_chart  = overview?.hourly_exec_chart        ?? []
-  const hourly_script_chart= overview?.hourly_script_chart      ?? []
-  const hourly_daily_chart = overview?.hourly_daily_chart       ?? []
+  const exec_chart          = overview?.execution_chart     ?? []
+  const script_chart        = overview?.script_chart        ?? []
+  const exec_top            = overview?.top_executors        ?? {}
+  const stats               = overview?.stats
+  const platform_pie        = overview?.platform_pie        ?? []
+  const executor_pie        = overview?.executor_pie        ?? []
+  const top_region          = overview?.top_region          ?? []
+  const daily_chart         = overview?.daily_chart         ?? []
+  const top_games           = overview?.top_games           ?? []
+  const hourly_exec_chart   = overview?.hourly_exec_chart   ?? []
+  const hourly_script_chart = overview?.hourly_script_chart ?? []
+  const hourly_daily_chart  = overview?.hourly_daily_chart  ?? []
 
   const __mock_server_status: server_status_entry[] = [
     { region: 'Asia/Singapore', load_pct: 63, req_s: 0,  active: 0, status: 'online'   },
@@ -432,49 +316,71 @@ export default function DashboardPage() {
       .catch(() => {})
   }, [top_games.length])
 
-  // - derive period-sliced exec chart (24h uses hourly; others slice zero-filled 30-day array) - \\
-  const exec_data   = period === '24h'
-    ? hourly_exec_chart
-    : period === '7d'
-    ? exec_chart.slice(-7)
-    : exec_chart.slice(-30)
+  // - derive period-sliced chart data (24h uses hourly; others slice the zero-filled 30-day array). - \\
+  // - memoized so the animated bklit charts keep a stable `data` reference between 60s polls and    - \\
+  // - don't replay their entrance animation on unrelated re-renders (tab switch, icon/poll arrival). - \\
+  const exec_data = useMemo(
+    () => period === '24h' ? hourly_exec_chart : period === '7d' ? exec_chart.slice(-7) : exec_chart.slice(-30),
+    [period, hourly_exec_chart, exec_chart],
+  )
 
-  const script_data = period === '24h'
-    ? hourly_script_chart
-    : period === '7d'
-    ? script_chart.slice(-7)
-    : script_chart.slice(-30)
+  const script_data = useMemo(
+    () => period === '24h' ? hourly_script_chart : period === '7d' ? script_chart.slice(-7) : script_chart.slice(-30),
+    [period, hourly_script_chart, script_chart],
+  )
 
-  const daily_data     = daily_period === '24h' ? __fill_24h_slots(hourly_daily_chart) : daily_chart.slice(-7)
+  const daily_data = useMemo(
+    () => daily_period === '24h' ? __fill_24h_slots(hourly_daily_chart) : daily_chart.slice(-7),
+    [daily_period, hourly_daily_chart, daily_chart],
+  )
   const __daily_now_ts = daily_period === '24h' && daily_data.length > 0 ? daily_data[daily_data.length - 1]?.ts : undefined
-  const __daily_ticks  = daily_period === '24h' && daily_data.length > 0
-    ? (() => {
-        const n    = daily_data.length
-        const step = Math.max(1, Math.ceil(n / 5))
-        const idxs = new Set<number>()
-        for (let i = 0; i < n; i += step) idxs.add(i)
-        idxs.add(n - 1)
-        return Array.from(idxs).sort((a, b) => a - b).map(i => daily_data[i]?.ts).filter((v): v is number => v != null)
-      })()
-    : undefined
 
-  const top_region_display = top_region.map(r => ({ ...r, region: r.region === 'XX' ? 'N/A' : r.region }))
-  const region_total = top_region_display.reduce((s, r) => s + r.count, 0)
+  // - choropleth: enrich the world GeoJSON (data/globe.json — Natural Earth w/ ISO_A2) with the    - \\
+  // - per-country execution counts, matched on the Cloudflare CF-IPCountry alpha-2 code ("XX" =     - \\
+  // - unknown is dropped). each feature carries `value` (count) + `name` for fill + tooltip.        - \\
+  const region_max   = useMemo(() => Math.max(1, ...top_region.map(r => r.count)), [top_region])
+  const region_total = useMemo(() => top_region.reduce((s, r) => s + r.count, 0), [top_region])
+
+  const choropleth_fc = useMemo<FeatureCollection<Geometry, ChoroplethFeatureProperties>>(() => {
+    const counts = new Map(top_region.filter(r => r.region && r.region !== 'XX').map(r => [r.region, r.count]))
+    const fc     = world_geo as unknown as FeatureCollection<Geometry, Record<string, unknown>>
+    return {
+      type    : 'FeatureCollection',
+      features: fc.features.map(f => {
+        const props = (f.properties ?? {}) as Record<string, unknown>
+        const iso   = props.ISO_A2 as string | undefined
+        return {
+          ...f,
+          properties: {
+            ...props,
+            value: iso ? (counts.get(iso) ?? 0) : 0,
+            name : (props.NAME ?? props.ADMIN ?? '') as string,
+          },
+        }
+      }),
+    }
+  }, [top_region])
+
+  // - sequential blue ramp keyed on count; countries with no executions stay a faint outline. - \\
+  const region_color = useCallback((feature: ChoroplethFeature) => {
+    const v = Number((feature.properties as { value?: number })?.value ?? 0)
+    if (v <= 0) return 'color-mix(in oklab, var(--foreground) 7%, transparent)'
+    const t = Math.min(1, v / region_max)
+    return `color-mix(in oklab, #3b82f6 ${Math.round(28 + t * 72)}%, transparent)`
+  }, [region_max])
+
+  // - feature title: country name + its share of all executions (e.g. "Indonesia (28.1%)"). - \\
+  const region_label = useCallback((feature: ChoroplethFeature) => {
+    const name = String((feature.properties as { name?: string })?.name || 'Unknown')
+    const val  = Number((feature.properties as { value?: number })?.value ?? 0)
+    const pct  = region_total > 0 ? (val / region_total) * 100 : 0
+    return `${name} (${pct.toFixed(1)}%)`
+  }, [region_total])
   const daily_total  = daily_data.reduce((s, d) => s + d.total, 0)
   const daily_unique = daily_data.reduce((s, d) => s + d.unique, 0)
 
-  // - 24h period always uses hourly data → show HH:mm ticks - \\
-  const exec_is_intraday = period === '24h'
-
-  // - intraday (24h) uses local timezone so "now" shows user's current hour - \\
-  // - daily uses UTC since timestamps are midnight UTC (avoids off-by-one-day at DST boundaries) - \\
-  const __exec_tick_fmt = (v: number) =>
-    exec_is_intraday
-      ? new Date(v * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
-      : new Date(v * 1000).toLocaleDateString('en-GB', { month: 'short', day: 'numeric', timeZone: 'UTC' })
-
   // - build script line config dynamically from project scripts - \\
-  const scripts_line_config = useMemo<ChartConfig>(() => {
+  const scripts_line_config = useMemo<series_config>(() => {
     const all_scripts = projects.flatMap(p => p.scripts)
     return Object.fromEntries(
       all_scripts.map((s, i) => [
@@ -484,16 +390,15 @@ export default function DashboardPage() {
     )
   }, [projects])
 
-  // - normalize script data: fill missing script keys with 0 so recharts draws a
-  //   continuous stroke from the first to the last point (missing key = gap in line).
-  //   for multi-day periods also trim leading all-zero rows so the chart fills from left. - \\
+  // - normalize script data: fill missing script keys with 0 so the engine draws a continuous
+  //   stroke. for multi-day periods also trim leading all-zero rows so the chart fills from left. - \\
   const trimmed_script_data = useMemo(() => {
     const keys = Object.keys(scripts_line_config)
     if (!keys.length) return script_data
 
     const filled = script_data.map(pt => {
       const p: Record<string, number> = { t_unix: pt.t_unix }
-      for (const k of keys) p[k] = ((pt as any)[k] ?? 0)
+      for (const k of keys) p[k] = ((pt as Record<string, number>)[k] ?? 0)
       return p as typeof pt
     })
 
@@ -503,11 +408,83 @@ export default function DashboardPage() {
     return filled.slice(Math.max(0, first - 1))
   }, [script_data, scripts_line_config, period])
 
+  // - bklit-shaped data: time series use a Date x-key; bars use a pre-formatted string label. - \\
+  const exec_bklit = useMemo(
+    () => exec_data.map(d => ({ date: new Date(d.t_unix * 1000), desktop: d.desktop, mobile: d.mobile })),
+    [exec_data],
+  )
+
+  const script_bklit = useMemo(
+    () => trimmed_script_data.map(d => {
+      const row: Record<string, unknown> = { date: new Date((d.t_unix as number) * 1000) }
+      for (const k of Object.keys(scripts_line_config)) row[k] = (d as Record<string, number>)[k] ?? 0
+      return row
+    }),
+    [trimmed_script_data, scripts_line_config],
+  )
+
+  const daily_bklit = useMemo(
+    () => daily_period === '24h'
+      ? daily_data.map(d => ({
+          label : d.ts === __daily_now_ts ? 'now' : __intraday_label(d.ts as number),
+          total : d.total,
+          unique: d.unique,
+        }))
+      : daily_data.map(d => ({ label: (d as exec_daily_point).date, total: d.total, unique: d.unique })),
+    [daily_data, daily_period, __daily_now_ts],
+  )
+
+  // - per-script ACTIVE SESSION counts (real, from /accounts/details — grouped by script_id) drive - \\
+  // - the ring + list. only scripts that currently hold a live session are shown; total = the       - \\
+  // - authoritative project-level sum (headline).                                                    - \\
+  const session_scripts = useMemo(
+    () => projects
+      .flatMap(p => p.scripts)
+      .map((s, i) => ({ name: s.name, color: __script_palette[i % __script_palette.length], sessions: s.active_sessions ?? 0 }))
+      .filter(s => s.sessions > 0)
+      .sort((a, b) => b.sessions - a.sessions),
+    [projects],
+  )
+
+  // - total = sum of the per-script session counts (not the project-level sum) so the headline +   - \\
+  // - list add up to the same number; no off-by-one from sessions with a null script_id.           - \\
+  const total_active_sessions = useMemo(
+    () => session_scripts.reduce((sum, s) => sum + s.sessions, 0),
+    [session_scripts],
+  )
+
+  const ring_data = useMemo<RingData[]>(() => {
+    const top = session_scripts.slice(0, 5)
+    const max = top[0]?.sessions || 1
+    // - biggest value on the OUTERMOST ring (highest index = largest radius) so the dominant script - \\
+    // - reads as a full outer arc, not a tiny inner stub. list stays desc; ring renders ascending.  - \\
+    return top.map(s => ({ label: s.name, value: s.sessions, maxValue: max, color: s.color })).reverse()
+  }, [session_scripts])
+
+  const platform_bklit = useMemo(
+    () => platform_pie.map((d, i) => ({ label: d.name, value: d.value, color: __pie_platform_colors[i % __pie_platform_colors.length] })),
+    [platform_pie],
+  )
+  const executor_bklit = useMemo(
+    () => executor_pie.map((d, i) => ({ label: d.name, value: d.value, color: __pie_exec_colors[i % __pie_exec_colors.length] })),
+    [executor_pie],
+  )
+
+  // - today's hourly sparkline series for the stat cards (bklit area, x = Date). memoized so the - \\
+  // - four mini charts keep a stable data ref and don't replay on every poll / re-render.        - \\
+  const spark_exec  = useMemo(() => hourly_exec_chart.map(d => ({ date: new Date(d.t_unix * 1000), v: d.desktop + d.mobile })), [hourly_exec_chart])
+  const spark_users = useMemo(() => hourly_daily_chart.map(d => ({ date: new Date((d.ts ?? 0) * 1000), v: d.unique })),         [hourly_daily_chart])
+  const spark_ban   = useMemo(() => hourly_exec_chart.map(d => ({ date: new Date(d.t_unix * 1000), v: 0 })),                    [hourly_exec_chart])
+
   const exec_peak = exec_data.length
     ? Math.max(...exec_data.map(d => d.desktop + d.mobile))
     : 0
 
   return (
+    // - StaticChartPreviewProvider: render the bklit time-series charts at their resting "ready" - \\
+    // - state (no enter-reveal). motion can't animate the SVG <clipPath> grow-rect reliably here, - \\
+    // - which left the area/line marks clipped to nothing; static keeps them visible + interactive. - \\
+    <StaticChartPreviewProvider>
     <div className="space-y-5">
 
       {/* - system announcements: expiry warnings, maintenance, etc. one banner per item, colored by level - */}
@@ -550,15 +527,8 @@ export default function DashboardPage() {
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
         {(() => {
 
-          // - today's hourly series for the sparkline - \\
-          const __exec_today_series  = hourly_exec_chart.map(d => ({ v: d.desktop + d.mobile }))
-          const __users_today_series = hourly_daily_chart.map(d => ({ v: d.unique }))
-          const __ban_today_series   = hourly_exec_chart.map(() => ({ v: 0 }))
-
           // - today vs yesterday totals — drives the trend badge - \\
-          // - executions: chart-based (daily aggregates) since they only "happen" on a given day - \\
-          // - users / banned: cumulative counts, so we use backend snapshots for yesterday's totals - \\
-          const __exec_today    = __exec_today_series.reduce((s, d) => s + d.v, 0)
+          const __exec_today    = spark_exec.reduce((s, d) => s + d.v, 0)
           const __exec_yest     = exec_chart.length >= 2
             ? (exec_chart[exec_chart.length - 2].desktop + exec_chart[exec_chart.length - 2].mobile)
             : 0
@@ -574,13 +544,13 @@ export default function DashboardPage() {
           }
 
           const __cards = [
-            { label: 'Total Executions', value: (stats?.t_exc            ?? 0).toLocaleString(), spark: __exec_today_series,  color: '#3b82f6', trend: __day_trend(__exec_today,    __exec_yest),   accent: true,  sk_w: 'w-24', sk_lbl: 'w-28' },
-            { label: 'Total Users',      value: String(__users_total),                             spark: __users_today_series, color: '#10b981', trend: __day_trend(__users_total,  __users_yest),  accent: false, sk_w: 'w-14', sk_lbl: 'w-20' },
-            { label: 'Executions Today', value: String(stats?.t_execution_today ?? 0),           spark: __exec_today_series,  color: '#f59e0b', trend: __day_trend(__exec_today,    __exec_yest),   accent: false, sk_w: 'w-14', sk_lbl: 'w-28' },
-            { label: 'Crackers Banned',  value: String(__banned_total),                            spark: __ban_today_series,   color: '#ef4444', trend: __day_trend(__banned_total, __banned_yest), accent: false, sk_w: 'w-14', sk_lbl: 'w-28' },
+            { label: 'Total Executions', value: (stats?.t_exc            ?? 0).toLocaleString(), spark: spark_exec,  color: '#3b82f6', trend: __day_trend(__exec_today,    __exec_yest),   accent: true,  sk_w: 'w-24', sk_lbl: 'w-28' },
+            { label: 'Total Users',      value: String(__users_total),                             spark: spark_users, color: '#10b981', trend: __day_trend(__users_total,  __users_yest),  accent: false, sk_w: 'w-14', sk_lbl: 'w-20' },
+            { label: 'Executions Today', value: String(stats?.t_execution_today ?? 0),           spark: spark_exec,  color: '#f59e0b', trend: __day_trend(__exec_today,    __exec_yest),   accent: false, sk_w: 'w-14', sk_lbl: 'w-28' },
+            { label: 'Crackers Banned',  value: String(__banned_total),                            spark: spark_ban,   color: '#ef4444', trend: __day_trend(__banned_total, __banned_yest), accent: false, sk_w: 'w-14', sk_lbl: 'w-28' },
           ]
 
-          return __cards.map((card, idx) => (
+          return __cards.map((card) => (
             <Card key={card.label} className={cn('relative overflow-hidden', card.accent && 'border-blue-500/20')}>
               <Card.Content className="p-0">
                 {loading ? (
@@ -614,34 +584,23 @@ export default function DashboardPage() {
                         )}
                       </div>
                     </div>
-                    <div
-                      className="h-5 w-full opacity-60"
-                      style={{
-                        maskImage      : 'linear-gradient(90deg, transparent 0%, black 12%, black 88%, transparent 100%)',
-                        WebkitMaskImage: 'linear-gradient(90deg, transparent 0%, black 12%, black 88%, transparent 100%)',
-                      }}
-                    >
-                      <ResponsiveContainer width="100%" height="100%">
-                        <AreaChart data={card.spark} margin={{ left: 0, right: 0, top: 3, bottom: 0 }}>
-                          <defs>
-                            <linearGradient id={`__spark_grad_${idx}`} x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="0%"   stopColor={card.color} stopOpacity={0.55} />
-                              <stop offset="50%"  stopColor={card.color} stopOpacity={0.18} />
-                              <stop offset="100%" stopColor={card.color} stopOpacity={0}    />
-                            </linearGradient>
-                          </defs>
-                          <Area
-                            type             ="monotone"
-                            dataKey          ="v"
-                            stroke           ={card.color}
-                            strokeWidth      ={1.75}
-                            strokeLinecap    ="round"
-                            strokeLinejoin   ="round"
-                            fill             ={`url(#__spark_grad_${idx})`}
-                            isAnimationActive={false}
-                          />
-                        </AreaChart>
-                      </ResponsiveContainer>
+                    <div className="h-6 w-full opacity-70">
+                      <AreaChart
+                        data       ={card.spark}
+                        xDataKey   ="date"
+                        margin     ={{ top: 2, right: 0, bottom: 2, left: 0 }}
+                        className  ="h-6"
+                        style      ={{ aspectRatio: 'auto' }}
+                      >
+                        <Area
+                          dataKey      ="v"
+                          fill         ={card.color}
+                          stroke       ={card.color}
+                          strokeWidth  ={1.75}
+                          fadeEdges
+                          showHighlight={false}
+                        />
+                      </AreaChart>
                     </div>
                   </>
                 )}
@@ -703,73 +662,36 @@ export default function DashboardPage() {
         {chart_inner === 'chart' ? (
           <div>
             {loading ? (
-              <div className="px-4 pt-1 pb-2">
-                <Skeleton className="h-[250px] w-full rounded-xl" />
+              <div className="px-2 pt-1">
+                <AreaChartLoading
+                  className  ="h-[250px]"
+                  aspectRatio="auto"
+                  margin     ={{ top: 12, right: 14, bottom: 30, left: 14 }}
+                />
               </div>
             ) : (
-              <ChartContainer config={__exec_line_config} className="h-[250px] w-full">
+              <div className="px-2 pt-1">
                 <AreaChart
-                  data  ={exec_data}
-                  margin={{ left: -20, right: 4, top: 8, bottom: 0 }}
+                  data      ={exec_bklit}
+                  xDataKey  ="date"
+                  margin    ={{ top: 12, right: 14, bottom: 30, left: 14 }}
+                  className ="h-[250px]"
+                  style     ={{ aspectRatio: 'auto' }}
                 >
-                  <defs>
-                    <linearGradient id="fill_desktop" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%"  stopColor="var(--color-desktop)" stopOpacity={0.35} />
-                      <stop offset="95%" stopColor="var(--color-desktop)" stopOpacity={0.02} />
-                    </linearGradient>
-                    <linearGradient id="fill_mobile" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%"  stopColor="var(--color-mobile)" stopOpacity={0.35} />
-                      <stop offset="95%" stopColor="var(--color-mobile)" stopOpacity={0.02} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid vertical={false} stroke="color-mix(in oklab, var(--foreground) 4%, transparent)" />
-                  <XAxis
-                    dataKey      ="t_unix"
-                    tickLine     ={false}
-                    axisLine     ={false}
-                    tickMargin   ={8}
-                    minTickGap   ={32}
-                    tickFormatter={__exec_tick_fmt}
-                    tick={{ fill: 'color-mix(in oklab, var(--foreground) 18%, transparent)', fontSize: 11 }}
-                  />
-                  <RechartsTooltip
-                    cursor={false}
-                    content={(props: any) => (
-                      <ExecTooltipContent
-                        active      ={props.active}
-                        payload     ={props.payload}
-                        label       ={props.label}
-                        exec_top    ={exec_top}
-                        is_intraday ={exec_is_intraday}
-                      />
-                    )}
-                  />
-                  {/* - stackId removed (was 'a' on both): stacked rendering made Mobile (72) and Desktop (3) - */}
-                  {/* - look indistinguishable because the desktop area sat on top of the mobile area, only - */}
-                  {/* - 3 units higher than the mobile boundary line at peak hours. now plotted as separate - */}
-                  {/* - overlapping areas — Mobile dominates the Y-axis, Desktop sits low and clearly       - */}
-                  {/* - distinct so the trend comparison is actually readable. tooltip + Peak title keep     - */}
-                  {/* - using the sum (total).                                                              - */}
-                  <Area
-                    dataKey    ="mobile"
-                    type       ="monotone"
-                    fill       ="url(#fill_mobile)"
-                    stroke     ="var(--color-mobile)"
-                    strokeWidth={2}
-                  />
-                  <Area
-                    dataKey    ="desktop"
-                    type       ="monotone"
-                    fill       ="url(#fill_desktop)"
-                    stroke     ="var(--color-desktop)"
-                    strokeWidth={2}
+                  <Grid horizontal vertical={false} />
+                  <XAxis numTicks={5} />
+                  <Area dataKey="mobile"  fill="#06b6d4" stroke="#06b6d4" strokeWidth={2} />
+                  <Area dataKey="desktop" fill="#3b82f6" stroke="#3b82f6" strokeWidth={2} />
+                  <ChartTooltip
+                    showDots
+                    content={({ point }) => <ExecTooltipBody point={point} exec_top={exec_top} />}
                   />
                 </AreaChart>
-              </ChartContainer>
+              </div>
             )}
-            <div className="px-5 pb-4 flex items-center gap-4">
-              {Object.entries(__exec_line_config).map(([key, cfg]) => (
-                <div key={key} className="flex items-center gap-1.5">
+            <div className="px-5 pb-4 pt-1 flex items-center gap-4">
+              {Object.values(__exec_series).map(cfg => (
+                <div key={cfg.label} className="flex items-center gap-1.5">
                   <span className="w-2 h-2 rounded-full shrink-0" style={{ background: cfg.color }} />
                   <span className="text-xs text-foreground/35">{cfg.label}</span>
                 </div>
@@ -779,61 +701,43 @@ export default function DashboardPage() {
         ) : (
           <div>
             {loading ? (
-              <div className="px-4 pt-1 pb-2">
-                <Skeleton className="h-[250px] w-full rounded-xl" />
+              <div className="px-2 pt-1">
+                <AreaChartLoading
+                  className  ="h-[250px]"
+                  aspectRatio="auto"
+                  margin     ={{ top: 12, right: 14, bottom: 30, left: 14 }}
+                />
               </div>
             ) : (
-              <ChartContainer config={scripts_line_config} className="h-[250px] w-full">
-                <AreaChart data={trimmed_script_data} margin={{ left: -20, right: 4, top: 8, bottom: 0 }}>
-                  <defs>
-                    {Object.entries(scripts_line_config).map(([key, cfg]) => (
-                      <linearGradient key={key} id={`fill_sc_${key}`} x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%"  stopColor={(cfg as any).color} stopOpacity={0.35} />
-                        <stop offset="95%" stopColor={(cfg as any).color} stopOpacity={0.02} />
-                      </linearGradient>
-                    ))}
-                  </defs>
-                  <CartesianGrid vertical={false} stroke="color-mix(in oklab, var(--foreground) 4%, transparent)" />
-                  <YAxis hide domain={[0, 'auto']} padding={{ top: 8, bottom: 4 }} />
-                  <XAxis
-                    dataKey      ="t_unix"
-                    tickLine     ={false}
-                    axisLine     ={false}
-                    tickMargin   ={8}
-                    minTickGap   ={32}
-                    tickFormatter={__exec_tick_fmt}
-                    tick={{ fill: 'color-mix(in oklab, var(--foreground) 18%, transparent)', fontSize: 11 }}
-                  />
-                  <RechartsTooltip
-                    cursor ={false}
-                    content={(props: any) => (
-                      <ScriptsTooltipContent
-                        active         ={props.active}
-                        payload        ={props.payload}
-                        label          ={props.label}
-                        scripts_config ={scripts_line_config}
-                        is_intraday    ={exec_is_intraday}
-                      />
-                    )}
-                  />
-                  {Object.keys(scripts_line_config).map(key => (
-                    <Area
-                      key        ={key}
-                      dataKey    ={key}
-                      type       ="monotone"
-                      fill       ={`url(#fill_sc_${key})`}
-                      stroke     ={(scripts_line_config[key] as any).color}
-                      strokeWidth={2}
-                    />
+              <div className="px-2 pt-1">
+                <AreaChart
+                  data      ={script_bklit}
+                  xDataKey  ="date"
+                  margin    ={{ top: 12, right: 14, bottom: 30, left: 14 }}
+                  className ="h-[250px]"
+                  style     ={{ aspectRatio: 'auto' }}
+                >
+                  <Grid horizontal vertical={false} />
+                  <XAxis numTicks={5} />
+                  {Object.entries(scripts_line_config).map(([key, cfg]) => (
+                    <Area key={key} dataKey={key} fill={cfg.color} stroke={cfg.color} strokeWidth={2} />
                   ))}
+                  <ChartTooltip
+                    showDots
+                    rows={(p) => Object.entries(scripts_line_config).map(([key, cfg]) => ({
+                      color: cfg.color,
+                      label: cfg.label,
+                      value: Number(p[key] ?? 0),
+                    }))}
+                  />
                 </AreaChart>
-              </ChartContainer>
+              </div>
             )}
-            <div className="px-5 pb-4 flex items-center gap-4">
-              {Object.entries(scripts_line_config).map(([key, cfg]) => (
-                <div key={key} className="flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full shrink-0" style={{ background: (cfg as any).color }} />
-                  <span className="text-xs text-foreground/35">{cfg.label as string}</span>
+            <div className="px-5 pb-4 pt-1 flex flex-wrap items-center gap-4">
+              {Object.values(scripts_line_config).map(cfg => (
+                <div key={cfg.label} className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full shrink-0" style={{ background: cfg.color }} />
+                  <span className="text-xs text-foreground/35">{cfg.label}</span>
                 </div>
               ))}
             </div>
@@ -869,81 +773,35 @@ export default function DashboardPage() {
           </Card.Header>
           <Card.Content>
             {loading ? (
-              <Skeleton className="h-[220px] w-full rounded-xl" />
+              <BarChartLoading
+                orientation ="vertical"
+                className   ="h-[220px]"
+                aspectRatio ="auto"
+                margin      ={{ top: 16, right: 8, bottom: 28, left: 8 }}
+              />
             ) : (
-              <ChartContainer config={__bar_daily_config} className="h-[220px] w-full">
-                <BarChart
-                  data          ={daily_data}
-                  barCategoryGap={daily_period === '24h' ? '15%' : '30%'}
-                  onMouseLeave  ={() => set_active_bar_idx(null)}
-                >
-                  <CartesianGrid vertical={false} stroke="color-mix(in oklab, var(--foreground) 4%, transparent)" />
-                  <XAxis
-                    dataKey      ={daily_period === '24h' ? 'ts' : 'date'}
-                    axisLine     ={false}
-                    tickLine     ={false}
-                    tickMargin   ={8}
-                    ticks        ={__daily_ticks}
-                    interval     ={daily_period === '24h' ? 0 : 0}
-                    tick         ={daily_period === '24h'
-                      ? ({ x, y, payload }: any) => (
-                          <text
-                            x        ={x}
-                            y        ={y + 8}
-                            textAnchor="middle"
-                            fontSize ={10}
-                            fill     ={payload.value === __daily_now_ts ? 'rgba(99,179,237,0.9)' : 'color-mix(in oklab, var(--foreground) 30%, transparent)'}
-                          >
-                            {payload.value === __daily_now_ts
-                              ? 'now'
-                              : new Date(payload.value * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
-                          </text>
-                        )
-                      : undefined}
-                  />
-                  <RechartsTooltip
-                    content={<BarTooltip is_intraday={daily_period === '24h'} />}
-                    cursor ={{ fill: 'color-mix(in oklab, var(--foreground) 3%, transparent)', radius: 4 }}
-                  />
-                  <Bar
-                    dataKey   ="total"
-                    stackId   ="a"
-                    fill      ="#3b82f6"
-                    radius    ={[14, 14, 0, 0]}
-                    maxBarSize={28}
-                    onMouseEnter={(_, idx) => set_active_bar_idx(idx)}
-                  >
-                    {daily_data.map((_, i) => (
-                      <Cell
-                        key  ={i}
-                        fill ={active_bar_idx === null || active_bar_idx === i ? '#3b82f6' : 'rgba(59,130,246,0.35)'}
-                      />
-                    ))}
-                  </Bar>
-                  <Bar
-                    dataKey   ="unique"
-                    stackId   ="b"
-                    fill      ="#06b6d4"
-                    radius    ={[14, 14, 0, 0]}
-                    maxBarSize={28}
-                    onMouseEnter={(_, idx) => set_active_bar_idx(idx)}
-                  >
-                    {daily_data.map((_, i) => (
-                      <Cell
-                        key  ={i}
-                        fill ={active_bar_idx === null || active_bar_idx === i ? '#06b6d4' : 'rgba(6,182,212,0.35)'}
-                      />
-                    ))}
-                  </Bar>
-                  {daily_period === '24h' && __daily_now_ts != null && (
-                    <ReferenceLine
-                      x            ={__daily_now_ts}
-                      stroke       ="rgba(99,179,237,0.35)"
-                      strokeDasharray="3 3"
-                    />
-                  )}
-                </BarChart>
-              </ChartContainer>
+              <BarChart
+                data        ={daily_bklit}
+                xDataKey    ="label"
+                barGap      ={daily_period === '24h' ? 0.25 : 0.4}
+                margin      ={{ top: 16, right: 8, bottom: 28, left: 8 }}
+                aspectRatio ="auto"
+                className   ="h-[220px]"
+              >
+                <Grid horizontal vertical={false} />
+                <Bar dataKey="total"  fill="#3b82f6" />
+                <Bar dataKey="unique" fill="#06b6d4" />
+                <BarXAxis />
+                <ChartTooltip
+                  showCrosshair={false}
+                  showDots     ={false}
+                  showDatePill ={false}
+                  rows={(p) => [
+                    { color: '#3b82f6', label: 'Total Execs',   value: Number(p.total) },
+                    { color: '#06b6d4', label: 'FFA Execution', value: Number(p.unique) },
+                  ]}
+                />
+              </BarChart>
             )}
             {/* - legend - */}
             <div className="flex items-center gap-5 mt-3 px-1 text-xs text-foreground/50">
@@ -953,7 +811,7 @@ export default function DashboardPage() {
                 <span className="text-foreground font-medium ml-1">{daily_total.toLocaleString()}</span>
               </span>
               <span className="flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-[2px] bg-cyan-400" />
+                <span className="w-2 h-2 rounded-[2px] bg-cyan-500" />
                 FFA Execution
                 <span className="text-foreground font-medium ml-1">{daily_unique.toLocaleString()}</span>
               </span>
@@ -970,7 +828,9 @@ export default function DashboardPage() {
           <Card.Content>
             {loading ? (
               <>
-                <div className="mx-auto rounded-full animate-pulse w-[160px] h-[160px]" style={{ border: '24px solid color-mix(in oklab, var(--foreground) 7%, transparent)' }} />
+                <div className="flex justify-center py-1">
+                  <PieChartLoading size={180} innerRadius={54} />
+                </div>
                 <div className="flex flex-col gap-2 mt-4">
                   {[1, 2].map(i => (
                     <div key={i} className="flex items-center gap-2">
@@ -981,33 +841,23 @@ export default function DashboardPage() {
                   ))}
                 </div>
               </>
-            ) : platform_pie.length === 0 ? (
+            ) : platform_bklit.length === 0 ? (
               <div className="flex items-center justify-center h-[180px] text-xs text-foreground/25">no data yet</div>
             ) : (
               <>
-                <div className="flex justify-center">
-                  <ResponsiveContainer width="100%" height={180}>
-                    <PieChart>
-                      <Pie
-                        data        ={platform_pie}
-                        cx          ="50%"
-                        cy          ="50%"
-                        innerRadius ={52}
-                        outerRadius ={80}
-                        paddingAngle={3}
-                        dataKey     ="value"
-                        nameKey     ="name"
-                        strokeWidth ={0}
-                      >
-                        {platform_pie.map((_, i) => (
-                          <Cell key={i} fill={__pie_platform_colors[i]} />
-                        ))}
-                      </Pie>
-                      <RechartsTooltip content={<PieTooltip />} />
-                    </PieChart>
-                  </ResponsiveContainer>
+                <div className="flex justify-center py-1">
+                  <PieChart
+                    data        ={platform_bklit}
+                    size        ={180}
+                    geometryScrubbing
+                    innerRadius ={54}
+                    cornerRadius={2}
+                    padAngle    ={0.02}
+                  >
+                    <PieCenter defaultLabel="Total" />
+                  </PieChart>
                 </div>
-                <PieLegend items={platform_pie.map((d, i) => ({ name: d.name, value: d.value, color: __pie_platform_colors[i] }))} />
+                <PieLegend items={platform_bklit} />
               </>
             )}
           </Card.Content>
@@ -1015,7 +865,97 @@ export default function DashboardPage() {
 
       </div>
 
-      {/* - row 2: top region horizontal bar + executor breakdown pie - */}
+      {/* - active sessions — TEMPORARILY HIDDEN. flip the `false &&` below to true to restore. - */}
+      {false && (
+      <Card>
+        <Card.Header>
+          <Card.Title style={{ letterSpacing: '-0.3px' }}>Active Sessions</Card.Title>
+          <Card.Description className="mt-0.5">Live sessions per script</Card.Description>
+        </Card.Header>
+        <Card.Content>
+          {loading ? (
+            <div className="flex flex-col items-center gap-6 sm:flex-row sm:gap-8">
+              <div className="flex shrink-0 flex-col items-center gap-3">
+                <Skeleton className="h-8 w-40 rounded-md" />
+                <RingChartLoading
+                  size            ={180}
+                  strokeWidth     ={13}
+                  ringGap         ={7}
+                  baseInnerRadius ={28}
+                  ringCount       ={5}
+                />
+              </div>
+              <div className="w-full min-w-0 flex-1">
+                <Skeleton className="mb-2 h-3 w-44 rounded" />
+                <div className="flex flex-col gap-0.5">
+                  {[1, 2, 3, 4].map(i => (
+                    <div key={i} className="flex items-center gap-2.5 px-2 py-2">
+                      <Skeleton className="h-2 w-2 rounded-full shrink-0" />
+                      <Skeleton className="h-3.5 flex-1 rounded" />
+                      <Skeleton className="h-3.5 w-8 rounded" />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col items-center gap-6 sm:flex-row sm:gap-8">
+
+              {/* - ring + live headline - */}
+              <div className="flex shrink-0 flex-col items-center gap-3">
+                <div className="flex items-baseline gap-2">
+                  <span className="relative flex h-2 w-2 self-center">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
+                    <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+                  </span>
+                  <span className="text-[2rem] font-medium leading-none tracking-tight text-foreground tabular-nums">
+                    {total_active_sessions.toLocaleString()}
+                  </span>
+                  <span className="text-sm text-foreground/40">active now</span>
+                </div>
+                {ring_data.length > 0 ? (
+                  <RingChart
+                    data            ={ring_data}
+                    size            ={180}
+                    strokeWidth     ={13}
+                    ringGap         ={7}
+                    baseInnerRadius ={28}
+                    geometryScrubbing
+                  >
+                    {null}
+                  </RingChart>
+                ) : (
+                  <div className="flex h-[180px] w-[180px] items-center justify-center text-xs text-foreground/25">
+                    no active sessions
+                  </div>
+                )}
+              </div>
+
+              {/* - per-script list - */}
+              <div className="w-full min-w-0 flex-1">
+                <div className="mb-2 px-1 text-xs text-foreground/40">Scripts with live sessions</div>
+                {session_scripts.length === 0 ? (
+                  <div className="px-2 py-6 text-xs text-foreground/25">no scripts with live sessions</div>
+                ) : (
+                  <div className="flex flex-col gap-0.5">
+                    {session_scripts.slice(0, 5).map(s => (
+                      <div key={s.name} className="flex items-center gap-2.5 rounded-lg px-2 py-2 hover:bg-foreground/[0.03]">
+                        <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: s.color }} />
+                        <span className="flex-1 truncate text-sm text-foreground/70">{s.name}</span>
+                        <span className="text-sm font-medium text-foreground tabular-nums">{s.sessions.toLocaleString()}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+            </div>
+          )}
+        </Card.Content>
+      </Card>
+      )}
+
+      {/* - row 2: top region choropleth + executor breakdown pie - */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
 
         {/* - top region (2/3 width) - */}
@@ -1026,53 +966,37 @@ export default function DashboardPage() {
           </Card.Header>
           <Card.Content>
             {loading ? (
-              <Skeleton className="h-[220px] w-full rounded-xl" />
-            ) : top_region_display.length === 0 ? (
-              <div className="flex items-center justify-center h-[220px] text-xs text-foreground/25">no data yet</div>
+              <ChoroplethChartLoading
+                data       ={choropleth_fc}
+                center     ={[12, 28]}
+                className  ="h-[280px]"
+                aspectRatio="auto"
+              />
+            ) : top_region.length === 0 ? (
+              <div className="flex items-center justify-center h-[280px] text-xs text-foreground/25">no data yet</div>
             ) : (
-              <ChartContainer config={__region_config} className="h-65 w-full">
-                <BarChart
-                  data  ={top_region_display}
-                  layout="vertical"
-                  margin={{ left: 4, right: 16, top: 4, bottom: 4 }}
-                >
-                  <CartesianGrid horizontal={false} vertical stroke="color-mix(in oklab, var(--foreground) 4%, transparent)" />
-                  <XAxis
-                    type        ="number"
-                    dataKey     ="count"
-                    axisLine    ={false}
-                    tickLine    ={false}
-                    tickMargin  ={8}
-                    tickCount   ={5}
-                    tick        ={{ fill: 'color-mix(in oklab, var(--foreground) 35%, transparent)', fontSize: 11 }}
-                  />
-                  <YAxis
-                    dataKey   ="region"
-                    type      ="category"
-                    tickLine  ={false}
-                    axisLine  ={false}
-                    tickMargin={8}
-                    width     ={44}
-                    tick      ={{ fill: 'color-mix(in oklab, var(--foreground) 55%, transparent)', fontSize: 12 }}
-                  />
-                  <RechartsTooltip
-                    cursor ={{ fill: 'color-mix(in oklab, var(--foreground) 3%, transparent)' }}
-                    content={({ active, payload, label }) => {
-                      if (!active || !payload?.length) return null
-                      return (
-                        <div className="rounded-xl border border-foreground/[0.08] bg-surface-secondary px-3 py-2 shadow-xl text-xs">
-                          <span className="text-foreground/60">{label}</span>
-                          <span className="ml-3 font-medium text-foreground">{payload[0].value?.toLocaleString()}</span>
-                          <span className="ml-1.5 text-foreground/40">
-                            ({region_total > 0 ? `${(((payload[0].value as number) / region_total) * 100).toFixed(1)}%` : '—'})
-                          </span>
-                        </div>
-                      )
-                    }}
-                  />
-                  <Bar dataKey="count" fill="#3b82f6" radius={[2, 7, 7, 2]} maxBarSize={14} />
-                </BarChart>
-              </ChartContainer>
+              <ChoroplethChart
+                data             ={choropleth_fc}
+                animationDuration={0}
+                aspectRatio      ="auto"
+                center           ={[12, 28]}
+                className        ="h-[280px]"
+                zoomEnabled
+                zoomMin          ={1}
+                zoomMax          ={8}
+              >
+                <ChoroplethFeatureComponent
+                  getFeatureColor={region_color}
+                  stroke         ="var(--background)"
+                  strokeWidth    ={0.4}
+                />
+                <ChoroplethTooltip
+                  getFeatureName ={region_label}
+                  getFeatureValue={(f) => Number((f.properties as { value?: number })?.value ?? 0)}
+                  valueLabel     ="Executions"
+                />
+                <ChoroplethZoomControls />
+              </ChoroplethChart>
             )}
           </Card.Content>
         </Card>
@@ -1086,7 +1010,9 @@ export default function DashboardPage() {
           <Card.Content>
             {loading ? (
               <>
-                <div className="mx-auto rounded-full animate-pulse w-[136px] h-[136px]" style={{ border: '20px solid color-mix(in oklab, var(--foreground) 7%, transparent)' }} />
+                <div className="flex justify-center py-1">
+                  <PieChartLoading size={160} innerRadius={46} />
+                </div>
                 <div className="flex flex-col gap-2 mt-4">
                   {[1, 2, 3, 4].map(i => (
                     <div key={i} className="flex items-center gap-2">
@@ -1097,33 +1023,23 @@ export default function DashboardPage() {
                   ))}
                 </div>
               </>
-            ) : executor_pie.length === 0 ? (
+            ) : executor_bklit.length === 0 ? (
               <div className="flex items-center justify-center h-[160px] text-xs text-foreground/25">no data yet</div>
             ) : (
               <>
-                <div className="flex justify-center">
-                  <ResponsiveContainer width="100%" height={160}>
-                    <PieChart>
-                      <Pie
-                        data        ={executor_pie}
-                        cx          ="50%"
-                        cy          ="50%"
-                        innerRadius ={44}
-                        outerRadius ={68}
-                        paddingAngle={3}
-                        dataKey     ="value"
-                        nameKey     ="name"
-                        strokeWidth ={0}
-                      >
-                        {executor_pie.map((_, i) => (
-                          <Cell key={i} fill={__pie_exec_colors[i % __pie_exec_colors.length]} />
-                        ))}
-                      </Pie>
-                      <RechartsTooltip content={<PieTooltip />} />
-                    </PieChart>
-                  </ResponsiveContainer>
+                <div className="flex justify-center py-1">
+                  <PieChart
+                    data        ={executor_bklit}
+                    size        ={160}
+                    geometryScrubbing
+                    innerRadius ={46}
+                    cornerRadius={2}
+                    padAngle    ={0.02}
+                  >
+                    <PieCenter defaultLabel="Total" />
+                  </PieChart>
                 </div>
-                <PieLegend items={executor_pie.map((d, i) => ({ name: d.name, value: d.value, color: __pie_exec_colors[i % __pie_exec_colors.length] }))} />
+                <PieLegend items={executor_bklit} />
               </>
             )}
           </Card.Content>
@@ -1341,7 +1257,6 @@ export default function DashboardPage() {
       )}
 
     </div>
+    </StaticChartPreviewProvider>
   )
 }
-
-

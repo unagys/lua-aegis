@@ -1,0 +1,24 @@
+/* - marquee: scrolling text for long script-key cells (hover to play). - */
+
+@layer utilities {
+  /* - marquee animation for long script-key cells. lives here (one stylesheet rule) instead of - */
+  /* - being re-injected as a <style> tag per UserRow render. parent uses plain `.marquee-host`   - */
+  /* - (NOT Tailwind's `group/key`) so the hover selector matches reliably — Tailwind v4 doesn't  - */
+  /* - guarantee the `\/` escape survives its CSS pipeline, which was leaving the animation       - */
+  /* - permanently paused even on hover.                                                            - */
+  @keyframes marquee-lr {
+    0%   { transform: translateX(0); }
+    20%  { transform: translateX(0); }
+    80%  { transform: translateX(calc(-100% + 140px)); }
+    100% { transform: translateX(calc(-100% + 140px)); }
+  }
+  .marquee-key {
+    display             : inline-block;
+    white-space         : nowrap;
+    animation           : marquee-lr 4s ease-in-out infinite alternate;
+    animation-play-state: paused;
+  }
+  .marquee-host:hover .marquee-key {
+    animation-play-state: running;
+  }
+}

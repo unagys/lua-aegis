@@ -1080,10 +1080,10 @@ lua_aegis.ak1.decrypt_b64 = function(encoded, key)
         local lshift = bit32.lshift
         local rshift = bit32.rshift
 
-        -- - yield budget: only a big blob (>120KB) cooperatively yields every 30000 iters so the     - \\
-        -- - synchronous keystream/checksum/XOR don't block a frame (1-3s freeze on weak CPUs). small  - \\
-        -- - weave-key decrypt stays fully synchronous (nil). output is byte-identical either way.      - \\
-        local __yc_fast = (#encoded > 120000) and 30000 or nil
+        -- - yield budget: only a MONSTER blob (>3MB) cooperatively yields. normal blobs (incl the       - \\
+        -- - script) decrypt fully SYNC = no task.wait = no 'patah patah' stutter, just one short freeze. - \\
+        -- - the >3MB floor keeps the 30s watchdog safe for pathological sizes. output byte-identical.     - \\
+        local __yc_fast = (#encoded > 3000000) and 30000 or nil
 
         -- - base64url → standard base64 + restore padding (identical to the slow path) - \\
         local std = encoded:gsub('%-', '+'):gsub('_', '/')
@@ -1171,9 +1171,9 @@ lua_aegis.ak1.decrypt_b64 = function(encoded, key)
         return __buf.tostring(out)
     end
 
-    -- - SLOW PATH (pure-Lua tables). yield budget: only the big blob (>120KB) yields every 30000 iters - \\
-    -- - to reset the 30s watchdog; small weave-key decrypt stays synchronous (nil). output unchanged.   - \\
-    local __yc = (#encoded > 120000) and 30000 or nil
+    -- - SLOW PATH (pure-Lua tables). yield ONLY for a monster blob (>3MB) to reset the 30s watchdog;    - \\
+    -- - normal blobs decrypt fully synchronous (no stutter). output unchanged.                           - \\
+    local __yc = (#encoded > 3000000) and 30000 or nil
 
     local base64_alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 
@@ -2392,25 +2392,30 @@ lua_aegis.security.anti_tamper = function(__fast)
                 local fn_scan_count = 0
                 -- - cooperative yield, TIME-BUDGETED (not fixed-count): this getgc deep-scan is the     - \
                 -- - biggest sync stall in the pre-/start sweep — on a loaded heap it blocks the Roblox  - \
-                -- - main thread = the freeze at 'Authenticating session'. yield ONLY when a batch has   - \
-                -- - burned >8ms (about half a 60fps frame). KEY: a light heap finishes under 8ms →     - \
-                -- - ZERO yields → zero added load time; a heavy heap yields just enough to draw a frame, - \
-                -- - and each batch fills a frame so wall-clock ≈ the compute (no wasted frame-slack —    - \
-                -- - which is what a fixed every-N yield wastes on light heaps). detection is unchanged;  - \
+                -- - main thread → stutter in the 'Executing script' window. yield ONLY when a batch has - \
+                -- - burned >30ms (~2 frames @60fps). tuned UP from 12ms: during script-load the game    - \
+                -- - runs at low FPS, so EACH task.wait costs a full LONG frame — yielding rarely (a big  - \
+                -- - budget) means far fewer hitches = far less 'patah patah'. a light heap finishes      - \
+                -- - under 30ms → ZERO yields → zero added load time; detection logic is unchanged.       - \
                 -- - degrades to a synchronous scan where task / os.clock are absent.                     - \
                 local __can_yield = stdlib.type(task) == 'table' and stdlib.type(task.wait) == 'function'
                 local __os        = stdlib.rawget(_G, 'os')
                 local __clock     = (stdlib.type(__os) == 'table' and stdlib.type(__os.clock) == 'function') and __os.clock or nil
                 local __batch_t0  = (__can_yield and __clock) and __clock() or 0
-                for _, obj in stdlib.pairs(gc_objects) do
+                -- - numeric for over the array part: getgc(true) returns a dense array, so a plain - \
+                -- - 1..#n loop skips the pairs() hash-iterator overhead on a heap of tens of thousands - \
+                -- - of objects. same objects, same order, same verdict — pure constant-factor speedup.  - \
+                local __gc_n = #gc_objects
+                for __gi = 1, __gc_n do
                     if fn_scan_count >= 12000 then break end
+                    local obj = gc_objects[__gi]
                     if stdlib.type(obj) == 'function' and (not __islclosure_fn or __islclosure_fn(obj)) then
                         fn_scan_count = fn_scan_count + 1
                         -- - yield to draw a frame: time-budgeted when os.clock exists, else fixed-count - \\
                         -- - fallback (executors that stub os → __clock nil would otherwise full-sync). - \\
                         if __can_yield then
                             if __clock then
-                                if (__clock() - __batch_t0) >= 0.008 then
+                                if (__clock() - __batch_t0) >= 0.030 then
                                     stdlib.pcall(task.wait)
                                     __batch_t0 = __clock()
                                 end
@@ -4069,13 +4074,13 @@ lua_aegis.bootstrapper.steps = {
         -- - server resolves region from the request IP instead.                                      - \\
         -- - region resolved by the early __start_region_probe (overlaps gate sweep + sync + cdn preload). - \\
         -- - by now it's almost always done → ~0 wait. region is COSMETIC ('XX' → server resolves from the - \\
-        -- - request IP), so the join is capped tight at 0.2s @ per-frame poll (was 1s @ 100ms): catches the - \\
+        -- - request IP), so the join is capped tight at 0.05s @ per-frame poll (was 0.2s/1s): catches the - \\
         -- - already-done case, but a genuinely-hung GetCountryRegionForPlayerAsync no longer blocks /init   - \\
         -- - up to a full second for a display-only label. saves up to ~0.8s on slow executors.             - \\
         __start_region_probe()
         if stdlib.type(task) == 'table' and stdlib.type(task.wait) == 'function' then
             local __region_elapsed = 0
-            while not __region_done and __region_elapsed < 0.2 do
+            while not __region_done and __region_elapsed < 0.05 do
                 __region_elapsed = __region_elapsed + (task.wait() or 0.03)
             end
         end
@@ -4604,6 +4609,21 @@ lua_aegis.bootstrapper.steps = {
         -- - stuck bar. pure UX — anti-tamper still runs in full, decrypt still runs in full.          - \\
         lua_aegis.debug.edit(2.7, 3, 'Executing script')
 
+        -- - dev-only timing: stamps each sub-step of the 'Executing script' window so the - \\
+        -- - real cost (cdn-join / anti-tamper getgc scan / decrypt / loadstring) is visible  - \\
+        -- - in rconsole. no-op in prod (lua_aegis.dev.log gates on __sealed_dev_mode). os.clock - \\
+        -- - guarded so a stubbed-os executor never errors. zero behavior / security change.    - \\
+        local __ts_clock = (stdlib.type(os) == 'table' and stdlib.type(os.clock) == 'function') and os.clock or nil
+        local __ts_prev  = __ts_clock and __ts_clock() or 0
+        local function __ts(__label)
+
+            if not __ts_clock then return end
+            local __now = __ts_clock()
+            lua_aegis.dev.log('timing', string.format('%s +%.0fms', __label, (__now - __ts_prev) * 1000))
+            __ts_prev = __now
+
+        end
+
         -- - format-2 (audit C1): body is a per-session re-keyed blob; rk derived locally =             - \\
         -- - hmac(session_envelope_key, 'rkv1:'+local_hwid)[:32], identical to the server but never sent. - \\
         -- - wrong/absent rk → decrypt nil → can't run, so a dumped blob is inert without a live /start.  - \\
@@ -4628,6 +4648,7 @@ lua_aegis.bootstrapper.steps = {
                 __cdn_wait = __cdn_wait + (task.wait() or 0.03)
             end
         end
+        __ts('cdn_join')
 
         -- - second anti-tamper pass — catches hooks installed during the network round-trips. - \
         -- - runs for FFA too now (HWID-blacklist on detect). the window between cdn_blob decrypt   - \
@@ -4642,6 +4663,7 @@ lua_aegis.bootstrapper.steps = {
             -- - yielded (≥12ms → task.wait) so it never freezes a frame, and it runs BEFORE the frame-gap  - \\
             -- - snapshot so it can't inflate that heuristic.                                               - \\
             local __pre_exec_ok, __pre_exec_reason = __sealed_gated_anti_tamper()
+            __ts('anti_tamper_full')
             if not __pre_exec_ok then
                 lua_aegis.dev.log('security', 'FATAL pre-exec: ' .. stdlib.tostring(__pre_exec_reason))
                 -- - loadstring hook → feed the attacker's hook a troll payload before we kick. - \
@@ -4678,6 +4700,7 @@ lua_aegis.bootstrapper.steps = {
             __decrypt_blob, __decrypt_key = ctx.cdn_blob, ctx.cdn_key
         end
         local __script_source = lua_aegis.ak1.decrypt_b64(__decrypt_blob, __decrypt_key)
+        __ts('blob_decrypt')
         if not __script_source then
             lua_aegis.dev.log('cdn', 'FATAL: cdn decrypt failed')
             __emit_test('error', 'decrypt', 'cdn decrypt failed')
@@ -4709,6 +4732,7 @@ lua_aegis.bootstrapper.steps = {
         local __frame_t0 = (stdlib.type(__sealed_frame_snapshot) == 'function')
             and __sealed_frame_snapshot() or nil
         local __script_function, __script_function_error = stdlib.loadstring(__script_source)
+        __ts('loadstring')
 
         -- - frame-gap check (runs BEFORE the GC sweep). tolerance >4 absorbs one legit stalled frame; - \\
         -- - a deliberate cross-coroutine yield mid-loadstring burns many more. dev_mode/FFA skip via   - \\

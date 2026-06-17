@@ -1,0 +1,40 @@
+/* - liquid-glass: 1.2px gradient border ring for rounded surfaces (modals, cards, chips). - */
+
+/* - liquid-glass gradient stroke — 1.2px ring at the inner edge of a rounded element.    - */
+/* - background, blur, and fill are intentionally left untouched: this paints only the    - */
+/* - border via mask-composite so it works on top of any surface (modal, card, panel).    - */
+/* - usage: add `liquid-glass-border` to a relatively/absolutely positioned, rounded box. - */
+@layer utilities {
+  .liquid-glass-border::before {
+    content        : '';
+    position       : absolute;
+    inset          : 0;
+    border-radius  : inherit;
+    padding        : 1.2px;
+    /* - stroke tied to --foreground so it inverts to a dark hairline ring in light mode. - */
+    background     : linear-gradient(
+      135deg,
+      color-mix(in oklab, var(--foreground) 18%, transparent) 0%,
+      color-mix(in oklab, var(--foreground) 3%, transparent)  30%,
+      color-mix(in oklab, var(--foreground) 3%, transparent)  70%,
+      color-mix(in oklab, var(--foreground) 18%, transparent) 100%
+    );
+    -webkit-mask           : linear-gradient(#fff 0 0) content-box,
+                             linear-gradient(#fff 0 0);
+            mask           : linear-gradient(#fff 0 0) content-box,
+                             linear-gradient(#fff 0 0);
+    -webkit-mask-composite : xor;
+            mask-composite : exclude;
+    pointer-events         : none;
+  }
+
+  /* - squircle-aware suppress: when the host element has an inline `clip-path` (set by - */
+  /* - SquircleDialog), the pseudo ring would clip to a rounded-rect inside the squircle - */
+  /* - shape. SquircleDialog renders a precise 1.2px gradient stroke as an inline <svg>   - */
+  /* - <path>, so the pseudo-element is redundant. hide it ONLY on those hosts; chips +   - */
+  /* - cards + close-button overlays that use liquid-glass-border without clip-path keep   - */
+  /* - the original behavior.                                                                - */
+  .liquid-glass-border[style*='clip-path']::before {
+    display: none;
+  }
+}

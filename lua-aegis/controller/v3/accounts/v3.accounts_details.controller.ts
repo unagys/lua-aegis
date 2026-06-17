@@ -10,7 +10,7 @@ import * as projects                      from '@core/database/dal/projects'
 import { weave_enabled }                  from '@core/loader/weave_flag'
 import * as analytics_dal                 from '@core/database/dal/analytics'
 import * as users_dal                     from '@core/database/dal/users'
-import { sessions_active_counts_by_project_ids } from '@core/database/dal/sessions'
+import { sessions_active_counts_by_project_ids, sessions_active_counts_by_script } from '@core/database/dal/sessions'
 import { unused_count_by_owner }         from '@core/database/dal/unused_keys'
 import { account_details_cache_get,
          account_details_cache_seed }    from '@core/cache/account_details_cache'
@@ -175,6 +175,15 @@ export async function handle_accounts_details(req: NextRequest, params: { accoun
     console.error('[ - ACCOUNTS DETAILS - ] active session counts failed:', err)
   }
 
+  // - per-script live session counts (which scripts currently hold active sessions). same bulk read, - \\
+  // - grouped by script_id. fail-soft so a session-table hiccup never breaks the projects render.     - \\
+  let __active_script_counts: Map<string, number> = new Map()
+  try {
+    __active_script_counts = await sessions_active_counts_by_script(rows.map(r => r.id))
+  } catch (err) {
+    console.error('[ - ACCOUNTS DETAILS - ] active script session counts failed:', err)
+  }
+
   const project_list = rows.map(row => {
     const s = row.settings ?? __default_settings
     return {
@@ -209,6 +218,7 @@ export async function handle_accounts_details(req: NextRequest, params: { accoun
         last_edit_un        : Math.floor(new Date(sc.updated_at).getTime() / 1000),
         created_at_unx      : Math.floor(new Date(sc.created_at).getTime() / 1000),
         auto_security_update: sc.auto_sec_update,
+        active_sessions     : __active_script_counts.get(sc.id) ?? 0,
       })),
     }
   })

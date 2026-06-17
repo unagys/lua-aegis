@@ -1,0 +1,39 @@
+/* - overlays: calmer, axis-aligned open/close for HeroUI Popover/Dropdown/Select + menu-item radius. - */
+
+/* - overlay open/close — calmer + axis-aligned. HeroUI scales these surfaces from the trigger's   - */
+/* - CORNER anchor (origin-(--trigger-anchor-point)) with zoom-in-90, which reads as a sideways      - */
+/* - right-to-left sweep on end-aligned menus. override every overlay (Popover, Dropdown, Select) to - */
+/* - scale from the edge nearest the trigger + a softer, slightly slower pop.                        - */
+.popover[data-placement="top"],
+.dropdown__popover[data-placement="top"],
+.select__popover[data-placement="top"]    { transform-origin: bottom center; }
+
+.popover[data-placement="bottom"],
+.dropdown__popover[data-placement="bottom"],
+.select__popover[data-placement="bottom"] { transform-origin: top center; }
+
+.popover[data-placement="left"],
+.dropdown__popover[data-placement="left"],
+.select__popover[data-placement="left"]   { transform-origin: center right; }
+
+.popover[data-placement="right"],
+.dropdown__popover[data-placement="right"],
+.select__popover[data-placement="right"]  { transform-origin: center left; }
+
+.popover[data-entering="true"],
+.dropdown__popover[data-entering="true"],
+.select__popover[data-entering="true"] {
+  --tw-enter-scale: 0.96;
+  animation-duration: 170ms;
+}
+
+.popover[data-exiting="true"],
+.dropdown__popover[data-exiting="true"],
+.select__popover[data-exiting="true"] {
+  --tw-exit-scale: 0.96;
+  animation-duration: 120ms;
+}
+
+/* - list-item highlight frame — round the focused/hovered row so it nests cleanly inside the panel - */
+/* - (panel keeps its default 24px; 20px row radius + the menu's 4px padding = matched corners).     - */
+.menu-item { border-radius: 1.25rem; }

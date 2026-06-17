@@ -670,6 +670,41 @@ export async function sessions_active_counts_by_project_ids(project_ids: string[
 }
 
 /**
+ * @description active session counts grouped by script_id for the given projects — i.e. which
+ *   scripts currently hold a live session. like sessions_active_counts_by_project_ids but rolled up
+ *   per script. direct table read + JS group (no RPC). PostgREST caps the scan at ~1000 active rows,
+ *   acceptable for a dashboard widget. sessions with a null script_id (pre-bind) are skipped.
+ * @param {string[]} project_ids - the account's project ids; sessions are filtered to these.
+ * @returns {Promise<Map<string, number>>} script_id → active session count
+ */
+export async function sessions_active_counts_by_script(project_ids: string[]): Promise<Map<string, number>> {
+
+  const __counts = new Map<string, number>()
+  if (project_ids.length === 0) return __counts
+
+  const __now = Math.floor(Date.now() / 1000)
+
+  const { data, error } = await get_supabase()
+    .from('sessions')
+    .select('script_id')
+    .in('project_id', project_ids)
+    .eq('started', true)
+    .gt('expires_at', __now)
+
+  if (error) {
+    console.log('[ - SESSIONS DAL - ] sessions_active_counts_by_script query failed:', error.message)
+    return __counts
+  }
+
+  for (const __row of (data ?? []) as { script_id: string | null }[]) {
+    if (!__row.script_id) continue
+    __counts.set(__row.script_id, (__counts.get(__row.script_id) ?? 0) + 1)
+  }
+  return __counts
+
+}
+
+/**
  * @description bulk-expire every active session for a single script. used by the dashboard's
  *   "Restart Script" action (kicks all loaders) and the scheduled-restart variant (set future expires_at).
  *   only touches rows where current expires_at > new value, so re-running with the same `at` is a no-op.

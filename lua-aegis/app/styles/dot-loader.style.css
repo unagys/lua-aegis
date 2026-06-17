@@ -1,0 +1,8 @@
+/* - dot-loader: chasing opacity pulse for the circular dot-matrix loader. - */
+
+/* - circular dot-matrix loader (DotLoader): a chasing opacity pulse around the ring of dots. - */
+@keyframes dmx-ring {
+  0%, 100% { opacity: 0.2; }
+  45%      { opacity: 1; }
+}
+.animate-dmx-ring { animation: dmx-ring 1.2s ease-in-out infinite; }

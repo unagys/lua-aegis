@@ -1,0 +1,11 @@
+/* - theme: per-theme tokens for .light / .dark (color-scheme + cursor-glow + topbar shadow). - */
+
+@layer base {
+  /* - theme-aware native chrome: scrollbars, form controls, etc. follow the .light/.dark class. - */
+  /* - --glow-rgb tints the cursor-follow glow (components/layout/cursor_glow.tsx) per theme:    - */
+  /* - periwinkle on dark, indigo-500 on light so the ring stays visible on a light surface.     - */
+  /* - --topbar-shadow: the floating topbar pill drop-shadow. dark = deep; light = soft + thin   - */
+  /* - so it doesn't read as a heavy slab on a bright surface.                                    - */
+  .light { color-scheme: light; --glow-rgb: 99 102 241;  --topbar-shadow: 0 1px 6px rgba(0,0,0,0.04); }
+  .dark  { color-scheme: dark;  --glow-rgb: 140 150 255; --topbar-shadow: 0 2px 24px rgba(0,0,0,0.55); }
+}

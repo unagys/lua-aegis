@@ -1,0 +1,9 @@
+/* - console: Geist Mono on the operator System log viewer + all descendants. - */
+
+/* - operator System console: Geist Mono on the log viewer + ALL descendants (beats the global       - */
+/* - `* { font-family: var(--font-sans) }` goth rule). --font-geist-mono comes from the route layout - */
+/* - app/(dashboard)/sync/system/layout.tsx via GeistMono.variable.                                   - */
+.console-mono,
+.console-mono * {
+  font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+}

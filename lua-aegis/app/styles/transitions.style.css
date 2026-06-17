@@ -1,0 +1,291 @@
+/* - transitions: the transitions.dev install — semantic motion vars (:root) + every .t-* class. - */
+
+/* - transitions.dev universal install — semantic CSS variables consumed by t-* snippets - */
+/* - subset used in /integrations/discord (card-resize, panel-reveal, icon-swap,            - */
+/* - text-states-swap). add more variables + classes here as new transitions get used.      - */
+:root {
+  /* card resize */
+  --resize-dur            : 300ms;
+  --resize-ease           : cubic-bezier(0.22, 1, 0.36, 1);
+  /* text states swap */
+  --text-swap-dur         : 150ms;
+  --text-swap-translate-y : 4px;
+  --text-swap-blur        : 2px;
+  --text-swap-ease        : ease-in-out;
+  /* icon swap */
+  --icon-swap-dur         : 200ms;
+  --icon-swap-blur        : 2px;
+  --icon-swap-start-scale : 0.25;
+  --icon-swap-ease        : ease-in-out;
+  /* success check */
+  --check-opacity-dur     : 550ms;
+  --check-rotate-dur      : 550ms;
+  --check-rotate-from     : 80deg;
+  --check-bob-dur         : 450ms;
+  --check-y-amount        : 40px;
+  --check-blur-dur        : 500ms;
+  --check-blur-from       : 10px;
+  --check-path-dur        : 550ms;
+  --check-path-delay      : 80ms;
+  --check-ease-out        : cubic-bezier(0.22, 1, 0.36, 1);
+  --check-ease-opacity    : cubic-bezier(0.22, 1, 0.36, 1);
+  --check-ease-rotate     : cubic-bezier(0.22, 1, 0.36, 1);
+  --check-ease-bob        : cubic-bezier(0.34, 1.35, 0.64, 1);
+  --check-ease-path       : cubic-bezier(0.22, 1, 0.36, 1);
+  /* number pop-in (rolling digits) */
+  --digit-dur             : 500ms;
+  --digit-distance        : 8px;
+  --digit-stagger         : 70ms;
+  --digit-blur            : 2px;
+  --digit-ease            : cubic-bezier(0.34, 1.45, 0.64, 1);
+  --digit-dir-x           : 0;
+  --digit-dir-y           : 1;
+  /* console log line enter (new log slides up) */
+  --logline-dur           : 260ms;
+  --logline-distance      : 6px;
+  --logline-blur          : 1.5px;
+  --logline-ease          : cubic-bezier(0.22, 1, 0.36, 1);
+  /* panel reveal */
+  --panel-open-dur        : 400ms;
+  --panel-close-dur       : 350ms;
+  --panel-translate-y     : 100px;
+  --panel-blur            : 2px;
+  --panel-ease            : cubic-bezier(0.22, 1, 0.36, 1);
+  /* page side-by-side (list <-> detail slide) */
+  --page-slide-dur        : 200ms;
+  --page-fade-dur         : 200ms;
+  --page-slide-distance   : 8px;
+  --page-blur             : 3px;
+  --page-stagger          : 0ms;
+  --page-exit-enabled     : 1;
+  --page-slide-ease       : cubic-bezier(0.22, 1, 0.36, 1);
+  --page-fade-ease        : cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* - card resize: tween width/height when a container's layout state changes - */
+.t-resize {
+  transition  : width  var(--resize-dur) var(--resize-ease),
+                height var(--resize-dur) var(--resize-ease);
+  will-change : width, height;
+}
+
+/* - text states swap: 3-phase JS-driven swap (exit → swap content → enter) - */
+.t-text-swap {
+  display    : inline-block;
+  transform  : translateY(0);
+  filter     : blur(0);
+  opacity    : 1;
+  transition : transform var(--text-swap-dur) var(--text-swap-ease),
+               filter    var(--text-swap-dur) var(--text-swap-ease),
+               opacity   var(--text-swap-dur) var(--text-swap-ease);
+  will-change: transform, filter, opacity;
+}
+.t-text-swap.is-exit {
+  transform : translateY(calc(var(--text-swap-translate-y) * -1));
+  filter    : blur(var(--text-swap-blur));
+  opacity   : 0;
+}
+.t-text-swap.is-enter-start {
+  transform : translateY(var(--text-swap-translate-y));
+  filter    : blur(var(--text-swap-blur));
+  opacity   : 0;
+  transition: none;
+}
+
+/* - text swap (enter-only, React key-remount variant — same pattern as t-digit/t-logline).      - */
+/* - used for the live region-name label in RegionMap: new name blurs/slides in when it changes.  - */
+@keyframes t-text-swap-in {
+  from { transform: translateY(var(--text-swap-translate-y)); filter: blur(var(--text-swap-blur)); opacity: 0; }
+  to   { transform: translateY(0);                            filter: blur(0);                     opacity: 1; }
+}
+.t-text-swap-in {
+  display  : inline-block;
+  animation: t-text-swap-in var(--text-swap-dur) var(--text-swap-ease) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .t-text-swap-in { animation: none !important; }
+}
+
+/* - icon swap: cross-fade two icons in the same grid slot - */
+.t-icon-swap {
+  position: relative;
+  display : inline-grid;
+}
+.t-icon-swap .t-icon {
+  grid-area  : 1 / 1;
+  transition : opacity   var(--icon-swap-dur) var(--icon-swap-ease),
+               filter    var(--icon-swap-dur) var(--icon-swap-ease),
+               transform var(--icon-swap-dur) var(--icon-swap-ease);
+  will-change: opacity, filter, transform;
+}
+.t-icon-swap[data-state="a"] .t-icon[data-icon="a"],
+.t-icon-swap[data-state="b"] .t-icon[data-icon="b"],
+.t-icon-swap[data-state="c"] .t-icon[data-icon="c"] {
+  opacity  : 1;
+  filter   : blur(0);
+  transform: scale(1);
+}
+.t-icon-swap[data-state="a"] .t-icon[data-icon="b"],
+.t-icon-swap[data-state="a"] .t-icon[data-icon="c"],
+.t-icon-swap[data-state="b"] .t-icon[data-icon="a"],
+.t-icon-swap[data-state="b"] .t-icon[data-icon="c"],
+.t-icon-swap[data-state="c"] .t-icon[data-icon="a"],
+.t-icon-swap[data-state="c"] .t-icon[data-icon="b"] {
+  opacity  : 0;
+  filter   : blur(var(--icon-swap-blur));
+  transform: scale(var(--icon-swap-start-scale));
+}
+
+/* - panel reveal: slide + fade + cross-blur a panel into view - */
+.t-panel-slide {
+  transform     : translateY(var(--panel-translate-y));
+  opacity       : 0;
+  filter        : blur(var(--panel-blur));
+  pointer-events: none;
+  transition    : transform var(--panel-close-dur) var(--panel-ease),
+                  opacity   var(--panel-close-dur) var(--panel-ease),
+                  filter    var(--panel-close-dur) var(--panel-ease);
+  will-change   : transform, opacity, filter;
+}
+.t-panel-slide[data-open="true"] {
+  transform     : translateY(0);
+  opacity       : 1;
+  filter        : blur(0);
+  pointer-events: auto;
+  transition    : transform var(--panel-open-dur) var(--panel-ease),
+                  opacity   var(--panel-open-dur) var(--panel-ease),
+                  filter    var(--panel-open-dur) var(--panel-ease);
+}
+
+/* - page side-by-side: list ↔ detail slide. parent flips data-page, CSS handles slide+fade+blur - */
+.t-page-slide {
+  position: relative;
+}
+.t-page-slide .t-page[data-page-id="1"] {
+  --t-page-from-x: calc(var(--page-slide-distance) * -1);
+}
+.t-page-slide .t-page[data-page-id="2"] {
+  --t-page-from-x: var(--page-slide-distance);
+}
+.t-page-slide .t-page {
+  position      : absolute;
+  inset         : 0;
+  opacity       : 0;
+  pointer-events: none;
+  transform     : translateX(calc(var(--t-page-from-x, 0px) * var(--page-exit-enabled)));
+  filter        : blur(calc(var(--page-blur) * var(--page-exit-enabled)));
+  transition    : opacity   var(--page-fade-dur)  var(--page-fade-ease),
+                  transform var(--page-slide-dur) var(--page-slide-ease),
+                  filter    var(--page-slide-dur) var(--page-slide-ease);
+  will-change   : opacity, transform, filter;
+}
+.t-page-slide[data-page="1"] .t-page[data-page-id="1"],
+.t-page-slide[data-page="2"] .t-page[data-page-id="2"] {
+  opacity         : 1;
+  pointer-events  : auto;
+  transform       : translateX(0);
+  filter          : blur(0);
+  transition-delay: var(--page-stagger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .t-resize,
+  .t-text-swap,
+  .t-icon-swap .t-icon,
+  .t-panel-slide,
+  .t-page-slide .t-page { transition: none !important; }
+}
+
+/* - success check: fade + rotate + Y-bob + stroke-draw on a check's appear. paired with icon-swap - */
+/* - (copy → check) on the reward key copy button. stroke-dasharray 20 ≈ the check path length     - */
+/* - (M5 12.5l4.5 4.5L19 7.5); recompute via path.getTotalLength() for any other path.             - */
+.t-success-check {
+  display         : inline-block;
+  transform-origin: center;
+  opacity         : 0;
+  will-change     : transform, opacity, filter;
+}
+.t-success-check svg      { display: block; overflow: visible; }
+.t-success-check svg path { stroke-dasharray: 20; stroke-dashoffset: 20; }
+.t-success-check[data-state="in"] {
+  animation: t-check-fade   var(--check-opacity-dur) var(--check-ease-opacity) forwards,
+             t-check-rotate var(--check-rotate-dur)  var(--check-ease-rotate)  forwards,
+             t-check-blur   var(--check-blur-dur)    var(--check-ease-out)     forwards,
+             t-check-bob    var(--check-bob-dur)     var(--check-ease-bob)     forwards;
+}
+.t-success-check[data-state="in"] svg path {
+  animation: t-check-draw var(--check-path-dur) var(--check-ease-path) var(--check-path-delay, 0ms) forwards;
+}
+@keyframes t-check-fade   { from { opacity: 0; }                                  to { opacity: 1; } }
+@keyframes t-check-rotate { from { transform: rotate(var(--check-rotate-from)); } to { transform: rotate(0deg); } }
+@keyframes t-check-blur   { from { filter: blur(var(--check-blur-from)); }        to { filter: blur(0); } }
+@keyframes t-check-bob    { from { translate: 0 var(--check-y-amount); }          to { translate: 0 0; } }
+@keyframes t-check-draw   { to   { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .t-success-check          { animation: none !important; opacity: 1; }
+  .t-success-check svg path { animation: none !important; stroke-dashoffset: 0 !important; }
+}
+
+/* - transitions.dev number pop-in: a changed digit re-enters with a slide+blur. used by the     - */
+/* - System tab stat cards via <AnimatedNumber> — only remounted (changed) digits replay, so a    - */
+/* - steady number stays put. direction (--digit-dir-y) is set inline per value: -1 on a rise      - */
+/* - (digit drops down into place), +1 on a fall (rises up).                                        - */
+@keyframes t-digit-pop-in {
+  0% {
+    transform: translate(
+      calc(var(--digit-distance) * var(--digit-dir-x)),
+      calc(var(--digit-distance) * var(--digit-dir-y))
+    );
+    opacity: 0;
+    filter: blur(var(--digit-blur));
+  }
+  100% { transform: translate(0, 0); opacity: 1; filter: blur(0); }
+}
+
+.t-digit-group {
+  display: inline-flex;
+  align-items: baseline;
+}
+.t-digit {
+  display: inline-block;
+  will-change: transform, opacity, filter;
+}
+.t-digit-group.is-animating .t-digit {
+  animation: t-digit-pop-in var(--digit-dur) var(--digit-ease) both;
+}
+.t-digit-group.is-animating .t-digit[data-stagger="1"] {
+  animation-delay: var(--digit-stagger);
+}
+.t-digit-group.is-animating .t-digit[data-stagger="2"] {
+  animation-delay: calc(var(--digit-stagger) * 2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .t-digit-group .t-digit { animation: none !important; }
+}
+
+/* - console log line enter: a newly-streamed log row slides up + fades + un-blurs once on mount.   - */
+/* - only fresh (streamed) lines get .t-logline — bulk snapshot/REST loads don't, so steady history  - */
+/* - doesn't flash. runs once per element (CSS animation doesn't restart on re-render).               - */
+@keyframes t-logline-in {
+  0%   { transform: translateY(var(--logline-distance)); opacity: 0; filter: blur(var(--logline-blur)); }
+  100% { transform: translateY(0);                       opacity: 1; filter: blur(0); }
+}
+.t-logline {
+  animation: t-logline-in var(--logline-dur) var(--logline-ease) both;
+  will-change: transform, opacity, filter;
+}
+@media (prefers-reduced-motion: reduce) {
+  .t-logline { animation: none !important; }
+}
+
+/* - "N new logs" pill that surfaces in the console when streamed lines arrive while scrolled up. - */
+/* - rises + fades in. centering is handled by a flex wrapper, so the keyframe is Y-only.          - */
+@keyframes t-pill-in {
+  0%   { transform: translateY(8px); opacity: 0; }
+  100% { transform: translateY(0);   opacity: 1; }
+}
+.t-newpill { animation: t-pill-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .t-newpill { animation: none !important; }
+}

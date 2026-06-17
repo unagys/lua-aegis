@@ -1,0 +1,17 @@
+/* - accordion: softer HeroUI Accordion expand/collapse + indicator rotation. - */
+
+/* - HeroUI Accordion: smoother panel expand/collapse + indicator rotation. defaults are 200ms        - */
+/* - quad-out which reads as a snap on dense content; this swaps in a longer, softer cubic-bezier so   - */
+/* - the height/opacity tween glides instead of jumps. shared with the rest of the panel motions.      - */
+.accordion__panel {
+  transition:
+    height  320ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 240ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+.accordion__indicator {
+  transition: transform 280ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .accordion__panel,
+  .accordion__indicator { transition: none !important; }
+}

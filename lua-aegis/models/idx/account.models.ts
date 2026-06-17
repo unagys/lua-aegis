@@ -48,6 +48,9 @@ export interface account_project_script {
   last_edit_un        : number
   created_at_unx      : number
   auto_security_update: boolean
+  // - live count of started + unexpired sessions for THIS script. populated by /accounts/details   - \\
+  // - (same bulk session read as the project-level count, grouped by script_id). 0 = no live run.   - \\
+  active_sessions     ?: number
 }
 
 export interface account_project_settings {

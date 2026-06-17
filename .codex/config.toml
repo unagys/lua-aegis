@@ -1,6 +1,11 @@
-personality = "friendly"
+# 9Router Configuration for Codex CLI
+model = "cc/claude-opus-4-8"
+model_provider = "9router"
 
-[mcp_servers]
+[model_providers.9router]
+name = "9Router"
+base_url = "http://127.0.0.1:20128/v1"
+wire_api = "responses"
 
-[mcp_servers.supabase]
-url = "https://mcp.supabase.com/mcp?project_ref=qyqymudmsayyjsgnrjhy&features=development%2Cfunctions%2Cbranching%2Cstorage%2Cdebugging%2Caccount%2Cdatabase%2Cdocs"
+[agents.subagent]
+model = "cc/claude-opus-4-8"

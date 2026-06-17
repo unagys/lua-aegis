@@ -1,0 +1,100 @@
+/* - docs: everything scoped to the /docs surface — hero, sidebar scroll, mono, brand palette,   - */
+/* - prose links, selection, code fence, card lift.                                               - */
+
+/* - docs hero entrance: subtle CSS-only fade. server-rendered, no JS. - */
+@keyframes docs-hero-fade {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0);   }
+}
+.docs-hero-title { animation: docs-hero-fade 0.45s cubic-bezier(0.32, 0.72, 0, 1) both; }
+.docs-hero-meta  { animation: docs-hero-fade 0.45s cubic-bezier(0.32, 0.72, 0, 1) 0.12s both; }
+@media (prefers-reduced-motion: reduce) {
+  .docs-hero-title,
+  .docs-hero-meta { animation: none !important; }
+}
+
+/* - docs sidebar scroll: thin scrollbar tied to HeroUI's --separator token. - */
+.docs-root aside { scrollbar-width: thin; scrollbar-color: var(--separator) transparent; }
+.docs-root aside::-webkit-scrollbar { width: 4px; }
+.docs-root aside::-webkit-scrollbar-thumb { background: var(--separator); border-radius: 2px; }
+
+/* - Geist Mono inside the docs surface only. The global `* { font-family: var(--font-sans) }` rule  - */
+/* - in @layer base reaches every descendant — including the per-token <span>s Shiki emits inside    - */
+/* - <pre><code>. Without a descendant selector, the pre/code itself wins Geist Mono but every text  - */
+/* - span inside it stays sans. Cover all descendants so the highlighted tokens render mono too.     - */
+.docs-root code,
+.docs-root code *,
+.docs-root pre,
+.docs-root pre *,
+.docs-root kbd,
+.docs-root samp,
+.docs-root .font-mono,
+.docs-root .font-mono * {
+  font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+}
+
+/* - DOCS BRAND PALETTE — override HeroUI's --accent locally so docs feels like Lua Aegis (emerald) - */
+/* - rather than the default sky-blue. light + dark variants tuned for AA contrast against bg/fg.    - */
+.docs-root.light {
+  --accent: oklch(0.6580 0.1622 152.5);          /* emerald-600 in oklch */
+  --accent-foreground: oklch(0.9911 0 0);
+  --link: var(--accent);
+}
+.docs-root.dark {
+  --accent: oklch(0.7305 0.1657 152.5);          /* lighter emerald for dark surface AA contrast */
+  --accent-foreground: oklch(0.21 0.006 285.89);
+  --link: var(--accent);
+}
+
+/* - links in docs prose use the brand accent (not zinc/foreground). still underlined Vercel-style. - */
+.docs-root .docs-prose a {
+  color: var(--accent) !important;
+  text-decoration-color: color-mix(in oklab, var(--accent) 35%, transparent) !important;
+}
+.docs-root .docs-prose a:hover {
+  text-decoration-color: var(--accent) !important;
+}
+
+/* - selection color picks up the accent so highlighted text feels branded. - */
+.docs-root ::selection {
+  background: color-mix(in oklab, var(--accent) 22%, transparent);
+  color: var(--foreground);
+}
+
+/* - code fence: a flat surface — no panel, no shadow, no gradient. just a label row above a pre. - */
+/* - scrollbar styles re-defined locally so the global ::-webkit-scrollbar rule doesn't paint     - */
+/* - phantom thumb capsules at the corners.                                                        - */
+.docs-root .docs-code-pre {
+  overflow-y       : hidden;
+  scrollbar-width  : thin;
+  scrollbar-color  : rgba(255,255,255,0.14) transparent;
+  scrollbar-gutter : auto;
+}
+.docs-root .docs-code-pre::-webkit-scrollbar          { width: 0; height: 6px; }
+.docs-root .docs-code-pre::-webkit-scrollbar-track    { background: transparent; }
+.docs-root .docs-code-pre::-webkit-scrollbar-thumb    { background: rgba(255,255,255,0.14); border-radius: 9999px; }
+.docs-root .docs-code-pre::-webkit-scrollbar-button   { display: none; width: 0; height: 0; }
+.docs-root .docs-code-pre::-webkit-scrollbar-corner   { background: transparent; }
+
+/* - prose-cascaded inline-code chip styles (`[&_code]:bg-default` in docs_page.tsx) would otherwise - */
+/* - paint a chip background on the <code> inside the docs-code-fence. force transparent + reset.    - */
+.docs-root .docs-code-fence code {
+  background    : transparent !important;
+  padding       : 0           !important;
+  border-radius : 0           !important;
+  font-size     : inherit     !important;
+}
+
+/* - landing card lift: hardware-accelerated transform-only hover. CSS, not JS, so it never blocks - */
+/* - the main thread. honors prefers-reduced-motion automatically (no rule in that case).           - */
+.docs-root .docs-card-lift {
+  transition: transform 180ms cubic-bezier(0.32, 0.72, 0, 1);
+  will-change: transform;
+}
+.docs-root .docs-card-lift:hover {
+  transform: translateY(-2px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .docs-root .docs-card-lift,
+  .docs-root .docs-card-lift:hover { transition: none; transform: none; }
+}

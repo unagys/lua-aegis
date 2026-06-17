@@ -1,0 +1,20 @@
+/* - table: enable text-selection inside react-aria Table cells + contain horizontal overscroll. - */
+
+@layer utilities {
+  /* - text-selection inside react-aria Table cells. react-aria applies user-select: none on - */
+  /* - rows when selectionMode != 'none' so a drag inside a cell can't accidentally clip the   - */
+  /* - row-click toggle. that also blocks the user from copying script keys / discord IDs out  - */
+  /* - of cells. enable text selection on data cells AND row headers; the row checkbox column  - */
+  /* - keeps its click-to-toggle behavior (click event fires regardless of user-select).        - */
+  /* - overscroll-behavior-x: contain on the horizontal scroll container prevents the page      - */
+  /* - from scrolling vertically when drag-selecting text bleeds past a cell's edge — keeps     - */
+  /* - the horizontal table scroll independent from the page scroll.                              - */
+  [role='grid'] [role='rowheader'],
+  [role='grid'] [role='gridcell'] {
+    -webkit-user-select: text;
+            user-select: text;
+  }
+  [role='grid'] {
+    overscroll-behavior-x: contain;
+  }
+}

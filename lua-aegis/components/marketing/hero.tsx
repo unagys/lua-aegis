@@ -2,7 +2,8 @@
 
 import Link                                                    from 'next/link'
 import Image                                                   from 'next/image'
-import { motion, useMotionValue, useSpring, useTransform }     from 'motion/react'
+import { motion, useMotionValue, useSpring, useTransform,
+         useReducedMotion }                                 from 'motion/react'
 import { useEffect, useRef }                                   from 'react'
 import { ArrowRight }                                          from '@solar-icons/react'
 import { MARKETING_HERO }                                      from '@/lib/marketing_content'
@@ -49,6 +50,7 @@ export function MarketingHero() {
   // - mouse position in the section, normalized to [-1, 1] on each axis. springs damp the raw values - \\
   // -  so the parallax feels weighted instead of jittery.                                             - \\
   const __section_ref = useRef<HTMLElement>(null)
+  const __reduce      = useReducedMotion()
   const __mouse_x     = useMotionValue(0)
   const __mouse_y     = useMotionValue(0)
   const __spring_x    = useSpring(__mouse_x, { stiffness: 50, damping: 18, mass: 0.6 })
@@ -63,37 +65,65 @@ export function MarketingHero() {
 
   useEffect(() => {
 
+    // - reduced-motion: skip the listener entirely so the parallax stays at rest. - \\
+    if (__reduce) return
+
     const node = __section_ref.current
     if (!node) return
 
-    function __on_move(e: MouseEvent) {
+    // - rect dibaca sekali per frame, bukan tiap event — biar ga maksa layout reflow terus. - \\
+    let __rect : DOMRect | null = null
+    let __raf  = 0
+    let __cx   = 0
+    let __cy   = 0
 
-      const rect = node!.getBoundingClientRect()
-      const nx   = ((e.clientX - rect.left) / rect.width  - 0.5) * 2
-      const ny   = ((e.clientY - rect.top ) / rect.height - 0.5) * 2
+    function __apply() {
+
+      __raf = 0
+      if (!__rect) __rect = node!.getBoundingClientRect()
+      const nx = ((__cx - __rect.left) / __rect.width  - 0.5) * 2
+      const ny = ((__cy - __rect.top ) / __rect.height - 0.5) * 2
       __mouse_x.set(Math.max(-1, Math.min(1, nx)))
       __mouse_y.set(Math.max(-1, Math.min(1, ny)))
 
     }
 
+    function __on_move(e: MouseEvent) {
+
+      // - simpan posisi, jadwalkan ke rAF — coalesce banyak event jadi 1 update per frame. - \\
+      __cx = e.clientX
+      __cy = e.clientY
+      if (!__raf) __raf = requestAnimationFrame(__apply)
+
+    }
+
     function __on_leave() {
 
+      if (__raf) { cancelAnimationFrame(__raf); __raf = 0 }
       __mouse_x.set(0)
       __mouse_y.set(0)
 
     }
 
+    // - rect di-invalidate saat scroll/resize karena posisi section berubah. - \\
+    function __invalidate() { __rect = null }
+
     node.addEventListener('mousemove', __on_move)
     node.addEventListener('mouseleave', __on_leave)
+    window.addEventListener('scroll', __invalidate, { passive: true })
+    window.addEventListener('resize', __invalidate)
 
     return () => {
 
+      if (__raf) cancelAnimationFrame(__raf)
       node.removeEventListener('mousemove', __on_move)
       node.removeEventListener('mouseleave', __on_leave)
+      window.removeEventListener('scroll', __invalidate)
+      window.removeEventListener('resize', __invalidate)
 
     }
 
-  }, [__mouse_x, __mouse_y])
+  }, [__mouse_x, __mouse_y, __reduce])
 
   const __headline_words = __split_words(MARKETING_HERO.headline.line1)
 
@@ -315,14 +345,19 @@ export function MarketingHero() {
         {/* -  transforms.                                                                                - */}
         <motion.div
           className ="relative mx-auto max-w-5xl rounded-[32px] shadow-lg shadow-black/40 ring-1 ring-white/4"
-          style     ={{
-            rotateX            : __rotate_x,
-            rotateY            : __rotate_y,
-            x                  : __shift_x,
-            y                  : __shift_y,
-            transformPerspective: 1400,
-            willChange         : 'transform',
-          }}
+          style     ={__reduce
+            ? { transformPerspective: 1400 }
+            : {
+                rotateX             : __rotate_x,
+                rotateY             : __rotate_y,
+                x                   : __shift_x,
+                y                   : __shift_y,
+                transformPerspective: 1400,
+                willChange          : 'transform',
+                // - paksa layer GPU sendiri biar transform ga nge-repaint mask/beam tiap frame. - \\
+                backfaceVisibility  : 'hidden',
+                transformStyle      : 'preserve-3d',
+              }}
         >
 
           {/* - sharper bottom mask: keeps the preview crisp through ~62% of its height, then fades  - */}
