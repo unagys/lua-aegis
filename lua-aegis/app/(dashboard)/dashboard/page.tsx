@@ -27,6 +27,7 @@ import { ChartTooltip }                 from '@/components/charts/tooltip'
 import { PieChart }                     from '@/components/charts/pie-chart'
 import { PieChartLoading }              from '@/components/charts/pie-chart-loading'
 import { PieCenter }                    from '@/components/charts/pie-center'
+import { PieTooltip }                   from '@/components/charts/pie-tooltip'
 import { StaticChartPreviewProvider }   from '@/components/charts/static-chart-preview-context'
 import type { FeatureCollection, Geometry } from 'geojson'
 import world_geo                        from '@/data/globe.json'
@@ -193,8 +194,10 @@ function __fill_24h_slots(
 }
 
 // - intraday (24h) uses local time HH:mm; multi-day uses UTC date (timestamps are midnight UTC) - \\
-const __intraday_label = (ts: number) =>
-  new Date(ts * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+const __hm_fmt         = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' })
+const __intraday_label = (ts: number) => __hm_fmt.format(new Date(ts * 1000))
+// - x-axis tick label for the 24h exec/script charts: local HH:mm instead of a date - \\
+const __hour_tick      = (d: Date)    => __hm_fmt.format(d)
 
 // !!! PAGE !!! \\
 
@@ -679,7 +682,7 @@ export default function DashboardPage() {
                   style     ={{ aspectRatio: 'auto' }}
                 >
                   <Grid horizontal vertical={false} />
-                  <XAxis numTicks={5} />
+                  <XAxis numTicks={5} tickFormat={period === '24h' ? __hour_tick : undefined} />
                   <Area dataKey="mobile"  fill="#06b6d4" stroke="#06b6d4" strokeWidth={2} />
                   <Area dataKey="desktop" fill="#3b82f6" stroke="#3b82f6" strokeWidth={2} />
                   <ChartTooltip
@@ -718,7 +721,7 @@ export default function DashboardPage() {
                   style     ={{ aspectRatio: 'auto' }}
                 >
                   <Grid horizontal vertical={false} />
-                  <XAxis numTicks={5} />
+                  <XAxis numTicks={5} tickFormat={period === '24h' ? __hour_tick : undefined} />
                   {Object.entries(scripts_line_config).map(([key, cfg]) => (
                     <Area key={key} dataKey={key} fill={cfg.color} stroke={cfg.color} strokeWidth={2} />
                   ))}
@@ -855,6 +858,7 @@ export default function DashboardPage() {
                     padAngle    ={0.02}
                   >
                     <PieCenter defaultLabel="Total" />
+                    <PieTooltip valueLabel="Executions" />
                   </PieChart>
                 </div>
                 <PieLegend items={platform_bklit} />
@@ -1037,6 +1041,7 @@ export default function DashboardPage() {
                     padAngle    ={0.02}
                   >
                     <PieCenter defaultLabel="Total" />
+                    <PieTooltip valueLabel="Executions" />
                   </PieChart>
                 </div>
                 <PieLegend items={executor_bklit} />

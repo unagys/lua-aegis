@@ -20,6 +20,12 @@ export interface XAxisProps {
    * `"data"` — one label per data row at its x value (better with sparse or monthly bars).
    */
   tickMode?: "domain" | "data";
+  /**
+   * Optional formatter for tick labels (and the hovered ticker label). Receives the
+   * tick's `Date`. Defaults to a short month/day date format (`shortDateFmt`). Pass an
+   * hour formatter for intraday ranges so a 24h chart reads as time, not a date.
+   */
+  tickFormat?: (date: Date) => string;
 }
 
 interface AxisTick {
@@ -171,7 +177,8 @@ function dedupeIndicesByLabel(
   indices: number[],
   data: Record<string, unknown>[],
   dateLabels: string[],
-  xAccessor: (d: Record<string, unknown>) => Date
+  xAccessor: (d: Record<string, unknown>) => Date,
+  tickFormat?: (date: Date) => string
 ): number[] {
   const seenLabels = new Set<string>();
   const deduped: number[] = [];
@@ -181,7 +188,9 @@ function dedupeIndicesByLabel(
     if (!point) {
       continue;
     }
-    const label = dateLabels[index] ?? shortDateFmt.format(xAccessor(point));
+    const label = tickFormat
+      ? tickFormat(xAccessor(point))
+      : (dateLabels[index] ?? shortDateFmt.format(xAccessor(point)));
     if (seenLabels.has(label)) {
       continue;
     }
@@ -320,6 +329,7 @@ export function selectEvenlySpacedIndices(
     dateLabels?: string[];
     xAccessor?: (d: Record<string, unknown>) => Date;
     resolveXPx?: (index: number) => number;
+    tickFormat?: (date: Date) => string;
   }
 ): number[] {
   if (length <= 0) {
@@ -349,7 +359,8 @@ export function selectEvenlySpacedIndices(
               rawIndices,
               options.data,
               options.dateLabels,
-              options.xAccessor
+              options.xAccessor,
+              options.tickFormat
             )
           : rawIndices;
 
@@ -385,6 +396,7 @@ function buildDataAlignedTicks({
   targetTickCount,
   xAccessor,
   xScale,
+  tickFormat,
 }: {
   data: Record<string, unknown>[];
   dateLabels: string[];
@@ -392,6 +404,7 @@ function buildDataAlignedTicks({
   targetTickCount: number;
   xAccessor: (d: Record<string, unknown>) => Date;
   xScale: (date: Date) => number | undefined;
+  tickFormat?: (date: Date) => string;
 }): AxisTick[] {
   const seenLabels = new Set<string>();
   const ticks: AxisTick[] = [];
@@ -409,13 +422,16 @@ function buildDataAlignedTicks({
     dateLabels,
     resolveXPx,
     xAccessor,
+    tickFormat,
   })) {
     const point = data[index];
     if (!point) {
       continue;
     }
     const date = xAccessor(point);
-    const label = dateLabels[index] ?? shortDateFmt.format(date);
+    const label = tickFormat
+      ? tickFormat(date)
+      : (dateLabels[index] ?? shortDateFmt.format(date));
     if (seenLabels.has(label)) {
       continue;
     }
@@ -434,6 +450,7 @@ function buildDomainTicks({
   marginLeft,
   numTicks,
   xScale,
+  tickFormat,
 }: {
   marginLeft: number;
   numTicks: number;
@@ -441,6 +458,7 @@ function buildDomainTicks({
     domain: () => Date[];
     (date: Date): number | undefined;
   };
+  tickFormat?: (date: Date) => string;
 }): AxisTick[] {
   const domain = xScale.domain();
   const startDate = domain[0];
@@ -460,7 +478,7 @@ function buildDomainTicks({
   for (let i = 0; i < tickCount; i++) {
     const t = i / (tickCount - 1);
     const date = new Date(startTime + t * timeRange);
-    const label = shortDateFmt.format(date);
+    const label = tickFormat ? tickFormat(date) : shortDateFmt.format(date);
     if (seenLabels.has(label)) {
       continue;
     }
@@ -495,6 +513,7 @@ const XAxisInner = memo(function XAxisInner({
   numTicks = 5,
   tickerHalfWidth = 50,
   tickMode = "domain",
+  tickFormat,
   container,
 }: XAxisProps & { container: HTMLDivElement }) {
   const { xScale, margin, tooltipData, data, xAccessor, dateLabels, xDomain } =
@@ -510,6 +529,7 @@ const XAxisInner = memo(function XAxisInner({
         targetTickCount: numTicks,
         xAccessor,
         xScale,
+        tickFormat,
       });
     }
 
@@ -517,6 +537,7 @@ const XAxisInner = memo(function XAxisInner({
       marginLeft: margin.left,
       numTicks,
       xScale,
+      tickFormat,
     });
   }, [
     tickMode,
@@ -527,14 +548,17 @@ const XAxisInner = memo(function XAxisInner({
     xScale,
     margin.left,
     numTicks,
+    tickFormat,
   ]);
 
   const isHovering = tooltipData !== null;
   const crosshairX = tooltipData ? tooltipData.x + margin.left : null;
   const hoveredLabel =
     isHovering && tooltipData
-      ? (dateLabels[tooltipData.index] ??
-        shortDateFmt.format(xAccessor(tooltipData.point)))
+      ? tickFormat
+        ? tickFormat(xAccessor(tooltipData.point))
+        : (dateLabels[tooltipData.index] ??
+          shortDateFmt.format(xAccessor(tooltipData.point)))
       : null;
 
   return createPortal(

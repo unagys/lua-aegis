@@ -38,6 +38,13 @@ export interface TooltipBoxProps {
   animate?: boolean;
   /** Inline styles for the inner tooltip panel. */
   panelStyle?: React.CSSProperties;
+  /**
+   * Portal to `document.body` (`position: fixed`, clamped to the viewport) instead of the
+   * chart container. Use when an ancestor clips the floating panel. `x`/`y` stay
+   * container-relative — they're offset by the container's viewport rect internally.
+   * Default: false.
+   */
+  detached?: boolean;
 }
 
 // Inner-only-on-visible so `useSpring` initializes at the cursor's actual x/y
@@ -73,6 +80,7 @@ function TooltipBoxInner({
   springConfig,
   animate = true,
   panelStyle,
+  detached = false,
   container,
 }: Omit<TooltipBoxProps, "visible" | "containerRef"> & {
   container: HTMLElement;
@@ -85,13 +93,27 @@ function TooltipBoxInner({
   const tooltipHeightRef = useRef(80);
   const [staticPosition, setStaticPosition] = useState({ left: x, top: y });
 
+  // - detached: anchor in viewport coords + clamp to the window so the container/card - \\
+  // - overflow can't clip the panel. default path (originX/Y=0, bounds=container) is   - \\
+  // - byte-identical to before.                                                         - \\
+  const viewportRect = detached ? container.getBoundingClientRect() : null;
+  const originX = viewportRect ? viewportRect.left : 0;
+  const originY = viewportRect ? viewportRect.top : 0;
+  const boundsW = detached ? window.innerWidth : containerWidth;
+  const boundsH = detached ? window.innerHeight : containerHeight;
+
   const tw = tooltipWidthRef.current;
   const th = tooltipHeightRef.current;
-  const shouldFlipX = x + tw + offset > containerWidth;
-  const targetX = shouldFlipX ? x - offset - tw : x + offset;
+  const anchorX = x + originX;
+  const anchorY = y + originY;
+  const shouldFlipX = anchorX + tw + offset > boundsW;
+  const flippedX = shouldFlipX ? anchorX - offset - tw : anchorX + offset;
+  const targetX = detached
+    ? Math.max(offset, Math.min(flippedX, boundsW - tw - offset))
+    : flippedX;
   const targetY = Math.max(
     offset,
-    Math.min(y - th / 2, containerHeight - th - offset)
+    Math.min(anchorY - th / 2, boundsH - th - offset)
   );
 
   const animatedLeft = useSpring(targetX, effectiveSpring);
@@ -119,12 +141,19 @@ function TooltipBoxInner({
     }
     const w2 = tooltipWidthRef.current;
     const h2 = tooltipHeightRef.current;
-    const flip = x + w2 + offset > containerWidth;
-    const tx = flip ? x - offset - w2 : x + offset;
-    const ty = Math.max(
-      offset,
-      Math.min(y - h2 / 2, containerHeight - h2 - offset)
-    );
+    const rect = detached ? container.getBoundingClientRect() : null;
+    const ox = rect ? rect.left : 0;
+    const oy = rect ? rect.top : 0;
+    const bw = detached ? window.innerWidth : containerWidth;
+    const bh = detached ? window.innerHeight : containerHeight;
+    const px = x + ox;
+    const py = y + oy;
+    const flip = px + w2 + offset > bw;
+    const rawTx = flip ? px - offset - w2 : px + offset;
+    const tx = detached
+      ? Math.max(offset, Math.min(rawTx, bw - w2 - offset))
+      : rawTx;
+    const ty = Math.max(offset, Math.min(py - h2 / 2, bh - h2 - offset));
     if (!animate) {
       setStaticPosition({ left: tx, top: ty });
       return;
@@ -146,6 +175,8 @@ function TooltipBoxInner({
     animate,
     animatedLeft,
     animatedTop,
+    container,
+    detached,
   ]);
 
   const prevFlipRef = useRef(shouldFlipX);
@@ -168,7 +199,11 @@ function TooltipBoxInner({
   return createPortal(
     <motion.div
       animate={{ opacity: 1 }}
-      className={cn("pointer-events-none absolute z-[60]", className)}
+      className={cn(
+        "pointer-events-none",
+        detached ? "fixed z-[100]" : "absolute z-[60]",
+        className
+      )}
       exit={{ opacity: 0 }}
       initial={{ opacity: 0 }}
       ref={tooltipRef}
@@ -186,7 +221,7 @@ function TooltipBoxInner({
         {children}
       </motion.div>
     </motion.div>,
-    container
+    detached ? document.body : container
   );
 }
 
