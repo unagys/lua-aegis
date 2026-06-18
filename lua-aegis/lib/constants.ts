@@ -49,6 +49,7 @@ export const __rl_execute        = { window_ms: 10_000, max: 5  }  // - 5 execut
 export const __rl_execute_script = { window_ms: 10_000, max: 100 } // - 100 attempts / 10s per script (across all sources) - \\
 export const __rl_execute_key    = { window_ms: 10_000, max: 20  } // - 20 attempts / 10s per key prefix (12 chars)         - \\
 export const __rl_key_generate   = { window_ms: 60_000, max: 10 }  // - 10 keys / min - \\
+export const __rl_ver_restore    = { window_ms: 60_000, max: 10 }  // - 10 version restores / min per-IP - \\
 export const __rl_api_public     = { window_ms: 60_000, max: 60 }  // - 60 req / min - \\
 // - coarse per-IP DB-flood guard for the developer REST API (64-hex token) path only. the real     - \\
 // - throttle is the per-account / per-plan limit (Pro 60/s, Pro+ 120/s, Max none); this just bounds  - \\

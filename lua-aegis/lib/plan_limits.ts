@@ -12,6 +12,7 @@ export interface plan_limit_row {
   registered_visitors: number   // - reward funnel visitor cap. 0 for free. - \\
   api_access         : boolean  // - can mint + use developer API tokens. false for free/starter. - \\
   api_rate_per_window: number   // - per-account REST API ceiling per 20s window. 0 = no access; Infinity = max. - \\
+  max_script_versions: number   // - version-history snapshots kept per script (ring buffer). 0 for free. - \\
 }
 
 export const PLAN_LIMITS: Record<account_plan, plan_limit_row> = {
@@ -25,6 +26,7 @@ export const PLAN_LIMITS: Record<account_plan, plan_limit_row> = {
     registered_visitors: 0,
     api_access         : false,
     api_rate_per_window: 0,
+    max_script_versions: 0,
   },
   starter: {
     active_keys        : 500,
@@ -36,6 +38,7 @@ export const PLAN_LIMITS: Record<account_plan, plan_limit_row> = {
     registered_visitors: 125_000,
     api_access         : false,
     api_rate_per_window: 0,
+    max_script_versions: 3,
   },
   pro: {
     active_keys        : 2_000,
@@ -47,6 +50,7 @@ export const PLAN_LIMITS: Record<account_plan, plan_limit_row> = {
     registered_visitors: 200_000,
     api_access         : true,
     api_rate_per_window: 60,
+    max_script_versions: 5,
   },
   pro_plus: {
     active_keys        : 15_000,
@@ -58,6 +62,7 @@ export const PLAN_LIMITS: Record<account_plan, plan_limit_row> = {
     registered_visitors: 200_000,
     api_access         : true,
     api_rate_per_window: 120,
+    max_script_versions: 7,
   },
   max: {
     active_keys        : 150_000,
@@ -69,6 +74,7 @@ export const PLAN_LIMITS: Record<account_plan, plan_limit_row> = {
     registered_visitors: 200_000,
     api_access         : true,
     api_rate_per_window: Infinity,
+    max_script_versions: 15,
   },
 }
 
@@ -204,6 +210,17 @@ export function plan_has_api(plan: account_plan): boolean {
 export function plan_api_rate_per_window(plan: account_plan): number {
 
   return PLAN_LIMITS[plan].api_rate_per_window
+
+}
+
+/**
+ * @description max version-history snapshots kept per script (ring buffer cap). 0 for free.
+ * @param {account_plan} plan
+ * @returns {number}
+ */
+export function plan_max_script_versions(plan: account_plan): number {
+
+  return PLAN_LIMITS[plan].max_script_versions
 
 }
 

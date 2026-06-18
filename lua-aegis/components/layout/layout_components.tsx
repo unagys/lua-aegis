@@ -298,24 +298,9 @@ export function TopbarProvider({
   // - push drawer (DashboardShell shifts + scales the page content when it opens).             - \\
   const mobile_nav_state = useOverlayState()
 
-  // - directional stagger: the drawer reveal cascades FROM the edge nearest the user's scroll      - \\
-  // - position. measure the page scroller at the moment the hamburger is pressed (scrolled past    - \\
-  // - the halfway mark → 'bottom', else 'top'), then open. both setters run in one event handler   - \\
-  // - so React batches them — direction is committed alongside open, no first-frame flicker.        - \\
+  // - the dashboard page content is a fixed viewport scroll container (see DashboardShell); keep a - \\
+  // - ref so we can reset its scrollTop on route change. opening the drawer just slides the card.   - \\
   const dashboard_scroll_ref = useRef<HTMLDivElement>(null)
-  const [open_dir, set_open_dir] = useState<'top' | 'bottom'>('top')
-
-  const open_drawer = useCallback(() => {
-
-    const el = dashboard_scroll_ref.current
-    if (el) {
-      const max   = el.scrollHeight - el.clientHeight
-      const ratio = max > 0 ? el.scrollTop / max : 0
-      set_open_dir(ratio > 0.5 ? 'bottom' : 'top')
-    }
-    mobile_nav_state.open()
-
-  }, [mobile_nav_state])
 
   // - sync module cache from server prop on first mount - \\
   useEffect(() => {
@@ -403,8 +388,8 @@ export function TopbarProvider({
   return (
     <SessionContext.Provider value={session_value}>
       <TopbarContext.Provider value={{ set_mobile_config, set_mobile_back }}>
-        <Topbar nav_state={mobile_nav_state} on_open={open_drawer} mobile_items={mobile_items} mobile_title={mobile_title} mobile_back_href={mobile_back_href} />
-        <DashboardShell nav_state={mobile_nav_state} scroll_ref={dashboard_scroll_ref} direction={open_dir} user={user} sign_out={sign_out}>
+        <Topbar nav_state={mobile_nav_state} on_open={mobile_nav_state.open} mobile_items={mobile_items} mobile_title={mobile_title} mobile_back_href={mobile_back_href} />
+        <DashboardShell nav_state={mobile_nav_state} scroll_ref={dashboard_scroll_ref} user={user} sign_out={sign_out}>
           {children}
         </DashboardShell>
         <ExpiredAccountModal read_only={read_only} />
@@ -426,14 +411,12 @@ export function TopbarProvider({
 function DashboardShell({
   nav_state,
   scroll_ref,
-  direction,
   user,
   sign_out,
   children,
 }: {
   nav_state : ReturnType<typeof useOverlayState>
   scroll_ref: React.RefObject<HTMLDivElement | null>
-  direction : 'top' | 'bottom'
   user      : session_user | null
   sign_out  : () => Promise<void>
   children  : React.ReactNode
@@ -478,7 +461,7 @@ function DashboardShell({
       {/* - DashboardMobileDrawer -> useResolvedNav -> useProjectSubNav reads useSearchParams; wrap in   - \\
           - Suspense so Next 16 prerender doesn't bail the whole tree under TopbarProvider.               - */}
       <Suspense fallback={null}>
-        <DashboardMobileDrawer user={user} sign_out={sign_out} open={open} on_close={nav_state.close} direction={direction} />
+        <DashboardMobileDrawer user={user} sign_out={sign_out} open={open} on_close={nav_state.close} />
       </Suspense>
 
       {/* - the page content card. on dashboard it's a fixed viewport scroller; opening just adds a  - */}

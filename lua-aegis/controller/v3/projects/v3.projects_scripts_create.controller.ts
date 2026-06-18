@@ -10,6 +10,7 @@ import * as projects                      from '@core/database/dal/projects'
 import * as account_registry              from '@core/database/dal/account_registry'
 import { plan_allows_ffa }                from '@/lib/plan_limits'
 import * as plan_enforcement              from '@core/security/plan_enforcement'
+import * as versioning                    from '@core/scripts/versioning'
 import { wrap_script_static }            from '@core/loader/wrap_script'
 import { weave_source, make_sentinel }   from '@core/loader/weave'
 import { weave_enabled, weave_local_uw_enabled } from '@core/loader/weave_flag'
@@ -269,6 +270,11 @@ export async function handle_create_script(
     // - the freshly-consumed quota slot on next fetch. parallel patch in v3.script_manage already   - \\
     // - busts the same cache after PATCH-driven re-obfuscations.                                     - \\
     await account_details_cache_invalidate(owner_id)
+    // - snapshot the freshly-obfuscated artifact as the first version (obfuscated blob only — never  - \\
+    // - raw source). non-fatal: a versioning hiccup must not fail an otherwise-successful create.     - \\
+    await versioning.snapshot_current_version(owner_id, project.id, row.id).catch((e) => {
+      console.error('[ - CREATE SCRIPT - ] version snapshot failed (non-fatal):', (e as Error).message)
+    })
   }
 
   const script: project_script_item = {

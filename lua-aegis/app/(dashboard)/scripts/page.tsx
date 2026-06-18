@@ -747,6 +747,7 @@ export default function ScriptsPage() {
                                   <Dropdown.Menu onAction={key => {
                                     if (key === 'detail') { set_detail_script({ script, project_uuid: project.uuid }); detail_modal_state.open() }
                                     if (key === 'edit')      set_edit_script({ script, project_uuid: project.uuid })
+                                    if (key === 'versions')  router.push(`/versions/${project.uuid}/${script.uuid}`)
                                     if (key === 'copy-uuid') {
                                       if (navigator?.clipboard?.writeText) {
                                         navigator.clipboard.writeText(script.uuid).then(() => toast.success('Script ID copied')).catch(() => {})
@@ -767,6 +768,7 @@ export default function ScriptsPage() {
                                   }}>
                                     <Dropdown.Item id="detail"   textValue="Script Detail">  <Label>Script Detail</Label>  </Dropdown.Item>
                                     <Dropdown.Item id="edit"     textValue="Edit Script">    <Label>Edit Script</Label>    </Dropdown.Item>
+                                    <Dropdown.Item id="versions" textValue="Version History"><Label>Version History</Label></Dropdown.Item>
                                     <Dropdown.Item id="download" textValue="Download Loader"><Label>Download Loader</Label></Dropdown.Item>
                                     <Dropdown.Section>
                                       <Dropdown.Item id="copy-uuid" textValue="Copy Script ID">             <Label>Copy Script ID</Label>             </Dropdown.Item>

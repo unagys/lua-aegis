@@ -16,6 +16,7 @@ import { usePathname }         from 'next/navigation'
 import { useManageGuildLink }  from '@/lib/use_manage_guild_link'
 import { useProjectSubNav }    from '@/lib/use_project_sub_nav'
 import { useSettingsSubNav }   from '@/lib/use_settings_sub_nav'
+import { useVersionsSubNav }   from '@/lib/use_versions_sub_nav'
 
 export interface resolved_sub_item {
   id    : string
@@ -46,6 +47,7 @@ export function useResolvedNav(): resolved_nav {
   const manage_guild = useManageGuildLink()
   const project_nav  = useProjectSubNav()
   const settings_nav = useSettingsSubNav()
+  const versions_nav = useVersionsSubNav()
 
   // - PARENT REGISTRY — one entry per parented nav item. parent_href matches the nav_items entry that  - \\
   // - should expand; value is the resolved children (or null when this parent is not on-route).         - \\
@@ -60,6 +62,8 @@ export function useResolvedNav(): resolved_nav {
         }]
       : null,
 
+    // - Projects parent expands into either the project-editor tabs (/project/*) OR a single - \\
+    // - "Version History" child when viewing a script's versions (/versions/[p]/[s]).         - \\
     '/scripts': project_nav
       ? project_nav.tabs.map(t => ({
           id    : t.id,
@@ -67,7 +71,14 @@ export function useResolvedNav(): resolved_nav {
           href  : t.href,
           active: t.id === project_nav.active_tab,
         }))
-      : null,
+      : versions_nav
+        ? [{
+            id    : 'version-history',
+            label : 'Version History',
+            href  : versions_nav.href,
+            active: pathname === versions_nav.href,
+          }]
+        : null,
 
     '/settings/profile': settings_nav
       ? settings_nav.tabs.map(t => ({

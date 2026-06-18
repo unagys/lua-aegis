@@ -4,7 +4,6 @@
 // - page content (DashboardShell, z-40); when open, the content card shifts right + scales, exposing - \\
 // - this panel. session is passed as props to avoid an import cycle with layout_components.           - \\
 import { Fragment, Suspense }          from 'react'
-import { motion, type Variants }     from 'motion/react'
 import Link                          from 'next/link'
 import { SettingsMinimalistic,
          Logout }                    from '@solar-icons/react'
@@ -24,24 +23,8 @@ import { Popover }                   from '@hui-component/popover'
 import { Chip }                      from '@hui-component/chip'
 import { get_plan }                  from '@/components/layout/layout_components'
 
-// - staggered reveal for the menu — items cascade in (fade + rise + de-blur) as the page card slides - \\
-// - away, and reverse out on close. premium, spring-driven per item. direction-aware: the cascade    - \\
-// - flows FROM the edge nearest the user's scroll position (bottom-scrolled → bottom item first), so  - \\
-// - the reveal feels like it originates from where they're looking. `dir` rides in via motion custom. - \\
-type stagger_dir = 'top' | 'bottom'
-
-const __panel: Variants = {
-  open  : (dir: stagger_dir) => ({ transition: { staggerChildren: 0.05, delayChildren: 0.06, staggerDirection: dir === 'bottom' ? -1 : 1 } }),
-  closed: (dir: stagger_dir) => ({ transition: { staggerChildren: 0.03, staggerDirection: dir === 'bottom' ?  1 : -1 } }),
-}
-const __panel_group: Variants = {
-  open  : (dir: stagger_dir) => ({ transition: { staggerChildren: 0.045, delayChildren: 0.02, staggerDirection: dir === 'bottom' ? -1 : 1 } }),
-  closed: (dir: stagger_dir) => ({ transition: { staggerChildren: 0.03, staggerDirection: dir === 'bottom' ?  1 : -1 } }),
-}
-const __panel_item: Variants = {
-  open  : { opacity: 1, y: 0, filter: 'blur(0px)', transition: { type: 'spring', stiffness: 420, damping: 34 } },
-  closed: (dir: stagger_dir) => ({ opacity: 0, y: dir === 'bottom' ? 10 : -10, filter: 'blur(3px)' }),
-}
+// - the menu has no reveal animation of its own — it sits statically inside the panel. the only      - \\
+// - motion is the page content card sliding right + scaling to expose it (driven by DashboardShell). - \\
 
 /**
  * @description left full-height dashboard mobile push-drawer — brand header, nav list, resources, account pill
@@ -50,7 +33,6 @@ const __panel_item: Variants = {
  * @param {() => Promise<void>}     props.sign_out  - sign-out action from useSession
  * @param {boolean}                 props.open      - whether the drawer is revealed
  * @param {() => void}              props.on_close  - closes the shared nav state
- * @param {stagger_dir}             props.direction - cascade origin ('top'|'bottom') from scroll pos
  * @returns {JSX.Element}
  */
 interface drawer_props {
@@ -58,7 +40,6 @@ interface drawer_props {
   sign_out : () => Promise<void>
   open     : boolean
   on_close : () => void
-  direction: stagger_dir
 }
 
 /**
@@ -79,7 +60,6 @@ function DashboardMobileDrawerInner({
   sign_out,
   open,
   on_close,
-  direction,
 }: drawer_props) {
 
   const nav        = useResolvedNav()
@@ -90,7 +70,7 @@ function DashboardMobileDrawerInner({
   // - single sub-item row — indented with connector, brighter text when active. consumes the     - \\
   // - normalized shape from useResolvedNav so we don't reach into per-hook types.                  - \\
   const sub_link = (sub: resolved_sub_item) => (
-    <motion.div key={sub.id} variants={__panel_item}>
+    <div key={sub.id}>
       <Link
         href     ={sub.href}
         onClick  ={on_close}
@@ -107,7 +87,7 @@ function DashboardMobileDrawerInner({
         </svg>
         <span className="truncate">{sub.label}</span>
       </Link>
-    </motion.div>
+    </div>
   )
 
   // - shared row markup — one parent button + (optional) expanded children. parented behaviour is - \\
@@ -117,7 +97,7 @@ function DashboardMobileDrawerInner({
     const subs   = nav.sub_items(item.href)
     return (
       <Fragment key={item.href}>
-        <motion.div variants={__panel_item}>
+        <div>
           <Link
             href     ={item.href}
             onClick  ={on_close}
@@ -132,7 +112,7 @@ function DashboardMobileDrawerInner({
             <span>{item.label}</span>
             {active && <span className="ml-auto w-1.5 h-1.5 rounded-full bg-success shrink-0" />}
           </Link>
-        </motion.div>
+        </div>
         {subs && subs.map(sub_link)}
       </Fragment>
     )
@@ -153,11 +133,7 @@ function DashboardMobileDrawerInner({
     {/* - the menu sits directly on the scene; the page card to its right is what reads as elevated.    - */}
     {/* - right edge at 67% sits just left of the page panel (lands at 70%) → 3% gap. padding respects   - */}
     {/* - the notch (top) + home indicator (bottom) safe areas.                                          - */}
-    <motion.div
-      initial ={false}
-      animate ={open ? 'open' : 'closed'}
-      variants={__panel}
-      custom  ={direction}
+    <div
       className={cn(
         'absolute inset-y-0 left-0 w-[67%] flex flex-col overflow-hidden',
         'px-5 pt-[calc(env(safe-area-inset-top,0px)+1.5rem)] pb-[calc(env(safe-area-inset-bottom,0px)+1.25rem)]',
@@ -165,41 +141,40 @@ function DashboardMobileDrawerInner({
     >
 
       {/* - HEADER ROW — logo + brand name - */}
-      <motion.div variants={__panel_item} className="shrink-0 flex items-center gap-2.5">
+      <div className="shrink-0 flex items-center gap-2.5">
         <AegisLogo className="w-6 h-6 text-foreground" />
         <span className="text-[17px] font-normal text-foreground" style={{ letterSpacing: '-0.7px' }}>Lua Aegis</span>
-      </motion.div>
+      </div>
 
-      {/* - BODY — scrollable nav + resources, nested stagger. Settings is now a regular nav row with - */}
-      {/* - its 5 sub-tabs expanded inline when active (mirrors the desktop sidebar's parented layout).  - */}
-      <motion.div variants={__panel_group} className="flex-1 min-h-0 overflow-y-auto scrollbar-hide mt-7 flex flex-col gap-0.5">
+      {/* - BODY — scrollable nav + resources. Settings is now a regular nav row with its 5 sub-tabs - */}
+      {/* - expanded inline when active (mirrors the desktop sidebar's parented layout).              - */}
+      <div className="flex-1 min-h-0 overflow-y-auto scrollbar-hide mt-7 flex flex-col gap-0.5">
         {__nav_items.filter(i => !i.operator_only || user?.discord_id === __OPERATOR_DISCORD_ID).map((item, idx) => (
           <Fragment key={item.href}>
             {item.section_title && (
-              <motion.p
-                variants={__panel_item}
+              <p
                 className={cn(
                   'px-3 pb-1 text-[11px] font-medium text-foreground/40 tracking-wide',
                   idx > 0 ? 'pt-5' : 'pt-2',
                 )}
               >
                 {item.section_title}
-              </motion.p>
+              </p>
             )}
             {render_row(item)}
           </Fragment>
         ))}
 
-        <motion.p variants={__panel_item} className="px-3 pb-1 pt-5 text-[11px] font-medium text-foreground/40 tracking-wide">
+        <p className="px-3 pb-1 pt-5 text-[11px] font-medium text-foreground/40 tracking-wide">
           Resources
-        </motion.p>
+        </p>
         {__resource_items.map(render_row)}
-      </motion.div>
+      </div>
 
       {/* - FOOTER — account pill opens a HeroUI popover (Settings + Sign out), or sign-in. Trigger - */}
       {/* - needs w-full: it wraps the button in a fit-content div, so the button's w-full alone     - */}
       {/* - only fills that shrunken wrapper → card hugs its content unless the trigger stretches.    - */}
-      <motion.div variants={__panel_item} className="shrink-0 pt-4">
+      <div className="shrink-0 pt-4">
         {user ? (
           <Popover>
             <Popover.Trigger className="w-full">
@@ -268,9 +243,9 @@ function DashboardMobileDrawerInner({
             Sign in
           </Link>
         )}
-      </motion.div>
+      </div>
 
-    </motion.div>
+    </div>
     </aside>
   )
 

@@ -10,7 +10,9 @@ import * as projects                  from '@core/database/dal/projects'
 import * as account_registry          from '@core/database/dal/account_registry'
 import { plan_allows_ffa }            from '@/lib/plan_limits'
 import * as plan_enforcement          from '@core/security/plan_enforcement'
+import * as versioning                from '@core/scripts/versioning'
 import * as sessions_dal              from '@core/database/dal/sessions'
+import * as versions_dal              from '@core/database/dal/script_versions'
 import * as outbound                  from '@core/database/dal/outbound_messages'
 import * as r2                        from '@core/storage/r2'
 import { z }                          from 'zod'
@@ -117,9 +119,20 @@ export async function handle_delete_script(
     // - re-checking the script existed under (id, project_id) — otherwise an attacker could pass a   - \\
     // - victim's UUID and (if R2 path validation ever weakens) trigger blob deletion.                  - \\
     const __was_present = await projects.script_by_id(script_uuid).catch(() => null)
+    // - capture version-snapshot blob keys BEFORE the delete (rows cascade via FK) so the orphaned   - \\
+    // - R2 blobs can be purged afterwards. only for a script that actually belongs to this project.   - \\
+    const __version_blobs = (__was_present && __was_present.project_id === project.id)
+      ? await versions_dal.versions_paths_for_script(script_uuid, project.id).catch(() => [] as string[])
+      : []
     await projects.script_delete(script_uuid, project.id)
     if (__was_present && __was_present.project_id === project.id) {
+      // - obfuscated-only model: the served blob is the only one that exists; also try the legacy raw - \\
+      // - key for older scripts. both .catch no-op when the object is absent.                          - \\
       await r2.delete_script_file(`scripts/${project.id}/${script_uuid}.lua`).catch(() => {})
+      await r2.delete_script_file(`scripts/obfuscated/${project.id}/${script_uuid}.lua`).catch(() => {})
+    }
+    for (const __key of __version_blobs) {
+      await r2.delete_script_file(__key).catch(() => {})
     }
     // - drop the cached loader bootstrap so a deleted script stops serving its stale loader at once - \\
     invalidate_bootstrap_cache(script_uuid)
@@ -268,6 +281,8 @@ export async function handle_patch_script(
   // - upload new script file if provided. wrap-once: wrap + validate FIRST before touching R2.     - \\
   // - on validation failure → 422 with diagnostics; the existing wrapped blob stays intact so       - \\
   // - delivery keeps working.                                                                        - \\
+  // - track whether a NEW obfuscated artifact was published, so we snapshot a version only then. - \\
+  let __did_reobf = false
   const file_entry = form.get('file')
   if (file_entry && file_entry instanceof Blob) {
     let raw_buf = Buffer.from(await file_entry.arrayBuffer())
@@ -339,6 +354,8 @@ export async function handle_patch_script(
         const __er = obfuscate_error_response(__obf.error, 'patch')
         return NextResponse.json(models.err_response(__er.message, __er.code), { status: __er.status, headers: hdrs })
       }
+      // - a new obfuscated artifact was published → snapshot a version after the row update below. - \\
+      __did_reobf = true
     }
   }
 
@@ -356,6 +373,14 @@ export async function handle_patch_script(
     script_cache_invalidate(script_uuid),
     account_details_cache_invalidate(owner_id),
   ])
+
+  if (__did_reobf) {
+    // - snapshot the newly-published obfuscated artifact as a version (obfuscated blob only). non-   - \\
+    // - fatal: a versioning hiccup must not fail an otherwise-successful update.                      - \\
+    await versioning.snapshot_current_version(owner_id, project.id, script_uuid).catch((e) => {
+      console.error('[ - PATCH SCRIPT - ] version snapshot failed (non-fatal):', (e as Error).message)
+    })
+  }
 
   const script = _to_script_item(row, project_uuid)
   return NextResponse.json(models.ok_response({ script }), { headers: hdrs })

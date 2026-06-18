@@ -3,11 +3,10 @@
 import Link                                                    from 'next/link'
 import Image                                                   from 'next/image'
 import { motion, useMotionValue, useSpring, useTransform,
-         useReducedMotion }                                 from 'motion/react'
-import { useEffect, useRef }                                   from 'react'
+         useReducedMotion, useInView }                      from 'motion/react'
+import { useEffect, useRef, useState }                         from 'react'
 import { ArrowRight }                                          from '@solar-icons/react'
 import { MARKETING_HERO }                                      from '@/lib/marketing_content'
-import { BorderBeam }                                          from 'border-beam'
 
 // - hero, cinematic & dramatic edition.                                                            - \\
 // -   - headline drops in word-by-word with 3D pitch (rotateX) + heavy blur dissolve.                - \\
@@ -21,6 +20,10 @@ import { BorderBeam }                                          from 'border-beam
 // -  drops; standard variant matches the rest of the marketing pages.                                  - \\
 const __ease_smooth   : [number, number, number, number] = [0.22, 1, 0.36, 1]
 const __ease_cinematic: [number, number, number, number] = [0.16, 1, 0.3,  1]
+
+// - frame chrome for the preview: liquid-glass ring + a static depth shadow with a faint        - \\
+// -  emerald halo (replaces the removed animated border-beam — no perpetual GPU work).           - \\
+const __preview_frame_cls = 'relative mx-auto max-w-5xl rounded-[32px] ring-1 ring-white/4 shadow-[0_24px_70px_-24px_rgba(0,0,0,0.6),0_0_60px_-28px_rgba(16,185,129,0.22)]'
 
 // - word-level reveal. each word ships with a 3D pitch from above + heavy blur so the headline reads - \\
 // -  as a row of cards landing into place rather than a flat fade.                                     - \\
@@ -63,10 +66,27 @@ export function MarketingHero() {
   const __shift_x   = useTransform(__spring_x, [-1, 1], [-10, 10 ])
   const __shift_y   = useTransform(__spring_y, [-1, 1], [-6,   6 ])
 
+  // - mouse-tilt gate. the parallax only makes sense with a real pointer + motion allowed; on - \\
+  // -  touch / reduced-motion the preview stays a flat static frame with no GPU layer promoted.  - \\
+  // -  defaults off so SSR + the no-pointer path never paint the tilting layer.                   - \\
+  const [__can_tilt, __set_can_tilt] = useState(false)
+
+  // - in-view via motion's IntersectionObserver wrapper. pauses the ambient glow off-screen. - \\
+  const __in_view = useInView(__section_ref, { margin: '0px' })
+
   useEffect(() => {
 
-    // - reduced-motion: skip the listener entirely so the parallax stays at rest. - \\
-    if (__reduce) return
+    if (typeof window === 'undefined') return
+
+    // - real pointer (desktop mouse) + motion allowed. - \\
+    __set_can_tilt(!__reduce && window.matchMedia('(hover: hover) and (pointer: fine)').matches)
+
+  }, [__reduce])
+
+  useEffect(() => {
+
+    // - no pointer / reduced-motion: skip the listener so the preview stays at rest. - \\
+    if (!__can_tilt) return
 
     const node = __section_ref.current
     if (!node) return
@@ -123,9 +143,31 @@ export function MarketingHero() {
 
     }
 
-  }, [__mouse_x, __mouse_y, __reduce])
+  }, [__mouse_x, __mouse_y, __can_tilt])
 
   const __headline_words = __split_words(MARKETING_HERO.headline.line1)
+
+  // - masked preview card: liquid-glass ring + dashboard image, faded at the bottom so it - \\
+  // -  reads as severed by the wave divider.                                                - \\
+  const __preview_card = (
+    <div
+      className ="liquid-glass-border relative overflow-hidden rounded-[32px] border border-white/[0.08] bg-[#0a0a0c] p-2 sm:p-4"
+      style     ={{
+        WebkitMaskImage: 'linear-gradient(to bottom, black 0%, black 62%, rgba(0,0,0,0.15) 74%, transparent 82%)',
+        maskImage      : 'linear-gradient(to bottom, black 0%, black 62%, rgba(0,0,0,0.15) 74%, transparent 82%)',
+      }}
+    >
+      <Image
+        src       ="/assets/rewards/test1.png"
+        alt       ="Lua Aegis dashboard preview"
+        width     ={1721}
+        height    ={1219}
+        priority
+        sizes     ="(max-width: 1024px) 100vw, 1024px"
+        className ="relative w-full rounded-2xl bg-[#0a0a0c] sm:rounded-[26px]"
+      />
+    </div>
+  )
 
   return (
     <section
@@ -148,12 +190,13 @@ export function MarketingHero() {
         aria-hidden ="true"
         className   ="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[60%]"
         style       ={{
-          background  : 'radial-gradient(60% 50% at 50% 0%, rgba(16, 185, 129, 0.18), transparent 70%)',
-          mixBlendMode: 'screen',
+          background: 'radial-gradient(60% 50% at 50% 0%, rgba(16, 185, 129, 0.18), transparent 70%)',
         }}
         initial     ={{ opacity: 0 }}
-        animate     ={{ opacity: [0.4, 0.85, 0.4] }}
-        transition  ={{ duration: 6, ease: 'easeInOut', repeat: Infinity, delay: 0.4 }}
+        animate     ={{ opacity: __in_view ? [0.4, 0.85, 0.4] : 0.5 }}
+        transition  ={__in_view
+          ? { duration: 6,   ease: 'easeInOut', repeat: Infinity, delay: 0.4 }
+          : { duration: 0.6, ease: 'easeOut' }}
       />
 
       <motion.div
@@ -340,61 +383,25 @@ export function MarketingHero() {
         style      ={{ transformPerspective: 1400, transformOrigin: '50% 0%' }}
       >
 
-        {/* - parallax inner: only 3D rotation + small lateral shift driven by springs. wrapping the    - */}
-        {/* -  parallax in its own div keeps the entrance animation isolated from the continuous mouse   - */}
-        {/* -  transforms.                                                                                - */}
+        {/* - static premium frame (no animated beam). a cheap 3D mouse tilt is layered on only - */}
+        {/* -  for desktop pointers; touch / reduced-motion get a flat frame, no GPU layer.       - */}
         <motion.div
-          className ="relative mx-auto max-w-5xl rounded-[32px] shadow-lg shadow-black/40 ring-1 ring-white/4"
-          style     ={__reduce
-            ? { transformPerspective: 1400 }
-            : {
+          className ={__preview_frame_cls}
+          style     ={__can_tilt
+            ? {
                 rotateX             : __rotate_x,
                 rotateY             : __rotate_y,
                 x                   : __shift_x,
                 y                   : __shift_y,
                 transformPerspective: 1400,
                 willChange          : 'transform',
-                // - paksa layer GPU sendiri biar transform ga nge-repaint mask/beam tiap frame. - \\
+                // - paksa layer GPU sendiri biar transform ga nge-repaint mask tiap frame. - \\
                 backfaceVisibility  : 'hidden',
                 transformStyle      : 'preserve-3d',
-              }}
+              }
+            : undefined}
         >
-
-          {/* - sharper bottom mask: keeps the preview crisp through ~62% of its height, then fades  - */}
-          {/* -  fast to transparent by 80%. the transparent band lines up with the wave divider's     - */}
-          {/* -  overlap zone so the preview reads as visually severed by the wave.                     - */}
-          {/* - beam.jakubantalik.com border-beam orbiting the preview frame (mono, soft).         - */}
-          {/* - same bottom-fade mask as the card so the beam dissolves before the wave divider     - */}
-          {/* -  instead of cutting a hard line across the emerald curve.                             - */}
-          <BorderBeam
-            size         ="pulse-inner"
-            colorVariant ="mono"
-            strength     ={1}
-            borderRadius ={32}
-            style        ={{
-              WebkitMaskImage: 'linear-gradient(to bottom, black 0%, black 62%, rgba(0,0,0,0.15) 74%, transparent 82%)',
-              maskImage      : 'linear-gradient(to bottom, black 0%, black 62%, rgba(0,0,0,0.15) 74%, transparent 82%)',
-            }}
-          >
-            <div
-              className ="liquid-glass-border relative overflow-hidden rounded-[32px] border border-white/[0.08] bg-[#0a0a0c] p-2 sm:p-4"
-              style     ={{
-                WebkitMaskImage: 'linear-gradient(to bottom, black 0%, black 62%, rgba(0,0,0,0.15) 74%, transparent 82%)',
-                maskImage      : 'linear-gradient(to bottom, black 0%, black 62%, rgba(0,0,0,0.15) 74%, transparent 82%)',
-              }}
-            >
-              <Image
-                src       ="/assets/rewards/test1.png"
-                alt       ="Lua Aegis dashboard preview"
-                width     ={1721}
-                height    ={1219}
-                priority
-                sizes     ="(max-width: 1024px) 100vw, 1024px"
-                className ="relative w-full rounded-2xl bg-[#0a0a0c] sm:rounded-[26px]"
-              />
-            </div>
-          </BorderBeam>
-
+          {__preview_card}
         </motion.div>
 
       </motion.div>

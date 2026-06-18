@@ -24,6 +24,16 @@ export interface project_script_item {
   project_uuid_raw: string
 }
 
+// - one row in the dashboard "Version History" list. display-safe projection of script_version_row - \\
+// - (obf_build / weave internals are NOT surfaced to the client).                                   - \\
+export interface script_version_item {
+  id         : string
+  version_seq: number
+  size_bytes : number | null
+  created_at : string
+  is_current : boolean
+}
+
 export interface project_list_item {
   id              : string
   name            : string

@@ -3,6 +3,7 @@
 import { S3Client,
          PutObjectCommand,
          GetObjectCommand,
+         CopyObjectCommand,
          DeleteObjectCommand } from '@aws-sdk/client-s3'
 import { env }                 from '@/lib/env'
 
@@ -135,6 +136,38 @@ export async function upload_obfuscated_file(
 
 }
 
+
+/**
+ * @description build the deterministic R2 key for a stored version-snapshot blob. all segments are
+ *   server-validated UUIDs so the key can never carry user-controlled path traversal.
+ * @param {string} project_id
+ * @param {string} script_id
+ * @param {string} version_id - the script_versions row uuid
+ * @returns {string} the object key
+ */
+export function script_version_key(project_id: string, script_id: string, version_id: string): string {
+
+  return `scripts/versions/${project_id}/${script_id}/${version_id}.lua`
+
+}
+
+/**
+ * @description server-side copy of one R2 object to another key (no download round-trip). used by the
+ *   versioning flow to snapshot the live obfuscated blob into a per-version key, and to restore a
+ *   version's blob back over the live obfuscated key.
+ * @param {string} src_key - source object key
+ * @param {string} dst_key - destination object key
+ * @returns {Promise<void>}
+ */
+export async function r2_copy(src_key: string, dst_key: string): Promise<void> {
+
+  await get_r2().send(new CopyObjectCommand({
+    Bucket    : env.s3_bucket,
+    CopySource: `${env.s3_bucket}/${src_key}`,
+    Key       : dst_key,
+  }))
+
+}
 
 /**
  * @description delete a script file from R2 by its stored key
