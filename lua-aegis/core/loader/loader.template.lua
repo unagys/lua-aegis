@@ -153,9 +153,6 @@ lua_aegis.config = {
     ws_watchdog_tick_s     = 5,    -- - watchdog poll interval - \\
     toast_duration_s       = 8,    -- - StarterGui SendNotification fallback duration - \\
 
-    -- - DEPRECATED / unused: anti-tamper no longer runs live mid-session. kept for layout compat. - \\
-    anti_tamper_interval_s = 5,
-
 }
 
 -- !!! sealed dev_mode — captured once as upvalue, so a mid-session flip can't disable anti_tamper. !!! \
@@ -204,15 +201,11 @@ lua_aegis.services.player = lua_aegis.services.players.LocalPlayer
 --#region ══╗ HTTP Request (anti-HttpSpy) ╔═════════════════════════════════════════════════
 --@ http request — a pristine request fn, hidden from HttpSpy-style hooks
 
--- !!! anti-httpspy: keep loader traffic out of external request inspectors without !!! \\
--- !!! kicking users who run HttpSpy. three layers:                                 !!! \\
--- - (1) restorefunction on every request alias (request / http_request /           - \\
--- -     http.request), looped up to 8x for stacked hooks.                          - \\
--- - (2) grab a private clone via clonefunction, else the hookfunction reflexive    - \\
--- -     trick, then restore the global ref so other scripts still work. our        - \\
--- -     http_request points at the clone, so later hooks never see our traffic.    - \\
--- - (3) getgc scan: flip the `enabled` upvalue to false on every HttpSpy-          - \\
--- -     fingerprinted closure so it silently skips logging.                        - \\
+-- !!! anti-httpspy: keep loader traffic out of HttpSpy-style inspectors without kicking users.      !!! \\
+-- - (1) restorefunction every request alias (looped 8x for stacked hooks). (2) grab a private clone  - \\
+-- - (clonefunction, else hookfunction reflexive trick) + restore the global ref; our http_request    - \\
+-- - points at the clone so later hooks never see our traffic. (3) getgc: flip HttpSpy `enabled`      - \\
+-- - upvalues false (deferred, layer 3 below).                                                         - \\
 
 do
     local function __resolve(name)
@@ -287,16 +280,10 @@ do
 
     lua_aegis.http_request = __pristine
 
-    -- - layer 3: belt-and-suspenders. flip `enabled` upvalue across every       - \\
-    -- - HttpSpy-fingerprinted closure. only OUTER hook captures `enabled` as    - \\
-    -- - upvalue so other closures absorbing the flip is harmless.               - \\
-    -- - PURE belt-and-suspenders: layers 1+2 already set lua_aegis.http_request to a private clone   - \\
-    -- - SYNCHRONOUSLY above (asserted below), so this getgc(true) heap scan gates NOTHING the loader  - \\
-    -- - needs — it only flips HttpSpy `enabled` flags to silence logging. on a mid-game inject the    - \\
-    -- - heap holds tens of thousands of fns → a synchronous scan here was a 50-200ms main-thread      - \\
-    -- - stall BEFORE the loading bar even rendered. defer it onto a side thread so it overlaps the     - \\
-    -- - gate sweep; cap at 12000 fns + 12ms-budget yield (mirrors layer-8b) so the deferred thread     - \\
-    -- - never freezes a frame either. detection of HttpSpy closures is byte-identical, just deferred.  - \\
+    -- - layer 3 (belt-and-suspenders): flip the `enabled` upvalue on every HttpSpy-fingerprinted       - \\
+    -- - closure. layers 1+2 already point lua_aegis.http_request at a private clone synchronously, so   - \\
+    -- - this getgc heap scan gates nothing the loader needs — deferred to a side thread (cap 12000 +    - \\
+    -- - 12ms-budget yield) so it never freezes a frame. detection is byte-identical, just deferred.     - \\
     if __getgc and __getconstants and __getupvalues and __setupvalue then
         local __fingerprints = {
             ['%s.request(%s)\n\n']                       = true,
@@ -312,21 +299,18 @@ do
             if not __gc_ok or type(__gc_objs) ~= 'table' then return end
             -- - cap + 12ms-budget yield (os.clock-stubbed → every-1500-fn yield). - \\
             local __scan_count = 0
-            local __can_yield  = type(task) == 'table' and type(task.wait) == 'function'
             local __os         = rawget(_G, 'os')
             local __clock      = (type(__os) == 'table' and type(__os.clock) == 'function') and __os.clock or nil
-            local __batch_t0   = (__can_yield and __clock) and __clock() or 0
+            local __batch_t0   = __clock and __clock() or 0
             for __i = 1, #__gc_objs do
                 if __scan_count >= 12000 then break end
                 local __fn = __gc_objs[__i]
                 if type(__fn) == 'function' then
                     __scan_count = __scan_count + 1
-                    if __can_yield then
-                        if __clock then
-                            if (__clock() - __batch_t0) >= 0.012 then pcall(task.wait) ; __batch_t0 = __clock() end
-                        elseif __scan_count % 1500 == 0 then
-                            pcall(task.wait)
-                        end
+                    if __clock then
+                        if (__clock() - __batch_t0) >= 0.012 then pcall(task.wait) ; __batch_t0 = __clock() end
+                    elseif __scan_count % 1500 == 0 then
+                        pcall(task.wait)
                     end
                     local __c_ok, __consts = pcall(__getconstants, __fn)
                     if __c_ok and type(__consts) == 'table' then
@@ -348,11 +332,7 @@ do
                 end
             end
         end
-        if type(task) == 'table' and type(task.spawn) == 'function' then
-            pcall(task.spawn, __layer3_scan)
-        else
-            __layer3_scan()
-        end
+        pcall(task.spawn, __layer3_scan)
     end
 end
 
@@ -419,13 +399,10 @@ local __sealed_isfunctionhooked = lua_aegis.exec_api.isfunctionhooked
 local __sealed_getfunctionhash  = lua_aegis.exec_api.getfunctionhash
 local __sealed_setstackhidden   = lua_aegis.exec_api.setstackhidden
 
--- !!! VULN-001 fix — confirm newcclosure really hides upvalues BEFORE we wrap any secret in it. !!! \\
--- - some executors stub newcclosure so it returns the input unchanged. then every wrap site     - \\
--- - leaks its secret (bsdata key, envelope key, user_key) via debug.getupvalue → forged          - \\
--- - envelopes → whitelist bypass. probe: wrap a closure holding a sentinel upvalue and try to    - \\
--- - read it back. a real C-closure hides it; a stub returns the sentinel → kick + crash.         - \\
--- - runs here, before any wrap fires, with self-contained termination (security.kick doesn't     - \\
--- - exist yet at this point in chunk-load).                                                      - \\
+-- !!! VULN-001 fix — confirm newcclosure really hides upvalues BEFORE wrapping any secret in it.   !!! \\
+-- - some executors stub newcclosure (returns input unchanged) → every wrap site leaks its secret    - \\
+-- - (bsdata/envelope/user key) via debug.getupvalue → forged envelopes. probe: wrap a sentinel       - \\
+-- - upvalue + read it back; a stub returns it → kick. self-terminates (security.kick not up yet).    - \\
 do
     if type(__sealed_newcclosure) == 'function' then
         local __sentinel        = '__ae_ncl_probe_' .. tostring(math.random(1, 1e9))
@@ -443,14 +420,7 @@ do
                     end)
                     -- - infinite yield so chunk never returns control to attacker code. matches the - \\
                     -- - prong-4 fallback that lua_aegis.security.kick uses later in the chunk.        - \\
-                    while true do
-                        pcall(function()
-                            if type(task) == 'table' and type(task.wait) == 'function' then task.wait(0.1)
-                            elseif type(wait) == 'function' then wait(0.1)
-                            elseif type(coroutine) == 'table' and type(coroutine.yield) == 'function' then coroutine.yield()
-                            end
-                        end)
-                    end
+                    while true do pcall(task.wait, 0.1) end
                 end
             end
         end
@@ -487,11 +457,7 @@ local function __start_region_probe()
         end)
         __region_done = true
     end
-    if type(task) == 'table' and type(task.spawn) == 'function' then
-        lua_aegis.stdlib.pcall(task.spawn, __probe)
-    else
-        __probe()
-    end
+    lua_aegis.stdlib.pcall(task.spawn, __probe)
 end
 
 -- - debug.setsafeenv: a flag that flips to false when any global is replaced via getfenv. we set - \\
@@ -507,13 +473,9 @@ end
 -- - stdlib fn-hash snapshot dihapus bareng per-fn getfunctionhash check (false-pos Luraph). - \
 -- - __sealed_getfunctionhash tetap di bawah utk VULN-002 isfunctionhooked self-hash check.   - \
 
--- !!! VULN-002 fix — anti_tamper trusts __sealed_isfunctionhooked. an attacker can hook it to !!! \\
--- - always return false and kill the whole sweep. two probes catch that:                       - \\
--- -   (a) snapshot getfunctionhash(isfunctionhooked) at load, re-hash in anti_tamper, compare   - \\
--- -       — catches a changed reference.                                                        - \\
--- -   (b) in anti_tamper, install a temp hook and ask isfunctionhooked about it, expecting true - \\
--- -       — catches a lying answer even when the ref looks unchanged.                           - \\
--- - both skip quietly when the executor lacks the APIs.                                         - \\
+-- !!! VULN-002 fix — anti_tamper trusts __sealed_isfunctionhooked; an attacker could hook it to lie. !!! \\
+-- - (a) snapshot getfunctionhash(isfunctionhooked) at load, re-hash + compare (catches ref swap).     - \\
+-- - (b) install a temp hook + ask isfunctionhooked, expect true (catches a lying answer). no API → skip.- \\
 local __sealed_isfunctionhooked_hash
 if __sealed_getfunctionhash and __sealed_isfunctionhooked then
     local __ok, __h = pcall(__sealed_getfunctionhash, __sealed_isfunctionhooked)
@@ -702,11 +664,7 @@ do
                 -- - W2: in-memory adopt (above) stays sync — every later hwid.get() needs it. the pin   - \\
                 -- - write is ~257 SetTutorialState engine calls that only matter for the NEXT run, so    - \\
                 -- - defer it off the critical path (overlaps the /start RTT). pcall-guarded + idempotent. - \\
-                if type(task) == 'table' and type(task.spawn) == 'function' then
-                    pcall(task.spawn, function() __write_pin(server_hwid) end)
-                else
-                    __write_pin(server_hwid)
-                end
+                pcall(task.spawn, function() __write_pin(server_hwid) end)
             end
         end
     end
@@ -809,18 +767,12 @@ lua_aegis.ak1.sbox = (function()
 
 end)()
 
--- - cooperative yield for heavy decrypt loops: spreads a big blob across frames so the 30s watchdog - \\
--- - never fires. TIME-BUDGETED (same pattern as the getgc anti_tamper scan ~L2374): only parks a     - \\
--- - frame when >=12ms of compute elapsed since the last park, so a ~500KB blob yields ~(compute_ms/12) - \\
--- - times with an even one-frame cadence instead of ~32 fixed-iteration full-frame parks — that       - \\
--- - fixed-count parking was the visible "patah2" stutter (and wasted ~0.5-1.5s of scheduler wait).    - \\
--- - pure scheduling: output BYTE-IDENTICAL, watchdog still resets (yields whenever a 12ms batch fills),- \\
--- - assembly invariant untouched (the XOR loop never calls __yield). os.clock stubbed/absent → old    - \\
--- - always-yield fallback so it can never busy-run a huge blob without yielding.                        - \\
+-- - cooperative yield for heavy decrypt loops: spreads a big blob across frames so the 30s watchdog  - \\
+-- - never fires. TIME-BUDGETED (parks a frame only after >=12ms compute) → even cadence, no "patah2"  - \\
+-- - stutter. output BYTE-IDENTICAL; the XOR loop never calls __yield; os.clock absent → always-yield. - \\
 lua_aegis.ak1.__yield_clock = (type(os) == 'table' and type(os.clock) == 'function') and os.clock or nil
 lua_aegis.ak1.__yield_last  = 0
 lua_aegis.ak1.__yield = function()
-    if type(task) ~= 'table' or type(task.wait) ~= 'function' then return end
     local __clk = lua_aegis.ak1.__yield_clock
     if not __clk then pcall(task.wait) ; return end
     if (__clk() - lua_aegis.ak1.__yield_last) < 0.012 then return end
@@ -1517,11 +1469,6 @@ lua_aegis.http.request_timed = function(request_table, timeout_s)
 
     timeout_s = timeout_s or 20
 
-    -- - no task scheduler → can't run a watchdog; fall back to a plain blocking call. - \\
-    if type(task) ~= 'table' or type(task.spawn) ~= 'function' or type(task.wait) ~= 'function' then
-        return lua_aegis.stdlib.pcall(lua_aegis.http_request, request_table)
-    end
-
     local finished, call_ok, call_response = false, false, nil
     task.spawn(function()
         call_ok, call_response = lua_aegis.stdlib.pcall(lua_aegis.http_request, request_table)
@@ -1978,19 +1925,34 @@ lua_aegis.security.feed_troll_if_loadstring = function(reason)
     end
 end
 
--- - __fast (optional): fast-tier sweep. when true, ONLY the getgc(true) deep heap-dumper scan (≤12000   - \\
--- - fn — THE freeze source) is skipped. EVERY loadstring/load HOOK-detection layer still runs (layers   - \\
--- - 1-6, 8a, getupvalue 1..32, metatable, native-closure, getinfo) — hook coverage is identical on      - \\
--- - every pass. only the getgc HEAP-DUMPER scan (layer 8b: gc_dump_loadstring / gc_dump_writefile /     - \\
--- - gc_hookfn_loadstring) is the difference. callers run it ONCE, at the pre-exec pass (full, no arg),  - \\
--- - and skip it at the gate + pre-/start (fast). WHY that's not a reduction: this scan catches a dumper - \\
--- - closure that would exfiltrate the decrypted SCRIPT SOURCE — and that source does not exist until    - \\
--- - AFTER decrypt, which is AFTER the pre-exec pass. so the gate + pre-/start getgc scans ran before any - \\
--- - plaintext existed → they guarded nothing, they were pure freeze. the only pass that brackets the     - \\
--- - plaintext window is pre-exec, and it is UNCHANGED (same heap, same ≤12000 cap). net: 1×/auth not 3×, - \\
--- - yielded → no freeze, and zero loss of the coverage that actually matters.                            - \\
+-- - __fast: skips ONLY the getgc(true) heap-dumper scan (layer 8b — the freeze source); every hook-     - \\
+-- - detection layer still runs. that scan guards the decrypted SCRIPT SOURCE, which exists only after   - \\
+-- - decrypt (= after pre-exec), so running it 1×/auth at pre-exec — not at the gate/start — loses zero   - \\
+-- - real coverage. yielded → no freeze.                                                                 - \\
 lua_aegis.security.anti_tamper = function(__fast)
     local stdlib = lua_aegis.stdlib
+
+    -- - shared resolvers (executors vary on namespace): __resolve_g = _G→getgenv, __resolve_dbg = - \
+    -- - debug→_G→getgenv. snapshot-based so a hooked type/rawget can't redirect resolution.       - \
+    local function __resolve_g(name)
+        local v = stdlib.rawget(_G, name)
+        if stdlib.type(v) == 'function' then return v end
+        if stdlib.type(getgenv) == 'function' then
+            local ok, ge = stdlib.pcall(getgenv)
+            if ok and stdlib.type(ge) == 'table' then
+                local g = stdlib.rawget(ge, name)
+                if stdlib.type(g) == 'function' then return g end
+            end
+        end
+        return nil
+    end
+    local function __resolve_dbg(name)
+        if stdlib.type(debug) == 'table' then
+            local v = stdlib.rawget(debug, name)
+            if stdlib.type(v) == 'function' then return v end
+        end
+        return __resolve_g(name)
+    end
 
     -- !!! debug.setsafeenv canary — set true at load, auto-flips false when any global is getfenv-replaced !!! \
     do
@@ -2038,28 +2000,8 @@ lua_aegis.security.anti_tamper = function(__fast)
 
     end
 
-    -- - critical global type checks - \
-    local global_checks = {
-
-        type         = stdlib.type(type)         == 'function',
-        tostring     = stdlib.type(tostring)     == 'function',
-        pcall        = stdlib.type(pcall)        == 'function',
-        rawequal     = stdlib.type(rawequal)     == 'function',
-        rawget       = stdlib.type(rawget)       == 'function',
-        setmetatable = stdlib.type(setmetatable) == 'function',
-        getmetatable = stdlib.type(getmetatable) == 'function',
-        error        = stdlib.type(error)        == 'function',
-        assert       = stdlib.type(assert)       == 'function',
-
-    }
-    
-    for global_name, is_valid in stdlib.pairs(global_checks) do
-
-        if not is_valid then return false, 'global_hook:' .. global_name end
-
-    end
-
-    -- - swap detection: snapshots must still point to live globals - \
+    -- - swap detection: snapshots must still point to live globals. (a redundant type(X)=='function' - \
+    -- - block was removed — rawequal below is strictly stronger: X==snapshot → it IS the real fn.)    - \
     if not stdlib.rawequal(stdlib.type,       type)       then return false, 'swap:type'       end
     if not stdlib.rawequal(stdlib.tostring,   tostring)   then return false, 'swap:tostring'   end
     if not stdlib.rawequal(stdlib.pcall,      pcall)      then return false, 'swap:pcall'      end
@@ -2114,24 +2056,8 @@ lua_aegis.security.anti_tamper = function(__fast)
         end
     end
 
-    -- - bit32 sanity - \
-    if bit32.band(0xff, 0x0f) ~= 0x0f then return false, 'bit32_corrupted' end
-    if bit32.bxor(0xaa, 0xaa) ~= 0x00 then return false, 'bit32_corrupted' end
-    if bit32.lshift(1, 4)     ~= 16   then return false, 'bit32_corrupted' end
-
-    -- - math sanity - \
-    if math.abs(-1)    ~= 1 then return false, 'math_corrupted' end
-    if math.floor(1.9) ~= 1 then return false, 'math_corrupted' end
-    if math.max(1, 2)  ~= 2 then return false, 'math_corrupted' end
-
-    -- - string sanity - \
-    if string.byte('a')           ~= 97    then return false, 'string_corrupted' end
-    if string.char(97)            ~= 'a'   then return false, 'string_corrupted' end
-    if string.sub('aegis', 1, 3) ~= 'aeg' then return false, 'string_corrupted' end
-
-    -- - table sanity - \
-    local sanity_table = {} ; table.insert(sanity_table, 1)
-    if #sanity_table ~= 1 or sanity_table[1] ~= 1 then return false, 'table_corrupted' end
+    -- - basic sanity probes removed: subsumed by the extended probes below (superset via stdlib       - \
+    -- - snapshot — swap:*_table guarantees live==snapshot) + the table.insert/concat round-trip later. - \
 
     -- - extended math probes — catches function-level hooks that pass type check - \
     if stdlib.math.abs(-42)        ~= 42    then return false, 'math_abs_hooked'   end
@@ -2152,6 +2078,7 @@ lua_aegis.security.anti_tamper = function(__fast)
     -- - and base64/JSON path are probed; match/gmatch are skipped (cipher doesn't touch them).    - \
     if stdlib.string.byte('A')              ~= 65       then return false, 'string_byte_hooked'    end
     if stdlib.string.char(65, 66, 67)       ~= 'ABC'    then return false, 'string_char_hooked'    end
+    if stdlib.string.sub('aegis', 1, 3)     ~= 'aeg'    then return false, 'string_sub_hooked'     end
     if stdlib.string.upper('aegis')         ~= 'AEGIS'  then return false, 'string_upper_hooked'   end
     if stdlib.string.lower('AEGIS')         ~= 'aegis'  then return false, 'string_lower_hooked'   end
     if stdlib.string.reverse('aegis')       ~= 'sigea'  then return false, 'string_reverse_hooked' end
@@ -2206,23 +2133,12 @@ lua_aegis.security.anti_tamper = function(__fast)
     -- - newcclosure hook detection: multi-layer, targets different executor implementations - \
     do
 
-        -- - resolve debug fn from either debug.* or _G.* — executors vary on namespace - \
-        local function __dbg_fn(name)
-            if stdlib.type(debug) == 'table' then
-                local v = stdlib.rawget(debug, name)
-                if stdlib.type(v) == 'function' then return v end
-            end
-            local g = stdlib.rawget(_G, name)
-            if stdlib.type(g) == 'function' then return g end
-            return nil
-        end
-
-        local getinfo_function      = __dbg_fn('getinfo')
-        local getconstants_function = __dbg_fn('getconstants')
-        local getupvalues_function  = __dbg_fn('getupvalues')
-        local getupvalue_function   = __dbg_fn('getupvalue')
-        local getprotos_function    = __dbg_fn('getprotos')
-        local getstack_function     = __dbg_fn('getstack')
+        local getinfo_function      = __resolve_dbg('getinfo')
+        local getconstants_function = __resolve_dbg('getconstants')
+        local getupvalues_function  = __resolve_dbg('getupvalues')
+        local getupvalue_function   = __resolve_dbg('getupvalue')
+        local getprotos_function    = __resolve_dbg('getprotos')
+        local getstack_function     = __resolve_dbg('getstack')
 
         -- - layer 1: getupvalues (plural) — len > 0 means a C wrapper stored the inner fn as upvalue - \
         -- - (newcclosure → len 1); real loadstring has no upvalues (len 0 → clean) - \
@@ -2338,44 +2254,23 @@ lua_aegis.security.anti_tamper = function(__fast)
     -- - layer 8: getgc scan — even if the wrapper is opaque, the hook's inner Lua function - \
     -- - lives in GC as a regular Lua closure with inspectable constants/upvalues - \
     do
-        -- - resolve from _G first, then getgenv(), then debug.* — executors vary - \
-        local function __resolve_global(name)
-            local v = stdlib.rawget(_G, name)
-            if stdlib.type(v) == 'function' then return v end
-            if stdlib.type(getgenv) == 'function' then
-                local ok, ge = stdlib.pcall(getgenv)
-                if ok and stdlib.type(ge) == 'table' then
-                    local g = stdlib.rawget(ge, name)
-                    if stdlib.type(g) == 'function' then return g end
-                end
-            end
-            return nil
-        end
-        local function __resolve(name)
-            if stdlib.type(debug) == 'table' then
-                local v = stdlib.rawget(debug, name)
-                if stdlib.type(v) == 'function' then return v end
-            end
-            return __resolve_global(name)
-        end
-
         -- - 8a: executor-provided ishooked/hookmetadata if present - \
-        local ishooked_fn = __resolve_global('ishooked') or __resolve_global('isfunctionhooked')
+        local ishooked_fn = __resolve_g('ishooked') or __resolve_g('isfunctionhooked')
         if stdlib.type(ishooked_fn) == 'function' then
             local ls_h_ok, ls_h = stdlib.pcall(ishooked_fn, loadstring)
             if ls_h_ok and ls_h then return false, 'loadstring_ishooked' end
             local ld_h_ok, ld_h = stdlib.pcall(ishooked_fn, load)
             if ld_h_ok and ld_h then return false, 'load_ishooked' end
         end
-        local hookmeta_fn = __resolve_global('gethookmetadata') or __resolve_global('hookmetadata')
+        local hookmeta_fn = __resolve_g('gethookmetadata') or __resolve_g('hookmetadata')
         if stdlib.type(hookmeta_fn) == 'function' then
             local ls_m_ok, ls_m = stdlib.pcall(hookmeta_fn, loadstring)
             if ls_m_ok and ls_m ~= nil and ls_m ~= false then return false, 'loadstring_hookmeta' end
         end
 
         -- - 8b: getgc deep scan for hook/dumper Lua functions in memory - \
-        local getgc_fn        = __resolve_global('getgc')
-        local getconstants_fn = __resolve('getconstants')
+        local getgc_fn        = __resolve_g('getgc')
+        local getconstants_fn = __resolve_dbg('getconstants')
         -- - islclosure pre-filter: getconstants only reads Lua constants on lclosures; a dumper fn is - \\
         -- - always an lclosure, so skipping cclosures cuts wasted calls with no detection loss.        - \\
         local __islclosure_fn = (stdlib.type(islclosure) == 'function') and islclosure or nil
@@ -2390,18 +2285,12 @@ lua_aegis.security.anti_tamper = function(__fast)
             local gc_ok, gc_objects = stdlib.pcall(getgc_fn, true)
             if gc_ok and stdlib.type(gc_objects) == 'table' then
                 local fn_scan_count = 0
-                -- - cooperative yield, TIME-BUDGETED (not fixed-count): this getgc deep-scan is the     - \
-                -- - biggest sync stall in the pre-/start sweep — on a loaded heap it blocks the Roblox  - \
-                -- - main thread → stutter in the 'Executing script' window. yield ONLY when a batch has - \
-                -- - burned >30ms (~2 frames @60fps). tuned UP from 12ms: during script-load the game    - \
-                -- - runs at low FPS, so EACH task.wait costs a full LONG frame — yielding rarely (a big  - \
-                -- - budget) means far fewer hitches = far less 'patah patah'. a light heap finishes      - \
-                -- - under 30ms → ZERO yields → zero added load time; detection logic is unchanged.       - \
-                -- - degrades to a synchronous scan where task / os.clock are absent.                     - \
-                local __can_yield = stdlib.type(task) == 'table' and stdlib.type(task.wait) == 'function'
+                -- - cooperative yield, TIME-BUDGETED: this getgc deep-scan is the biggest sync stall in - \
+                -- - the sweep. park a frame only after >30ms compute (fewer hitches at low load-FPS); a - \
+                -- - light heap → 0 yields → 0 added time. detection unchanged; sync if os.clock absent. - \
                 local __os        = stdlib.rawget(_G, 'os')
                 local __clock     = (stdlib.type(__os) == 'table' and stdlib.type(__os.clock) == 'function') and __os.clock or nil
-                local __batch_t0  = (__can_yield and __clock) and __clock() or 0
+                local __batch_t0  = __clock and __clock() or 0
                 -- - numeric for over the array part: getgc(true) returns a dense array, so a plain - \
                 -- - 1..#n loop skips the pairs() hash-iterator overhead on a heap of tens of thousands - \
                 -- - of objects. same objects, same order, same verdict — pure constant-factor speedup.  - \
@@ -2413,15 +2302,13 @@ lua_aegis.security.anti_tamper = function(__fast)
                         fn_scan_count = fn_scan_count + 1
                         -- - yield to draw a frame: time-budgeted when os.clock exists, else fixed-count - \\
                         -- - fallback (executors that stub os → __clock nil would otherwise full-sync). - \\
-                        if __can_yield then
-                            if __clock then
-                                if (__clock() - __batch_t0) >= 0.030 then
-                                    stdlib.pcall(task.wait)
-                                    __batch_t0 = __clock()
-                                end
-                            elseif fn_scan_count % 1500 == 0 then
+                        if __clock then
+                            if (__clock() - __batch_t0) >= 0.030 then
                                 stdlib.pcall(task.wait)
+                                __batch_t0 = __clock()
                             end
+                        elseif fn_scan_count % 1500 == 0 then
+                            stdlib.pcall(task.wait)
                         end
                         local consts_ok, consts = stdlib.pcall(getconstants_fn, obj)
                         if consts_ok and stdlib.type(consts) == 'table' and #consts > 0 then
@@ -2752,13 +2639,10 @@ lua_aegis.security.gated_unhook_loaders = function()
 
 end
 
--- - 5-prong session terminator: each prong independently sufficient, so hooking any one path isn't - \
--- - enough. AND-of-OR defense. prongs:                                                              - \
---   prong 1 — Roblox kick UI + LocalPlayer:Kick (the visible, clean termination)
---   prong 2 — setfenv(0, opaque mt) corrupts global env so attacker's next instruction yields forever
---   prong 3 — coroutine.close(coroutine.running()) — irreversible at coroutine layer, pcall can't catch
---   prong 4 — infinite task.wait loop ensures control NEVER returns to caller, even if errors are caught
---   prong 5 — task scheduler poison: zero-wait task.spawn consumes the cooperative scheduler thread
+-- - 5-prong session terminator: each prong independently sufficient (hooking one path isn't enough): - \
+--   1 = Roblox kick UI + LocalPlayer:Kick   ·   2 = setfenv(0, opaque mt) → next instr yields forever
+--   3 = coroutine.close(running()) (pcall can't catch)   ·   4 = infinite task.wait loop
+--   5 = scheduler poison: zero-wait task.spawn consumes the cooperative thread
 lua_aegis.security.kick = function(title, reason)
 
     local kick_title  = title  or 'Security Alert'
@@ -2795,26 +2679,10 @@ lua_aegis.security.kick = function(title, reason)
 
     -- - prong 5 (NEW): poison the task scheduler. spawn an infinite zero-wait task that consumes  - \
     -- - the cooperative scheduler thread, starving any user-script bypass attempts that need it.   - \
-    pcall(function()
-        if type(task) == 'table' and type(task.spawn) == 'function' then
-            task.spawn(function() while true do task.wait(0) end end)
-        end
-    end)
+    pcall(task.spawn, function() while true do task.wait(0) end end)
 
-    -- - prong 4: infinite yield — even if every error is swallowed, control never returns. tries  - \
-    -- - task.wait → legacy wait → coroutine.yield in order of preference; engine watchdog will     - \
-    -- - eventually kill the loop if all three are stubbed.                                          - \
-    while true do
-        pcall(function()
-            if type(task) == 'table' and type(task.wait) == 'function' then
-                task.wait(0.1)
-            elseif type(wait) == 'function' then
-                wait(0.1)
-            elseif type(coroutine) == 'table' and type(coroutine.yield) == 'function' then
-                coroutine.yield()
-            end
-        end)
-    end
+    -- - prong 4: infinite yield — even if every error is swallowed, control never returns. - \
+    while true do pcall(task.wait, 0.1) end
 
 end
 
@@ -3271,14 +3139,11 @@ end
 lua_aegis.bootstrapper = {}
 
 --#region ══╗ Tamper Report ╔═══════════════════════════════════════════════════════════════
--- - __send_tamper_report — fire-and-forget /v9/init carrying a `tamper` field; server reroutes to - \
--- - the ban path. wire shape is indistinguishable from a real /init; errors swallowed via pcall.   - \
---   tamper_type 4 = bsdata HMAC fail at __validate_bsdata        (24h ban)
---   tamper_type 5 = anti-tamper hook detected at gated_anti_tamper (24h ban)
---   tamper_type 6 = owner LGS_BLACKLIST (permanent ban; reason_override → server ban reason)
--- - user_key_override CRITICAL: callers after __resolve_user_key MUST pass their user_key, else the - \
--- - server can't resolve the user → only HWID banned, user_ban skipped.                             - \
--- - reason_override (type 6 only): owner's custom ban reason, sent as body.tr.                       - \
+-- - __send_tamper_report — fire-and-forget /v9/init with a `tamper` field; server reroutes to ban.  - \
+-- - wire shape indistinguishable from a real /init; errors pcall-swallowed.                         - \
+--   tamper_type 4 = bsdata HMAC fail (24h)  ·  5 = anti-tamper hook (24h)  ·  6 = LGS_BLACKLIST (perm)
+-- - user_key_override: callers after __resolve_user_key MUST pass user_key (else only HWID banned).  - \
+-- - reason_override (type 6 only): owner ban reason → body.tr.                                        - \
 lua_aegis.bootstrapper.__send_tamper_report = function(tamper_type, user_key_override, reason_override)
 
     pcall(function()
@@ -3616,20 +3481,11 @@ lua_aegis.bootstrapper.init_macros = function(ctx)
 end
 
 --#endregion ═══════════════════════════════════════════════════════════════════════════════
---# ctx flow — what each step reads from / writes to the shared ctx table.
---# (the orchestrator computes a few prep fields between steps 3 and 4: key_bytes,
---#  key_length, bsdata_seed, verifier_a, verifier_b, local_hwid, auth_start_time)
---#
---#   __validate_bsdata    : reads _bsdata0 (global)        → writes ctx.bsdata
---#   __resolve_user_key   : reads ctx.bsdata               → writes ctx.user_key, ctx.is_ffa_mode
---#   __anti_tamper_gate   : (no ctx mutation)
---#   __cdn_preload        : reads ctx.bsdata               → writes ctx.cdn_blob
---#   __auth_init          : reads ctx.user_key, .local_hwid → writes ctx.init_response, .executor_label, .platform_string, .heartbeat_enabled
---#   __build_session_info : reads ctx.user_key, .key_bytes, .init_response, .local_hwid, .executor_label, .platform_string, .is_ffa_mode, .bsdata_seed, .verifier_a, .verifier_b
---#                          → writes ctx.session_id, .hwid_string, .encrypted_session_info, .auth_token
---#   __auth_start         : reads ctx.session_id, .auth_token, .encrypted_session_info → writes ctx.cdn_key, .ws_token
---#   __execute_script     : reads ctx.cdn_blob, .cdn_key, .auth_start_time → (no ctx output, hands off to user script)
---#   __setup_heartbeat     : reads ctx.session_id, .ws_token, .heartbeat_enabled, .hwid_string → (no ctx output, spawns background tasks)
+--# ctx flow — steps read/write the shared ctx table in pipeline order:
+--#   validate_bsdata → resolve_user_key → anti_tamper_gate → cdn_preload → auth_init →
+--#   build_session_info → auth_start → execute_script → setup_heartbeat.
+--# orchestrator computes prep fields between steps 3-4: key_bytes/length, bsdata_seed,
+--# verifier_a/b, local_hwid, auth_start_time.
 
 -- - sealed-locals wrap: every step closure below captures these as upvalues at chunk-load time.    - \
 -- - call sites inside steps invoke `__sealed_X(...)` instead of `lua_aegis.security.X(...)`,       - \
@@ -3714,32 +3570,26 @@ lua_aegis.bootstrapper.steps = {
             -- - satu kandidat: pakai langsung, jangan tambah round-trip probe ke startup. - \\
             __resolved_base_url = __cands[1]
         elseif #__cands > 1 then
-            -- - banyak kandidat: race probe /system/health paralel, pilih yang tercepat sehat.       - \\
-            -- - tanpa task scheduler → pakai kandidat pertama (geo-nearest). fallback = kandidat[1].  - \\
-            local __has_sched = type(task) == 'table' and type(task.spawn) == 'function' and type(task.wait) == 'function'
-            if not __has_sched then
-                __resolved_base_url = __cands[1]
-            else
-                local __winner, __done = nil, 0
-                for _, node in ipairs(__cands) do
-                    task.spawn(__ncl_wrap(function()
-                        local b = lua_aegis.http.get_raw(node .. '/system/health')
-                        local healthy = false
-                        if b then
-                            local dok, d = stdlib.pcall(lua_aegis.json.decode, b)
-                            healthy = dok and stdlib.type(d) == 'table' and d.isdown ~= true
-                        end
-                        -- - pemenang = responder sehat pertama = node tercepat. - \\
-                        if healthy and not __winner then __winner = node end
-                        __done = __done + 1
-                    end))
-                end
-                local __waited = 0
-                while not __winner and __done < #__cands and __waited < __sync_probe_timeout_s do
-                    __waited = __waited + (task.wait() or 0.05)
-                end
-                __resolved_base_url = __winner or __cands[1]
+            -- - banyak kandidat: race probe /system/health paralel, pilih yang tercepat sehat (fallback kandidat[1]). - \\
+            local __winner, __done = nil, 0
+            for _, node in ipairs(__cands) do
+                task.spawn(__ncl_wrap(function()
+                    local b = lua_aegis.http.get_raw(node .. '/system/health')
+                    local healthy = false
+                    if b then
+                        local dok, d = stdlib.pcall(lua_aegis.json.decode, b)
+                        healthy = dok and stdlib.type(d) == 'table' and d.isdown ~= true
+                    end
+                    -- - pemenang = responder sehat pertama = node tercepat. - \\
+                    if healthy and not __winner then __winner = node end
+                    __done = __done + 1
+                end))
             end
+            local __waited = 0
+            while not __winner and __done < #__cands and __waited < __sync_probe_timeout_s do
+                __waited = __waited + (task.wait() or 0.05)
+            end
+            __resolved_base_url = __winner or __cands[1]
         end
 
         lua_aegis.dev.log('sync', 'node=' .. __resolved_base_url .. ' offset=' .. stdlib.tostring(__clock_offset))
@@ -4043,12 +3893,7 @@ lua_aegis.bootstrapper.steps = {
             ctx.cdn_done  = true
         end
 
-        -- - no scheduler → run synchronously (rare; still correct, just no overlap). - \\
-        if stdlib.type(task) == 'table' and stdlib.type(task.spawn) == 'function' then
-            task.spawn(__ncl_wrap(__cdn_fetch))
-        else
-            __cdn_fetch()
-        end
+        task.spawn(__ncl_wrap(__cdn_fetch))
 
         return true
 
@@ -4068,21 +3913,13 @@ lua_aegis.bootstrapper.steps = {
         local version_nodots   = config.version:gsub('%.', '')
         local __executor_label = identifyexecutor and identifyexecutor() or 'Unknown'
 
-        -- - resolve player country via Roblox LocalizationService — more accurate than IP geo. the - \\
-        -- - Async call yields and can hang forever on some executors (Delta iOS); pcall can't stop  - \\
-        -- - an infinite yield, so probe on a side thread with a 3s deadline. on hang → 'XX' and the  - \\
-        -- - server resolves region from the request IP instead.                                      - \\
-        -- - region resolved by the early __start_region_probe (overlaps gate sweep + sync + cdn preload). - \\
-        -- - by now it's almost always done → ~0 wait. region is COSMETIC ('XX' → server resolves from the - \\
-        -- - request IP), so the join is capped tight at 0.05s @ per-frame poll (was 0.2s/1s): catches the - \\
-        -- - already-done case, but a genuinely-hung GetCountryRegionForPlayerAsync no longer blocks /init   - \\
-        -- - up to a full second for a display-only label. saves up to ~0.8s on slow executors.             - \\
+        -- - player country via LocalizationService (better than IP geo) but the Async call can hang     - \\
+        -- - forever (Delta iOS), so __start_region_probe runs it early on a side thread; by now it's     - \\
+        -- - ~done. region is COSMETIC ('XX' → server uses request IP), so cap the join tight at 0.05s.    - \\
         __start_region_probe()
-        if stdlib.type(task) == 'table' and stdlib.type(task.wait) == 'function' then
-            local __region_elapsed = 0
-            while not __region_done and __region_elapsed < 0.05 do
-                __region_elapsed = __region_elapsed + (task.wait() or 0.03)
-            end
+        local __region_elapsed = 0
+        while not __region_done and __region_elapsed < 0.05 do
+            __region_elapsed = __region_elapsed + (task.wait() or 0.03)
         end
         local __player_region = __region_value
         -- - u = roblox username; data-only label so server can stash it on the session metadata + - \\
@@ -4306,13 +4143,10 @@ lua_aegis.bootstrapper.steps = {
             user_key
         )
 
-        -- - step 2: auth_token carries bsdata seed/va/vb so /start can derive cdn_key. signature/nonce/ts - \
-        -- - no longer go in the body — the envelope wrapper supplies HMAC + nonce + ts, and the per-session - \
-        -- - envelope_key replaces the prove-knowledge-of-key check that v8's `s` signature provided.        - \
-        -- - h = PINNED-HWID: after /init, ctx.local_hwid IS the canonical __hwid (the pin). send it so - \\
-        -- - /start commits the STABLE pin as the binding instead of re-hashing the drifting live       - \\
-        -- - header — otherwise /start would overwrite the binding and /init would false-mismatch next  - \\
-        -- - run. only the 64-hex canonical shape is sent; anything else omitted (server falls back).    - \\
+        -- - step 2: auth_token carries bsdata seed/va/vb so /start derives cdn_key; the envelope wrapper - \
+        -- - supplies HMAC+nonce+ts (no in-body sig). h = PINNED-HWID: send the canonical __hwid pin so    - \
+        -- - /start commits the STABLE binding instead of re-hashing the drifting live header (only 64-hex - \\
+        -- - canonical sent, else omitted → server falls back).                                            - \\
         local __pin_for_start = (type(ctx.local_hwid) == 'string' and ctx.local_hwid:match('^[0-9a-f]+$') and #ctx.local_hwid == 64) and ctx.local_hwid or nil
         local auth_envelope = lua_aegis.envelope.seal({
             sd = ctx.bsdata_seed,
@@ -4624,13 +4458,10 @@ lua_aegis.bootstrapper.steps = {
 
         end
 
-        -- - format-2 (audit C1): body is a per-session re-keyed blob; rk derived locally =             - \\
-        -- - hmac(session_envelope_key, 'rkv1:'+local_hwid)[:32], identical to the server but never sent. - \\
-        -- - wrong/absent rk → decrypt nil → can't run, so a dumped blob is inert without a live /start.  - \\
-        -- - legacy format-1 (ctx.reblob nil) → decrypt with cdn_key. compute rk once if reblob or weave  - \\
-        -- - key `g` needs it. hoisted ABOVE the cdn-join wait so this pure key-derivation overlaps the    - \\
-        -- - fetch's residual RTT (the task.wait yields below) instead of adding to the critical path; all - \\
-        -- - inputs are read-only from /init onward, output byte-identical, decrypt still happens later.    - \\
+        -- - format-2: body is a per-session re-keyed blob; rk = hmac(session_envelope_key,'rkv1:'+local_hwid) - \\
+        -- - [:32], derived locally (never sent) → wrong/absent rk = decrypt nil, so a dumped blob is inert    - \\
+        -- - without a live /start. legacy format-1 (no reblob) → cdn_key. hoisted above the cdn-join so this   - \\
+        -- - key-derivation overlaps the fetch RTT; output byte-identical.                                      - \\
         local __rk
         if ctx.reblob or ctx.weave_g then
             __rk = lua_aegis.hmac_sha256.hex(ctx.session_envelope_key, 'rkv1:' .. stdlib.tostring(ctx.local_hwid)):sub(1, 32)
@@ -4642,7 +4473,7 @@ lua_aegis.bootstrapper.steps = {
         -- - tamper scan below so any residual fetch RTT overlaps the scan's time-budgeted task.wait yields - \\
         -- - (the spawned __cdn_fetch thread drains the socket during those yields); on the common case    - \\
         -- - (cdn_done already true) this is a single false test → no-op, never adds time.                  - \\
-        if ctx.cdn_done == false and stdlib.type(task) == 'table' and stdlib.type(task.wait) == 'function' then
+        if ctx.cdn_done == false then
             local __cdn_wait = 0
             while ctx.cdn_done == false and __cdn_wait < 25 do
                 __cdn_wait = __cdn_wait + (task.wait() or 0.03)
@@ -4755,14 +4586,10 @@ lua_aegis.bootstrapper.steps = {
         -- - getgc + frame-gap scans that guard the plaintext already ran BEFORE decrypt, so the few-    - \\
         -- - frame delay is safe. bytecode stays newcclosure-wrapped. no scheduler → collect sync.       - \\
         __script_source = nil
-        if stdlib.type(task) == 'table' and stdlib.type(task.spawn) == 'function' and stdlib.type(task.wait) == 'function' then
-            stdlib.pcall(task.spawn, function()
-                stdlib.pcall(task.wait)
-                stdlib.pcall(collectgarbage, 'collect')
-            end)
-        else
+        stdlib.pcall(task.spawn, function()
+            stdlib.pcall(task.wait)
             stdlib.pcall(collectgarbage, 'collect')
-        end
+        end)
 
         if stdlib.type(__script_function) ~= 'function' then
             lua_aegis.dev.log('exec', 'FATAL loadstring: ' .. stdlib.tostring(__script_function_error))
@@ -4771,14 +4598,10 @@ lua_aegis.bootstrapper.steps = {
             return false
         end
 
-        -- - MACRO ENV INJECTION: install ctx.macros as the user chunk's environment via setfenv, with - \\
-        -- - __index/__newindex falling through to the chunk's real globals. effect: LGS_* resolve ONLY - \\
-        -- - inside this wrapped script (co-resident scripts can't read/call them) AND are bound to THIS - \\
-        -- - script's session (no cross-script global clobbering). MUST run BEFORE the newcclosure wrap  - \\
-        -- - (setfenv on a C closure is a no-op). the wrapper's own checks read real globals via the     - \\
-        -- - __index fallthrough, and its internal setfenv(1,...) uses getfenv(0) (thread env) so this   - \\
-        -- - chunk-env swap doesn't disturb them. fallback: if setfenv is unavailable / throws, publish  - \\
-        -- - the macros as real globals (legacy behavior) so the script still resolves them.             - \\
+        -- - MACRO ENV INJECTION: install ctx.macros as the chunk env via setfenv (with __index/__newindex - \\
+        -- - fallthrough to real globals) so LGS_* resolve ONLY inside this script + bind to THIS session.  - \\
+        -- - MUST run before the newcclosure wrap (setfenv on a C closure is a no-op). fallback: publish     - \\
+        -- - macros as real globals if setfenv is unavailable.                                               - \\
         if stdlib.type(ctx.macros) == 'table' then
             local __env_ok = false
             if stdlib.type(setfenv) == 'function' and stdlib.type(getfenv) == 'function' and stdlib.type(setmetatable) == 'function' then
@@ -5491,11 +5314,7 @@ lua_aegis.bootstrapper.run = function()
         __sealed_sync_nodes(ctx)
         ctx.sync_done = true
     end
-    if ctx.stdlib.type(task) == 'table' and ctx.stdlib.type(task.spawn) == 'function' then
-        task.spawn(__ncl_wrap(__sync_run))
-    else
-        __sync_run()
-    end
+    task.spawn(__ncl_wrap(__sync_run))
 
     if __resume then
         -- - resume path: user_key comes from the queued stub, not script_key resolution. - \\
@@ -5533,7 +5352,7 @@ lua_aegis.bootstrapper.run = function()
     -- - overlapped the gate + key resolution, so it's normally already done → ~0 wait; bounded so a     - \\
     -- - wedged sync thread can't hang startup. MUST land before __cdn_preload, which reads               - \\
     -- - __resolved_base_url at url-build time. never aborts.                                             - \\
-    if ctx.sync_done == false and ctx.stdlib.type(task) == 'table' and ctx.stdlib.type(task.wait) == 'function' then
+    if ctx.sync_done == false then
         local __sync_wait = 0
         while ctx.sync_done == false and __sync_wait < 25 do
             __sync_wait = __sync_wait + (task.wait() or 0.03)

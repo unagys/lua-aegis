@@ -42,7 +42,7 @@ const __ID_CHARS = __ID_START + '0123456789'
 
 // - the static wrapper portion line count after minify (excludes branding). when wrap_script_static  - \\
 // - prepends __branding, the total header lines = __branding_lines + __static_wrapper_lines.          - \\
-const __static_wrapper_lines = 90
+const __static_wrapper_lines = 89
 
 // - effective header line count for validate_wrapped's user_source_line translation. computed once   - \\
 // - at module load to stay in sync with branding.lua's actual line count.                              - \\
@@ -171,8 +171,10 @@ function _lua_str_escape(s: string): string {
  *         when fired (script appeared executed in the executor log but UI hung). nil-call halt
  *         is a clean failure path that cooperates with the loader's script_exec_failed handling.
  *
- *     L5. HARDEN K — wrap with newcclosure (hide upvalues from debug.getupvalues/getconstants) +
- *         setstackhidden (skip from debug.getcallstack). post-harden: verify K is still callable
+ *     L5. HARDEN K — setstackhidden (skip K from debug.getcallstack). post-harden: verify K is still
+ *         callable. NOTE: prior newcclosure-wrap+reassign of K was REMOVED (a hookable newcclosure that
+ *         returns a no-op would make K a no-op → every gate dead); K holds no secret. each gate also
+ *         fires an independent `(nil)()` halt so a no-op'd K can't bypass the wrapper
  *         (\`type(K) == 'function'\`) — catches harden ops that silently corrupt K.
  *
  *     L5.5. ARITY CHECK — \`select('#', ...) == 1\`. the chunk MUST be invoked with exactly one
@@ -258,6 +260,10 @@ export function wrap_script_static(
     injection_id, UW,
   ] = (__ids && __ids.length >= 21 ? __ids : _random_ids(21))
 
+  // - kick + independent un-hookable halt. `(nil)()` raises "attempt to call a nil value" even if K - \\
+  // - was no-op'd / local-reassigned — every gate stays fatal without routing through K alone.       - \\
+  const __kill = `${K}();(nil)()`
+
   // - WEAVE mode (opt-in via weave_sentinel): the chunk is invoked with a 2nd vararg = the __uw decode - \\
   // - closure the loader builds from the per-session key W. inject it into the user-script env so the  - \\
   // - woven `__uw("salt","ct")` literals resolve, and bake a sentinel check (__uw must decode a known  - \\
@@ -276,7 +282,7 @@ export function wrap_script_static(
   // - reaches the body. kept BYTE-IDENTICAL on the off path so a flag flip is a clean revert.         - \\
   const __uw_inject = (__weave && !__local_uw) ? `, ['__uw'] = ${UW}` : ''
   const __sentinel  = __weave
-    ? `\n  if ${T_}(${UW}) ~= 'function' or ${UW}('${_lua_str_escape(weave_sentinel!.salt)}', '${_lua_str_escape(weave_sentinel!.ct)}') ~= '${_lua_str_escape(weave_sentinel!.plaintext)}' then ${K}() end`
+    ? `\n  if ${T_}(${UW}) ~= 'function' or ${UW}('${_lua_str_escape(weave_sentinel!.salt)}', '${_lua_str_escape(weave_sentinel!.ct)}') ~= '${_lua_str_escape(weave_sentinel!.plaintext)}' then ${__kill} end`
     : ''
   // - secure delivery codegen: forward-declare `local __uw` at CHUNK scope (before the do-block) so   - \\
   // - the appended woven body — lexically in the same chunk — binds its `__uw("salt","ct")` calls to  - \\
@@ -298,37 +304,37 @@ export function wrap_script_static(
   // - [1+] are Boolean-EQUIVALENT idiom rewrites (commute / De Morgan / or-reorder) picked at random  - \\
   // - per upload when poly on. __ne builds equivalent forms of `a ~= b`; __chk wraps them in a gate.   - \\
   const __ne  = (a: string, b: string): string[] => [`${a} ~= ${b}`, `not (${a} == ${b})`, `${b} ~= ${a}`]
-  const __chk = (conds: string[]): { forms: string[] } => ({ forms: conds.map(c => `  if ${c} then ${K}() end`) })
+  const __chk = (conds: string[]): { forms: string[] } => ({ forms: conds.map(c => `  if ${c} then ${__kill} end`) })
 
   const __real_units: { forms: string[] }[] = [
     __chk(__ne(`${T_}(${T_})`, `'function'`)),
     __chk(__ne(`${T_}(nil)`, `'nil'`)),
     __chk(__ne(`${T_}({})`, `'table'`)),
     __chk(__ne(`${T_}(0)`, `'number'`)),
-    { forms: [`  local _ok_b, _v_b = ${PC}(function() return 42 end)\n  if not _ok_b or _v_b ~= 42 then ${K}() end`] },
+    { forms: [`  local _ok_b, _v_b = ${PC}(function() return 42 end)\n  if not _ok_b or _v_b ~= 42 then ${__kill} end`] },
     __chk(__ne(`${SEL}('#', ${PC}(function() return 1, 2 end))`, `3`)),
-    { forms: [`  local _ok_t = ${PC}(function() return true end)\n  if not _ok_t then ${K}() end`] },
-    { forms: [`  local _ok_e = ${PC}(${ERR}, 'test')\n  if _ok_e then ${K}() end`] },
+    { forms: [`  local _ok_t = ${PC}(function() return true end)\n  if not _ok_t then ${__kill} end`] },
+    { forms: [`  local _ok_e = ${PC}(${ERR}, 'test')\n  if _ok_e then ${__kill} end`] },
     __chk(__ne(`${TOSTR}(42)`, `'42'`)),
     __chk(__ne(`${SFMT}('%d', 42)`, `'42'`)),
     __chk(__ne(`${SBYTE}('A')`, `65`)),
     __chk(__ne(`${T_}(_G)`, `'table'`)),
-    { forms: [`  if ${T_}(${LS}) == 'function' then\n    local _ok_ls, _f_ls = ${PC}(${LS}, 'return 42')\n    if not _ok_ls or ${T_}(_f_ls) ~= 'function' then ${K}() end\n  end`] },
-    { forms: [`  if ${T_}(${IFH}) == 'function' then\n    if ${IFH}(${T_}) then ${K}() end\n    if ${IFH}(${PC}) then ${K}() end\n    if ${IFH}(${ERR}) then ${K}() end\n    if ${IFH}(${SETFENV}) then ${K}() end\n    if ${IFH}(${SETMT}) then ${K}() end\n    if ${IFH}(${SMATCH}) then ${K}() end\n    if ${IFH}(${IFH}) then ${K}() end\n  end`] },
-    { forms: [`  if ${T_}(${ICC}) == 'function' then\n    if not ${ICC}(${T_}) then ${K}() end\n    if not ${ICC}(${PC}) then ${K}() end\n    if not ${ICC}(${ERR}) then ${K}() end\n    if not ${ICC}(${SETFENV}) then ${K}() end\n    if not ${ICC}(${SETMT}) then ${K}() end\n    if not ${ICC}(${SMATCH}) then ${K}() end\n  end`] },
-    { forms: [`  if ${T_}(${ILC}) == 'function' then\n    if ${ILC}(${T_}) then ${K}() end\n    if ${ILC}(${PC}) then ${K}() end\n    if ${ILC}(${SETFENV}) then ${K}() end\n  end`] },
+    { forms: [`  if ${T_}(${LS}) == 'function' then\n    local _ok_ls, _f_ls = ${PC}(${LS}, 'return 42')\n    if not _ok_ls or ${T_}(_f_ls) ~= 'function' then ${__kill} end\n  end`] },
+    { forms: [`  if ${T_}(${IFH}) == 'function' then\n    if ${IFH}(${T_}) then ${__kill} end\n    if ${IFH}(${PC}) then ${__kill} end\n    if ${IFH}(${ERR}) then ${__kill} end\n    if ${IFH}(${SETFENV}) then ${__kill} end\n    if ${IFH}(${SETMT}) then ${__kill} end\n    if ${IFH}(${SMATCH}) then ${__kill} end\n    if ${IFH}(${IFH}) then ${__kill} end\n  end`] },
+    { forms: [`  if ${T_}(${ICC}) == 'function' then\n    if not ${ICC}(${T_}) then ${__kill} end\n    if not ${ICC}(${PC}) then ${__kill} end\n    if not ${ICC}(${ERR}) then ${__kill} end\n    if not ${ICC}(${SETFENV}) then ${__kill} end\n    if not ${ICC}(${SETMT}) then ${__kill} end\n    if not ${ICC}(${SMATCH}) then ${__kill} end\n  end`] },
+    { forms: [`  if ${T_}(${ILC}) == 'function' then\n    if ${ILC}(${T_}) then ${__kill} end\n    if ${ILC}(${PC}) then ${__kill} end\n    if ${ILC}(${SETFENV}) then ${__kill} end\n  end`] },
     { forms: [
-      `  if 1 + 1 ~= 2 or 'a' .. 'b' ~= 'ab' or (false or 2) ~= 2 then ${K}() end`,
-      `  if (false or 2) ~= 2 or 1 + 1 ~= 2 or 'a' .. 'b' ~= 'ab' then ${K}() end`,
-      `  if 'a' .. 'b' ~= 'ab' or (false or 2) ~= 2 or 1 + 1 ~= 2 then ${K}() end`,
+      `  if 1 + 1 ~= 2 or 'a' .. 'b' ~= 'ab' or (false or 2) ~= 2 then ${__kill} end`,
+      `  if (false or 2) ~= 2 or 1 + 1 ~= 2 or 'a' .. 'b' ~= 'ab' then ${__kill} end`,
+      `  if 'a' .. 'b' ~= 'ab' or (false or 2) ~= 2 or 1 + 1 ~= 2 then ${__kill} end`,
     ] },
     { forms: [
-      `  if type ~= ${T_} or pcall ~= ${PC} or error ~= ${ERR} or setfenv ~= ${SETFENV} or setmetatable ~= ${SETMT} or string.match ~= ${SMATCH} then ${K}() end`,
-      `  if string.match ~= ${SMATCH} or setmetatable ~= ${SETMT} or setfenv ~= ${SETFENV} or error ~= ${ERR} or pcall ~= ${PC} or type ~= ${T_} then ${K}() end`,
+      `  if type ~= ${T_} or pcall ~= ${PC} or error ~= ${ERR} or setfenv ~= ${SETFENV} or setmetatable ~= ${SETMT} or string.match ~= ${SMATCH} then ${__kill} end`,
+      `  if string.match ~= ${SMATCH} or setmetatable ~= ${SETMT} or setfenv ~= ${SETFENV} or error ~= ${ERR} or pcall ~= ${PC} or type ~= ${T_} then ${__kill} end`,
     ] },
     { forms: [
-      `  if ${T_}(game) ~= 'userdata' or ${T_}(workspace) ~= 'userdata' or ${T_}(task) ~= 'table' then ${K}() end`,
-      `  if ${T_}(task) ~= 'table' or ${T_}(workspace) ~= 'userdata' or ${T_}(game) ~= 'userdata' then ${K}() end`,
+      `  if ${T_}(game) ~= 'userdata' or ${T_}(workspace) ~= 'userdata' or ${T_}(task) ~= 'table' then ${__kill} end`,
+      `  if ${T_}(task) ~= 'table' or ${T_}(workspace) ~= 'userdata' or ${T_}(game) ~= 'userdata' then ${__kill} end`,
     ] },
   ]
 
@@ -336,15 +342,15 @@ export function wrap_script_static(
   // - integrity (spec-guaranteed, 100% safe). L8.5 = getrawmetatable(_G) __index-hook detect, behind - \\
   // - its own canary flag + demoted to "__index IS a function" (sniffer pattern) to minimise FP,      - \\
   // - type-gated so non-UNC executors skip.                                                            - \\
-  const __l65: { forms: string[] } = { forms: [`  if ${SBYTE}('A') ~= 65 or ${SMATCH}('abc', 'b') ~= 'b' then ${K}() end`] }
-  const __l85: { forms: string[] } = { forms: [`  if ${T_}(getrawmetatable) == 'function' and ${T_}(rawget) == 'function' then local _m = getrawmetatable(_G) if _m ~= nil and ${T_}(rawget(_m, '__index')) == 'function' then ${K}() end end`] }
+  const __l65: { forms: string[] } = { forms: [`  if ${SBYTE}('A') ~= 65 or ${SMATCH}('abc', 'b') ~= 'b' then ${__kill} end`] }
+  const __l85: { forms: string[] } = { forms: [`  if ${T_}(getrawmetatable) == 'function' and ${T_}(rawget) == 'function' then local _m = getrawmetatable(_G) if _m ~= nil and ${T_}(rawget(_m, '__index')) == 'function' then ${__kill} end end`] }
 
   // - opaque-guarded junk (Phase D): `if not (P) then K() end` where P is a PURE constant-true literal - \\
   // - expression. P is true on every conformant VM → `not P` is false → the K() is DEAD (provably     - \\
   // - never reached → cannot false-kick). real STATEMENTS, not comments (Luraph strips comments).     - \\
   const __ridx         = (n: number): number => randomBytes(1)[0] % n
   const __junk_opaques = [`7 * 3 == 21`, `10 + 5 == 15`, `100 - 1 == 99`, `8 % 3 == 2`, `6 * 7 == 42`, `12 + 12 == 24`, `#('abcde') == 5`, `('a' .. 'b') == 'ab'`, `#('') == 0`, `#('xy') == 2`]
-  const __junk_unit    = (): { forms: string[] } => ({ forms: [`  if not (${__junk_opaques[__ridx(__junk_opaques.length)]}) then ${K}() end`] })
+  const __junk_unit    = (): { forms: string[] } => ({ forms: [`  if not (${__junk_opaques[__ridx(__junk_opaques.length)]}) then ${__kill} end`] })
 
   // - CANONICAL default (poly off) = real units in declared order, canonical form → byte-identical to - \\
   // - the legacy wrapper. poly on → real + L6.5 (+L8.5 if canary) + 3..7 junk, Fisher–Yates shuffled, - \\
@@ -394,18 +400,17 @@ ${__chunk_prefix}do
     local _n
     _n()
   end
-  if ${T_}(${NCC}) == 'function' then local _ok, _w = ${PC}(${NCC}, ${K}) if _ok and ${T_}(_w) == 'function' and (${T_}(${ICC}) ~= 'function' or ${ICC}(_w)) then ${K} = _w end end
   if ${T_}(${SSH}) == 'function' then ${PC}(${SSH}, ${K}, true) end
-  if ${T_}(${K}) ~= 'function' then ${K}() end
-  if ${SEL}('#', ...) ~= ${__arity} then ${K}() end
+  if ${T_}(${K}) ~= 'function' then ${__kill} end
+  if ${SEL}('#', ...) ~= ${__arity} then ${__kill} end
 ${__pool_str}
-  if ${T_}(_arg) ~= 'string' or #_arg ~= 32 then ${K}() end
-  if not ${SMATCH}(_arg, '^[0-9a-f]+$') then ${K}() end
+  if ${T_}(_arg) ~= 'string' or #_arg ~= 32 then ${__kill} end
+  if not ${SMATCH}(_arg, '^[0-9a-f]+$') then ${__kill} end
   ${PC}(function()
     ${SETFENV}(1, ${SETMT}({ ['${injection_id}'] = _arg${__uw_inject} }, { __index = ${GETFENV}(0) }))
   end)
-  if _G['${injection_id}'] ~= nil then ${K}() end
-  if ${T_}(_arg) ~= 'string' or #_arg ~= 32 or not ${SMATCH}(_arg, '^[0-9a-f]+$') then ${K}() end${__sentinel}${__uw_assign}
+  if _G['${injection_id}'] ~= nil then ${__kill} end
+  if ${T_}(_arg) ~= 'string' or #_arg ~= 32 or not ${SMATCH}(_arg, '^[0-9a-f]+$') then ${__kill} end${__sentinel}${__uw_assign}
 end
 `
 
