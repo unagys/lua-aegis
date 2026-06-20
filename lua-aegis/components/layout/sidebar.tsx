@@ -179,7 +179,7 @@ function SidebarInner() {
           <div key={item.href}>
             {item.section_title && (
               <div className={cn('px-3 pb-1', idx > 0 ? 'pt-5' : 'pt-0')}>
-                <span className="text-[10px] font-medium text-foreground/40 tracking-wide">
+                <span className="text-[12px] font-medium text-foreground/40 tracking-wide">
                   {item.section_title}
                 </span>
               </div>
@@ -307,7 +307,7 @@ export function MobileTrigger({ items }: { items: nav_item[] }) {
                       <div key={item.href}>
                         {item.section_title && (
                           <p className={cn(
-                            'px-3 pb-1 text-[11px] font-medium text-foreground/40 tracking-wide',
+                            'px-3 pb-1 text-[12px] font-medium text-foreground/40 tracking-wide',
                             idx > 0 ? 'pt-4' : 'pt-2',
                           )}>
                             {item.section_title}
