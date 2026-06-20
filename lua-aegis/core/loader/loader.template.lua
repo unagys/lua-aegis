@@ -295,7 +295,9 @@ do
             ['syn.websocket.connect(%s)\n\n']            = true,
         }
         local function __layer3_scan()
-            local __gc_ok, __gc_objs = pcall(__getgc, true)
+            -- - functions-only snapshot: scan reads functions only (308), so including tables is - \\
+            -- - pure dead weight — a 3-30x bigger unyieldable snapshot for zero detection gain.  - \\
+            local __gc_ok, __gc_objs = pcall(__getgc)
             if not __gc_ok or type(__gc_objs) ~= 'table' then return end
             -- - cap + 12ms-budget yield (os.clock-stubbed → every-1500-fn yield). - \\
             local __scan_count = 0
@@ -1218,10 +1220,10 @@ lua_aegis.ak1.decrypt_b64 = function(encoded, key)
         local lshift = bit32.lshift
         local rshift = bit32.rshift
 
-        -- - yield budget: only a MONSTER blob (>3MB) cooperatively yields. normal blobs (incl the       - \\
-        -- - script) decrypt fully SYNC = no task.wait = no 'patah patah' stutter, just one short freeze. - \\
-        -- - the >3MB floor keeps the 30s watchdog safe for pathological sizes. output byte-identical.     - \\
-        local __yc_fast = (#encoded > 3000000) and 30000 or nil
+        -- - yield budget: blobs >120KB (incl the ~490KB script) yield during checksum + keystream so  - \\
+        -- - the decrypt never freezes a whole frame. final plaintext XOR stays SYNC = no half-source  - \\
+        -- - ever spans a task.wait. small envelope blobs (<120KB) stay fully sync. output identical.   - \\
+        local __yc_fast = (#encoded > 120000) and 30000 or nil
 
         -- - base64url → standard base64 + restore padding (identical to the slow path) - \\
         local std = encoded:gsub('%-', '+'):gsub('_', '/')
@@ -1309,9 +1311,9 @@ lua_aegis.ak1.decrypt_b64 = function(encoded, key)
         return __buf.tostring(out)
     end
 
-    -- - SLOW PATH (pure-Lua tables). yield ONLY for a monster blob (>3MB) to reset the 30s watchdog;    - \\
-    -- - normal blobs decrypt fully synchronous (no stutter). output unchanged.                           - \\
-    local __yc = (#encoded > 3000000) and 30000 or nil
+    -- - SLOW PATH (pure-Lua tables). yield for blobs >120KB so the ~490KB script doesn't freeze a frame; - \\
+    -- - final XOR stays synchronous. small blobs decrypt fully sync. output unchanged.                    - \\
+    local __yc = (#encoded > 120000) and 30000 or nil
 
     local base64_alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 
@@ -2468,7 +2470,10 @@ lua_aegis.security.anti_tamper = function(__fast)
         -- - scan is unchanged from pre-diff (same heap, same cap) and is time-budget-yielded below so the - \
         -- - single pass never freezes a frame.                                                            - \
         if (not __fast) and stdlib.type(getgc_fn) == 'function' and stdlib.type(getconstants_fn) == 'function' then
-            local gc_ok, gc_objects = stdlib.pcall(getgc_fn, true)
+            -- - functions-only snapshot (no `true`): the loop reads functions only (2489), so pulling - \\
+            -- - every table into the snapshot is wasted work — a 3-30x larger unyieldable getgc(true)  - \\
+            -- - C-call on a table-heavy heap (GAG2) for zero added detection. set of closures identical. - \\
+            local gc_ok, gc_objects = stdlib.pcall(getgc_fn)
             if gc_ok and stdlib.type(gc_objects) == 'table' then
                 local fn_scan_count = 0
                 -- - cooperative yield, TIME-BUDGETED: this getgc deep-scan is the biggest sync stall in - \
