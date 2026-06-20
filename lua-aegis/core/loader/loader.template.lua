@@ -282,8 +282,8 @@ do
 
     -- - layer 3 (belt-and-suspenders): flip the `enabled` upvalue on every HttpSpy-fingerprinted       - \\
     -- - closure. layers 1+2 already point lua_aegis.http_request at a private clone synchronously, so   - \\
-    -- - this getgc heap scan gates nothing the loader needs — deferred to a side thread (cap 12000 +    - \\
-    -- - 12ms-budget yield) so it never freezes a frame. detection is byte-identical, just deferred.     - \\
+    -- - this getgc heap scan gates nothing the loader needs — deferred PAST the load window (cap 3000   - \\
+    -- - + 12ms-budget yield) so its main-thread compute never hitches the auth/"Executing" stutter.     - \\
     if __getgc and __getconstants and __getupvalues and __setupvalue then
         local __fingerprints = {
             ['%s.request(%s)\n\n']                       = true,
@@ -305,7 +305,7 @@ do
             local __clock      = (type(__os) == 'table' and type(__os.clock) == 'function') and __os.clock or nil
             local __batch_t0   = __clock and __clock() or 0
             for __i = 1, #__gc_objs do
-                if __scan_count >= 12000 then break end
+                if __scan_count >= 3000 then break end
                 local __fn = __gc_objs[__i]
                 if type(__fn) == 'function' then
                     __scan_count = __scan_count + 1
@@ -334,7 +334,16 @@ do
                 end
             end
         end
-        pcall(task.spawn, __layer3_scan)
+        -- - layer-3 is redundant for the loader's OWN safety (layers 1+2 already clone loader HTTP), so - \\
+        -- - DEFER this heavy getgc scan past the load window: its main-thread compute no longer hitches  - \\
+        -- - the auth/"Executing" stutter. HttpSpy on 3rd-party closures still gets neutralized, just a   - \\
+        -- - few seconds later; loader traffic was never exposed (cloned). task.delay → task.spawn fallbk. - \\
+        local __layer3_defer_s = 12
+        if type(task.delay) == 'function' then
+            pcall(task.delay, __layer3_defer_s, __layer3_scan)
+        else
+            pcall(task.spawn, __layer3_scan)
+        end
     end
 end
 
@@ -2463,11 +2472,11 @@ lua_aegis.security.anti_tamper = function(__fast)
         -- - always an lclosure, so skipping cclosures cuts wasted calls with no detection loss.        - \\
         local __islclosure_fn = (stdlib.type(islclosure) == 'function') and islclosure or nil
 
-        -- - HEAVY (getgc(true) snapshot + ≤12000-fn scan) = THE freeze source. runs on the FULL pass only - \
+        -- - HEAVY (getgc() snapshot + ≤3000-fn scan) = THE freeze source. runs on the FULL pass only - \
         -- - (__fast=nil), placed by callers at pre-exec — the LAST pass before decrypt. it catches dumper - \
         -- - closures that exfiltrate the decrypted SCRIPT SOURCE; that source does not exist until after  - \
         -- - this pass, so the gate + pre-/start getgc scans guarded nothing (pure freeze). this decisive  - \
-        -- - scan is unchanged from pre-diff (same heap, same cap) and is time-budget-yielded below so the - \
+        -- - scan cap lowered 12000→3000 (bounded coverage; cuts weak-device stutter) and is time-budget-yielded below so the - \
         -- - single pass never freezes a frame.                                                            - \
         if (not __fast) and stdlib.type(getgc_fn) == 'function' and stdlib.type(getconstants_fn) == 'function' then
             -- - functions-only snapshot (no `true`): the loop reads functions only (2489), so pulling - \\
@@ -2487,7 +2496,7 @@ lua_aegis.security.anti_tamper = function(__fast)
                 -- - of objects. same objects, same order, same verdict — pure constant-factor speedup.  - \
                 local __gc_n = #gc_objects
                 for __gi = 1, __gc_n do
-                    if fn_scan_count >= 12000 then break end
+                    if fn_scan_count >= 3000 then break end
                     local obj = gc_objects[__gi]
                     if stdlib.type(obj) == 'function' and (not __islclosure_fn or __islclosure_fn(obj)) then
                         fn_scan_count = fn_scan_count + 1
