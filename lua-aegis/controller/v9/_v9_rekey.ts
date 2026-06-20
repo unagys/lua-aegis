@@ -14,6 +14,16 @@ export function is_fmt1_rekey_enabled(): boolean {
   return process.env.LUA_AEGIS_FMT1_REKEY === '1'
 }
 
+// - blob cache is DEFAULT-ON (Luarmor-style): every non-FFA format-1 script gets a BUILD-STABLE        - \\
+// - cdn_key (derive_ffa_cdn_key) so the loader caches its blob across runs. single source of truth so  - \\
+// - /pl, /auth/start, AND the bootstrap feature-flag bit can NEVER disagree. ops kill-switch: set       - \\
+// - LUA_AEGIS_CACHE_DISABLE=1 to turn caching OFF site-wide (reverts non-FFA to the seed-based ~5min    - \\
+// - key, no rebuild needed). high-value scripts that must NOT be cached → use format-2 (per-session,    - \\
+// - device-bound reblob → never cached regardless of this switch). - \\
+export function is_cache_enabled(): boolean {
+  return process.env.LUA_AEGIS_CACHE_DISABLE !== '1'
+}
+
 /**
  * @description audit C1 — server per-session re-key. for a format-2 script, R2 holds CORE =
  *   AK1(branded-luraph, IK) where IK = derive_inner_key(uuid, obf_build) NEVER leaves the server. we

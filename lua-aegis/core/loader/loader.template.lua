@@ -672,6 +672,192 @@ do
 end
 
 --#endregion ═══════════════════════════════════════════════════════════════════════════════
+--#region ══╗ Blob Cache (writefile) ╔══════════════════════════════════════════════════════
+--@ blob_cache — persist the format-1 encrypted script blob to the executor filesystem so a
+--@ warm run skips the /pl download. CIPHERTEXT ONLY: decrypt still needs the live /start
+--@ cdn_key, so a cached file is inert offline (same property as the wire). all FS pcall-guarded.
+
+lua_aegis.blob_cache = {}
+
+do
+
+    -- - kill-switch: flip to false + rebuild to disable the blob cache entirely. - \\
+    local __on = true
+    -- - FS support probe. missing writefile/readfile/isfile (or __on=false) → every op no-ops and - \\
+    -- - the loader just fetches /pl as before (graceful degrade on a filesystem-less executor).     - \\
+    local __fs = __on
+             and type(writefile) == 'function'
+             and type(readfile)  == 'function'
+             and type(isfile)    == 'function'
+    -- - folder is relative to the executor workspace/ sandbox. - \\
+    local __dir   = 'lua_aegis'
+    -- - chunk size: the ascii85 payload is split into ~6.2KB pieces so a single huge JSON string - \\
+    -- - value never trips an executor's writefile / JSONEncode length cap. - \\
+    local __chunk = 6250
+    -- - format tag stamped in the header → a future layout change rejects old files cleanly. - \\
+    local __ver   = 1
+
+    -- - ascii85 (btoa variant, charset '!'..'u' = 0x21..0x75): 4 bytes → 5 chars. makes the cached    - \\
+    -- - chunks look like an opaque obfuscated artifact, not an obvious base64 blob. input is the      - \\
+    -- - base64 ciphertext STRING (dense ascii → never a null run → no 'z' shorthand needed). - \\
+    local function __a85_encode(__s)
+        local __out = {}
+        local __n   = #__s
+        local __i   = 1
+        while __i <= __n do
+            local __count = __n - __i + 1
+            if __count > 4 then __count = 4 end
+            local __b0  = string.byte(__s, __i)     or 0
+            local __b1  = string.byte(__s, __i + 1) or 0
+            local __b2  = string.byte(__s, __i + 2) or 0
+            local __b3  = string.byte(__s, __i + 3) or 0
+            local __num = (__b0 * 16777216) + (__b1 * 65536) + (__b2 * 256) + __b3
+            local __d5  = __num % 85 ; __num = (__num - __d5) / 85
+            local __d4  = __num % 85 ; __num = (__num - __d4) / 85
+            local __d3  = __num % 85 ; __num = (__num - __d3) / 85
+            local __d2  = __num % 85 ; __num = (__num - __d2) / 85
+            local __d1  = __num % 85
+            local __dig = { __d1, __d2, __d3, __d4, __d5 }
+            for __j = 1, __count + 1 do
+                __out[#__out + 1] = string.char(__dig[__j] + 33)
+            end
+            __i = __i + 4
+        end
+        return table.concat(__out)
+    end
+
+    -- - ascii85 decode: 5 chars → 4 bytes, partial final group → count-1 bytes. nil on bad char / - \\
+    -- - overflow (malformed) → caller treats it as a cache miss and refetches. - \\
+    local function __a85_decode(__s)
+        local __out = {}
+        local __n   = #__s
+        local __i   = 1
+        while __i <= __n do
+            local __count = __n - __i + 1
+            if __count > 5 then __count = 5 end
+            local __d = { 84, 84, 84, 84, 84 }
+            for __j = 1, __count do
+                local __c = string.byte(__s, __i + __j - 1) - 33
+                if __c < 0 or __c > 84 then return nil end
+                __d[__j] = __c
+            end
+            local __num = (((__d[1] * 85 + __d[2]) * 85 + __d[3]) * 85 + __d[4]) * 85 + __d[5]
+            if __num > 4294967295 then return nil end
+            local __bytes = {
+                math.floor(__num / 16777216) % 256,
+                math.floor(__num / 65536)    % 256,
+                math.floor(__num / 256)      % 256,
+                __num % 256,
+            }
+            for __j = 1, __count - 1 do
+                __out[#__out + 1] = string.char(__bytes[__j])
+            end
+            __i = __i + 5
+        end
+        return table.concat(__out)
+    end
+
+    -- - hex helpers for the [0] header (matches example.lrm.json's ["<hex>"] shape). - \\
+    local function __hex_encode(__s)
+        return (__s:gsub('.', function(__c) return string.format('%02x', string.byte(__c)) end))
+    end
+    local function __hex_decode(__h)
+        if type(__h) ~= 'string' or #__h % 2 ~= 0 or __h:match('[^0-9a-fA-F]') then return nil end
+        return (__h:gsub('%x%x', function(__b) return string.char(tonumber(__b, 16)) end))
+    end
+
+    -- - integrity tag over the stored ascii85 payload — fast-fails corrupt/truncated files. NOT a MAC - \\
+    -- - (an attacker with FS-write can recompute it) and that's fine: FS-write = already RCE via       - \\
+    -- - autoexec, and the real gate is AK1 decrypt needing the live /start cdn_key. - \\
+    local function __integrity(__payload)
+        return lua_aegis.hmac_sha256.hex('lua_aegis::blobcache::integrity::v1', __payload):sub(1, 32)
+    end
+
+    -- - filename = hash(uuid) → fixed 32-hex .sync7lgs.json. hides which scripts the user runs AND - \\
+    -- - removes path-traversal (pure hex → a hostile script_uuid can't escape __dir).             - \\
+    local function __path(uuid)
+        local __id = lua_aegis.hmac_sha256.hex('lua_aegis::blobcache::v1', tostring(uuid)):sub(1, 32)
+        return __dir .. '/' .. __id .. '.sync7lgs.json'
+    end
+
+    -- - read + reassemble cached ciphertext → base64 string (>34 bytes) or nil. on-disk file mirrors - \\
+    -- - example.lrm.json: JSON array [ ["<hex meta>"], a85_chunk, a85_chunk, ... ] holding ONLY the  - \\
+    -- - ascii85 of the AK1 ciphertext (still needs the live /start cdn_key to decrypt → inert        - \\
+    -- - offline). header/integrity/version mismatch or corrupt → nil → loader fetches /pl as normal. - \\
+    lua_aegis.blob_cache.read = function(uuid)
+
+        if not __fs or type(uuid) ~= 'string' or #uuid == 0 then return nil end
+        local __out = nil
+        pcall(function()
+            local __p = __path(uuid)
+            if not isfile(__p) then return end
+            local __raw = readfile(__p)
+            if type(__raw) ~= 'string' or #__raw == 0 then return end
+            local __arr = lua_aegis.json.decode(__raw)
+            if type(__arr) ~= 'table' or type(__arr[1]) ~= 'table' then return end
+            local __meta_str = __hex_decode(__arr[1][1])
+            if type(__meta_str) ~= 'string' then return end
+            local __meta = lua_aegis.json.decode(__meta_str)
+            if type(__meta) ~= 'table' or __meta.v ~= __ver then return end
+            local __parts = {}
+            for __i = 2, (__meta.n or 0) + 1 do
+                local __c = __arr[__i]
+                if type(__c) ~= 'string' then return end
+                __parts[#__parts + 1] = __c
+            end
+            local __payload = table.concat(__parts)
+            if #__payload ~= (__meta.len or -1) then return end
+            if __integrity(__payload) ~= __meta.h then return end
+            __out = __a85_decode(__payload)
+        end)
+        if type(__out) == 'string' and #__out > 34 then return __out end
+        return nil
+
+    end
+
+    -- - write the base64 ciphertext as ascii85 chunks (overwrite; one file per script). layout =      - \\
+    -- - [ ["<hex meta{v,n,len,h}>"], a85_chunk, ... ] — same shape as example.lrm.json, ciphertext only. - \\
+    lua_aegis.blob_cache.write = function(uuid, cipher)
+
+        if not __fs or type(uuid) ~= 'string' or #uuid == 0 then return end
+        if type(cipher) ~= 'string' or #cipher < 34 then return end
+        pcall(function()
+            local __payload = __a85_encode(cipher)
+            local __plen    = #__payload
+            local __arr     = {}
+            local __n       = 0
+            local __pos     = 1
+            while __pos <= __plen do
+                __n            = __n + 1
+                __arr[__n + 1] = __payload:sub(__pos, __pos + __chunk - 1)
+                __pos          = __pos + __chunk
+            end
+            local __meta = lua_aegis.json.encode({ v = __ver, n = __n, len = __plen, h = __integrity(__payload) })
+            __arr[1] = { __hex_encode(__meta) }
+            local __doc = lua_aegis.json.encode(__arr)
+            if type(__doc) ~= 'string' or #__doc == 0 then return end
+            if type(isfolder) == 'function' and type(makefolder) == 'function' and not isfolder(__dir) then
+                makefolder(__dir)
+            end
+            writefile(__path(uuid), __doc)
+        end)
+
+    end
+
+    -- - drop a stale entry (called when a cached blob fails to decrypt = build rotated). - \\
+    lua_aegis.blob_cache.drop = function(uuid)
+
+        if not __fs or type(uuid) ~= 'string' or #uuid == 0 then return end
+        pcall(function()
+            local __p = __path(uuid)
+            if type(delfile) == 'function' and isfile(__p) then delfile(__p) end
+        end)
+
+    end
+
+end
+
+--#endregion ═══════════════════════════════════════════════════════════════════════════════
 --#region ══╗ Crypto (CSPRNG) ╔═════════════════════════════════════════════════════════════
 --@ crypto — CSPRNG-quality entropy source for cipher operations (AK1 salts, etc.)
 
@@ -3773,7 +3959,11 @@ lua_aegis.bootstrapper.steps = {
         -- - script lands faster. the gate sweep in step 3 still runs, so a hooked env still fails    - \
         -- - the pipeline — only the defense-in-depth re-checks are skipped.                          - \
         local is_fast_mode  = bit32.band(feature_flags, 8) ~= 0
-        lua_aegis.dev.log('key', string.format('feature_flags=%d ffa=%s fast=%s', feature_flags, stdlib.tostring(is_ffa_mode), stdlib.tostring(is_fast_mode)))
+        -- - cacheable (bit 5 / value 32): non-FFA opt-in blob cache. server sets it only when env       - \\
+        -- - LUA_AEGIS_FMT1_CACHEABLE + per-script flag are both on → this script's cdn_key is build-     - \\
+        -- - stable (like FFA) so the blob_cache gate opens for it too. - \\
+        local is_cacheable  = bit32.band(feature_flags, 32) ~= 0
+        lua_aegis.dev.log('key', string.format('feature_flags=%d ffa=%s fast=%s cacheable=%s', feature_flags, stdlib.tostring(is_ffa_mode), stdlib.tostring(is_fast_mode), stdlib.tostring(is_cacheable)))
 
         local user_key
         if is_ffa_mode then
@@ -3825,6 +4015,7 @@ lua_aegis.bootstrapper.steps = {
         ctx.user_key             = user_key
         ctx.is_ffa_mode          = is_ffa_mode
         ctx.is_fast_mode         = is_fast_mode
+        ctx.is_cacheable         = is_cacheable
         __consumed_script_key    = nil
         return true
 
@@ -3882,12 +4073,29 @@ lua_aegis.bootstrapper.steps = {
         local __cdn_gyj_param = lua_aegis.ak1.encrypt(bsdata[18] or '', bsdata[20] or '')
         lua_aegis.dev.log('cdn', 'GET ' .. __resolved_base_url .. '/api/v9/pl?s=... (async)')
 
+        -- - build the /pl URL + headers once; stash on ctx so a stale-cache refetch in step 8 reuses - \\
+        -- - them without re-deriving the wire params. - \\
+        ctx.cdn_url     = __resolved_base_url .. '/api/v9/pl?s=' .. __cdn_s_param
+        ctx.cdn_headers = { ['gyj'] = __cdn_gyj_param }
+
+        -- - WARM PATH: reuse a writefile-cached encrypted blob for THIS script + skip the /pl down-   - \\
+        -- - load. FFA-ONLY gate: FFA cdn_key is build-stable (derive_ffa_cdn_key) so the cache hits   - \\
+        -- - reliably; non-FFA cdn_key rotates ~5min (seed) → near-always miss + wrong-hit risk → gated - \\
+        -- - out (Phase 2 = opt-in is_cacheable). ciphertext only → still needs the live /start cdn_key - \\
+        -- - (inert offline); build rotation → decrypt fails in step 8 → refetch + recache there.      - \\
+        local __cached_blob = nil
+        if (ctx.is_ffa_mode or ctx.is_cacheable) then __cached_blob = lua_aegis.blob_cache.read(ctx.config.script_uuid) end
+        if __cached_blob then
+            ctx.cdn_blob       = __cached_blob
+            ctx.cdn_from_cache = true
+            ctx.cdn_done       = true
+            lua_aegis.dev.log('cdn', 'blob cache HIT (' .. stdlib.tostring(#__cached_blob) .. ' bytes) — /pl download skipped')
+            return true
+        end
+
         ctx.cdn_done = false
         local function __cdn_fetch()
-            local __blob, __err = lua_aegis.http.get_raw(
-                __resolved_base_url .. '/api/v9/pl?s=' .. __cdn_s_param,
-                { ['gyj'] = __cdn_gyj_param }
-            )
+            local __blob, __err = lua_aegis.http.get_raw(ctx.cdn_url, ctx.cdn_headers)
             ctx.cdn_blob  = __blob
             ctx.cdn_error = __err
             ctx.cdn_done  = true
@@ -4532,6 +4740,22 @@ lua_aegis.bootstrapper.steps = {
         end
         local __script_source = lua_aegis.ak1.decrypt_b64(__decrypt_blob, __decrypt_key)
         __ts('blob_decrypt')
+
+        -- - STALE-CACHE FALLBACK: a cached blob that won't decrypt = the build rotated (cdn_key       - \\
+        -- - changed) or the file is corrupt. drop it, refetch /pl once, retry. format-1 + cache only;  - \\
+        -- - reblob has no cache path. __decrypt_key here is ctx.cdn_key (set above for the non-reblob   - \\
+        -- - branch), so the retry decrypts with the fresh session key.                                 - \\
+        if (not __script_source) and ctx.cdn_from_cache and (not ctx.reblob) then
+            lua_aegis.dev.log('cdn', 'blob cache STALE (decrypt failed) — refetching /pl')
+            lua_aegis.blob_cache.drop(ctx.config.script_uuid)
+            local __fresh_blob = lua_aegis.http.get_raw(ctx.cdn_url, ctx.cdn_headers)
+            if stdlib.type(__fresh_blob) == 'string' and #__fresh_blob >= 34 then
+                ctx.cdn_blob       = __fresh_blob
+                ctx.cdn_from_cache = false
+                __script_source    = lua_aegis.ak1.decrypt_b64(__fresh_blob, __decrypt_key)
+            end
+        end
+
         if not __script_source then
             lua_aegis.dev.log('cdn', 'FATAL: cdn decrypt failed')
             __emit_test('error', 'decrypt', 'cdn decrypt failed')
@@ -4539,6 +4763,19 @@ lua_aegis.bootstrapper.steps = {
             return false
         end
         __emit_test('info', 'execute', 'script decrypted (' .. lua_aegis.stdlib.tostring(#__script_source) .. ' bytes) · executing')
+
+        -- - WARM CACHE: persist the freshly-fetched ciphertext (FFA format-1, network path only) so   - \\
+        -- - the next run skips the /pl download. FFA-gated: only FFA's build-stable cdn_key makes the  - \\
+        -- - cache reliably re-decryptable (non-FFA seed key rotates ~5min → useless writes + wrong-hit - \\
+        -- - risk). deferred off-frame; ciphertext → inert without a live /start (no weaker than wire). - \\
+        if (not ctx.cdn_from_cache) and (not ctx.reblob) and (ctx.is_ffa_mode or ctx.is_cacheable) and stdlib.type(ctx.cdn_blob) == 'string' then
+            local __cache_uuid = ctx.config.script_uuid
+            local __cache_blob = ctx.cdn_blob
+            stdlib.pcall(task.spawn, function()
+                stdlib.pcall(task.wait)
+                lua_aegis.blob_cache.write(__cache_uuid, __cache_blob)
+            end)
+        end
 
         -- - weave (audit C1.a): decrypt the per-session weave key W (field g) with rk, build the __uw     - \\
         -- - decoder the wrapper takes as its 2nd vararg. absent g / failed decrypt → nil → loader hands   - \\
@@ -5322,6 +5559,7 @@ lua_aegis.bootstrapper.run = function()
         ctx.user_key     = __resume.k
         ctx.is_ffa_mode  = false
         ctx.is_fast_mode = false
+        ctx.is_cacheable = false
         __emit_test('info', 'flow', 'resume mode armed')
     else
         if not __sealed_resolve_user_key(ctx)  then return end

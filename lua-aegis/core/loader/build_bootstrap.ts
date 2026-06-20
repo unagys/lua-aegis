@@ -109,8 +109,8 @@ function _lua_bytes_with_raw(n: number): { literal: string; raw: Buffer } {
 /**
  * @description compute feature flags bitmask from script fields
  *   bit 0 = ffa_mode, bit 1 = dev_consoles, bit 2 = heartbeat,
- *   bit 3 = fast_mode, bit 4 = auto_sec_update
- * @param {{ ffa_mode, dev_consoles, heartbeat, fast_mode, auto_sec_update }} s
+ *   bit 3 = fast_mode, bit 4 = auto_sec_update, bit 5 = cacheable (non-FFA blob cache opt-in)
+ * @param {{ ffa_mode, dev_consoles, heartbeat, fast_mode, auto_sec_update, cacheable }} s
  * @returns {number}
  */
 function _flags(s: {
@@ -119,6 +119,7 @@ function _flags(s: {
   heartbeat      : boolean
   fast_mode      : boolean
   auto_sec_update: boolean
+  cacheable      : boolean
 }): number {
 
   let f = 0
@@ -127,6 +128,9 @@ function _flags(s: {
   if (s.heartbeat)       f |= 4
   if (s.fast_mode)       f |= 8
   if (s.auto_sec_update) f |= 16
+  // - bit 5: caller passes the ALREADY-resolved value (cache default-ON for format-1, killable via    - \\
+  // - LUA_AEGIS_CACHE_DISABLE; format-2 excluded). loader opens its blob_cache gate when this is set.  - \\
+  if (s.cacheable)       f |= 32
   return f
 
 }
@@ -197,6 +201,7 @@ export function build_bootstrap(params: {
     heartbeat      : boolean
     fast_mode      : boolean
     auto_sec_update: boolean
+    cacheable      : boolean
   }
   dev_token         ?: string
 }): string {

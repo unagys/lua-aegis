@@ -4,6 +4,7 @@
 import { NextRequest, NextResponse }      from 'next/server'
 import * as projects_dal                   from '@core/database/dal/projects'
 import { build_bootstrap }                from '@core/loader/build_bootstrap'
+import { is_cache_enabled }               from '../v9/_v9_rekey'
 import { env }                            from '@/lib/env'
 import { is_dev_enabled }                 from '@core/cache/loader_dev'
 import { verify_dev_token }               from '@core/auth/dev_loader_token'
@@ -116,6 +117,10 @@ export async function handle_loader_serve(
       heartbeat      : script_row.heartbeat,
       fast_mode      : script_row.fast_mode,
       auto_sec_update: script_row.auto_sec_update,
+      // - bit 5: cache default-ON for format-1 (excl format-2, which uses per-session reblob → never  - \\
+      // - cached). tells the loader the blob is cacheable (build-stable cdn_key). /pl + /start derive   - \\
+      // - the matching key via the same is_cache_enabled. kill via LUA_AEGIS_CACHE_DISABLE=1.           - \\
+      cacheable      : is_cache_enabled() && (script_row.obf_format ?? 1) < 2,
     },
   }
 

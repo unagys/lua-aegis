@@ -14,6 +14,7 @@ import * as projects_dal             from '@core/database/dal/projects'
 import { get_script_file_cached }    from '@core/storage/r2'
 import { derive_cdn_key,
          derive_ffa_cdn_key }        from '@core/crypto/derive_key'
+import { is_cache_enabled }          from './_v9_rekey'
 import { check_rate_limit,
          rl_key_ip }                 from '@core/security/rateLimit'
 import { __bootstrap_ttl_s }         from '@/lib/constants'
@@ -197,10 +198,18 @@ export async function handle_v9_preload(req: NextRequest): Promise<NextResponse>
     // - H3: rotate the FFA cdn_key with the build tag (null = legacy → original static formula). - \\
     cdn_key = derive_ffa_cdn_key(script_uuid, __secret, script_row.obf_build ?? null)
   } else {
+    // - non-FFA: verifiers ALWAYS validated (cacheable or not) — proves the bootstrap is server-     - \\
+    // - rendered. NEVER skip this for cacheable scripts or a forged bootstrap could mint a key.       - \\
     if (!__validate_verifiers(seed, va, vb, __secret)) {
       return __unauth('envelope_sig', { stage: 'verifiers' })
     }
-    cdn_key = derive_cdn_key(seed, va, vb, __secret)
+    // - cache default-ON: BUILD-STABLE key (like FFA) so the loader can cache the blob across runs;   - \\
+    // - the seed-based ~5min key is only used when caching is killed (LUA_AEGIS_CACHE_DISABLE=1).      - \\
+    // - /auth/start derives the SAME key via is_cache_enabled — the two endpoints MUST agree or the    - \\
+    // - blob won't decrypt.                                                                            - \\
+    cdn_key = is_cache_enabled()
+      ? derive_ffa_cdn_key(script_uuid, __secret, script_row.obf_build ?? null)
+      : derive_cdn_key(seed, va, vb, __secret)
   }
 
   // - OBFUSCATED-ONLY DELIVERY: scripts are stored in R2 as luraph-obfuscated blobs only — raw +    - \\

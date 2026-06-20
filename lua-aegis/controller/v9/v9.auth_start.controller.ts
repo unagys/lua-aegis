@@ -16,7 +16,7 @@ import { derive_cdn_key,
          derive_ffa_cdn_key }         from '@core/crypto/derive_key'
 import { derive_envelope_key }        from '@core/crypto/envelope'
 import { _derive_cdn_marker }         from '@core/loader/wrap_script'
-import { rekey_core, weave_field, is_fmt1_rekey_enabled } from './_v9_rekey'
+import { rekey_core, weave_field, is_fmt1_rekey_enabled, is_cache_enabled } from './_v9_rekey'
 import { __FORMAT2_MIN_LOADER_VERSION,
          __WEAVE_MIN_LOADER_VERSION,
          __BODY_TRAILER_MIN_LOADER_VERSION }  from '@core/loader/loader_version'
@@ -473,7 +473,10 @@ export async function handle_v9_auth_start(
   const __g_wl = __format2_loader_guard(__script?.obf_format ?? 1, __script?.obf_weave ?? false, updated.metadata, opts, ip_hash, session_id)
   if (__g_wl) return __g_wl
 
-  const cdn_key  = __script?.ffa_mode
+  // - cdn_key: FFA + (cache default-ON) non-FFA both get the BUILD-STABLE key (derive_ffa_cdn_key) so  - \\
+  // - the loader can cache the blob across runs. MUST match /api/v9/pl's selection (same               - \\
+  // - is_cache_enabled) or the cached/wire blob won't decrypt. seed-based key only when caching killed. - \\
+  const cdn_key  = (__script?.ffa_mode || is_cache_enabled())
     ? derive_ffa_cdn_key(updated.script_uuid, __bs_secret, __script?.obf_build ?? null)
     : derive_cdn_key(body.sd >>> 0, body.va >>> 0, body.vb >>> 0, __bs_secret)
 

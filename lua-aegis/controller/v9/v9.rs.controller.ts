@@ -10,7 +10,7 @@ import { derive_cdn_key,
          derive_ffa_cdn_key }         from '@core/crypto/derive_key'
 import { derive_envelope_key }        from '@core/crypto/envelope'
 import { _derive_cdn_marker }         from '@core/loader/wrap_script'
-import { rekey_core, weave_field }    from './_v9_rekey'
+import { rekey_core, weave_field, is_cache_enabled } from './_v9_rekey'
 import { consume_resume_token }       from '@core/security/resume_token'
 import { check_rate_limit, rl_key_ip, rl_key_credential } from '@core/security/rateLimit'
 import { __auth_active_session_ttl_s } from '@/lib/constants'
@@ -153,7 +153,10 @@ export async function handle_v9_rs(req: NextRequest): Promise<NextResponse> {
 
   const __script = await projects_dal.script_by_id(updated.script_uuid).catch(() => null)
 
-  const cdn_key = __script?.ffa_mode
+  // - cdn_key MUST match /pl + /auth/start exactly (same is_cache_enabled): under default-on the blob - \\
+  // - is fetched from /pl with a BUILD-STABLE key, so resume must hand back the SAME build-stable key  - \\
+  // - or the teleport-rejoin decrypt fails. (resume skips the cache READ, but still decrypts a /pl blob.) - \\
+  const cdn_key = (__script?.ffa_mode || is_cache_enabled())
     ? derive_ffa_cdn_key(updated.script_uuid, __bs_secret, __script?.obf_build ?? null)
     : derive_cdn_key(body.sd >>> 0, body.va >>> 0, body.vb >>> 0, __bs_secret)
 
