@@ -368,7 +368,9 @@ export function build_bootstrap(params: {
     : app_url + '/scripts/v4/req/luaegisinit.luau'
 
   // - assemble final bootstrap lines - \\
-  // - cache layout: __lgcache8/bsloader/<template_hash>.lua  (folder, in executor workspace).         - \\
+  // - cache layout: __lgcache9/bsloader/<template_hash>.lua  (folder, in executor workspace).         - \\
+  // - single-cache: on a miss the loader sweeps the bsloader folder before writing, so a template     - \\
+  // - update (new hash) deletes the previous loader file and only ONE cached .lua ever remains.        - \\
   // - file API (readfile/writefile/makefolder/isfolder) is resolved robustly: rawget(_G) first, then  - \\
   // - fall back to the script env via getfenv — so executors that inject these through __index        - \\
   // - (MacSploit etc.) still resolve them instead of silently no-op'ing the cache.                     - \\
@@ -392,11 +394,11 @@ export function build_bootstrap(params: {
 
   // - per-build random variable names - \\
   const _vsc = _rv(), _vbx = _rv(), _vty = _rv(), _vpc = _rv(), _vls = _rv()
-  const _vrf = _rv(), _vwf = _rv(), _vmf = _rv(), _vif = _rv()
+  const _vrf = _rv(), _vwf = _rv(), _vmf = _rv(), _vif = _rv(), _vlf = _rv(), _vdf = _rv()
   const _vcr = _rv(), _vcd = _rv(), _vcf = _rv()
   const _venv = _rv(), _vR = _rv(), _vn = _rv(), _vv = _rv()
   const _vlgs = _rv(), _vfn = _rv(), _vfn2 = _rv(), _vr = _rv(), _vgm = _rv(), _vhg = _rv()
-  const _vfnt = _rv(), _vstt = _rv()
+  const _vfnt = _rv(), _vstt = _rv(), _vtbt = _rv(), _vfl = _rv()
   const _vmk = _rv(), _veu = _rv(), _vdu = _rv(), _vi = _rv()
   const _jv   = Array.from({ length: 9 }, () => _rv())
 
@@ -417,6 +419,7 @@ export function build_bootstrap(params: {
     // type-string constants
     `local ${_vfnt}=${_vsc}(${_cc('function')})`,
     `local ${_vstt}=${_vsc}(${_cc('string')})`,
+    `local ${_vtbt}=${_vsc}(${_cc('table')})`,
     // junk
     `local ${_jv[0]}=${_vty}(nil)`,
     `local ${_jv[1]}=math.abs(0x0)`,
@@ -430,6 +433,8 @@ export function build_bootstrap(params: {
     `local ${_vwf}=${_vR}(${_vsc}(${_cc('writefile')}))`,
     `local ${_vmf}=${_vR}(${_vsc}(${_cc('makefolder')}))`,
     `local ${_vif}=${_vR}(${_vsc}(${_cc('isfolder')}))`,
+    `local ${_vlf}=${_vR}(${_vsc}(${_cc('listfiles')}))`,
+    `local ${_vdf}=${_vR}(${_vsc}(${_cc('delfile')}))`,
     // XOR-decode URL at runtime
     `local ${_vmk}={${_url_mask.join(',')}}`,
     `local ${_veu}={${_url_enc.join(',')}}`,
@@ -449,14 +454,17 @@ export function build_bootstrap(params: {
     // folder creation: make __lgcache7 then __lgcache7/bsloader (parent first). if isfolder is absent
     // just makefolder unconditionally — pcall swallows "already exists".
     `if ${_vty}(${_vmf})==${_vfnt} then if ${_vty}(${_vif})==${_vfnt} then if not ${_vif}(${_vcr}) then ${_vpc}(${_vmf},${_vcr}) end;if not ${_vif}(${_vcd}) then ${_vpc}(${_vmf},${_vcd}) end else ${_vpc}(${_vmf},${_vcr});${_vpc}(${_vmf},${_vcd}) end end`,
-    // fetch + run (writefile into __lgcache7/bsloader/)
+    // fetch + run (writefile into __lgcache9/bsloader/)
+    // single-cache: a miss means this hash isn't on disk = loader updated/rotated. sweep the whole
+    // bsloader folder (delete stale hash files) BEFORE writing the new one → exactly 1 cached loader.
+    // keep bsloader/ reserved for these hash files only — the sweep deletes EVERYTHING in it.
     `local ${_jv[7]}=math.floor(0x0)`,
     `local ${_vgm}=game`,
     `local ${_vhg}=${_vgm}.HttpGet`,
     `local ${_vr}`,
     `${_vpc}(function()${_vr}=${_vhg}(${_vgm},${_vsc}(table.unpack(${_vdu})))end)`,
     `local ${_jv[8]}=${_vty}(${_vr})`,
-    `if ${_vty}(${_vr})==${_vstt} and #${_vr}>0x7D0 then if ${_vty}(${_vwf})==${_vfnt} then ${_vpc}(${_vwf},${_vcf},${_vr}) end;local ${_vfn2};${_vpc}(function()${_vfn2}=${_vls}(${_vr})end);if ${_vty}(${_vfn2})==${_vfnt} then return ${_vfn2}() end end`,
+    `if ${_vty}(${_vr})==${_vstt} and #${_vr}>0x7D0 then if ${_vty}(${_vwf})==${_vfnt} then if ${_vty}(${_vlf})==${_vfnt} and ${_vty}(${_vdf})==${_vfnt} then ${_vpc}(function() local ${_vfl}=${_vlf}(${_vcd});if ${_vty}(${_vfl})==${_vtbt} then for ${_vi}=1,#${_vfl} do ${_vpc}(${_vdf},${_vfl}[${_vi}]) end end end) end;${_vpc}(${_vwf},${_vcf},${_vr}) end;local ${_vfn2};${_vpc}(function()${_vfn2}=${_vls}(${_vr})end);if ${_vty}(${_vfn2})==${_vfnt} then return ${_vfn2}() end end`,
     // error
     `error(${_vsc}(${_cc('[ae] init load failed')}))`,
   ]
