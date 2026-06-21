@@ -8,6 +8,7 @@ import { useState, useEffect, useCallback, useMemo, useRef, use } from 'react'
 import { createPortal }                                   from 'react-dom'
 import { motion, AnimatePresence }                        from 'motion/react'
 import Image                                              from 'next/image'
+import dynamic                                            from 'next/dynamic'
 import { useRouter }                                       from 'next/navigation'
 import type { Key }                                       from '@heroui/react'
 import { Autocomplete, ListBox, EmptyState, useFilter }   from '@heroui/react'
@@ -26,11 +27,18 @@ import { Card }                         from '@hui-component/card'
 import { Skeleton }                     from '@hui-component/skeleton'
 import { Input, SearchField }           from '@hui-component/input'
 import { Chip }                         from '@hui-component/chip'
+import { Switch }                       from '@hui-component/switch'
 import { Accordion }                    from '@hui-component/accordion'
 import { AppModal,
          useOverlayState }              from '@hui-component/modal'
 import { toast }                        from '@hui-component/toast'
 import { useSession }                   from '@/components/layout/layout_components'
+
+// - lazy-load the Luau loader editor (Shiki client highlighter) so its bundle stays off other routes. - \\
+const LoaderScriptEditor = dynamic(
+  () => import('@/components/integrations/loader_script_editor').then(m => m.LoaderScriptEditor),
+  { ssr: false },
+)
 
 // !!! TYPES !!! \\
 
@@ -44,6 +52,7 @@ interface panel_data {
   panel_title        : string | null
   panel_description  : string | null
   loader_script_text : string | null
+  auto_role_sync     : boolean
   created_at         : string
 }
 
@@ -68,8 +77,9 @@ interface bot_member_payload {
   global_banner_url: string | null
   has_custom_avatar: boolean
   has_custom_banner: boolean
-  current_username : string | null      // - bot's Discord username (read-only display) - \\
-  current_bio      : string | null      // - bot's application description / "About Me" — global, set via Dev Portal - \\
+  current_username  : string | null     // - bot's Discord username (read-only display) - \\
+  current_bio       : string | null     // - bot's application description / "About Me" — global, set via Dev Portal - \\
+  current_member_bio: string | null     // - per-guild bot bio (editable; dashboard cache, hydrates the desc field) - \\
 }
 
 interface guild_summary {
@@ -349,16 +359,21 @@ export default function ManageServerPage({ params }: { params: Promise<{ guild_i
       }
     }
 
-    // - save bot appearance (avatar/banner/nick). desc is dropped from the payload — backend doesn't yet - \\
-    // - support per-guild bot description. when we wire it, the desc key will go into the same payload.   - \\
+    // - save bot appearance (avatar/banner/nick/bio). all four go to PATCH /guilds/{id}/members/@me;     - \\
+    // - bio is ALSO persisted dashboard-side by the controller so it survives a reload (Discord's GET      - \\
+    // - member object doesn't echo the per-guild bio back).                                               - \\
     let bot_saved = false
     if (Object.keys(bot_draft).length > 0) {
-      const payload: { avatar?: string | null; banner?: string | null; nick?: string | null } = {}
+      const payload: { avatar?: string | null; banner?: string | null; nick?: string | null; bio?: string | null } = {}
       if ('avatar' in bot_draft) payload.avatar = bot_draft.avatar ?? null
       if ('banner' in bot_draft) payload.banner = bot_draft.banner ?? null
       if ('nick'   in bot_draft) {
         const v = bot_draft.nick
         payload.nick = (typeof v === 'string' && v.trim().length === 0) ? null : (v ?? null)
+      }
+      if ('desc'   in bot_draft) {
+        const v = bot_draft.desc
+        payload.bio = (typeof v === 'string' && v.trim().length === 0) ? null : (v ?? null)
       }
 
       if (Object.keys(payload).length > 0) {
@@ -378,9 +393,6 @@ export default function ManageServerPage({ params }: { params: Promise<{ guild_i
         } catch (e) {
           errors.push(`Bot settings: ${(e as Error).message}`)
         }
-      } else if ('desc' in bot_draft) {
-        // - desc-only change has no backend target right now; treat as saved so the dirty flag clears. - \\
-        bot_saved = true
       }
     }
 
@@ -741,6 +753,22 @@ function PanelCard({
         </div>
       </div>
 
+      {/* auto role sync — whitelist grants the buyer role, unwhitelist removes it. off keeps the manual button flow. */}
+      <div className="flex items-center justify-between gap-3 rounded-lg bg-foreground/[0.03] px-3 py-2.5">
+        <div className="flex flex-col gap-0.5 min-w-0">
+          <span className="text-[12px] text-foreground/75">Auto Add/Delete Role</span>
+          <span className="text-[10.5px] text-foreground/40 leading-snug">Whitelist grants the buyer role · Unwhitelist removes it.</span>
+        </div>
+        <Switch
+          isSelected={!!eff('auto_role_sync')}
+          onChange  ={(v) => on_change({ auto_role_sync: v })}
+          size      ="sm"
+          aria-label="Auto add or delete buyer role on whitelist changes"
+        >
+          <Switch.Control><Switch.Thumb /></Switch.Control>
+        </Switch>
+      </div>
+
       {/* title — flex-col so the Input stretches to full width via flex stretch */}
       <div className="flex flex-col gap-1.5">
         <label className="text-[11px] text-foreground/50">Panel title</label>
@@ -766,16 +794,13 @@ function PanelCard({
         />
       </div>
 
-      {/* loader script */}
+      {/* loader script — Geist Mono + live Luau syntax colors (overrides the project default). */}
       <div className="flex flex-col gap-1.5">
         <label className="text-[11px] text-foreground/50">Loader script (overrides the project default)</label>
-        <textarea
+        <LoaderScriptEditor
           value      ={eff('loader_script_text') ?? ''}
-          onChange   ={(e) => on_change({ loader_script_text: e.target.value })}
+          onChange   ={(v) => on_change({ loader_script_text: v })}
           placeholder="Empty falls back to the project's loader."
-          rows       ={4}
-          aria-label ="Loader script"
-          className  ="w-full bg-foreground/[0.06] border border-foreground/10 rounded-lg px-3 py-2 text-[12px] font-mono text-foreground placeholder:text-foreground/30 focus:outline-none focus:border-foreground/25 transition-colors resize-y"
         />
       </div>
 
@@ -861,6 +886,7 @@ function UtilitySection({
 // !!! BOT SETTINGS (Max plan) !!! \\
 
 const __nick_max_chars   = 32
+const __bio_max_chars    = 190
 const __image_max_bytes  = 8 * 1024 * 1024
 
 // - file → base64 data URL. uses FileReader so we never read the file as raw text. - \\
@@ -890,7 +916,8 @@ function BotSettingsSection({
 
   // - effective display values: draft (when defined) > bot_member (otherwise). null in draft = reset to global. - \\
   const eff_nick = draft.nick !== undefined ? (draft.nick ?? '') : (bot_member?.nick ?? '')
-  const eff_desc = draft.desc !== undefined ? (draft.desc ?? '') : (bot_member?.current_bio ?? '')
+  // - desc hydrates from the per-guild member bio (dashboard cache), NOT the global app description. - \\
+  const eff_desc = draft.desc !== undefined ? (draft.desc ?? '') : (bot_member?.current_member_bio ?? '')
 
   // - avatar/banner preview semantics:                                                              - \\
   // -   draft has data URL → show that (user uploaded, not yet saved)                               - \\
@@ -1029,11 +1056,15 @@ function BotSettingsSection({
                 value     ={eff_desc}
                 onChange  ={(e) => on_change({ desc: e.target.value })}
                 disabled  ={!unlocked}
+                maxLength ={__bio_max_chars}
                 placeholder={bot_member?.current_bio || 'Short bio for the bot.'}
                 rows      ={4}
                 aria-label="Bot server description"
                 className ="w-full bg-foreground/[0.06] border border-foreground/10 rounded-lg px-3 py-2 text-[13px] text-foreground placeholder:text-foreground/30 focus:outline-none focus:border-foreground/25 transition-colors resize-y disabled:opacity-50 disabled:cursor-not-allowed"
               />
+              <p className="text-[11px] text-foreground/35">
+                {eff_desc.length}/{__bio_max_chars} characters
+              </p>
             </div>
 
           </div>

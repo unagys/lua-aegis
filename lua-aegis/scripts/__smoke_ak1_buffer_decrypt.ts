@@ -86,9 +86,10 @@ function luaBufferDecrypt(encoded: string, key: string): Uint8Array | null {
   const plen = (((ru(11) << 24) | (ru(12) << 16) | (ru(13) << 8) | ru(14)) >>> 0)
   if (frameLen < plen + 17) return null
 
-  // - O1 FUSED MIRROR: key schedule first, then ONE pass = checksum fold + inline keystream (RC4), - \\
-  // - then compare, then XOR. mirrors the fused Lua buffer path exactly (genStream inlined). == ref - \\
-  // - (which still uses the separate-pass genStream) PROVES the fusion is byte-identical.            - \\
+  // - O2 FULLY-FUSED MIRROR: key schedule, then ONE pass = checksum fold + inline RC4 keystream + - \\
+  // - immediate XOR→`out` (NO keystream array). `out` is written before the checksum gate but only - \\
+  // - RETURNED if acc==given (else null → discarded), mirroring the fused Lua fail-closed path.    - \\
+  // - == ref (separate-pass genStream) PROVES the full fusion is byte-identical, incl. corrupt→null. - \\
   const keyBytes = Array.from(new TextEncoder().encode(key))
   const composite = keyBytes.slice()
   for (let i = 1; i <= 8; i++) {
@@ -96,7 +97,7 @@ function luaBufferDecrypt(encoded: string, key: string): Uint8Array | null {
   }
   const state = keySchedule(composite)
 
-  const keystream = new Array<number>(plen)
+  const out = new Uint8Array(plen)
   let si = 0, sj = 0
   let acc = 0x61ae
   for (let i = 0; i <= 14; i++) {
@@ -106,15 +107,14 @@ function luaBufferDecrypt(encoded: string, key: string): Uint8Array | null {
     si = (si + 1) & 0xff
     sj = (sj + state[si] + SBOX[si]) & 0xff
     const t = state[si]; state[si] = state[sj]; state[sj] = t
-    keystream[n - 1] = state[(state[si] + state[sj]) & 0xff] ^ SBOX[(si + sj) & 0xff]
-    acc = ((((acc << 1) | (acc >>> 15)) & 0xffff) ^ ru(14 + n) ^ SBOX[(14 + n) & 0xff]) >>> 0
+    const ks = state[(state[si] + state[sj]) & 0xff] ^ SBOX[(si + sj) & 0xff]
+    const cb = ru(14 + n)
+    acc = ((((acc << 1) | (acc >>> 15)) & 0xffff) ^ cb ^ SBOX[(14 + n) & 0xff]) >>> 0
+    out[n - 1] = (cb ^ ks) & 0xff
   }
   acc = acc & 0xffff
   const given = (((ru(15 + plen) << 8) | ru(16 + plen)) >>> 0) & 0xffff
   if (acc !== given) return null
-
-  const out = new Uint8Array(plen)
-  for (let i = 1; i <= plen; i++) out[i - 1] = (ru(14 + i) ^ keystream[i - 1]) & 0xff
   return out
 }
 

@@ -1260,11 +1260,6 @@ lua_aegis.ak1.decrypt_b64 = function(encoded, key)
         local lshift = bit32.lshift
         local rshift = bit32.rshift
 
-        -- - yield budget: blobs >120KB (incl the ~490KB script) yield during checksum + keystream so  - \\
-        -- - the decrypt never freezes a whole frame. final plaintext XOR stays SYNC = no half-source  - \\
-        -- - ever spans a task.wait. small envelope blobs (<120KB) stay fully sync. output identical.   - \\
-        local __yc_fast = (#encoded > 120000) and 30000 or nil
-
         -- - base64url → standard base64 + restore padding (identical to the slow path) - \\
         local std = encoded:gsub('%-', '+'):gsub('_', '/')
         local pad = #std % 4
@@ -1328,11 +1323,16 @@ lua_aegis.ak1.decrypt_b64 = function(encoded, key)
         end
         local state = lua_aegis.ak1.key_schedule(composite)
 
-        -- - O1: FUSE checksum + keystream into ONE pass (was two ~plen-length passes). checksum folds   - \\
-        -- - frame bytes 0..(14+plen); keystream is an inline RC4 byte-identical to ak1.gen_stream, run    - \\
-        -- - n=1..plen. pre-roll the 15 header bytes, then the body does BOTH per n. XOR stays a separate  - \\
-        -- - 3rd pass AFTER the checksum gate, so no plaintext byte is produced from an unverified frame.  - \\
-        local keystream = (type(table.create) == 'function') and table.create(plaintext_length) or {}
+        -- - O2: FULLY FUSED single pass — RC4 keystream + checksum-fold + cipher⊕ks → plaintext, all in   - \\
+        -- - ONE loop n=1..plen (was: gen+checksum pass, then a separate XOR pass + a 490K keystream store). - \\
+        -- - each keystream byte is consumed immediately (NO keystream buffer at all), and the cipher byte   - \\
+        -- - is read ONCE per n (reused for the checksum fold AND the XOR). byte-identical output when the   - \\
+        -- - frame verifies. drops a full 490K interpreted pass + the 490KB keystream alloc = the GC-churn   - \\
+        -- - freeze source. SECURITY: plaintext lands in `out` before the checksum gate, but `out` is NEVER  - \\
+        -- - returned on mismatch (return nil → `out` is a dead local → GC'd). a forged frame yields only    - \\
+        -- - garbage (keystream needs the session key the attacker lacks) → no real plaintext pre-verify;    - \\
+        -- - loop is fully SYNC (no yield) so `out` can't be enumerated mid-assembly. fail-closed preserved.  - \\
+        local out = __buf.create(plaintext_length)
         local index_i, index_j = 0, 0
         local acc = 0x61ae
         for i = 0, 14 do
@@ -1343,23 +1343,15 @@ lua_aegis.ak1.decrypt_b64 = function(encoded, key)
             index_i = band(index_i + 1, 0xff)
             index_j = band(index_j + state[index_i] + sbox[index_i], 0xff)
             state[index_i], state[index_j] = state[index_j], state[index_i]
-            keystream[n] = bxor(state[band(state[index_i] + state[index_j], 0xff)], sbox[band(index_i + index_j, 0xff)])
+            local __ks = bxor(state[band(state[index_i] + state[index_j], 0xff)], sbox[band(index_i + index_j, 0xff)])
+            local __cb = __ru(fb, 14 + n)
             acc = band(bor(lshift(acc, 1), rshift(acc, 15)), 0xffff)
-            acc = bxor(acc, __ru(fb, 14 + n), sbox[band(14 + n, 0xff)])
-            if __yc_fast and n % __yc_fast == 0 then lua_aegis.ak1.__yield() end
+            acc = bxor(acc, __cb, sbox[band(14 + n, 0xff)])
+            __wu(out, n - 1, bxor(__cb, __ks))
         end
         acc = band(acc, 0xffff)
         local given = bor(lshift(__ru(fb, 15 + plaintext_length), 8), __ru(fb, 16 + plaintext_length))
         if acc ~= given then return nil end
-
-        -- - XOR cipher⊕keystream → output buffer → ONE native tostring (no string.char / no concat).   - \\
-        -- - kept SYNCHRONOUS (no yield) to mirror the slow path: assembled plaintext never spans a yield - \\
-        -- - boundary, so it can't be enumerated mid-assembly. the heavy cost (keystream gen + checksum)  - \\
-        -- - already yielded above; this XOR over a buffer userdata is fast and not a freeze source.      - \\
-        local out = __buf.create(plaintext_length)
-        for i = 1, plaintext_length do
-            __wu(out, i - 1, bxor(__ru(fb, 14 + i), keystream[i]))
-        end
         return __buf.tostring(out)
     end
 

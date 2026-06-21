@@ -7,7 +7,7 @@ import {
   SlashCommandBuilder,
 }                                                                              from 'discord.js'
 import { Command }                                from '@type/command'
-import { component, error }                       from '@utils'
+import { component, error, roles }                from '@utils'
 import { resolve_project_or_pick }                from '@utils/permissions'
 import { panels_for_project }                     from '@managers/guild_panels.manager'
 import { panel_link }                             from '@utils/panel_message_render'
@@ -120,6 +120,12 @@ export async function action_mass_whitelist(
       // -  hundreds of members deep. the role still shows as a styled mention in the message body.    -\\
       allowedMentions: { parse: [] },
     })
+
+    // - auto-grant buyer role to every targeted member when the toggle is on. fire-and-forget: a big  -\\
+    // -  role means many role edits — don't block the already-sent reply on it (discord.js queues +   -\\
+    // -  rate-limits internally; the helper logs per-role failures).                                   -\\
+    void roles.sync_buyer_roles(interaction, ctx.project_uuid, args.member_ids, 'add', { panels: __panels })
+      .catch((e) => error.debug_err('MASS_WHITELIST_ROLE_SYNC', e))
 
   } catch (err) {
     const __msg  = error.extract_err_msg(err)

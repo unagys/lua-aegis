@@ -5,7 +5,7 @@ import {
   SlashCommandBuilder,
 }                                                            from 'discord.js'
 import { Command }                                            from '@type/command'
-import { component, error, rate_limit }                       from '@utils'
+import { component, error, rate_limit, roles }                from '@utils'
 import { resolve_project_or_pick }                            from '@utils/permissions'
 import { panels_for_project }                                 from '@managers/guild_panels.manager'
 import { panel_link }                                         from '@utils/panel_message_render'
@@ -88,6 +88,10 @@ export async function action_whitelist_one(
         }),
       })
     }
+
+    // - auto-grant buyer role when any panel for this project has the toggle on. best-effort: reuse the -\\
+    // -  panels we already fetched; role failures are logged, never surfaced to the admin.              -\\
+    await roles.sync_buyer_roles(interaction, ctx.project_uuid, args.user_id, 'add', { panels: __panels })
 
   } catch (err) {
     const __msg  = error.extract_err_msg(err)

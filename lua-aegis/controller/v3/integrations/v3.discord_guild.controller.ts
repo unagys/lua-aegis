@@ -108,6 +108,7 @@ export async function handle_guild_detail(req: NextRequest, guild_id: string): P
     has_custom_banner : bot_member?.banner != null,
     current_username  : bot_user?.username ?? null,                    // - bot's actual Discord username - \\
     current_bio       : bot_app?.description ?? null,                  // - application description (global, set in Dev Portal) - \\
+    current_member_bio: binding.bot_bio ?? null,                       // - per-guild bot bio (dashboard cache, migration 106) - \\
   } : null
 
   const guild_icon_url = guild_info ? discord_guild_icon_url(guild_info.id, guild_info.icon) : null
@@ -147,6 +148,7 @@ export async function handle_guild_detail(req: NextRequest, guild_id: string): P
         panel_title       : p.panel_title,
         panel_description : p.panel_description,
         loader_script_text: p.loader_script_text,
+        auto_role_sync    : p.auto_role_sync,
         created_at        : p.created_at,
       })),
       channels  : channels,

@@ -24,6 +24,7 @@ export interface bot_guild_config_row {
   loader_script_text : string | null
   modlog_webhook_url : string | null                 // - DAL-decrypted plaintext; on-disk lives in modlog_webhook_url_ciphertext (migration 087) - \\
   mod_log_channel_id : string | null                 // - migration 085 - \\
+  bot_bio            : string | null                 // - dashboard cache of the bot's per-guild member bio (migration 106) - \\
   created_at         : string
   updated_at         : string
 }

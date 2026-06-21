@@ -1,5 +1,6 @@
 import type { Metadata }     from 'next'
 import localFont              from 'next/font/local'
+import { GeistMono }          from 'geist/font/mono'
 import { cookies }            from 'next/headers'
 import { TopbarProvider }     from '@/components/layout/topbar'
 import { ToastProvider }      from '@hui-component/toast'
@@ -71,7 +72,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const __html_class = __theme_pref === 'light' ? 'light' : 'dark'
 
   return (
-    <html lang="en" className={`${__html_class} ${__font.variable}`} suppressHydrationWarning>
+    <html lang="en" className={`${__html_class} ${__font.variable} ${GeistMono.variable}`} suppressHydrationWarning>
       <body className="font-sans antialiased bg-background text-foreground">
         <script dangerouslySetInnerHTML={{ __html: __theme_boot }} />
         <ConsoleSilencer />

@@ -69,6 +69,7 @@ interface __patch_body {
   manager_role_id   ?: string | null
   buyer_role_id     ?: string | null
   loader_script_text?: string | null
+  auto_role_sync    ?: boolean
 }
 
 /**
@@ -135,6 +136,12 @@ export async function handle_panel_patch(req: NextRequest, guild_id: string, pan
     }
     patch.loader_script_text = body.loader_script_text ?? null
   }
+  if ('auto_role_sync' in body) {
+    if (typeof body.auto_role_sync !== 'boolean') {
+      return NextResponse.json(models.err_response('auto_role_sync must be a boolean', 'BAD_REQUEST'), { status: 400, headers: hdrs })
+    }
+    patch.auto_role_sync = body.auto_role_sync
+  }
 
   if (Object.keys(patch).length === 0) {
     return NextResponse.json(models.err_response('Nothing to update', 'BAD_REQUEST'), { status: 400, headers: hdrs })
@@ -154,6 +161,7 @@ export async function handle_panel_patch(req: NextRequest, guild_id: string, pan
         panel_title       : updated.panel_title,
         panel_description : updated.panel_description,
         loader_script_text: updated.loader_script_text,
+        auto_role_sync    : updated.auto_role_sync,
         updated_at        : updated.updated_at,
       },
     }),

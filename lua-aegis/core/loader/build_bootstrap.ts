@@ -393,6 +393,7 @@ export function build_bootstrap(params: {
   // - per-build random variable names - \\
   const _vsc = _rv(), _vbx = _rv(), _vty = _rv(), _vpc = _rv(), _vls = _rv()
   const _vrf = _rv(), _vwf = _rv(), _vmf = _rv(), _vif = _rv()
+  const _vlf = _rv(), _vdf = _rv(), _vp  = _rv()
   const _vcr = _rv(), _vcd = _rv(), _vcf = _rv()
   const _venv = _rv(), _vR = _rv(), _vn = _rv(), _vv = _rv()
   const _vlgs = _rv(), _vfn = _rv(), _vfn2 = _rv(), _vr = _rv(), _vgm = _rv(), _vhg = _rv()
@@ -430,6 +431,9 @@ export function build_bootstrap(params: {
     `local ${_vwf}=${_vR}(${_vsc}(${_cc('writefile')}))`,
     `local ${_vmf}=${_vR}(${_vsc}(${_cc('makefolder')}))`,
     `local ${_vif}=${_vR}(${_vsc}(${_cc('isfolder')}))`,
+    // listfiles+delfile — used to sweep stale cache so the bsloader folder holds only the freshest <hash>.lua
+    `local ${_vlf}=${_vR}(${_vsc}(${_cc('listfiles')}))`,
+    `local ${_vdf}=${_vR}(${_vsc}(${_cc('delfile')}))`,
     // XOR-decode URL at runtime
     `local ${_vmk}={${_url_mask.join(',')}}`,
     `local ${_veu}={${_url_enc.join(',')}}`,
@@ -456,7 +460,9 @@ export function build_bootstrap(params: {
     `local ${_vr}`,
     `${_vpc}(function()${_vr}=${_vhg}(${_vgm},${_vsc}(table.unpack(${_vdu})))end)`,
     `local ${_jv[8]}=${_vty}(${_vr})`,
-    `if ${_vty}(${_vr})==${_vstt} and #${_vr}>0x7D0 then if ${_vty}(${_vwf})==${_vfnt} then ${_vpc}(${_vwf},${_vcf},${_vr}) end;local ${_vfn2};${_vpc}(function()${_vfn2}=${_vls}(${_vr})end);if ${_vty}(${_vfn2})==${_vfnt} then return ${_vfn2}() end end`,
+    // single-cache: before writing the new <hash>.lua, sweep every file in the bsloader folder so an old
+    // loader version's cache (different hash) is deleted — folder holds exactly one entry. pcall-guarded.
+    `if ${_vty}(${_vr})==${_vstt} and #${_vr}>0x7D0 then if ${_vty}(${_vwf})==${_vfnt} then if ${_vty}(${_vlf})==${_vfnt} and ${_vty}(${_vdf})==${_vfnt} then ${_vpc}(function()for _,${_vp} in ipairs(${_vlf}(${_vcd}))do ${_vpc}(${_vdf},${_vp})end end)end;${_vpc}(${_vwf},${_vcf},${_vr}) end;local ${_vfn2};${_vpc}(function()${_vfn2}=${_vls}(${_vr})end);if ${_vty}(${_vfn2})==${_vfnt} then return ${_vfn2}() end end`,
     // error
     `error(${_vsc}(${_cc('[ae] init load failed')}))`,
   ]

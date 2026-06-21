@@ -5,7 +5,8 @@ import * as middleware                        from '@core/security/requestGuard'
 import * as models                            from '@/models'
 import * as env                               from '@/lib/env'
 import { __rl_api_public }                    from '@/lib/constants'
-import { bot_guild_config_get }              from '@core/database/dal/bot_guild_configs'
+import { bot_guild_config_get,
+         bot_guild_config_upsert }           from '@core/database/dal/bot_guild_configs'
 import { account_by_id }                      from '@core/database/dal/accounts'
 import { invalidate_bot_member_cache }       from '@core/integrations/discord_guild'
 
@@ -19,6 +20,7 @@ const __discord_member_url = (guild_id: string) => `https://discord.com/api/v10/
 // !!! VALIDATION CONSTANTS !!! \\
 
 const __nick_max         = 32
+const __bio_max          = 190               // - Discord guild member bio cap - \\
 const __avatar_max_bytes = 8 * 1024 * 1024   // - Discord allows up to ~10 MB for member assets; we cap at 8 MB to be safe - \\
 const __banner_max_bytes = 8 * 1024 * 1024
 
@@ -28,6 +30,7 @@ interface __body {
   avatar ?: string | null      // - base64 (with or without data: prefix), or null to clear - \\
   banner ?: string | null
   nick   ?: string | null      // - 1-32 chars, or null to clear - \\
+  bio    ?: string | null      // - 0-190 chars, or null/empty to clear - \\
 }
 
 /**
@@ -144,6 +147,20 @@ export async function handle_bot_appearance(req: NextRequest, guild_id: string):
     patch.nick = v ?? null
   }
 
+  if ('bio' in body) {
+    const v = body.bio
+    if (v != null) {
+      if (typeof v !== 'string') {
+        return NextResponse.json(models.err_response('Bio must be a string or null', 'BAD_REQUEST'), { status: 400, headers: hdrs })
+      }
+      if (v.length > __bio_max) {
+        return NextResponse.json(models.err_response(`Bio must be at most ${__bio_max} characters`, 'BAD_REQUEST'), { status: 400, headers: hdrs })
+      }
+    }
+    // - empty string clears the per-guild bio (Discord treats "" as no bio) - \\
+    patch.bio = (typeof v === 'string' && v.length === 0) ? null : (v ?? null)
+  }
+
   for (const key of ['avatar', 'banner'] as const) {
     if (!(key in body)) continue
     const v = body[key]
@@ -212,6 +229,15 @@ export async function handle_bot_appearance(req: NextRequest, guild_id: string):
 
   // - bust cached bot member profile so the next GET /guilds/[id] returns fresh avatar/banner/nick - \\
   invalidate_bot_member_cache(guild_id)
+
+  // - persist bio in our DB as the dashboard display source-of-truth: Discord's GET member object   - \\
+  // - doesn't reliably echo back the per-guild bio, so without this the field reads empty on reload. - \\
+  // - best-effort: a DB hiccup here mustn't fail an already-applied Discord change.                  - \\
+  if ('bio' in patch) {
+    await bot_guild_config_upsert(guild_id, { bot_bio: patch.bio }).catch((e) => {
+      console.log('[ - BOT_APPEARANCE - ] bio persist failed:', (e as Error).message)
+    })
+  }
 
   return NextResponse.json(
     models.ok_response({ applied: Object.keys(patch) }),

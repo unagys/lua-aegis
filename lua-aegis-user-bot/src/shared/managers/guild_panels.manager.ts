@@ -25,6 +25,7 @@ export interface bot_guild_panel {
   panel_title        : string | null
   panel_description  : string | null
   loader_script_text : string | null
+  auto_role_sync     : boolean        // - whitelist → grant buyer_role_id, unwhitelist → remove it (migration 105) - \\
   created_at         : string
   updated_at         : string
 }
@@ -40,7 +41,7 @@ export interface panel_create_input {
   loader_script_text : string
 }
 
-const __select_cols = 'id, guild_id, channel_id, message_id, project_uuid, manager_role_id, buyer_role_id, panel_title, panel_description, loader_script_text, created_at, updated_at'
+const __select_cols = 'id, guild_id, channel_id, message_id, project_uuid, manager_role_id, buyer_role_id, panel_title, panel_description, loader_script_text, auto_role_sync, created_at, updated_at'
 
 /**
  * @description fetch a single panel row by its uuid id. returns null when the panel doesn't exist

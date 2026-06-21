@@ -5,7 +5,7 @@ import {
   SlashCommandBuilder,
 }                                                            from 'discord.js'
 import { Command }                                            from '@type/command'
-import { component, error }                                   from '@utils'
+import { component, error, roles }                            from '@utils'
 import { resolve_project_or_pick }                            from '@utils/permissions'
 import { render_project_picker }                              from '@utils/project_picker_render'
 import { stash_pending }                                      from '@utils/project_pending_action'
@@ -61,6 +61,9 @@ export async function action_unwhitelist(
   try {
 
     await aegis.users_delete_v3(ctx.api_key, ctx.project_uuid, { script_key: __script_key })
+
+    // - auto-remove buyer role when any panel for this project has the toggle on. best-effort. - \\
+    await roles.sync_buyer_roles(interaction, ctx.project_uuid, args.user_id, 'remove')
 
     await interaction.editReply({
       ...component.build_message({

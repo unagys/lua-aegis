@@ -16,6 +16,7 @@ export interface bot_guild_panel_row {
   panel_title        : string | null
   panel_description  : string | null
   loader_script_text : string | null
+  auto_role_sync     : boolean        // - whitelist → grant buyer_role_id, unwhitelist → remove it (migration 105) - \\
   created_at         : string
   updated_at         : string
 }
@@ -26,6 +27,7 @@ export interface bot_guild_panel_patch {
   panel_title       ?: string | null
   panel_description ?: string | null
   loader_script_text?: string | null
+  auto_role_sync    ?: boolean
 }
 
 /**

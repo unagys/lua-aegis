@@ -42,3 +42,9 @@
     font-family: var(--font-sans);
   }
 }
+
+/* - scoped Geist Mono utility — used by the Luau loader editor only. doesn't touch the global - */
+/* - --font-mono token, so docs code blocks keep their existing font.                          - */
+.font-geist-mono {
+  font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
