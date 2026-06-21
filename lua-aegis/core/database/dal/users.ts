@@ -321,6 +321,7 @@ export async function users_by_project(
       .select('*')
       .eq('project_id', project_id)
       .order('last_seen_at', { ascending: false, nullsFirst: false })
+      .order('id',           { ascending: true })   // - unique tiebreaker → stable .range() pagination (no dup/skip across chunks) - \\
 
     if (search && search.length >= 2) {
       // - escape `%` and `,` in user input so the .or() pattern stays parseable. ilike-injection: PostgREST - \\
@@ -407,6 +408,7 @@ export async function users_by_project_slim(
       .select(__slim_cols)
       .eq('project_id', project_id)
       .order('last_seen_at', { ascending: false, nullsFirst: false })
+      .order('id',           { ascending: true })   // - unique tiebreaker → stable .range() pagination (no dup/skip across chunks) - \\
 
     if (search && search.length >= 2) {
       const __safe = search.replace(/[\\%_,()]/g, '\\$&')

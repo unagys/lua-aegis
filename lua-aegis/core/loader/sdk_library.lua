@@ -28,7 +28,7 @@ local sync_constant = {
 local __the_script_id = ""
 
 -- - sync state: clock offset (server_time - os.time()) so signed timestamps survive a skewed -- \\
--- - executor clock, and the regional node we picked from /sync. resolved once, lazily.        -- \\
+-- - executor clock. resolved once, lazily.                                                    -- \\
 local __clock_offset = 0
 local __picked_node  = ""
 local __did_sync     = false
@@ -139,8 +139,25 @@ sync_function.we_syncin_it = function(__the_plug)
   return __the_data
 end
 
--- - lazy, runs once: set the clock offset from server time and random-pick a node. on any failure -- \\
--- - offset stays 0 and node stays home_base, so check_key never breaks because of sync.            -- \\
+-- - validate a node before we trust it: https only + SAME registrable domain as home_base, so a   -- \\
+-- - compromised /server/sync can't make us send the key to an attacker host. mirrors the loader's  -- \\
+-- - __gate_node. returns the cleaned node url, or nil to reject (→ caller stays on home_base).       -- \\
+sync_function.gate_node = function(__raw)
+  local __node = tostring(__raw or "")
+  if __node:sub(-1) == "/" then __node = __node:sub(1, -2) end
+  if __node:sub(1, 8) ~= "https://" then return nil end
+  local __base_host = sync_constant.home_base:match("^https?://([^/]+)")
+  local __node_host = __node:match("^https://([^/]+)")
+  if not __base_host or not __node_host then return nil end
+  local __dom = __base_host:match("([%w%-]+%.[%w%-]+)$")   -- - registrable domain (luaegis.net) -- \\
+  if not __dom then return nil end
+  if __node_host == __dom or __node_host:sub(-(#__dom + 1)) == ("." .. __dom) then return __node end
+  return nil
+end
+
+-- - lazy, runs once: sync the clock offset from server time (for the signed _clienttime) AND pick a -- \\
+-- - geo-nearest node (validated). on any failure offset stays 0 + node stays home_base → check_key   -- \\
+-- - never breaks because of sync.                                                                    -- \\
 sync_function.get_em_synced = function(__the_plug)
   if __did_sync then return end
   __did_sync = true
@@ -150,13 +167,12 @@ sync_function.get_em_synced = function(__the_plug)
     __clock_offset = tonumber(__synced.st) - os.time()
   end
   if type(__synced.nodes) == "table" and #__synced.nodes > 0 then
-    local __node = tostring(__synced.nodes[math.random(1, #__synced.nodes)])
-    if __node:sub(-1) == "/" then __node = __node:sub(1, -2) end   -- - strip trailing slash - \\
-    __picked_node = __node
+    local __pick = sync_function.gate_node(__synced.nodes[math.random(1, #__synced.nodes)])
+    if __pick then __picked_node = __pick end
   end
 end
 
--- - the base url for check_key: the synced node if we got one, else home_base. -- \\
+-- - base url for check_key: the validated regional node if we picked one, else home_base. -- \\
 sync_function.where_we_at = function()
   return (__picked_node ~= "" and __picked_node) or sync_constant.home_base
 end
@@ -172,32 +188,44 @@ sync_function.we_checkin_the_key = sync_function.keep_it_lowkey(function(__key_t
     return { code = "REQUEST_FAILED", message = "No HTTP request function available." }
   end
 
-  -- - sync once: corrects the clock + picks a node before we sign. -- \\
+  -- - sync once: corrects the clock + picks a validated geo node before we sign. -- \\
   sync_function.get_em_synced(__the_plug)
 
   local __clean_key = tostring(__key_they_gave or "")
   local __clean_sid = tostring(__the_script_id)
   local __right_now = tostring(os.time() + __clock_offset)
+  local __headers   = {
+    ["_clienttime"] = __right_now,
+    ["_7s"]         = sync_function.cook_the_hash(__clean_key .. "_cfver1.0_" .. __clean_sid .. "_time_" .. __right_now),
+    ["_z"]          = sync_function.cook_the_hash(__clean_sid .. "|" .. __clean_key .. "|" .. __right_now .. "|aegis"),
+  }
+  local __query = sync_constant.path_to_check .. sync_constant.script_id_query .. __clean_sid .. sync_constant.key_query .. __clean_key
 
-  local __it_worked, __the_response = pcall(__the_plug, {
-    Url     = sync_function.where_we_at() .. sync_constant.path_to_check .. sync_constant.script_id_query .. __clean_sid .. sync_constant.key_query .. __clean_key,
-    Method  = sync_constant.get_method,
-    Headers = {
-      ["_clienttime"] = __right_now,
-      ["_7s"]         = sync_function.cook_the_hash(__clean_key .. "_cfver1.0_" .. __clean_sid .. "_time_" .. __right_now),
-      ["_z"]          = sync_function.cook_the_hash(__clean_sid .. "|" .. __clean_key .. "|" .. __right_now .. "|aegis"),
-    },
-  })
-  if not __it_worked or type(__the_response) ~= "table" or type(__the_response.Body) ~= "string" then
-    return { code = "REQUEST_FAILED", message = "Could not reach the auth server." }
+  -- - one attempt vs a base url → the server's { code, ... } data table, or a REQUEST_FAILED table. -- \\
+  local function __attempt(__base)
+    local __it_worked, __the_response = pcall(__the_plug, {
+      Url     = __base .. __query,
+      Method  = sync_constant.get_method,
+      Headers = __headers,
+    })
+    if not __it_worked or type(__the_response) ~= "table" or type(__the_response.Body) ~= "string" then
+      return { code = "REQUEST_FAILED", message = "Could not reach the auth server." }
+    end
+    local __it_parsed, __the_data = pcall(function() return __the_json_plug:JSONDecode(__the_response.Body) end)
+    if not __it_parsed or type(__the_data) ~= "table" or type(__the_data.data) ~= "table" then
+      return { code = "REQUEST_FAILED", message = "Malformed auth response." }
+    end
+    return __the_data.data
   end
 
-  local __it_parsed, __the_data = pcall(function() return __the_json_plug:JSONDecode(__the_response.Body) end)
-  if not __it_parsed or type(__the_data) ~= "table" or type(__the_data.data) ~= "table" then
-    return { code = "REQUEST_FAILED", message = "Malformed auth response." }
+  -- - geo-nearest node first; on transport failure fall back to home_base so one bad/unreachable    -- \\
+  -- - node never hard-fails the check (the loader does the same).                                    -- \\
+  local __base   = sync_function.where_we_at()
+  local __result = __attempt(__base)
+  if type(__result) == "table" and __result.code == "REQUEST_FAILED" and __base ~= sync_constant.home_base then
+    __result = __attempt(sync_constant.home_base)
   end
-
-  return __the_data.data
+  return __result
 end)
 
 -- - load_script: fetch + run the protected loader (it carries its own auth gate). -- \\

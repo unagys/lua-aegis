@@ -338,8 +338,15 @@ do
         -- - DEFER this heavy getgc scan past the load window: its main-thread compute no longer hitches  - \\
         -- - the auth/"Executing" stutter. HttpSpy on 3rd-party closures still gets neutralized, just a   - \\
         -- - few seconds later; loader traffic was never exposed (cloned). task.delay → task.spawn fallbk. - \\
+        -- - O15: kill-flag — clone succeeded (loader HTTP already private) → layer-3 only neutralizes - \\
+        -- - HttpSpy on 3rd-party closures (not the loader's job), so skip the background getgc scan.   - \\
+        -- - flip to false to always run. clone FAILED (__pristine==__raw) → keep running (last-line     - \\
+        -- - HttpSpy defense on the shared global).                                                      - \\
+        local __layer3_skip_when_private = true
         local __layer3_defer_s = 12
-        if type(task.delay) == 'function' then
+        if __layer3_skip_when_private and __raw and __pristine ~= __raw then
+            -- - skipped: loader traffic is cloned/private; nothing the loader needs depends on layer-3 - \\
+        elseif type(task.delay) == 'function' then
             pcall(task.delay, __layer3_defer_s, __layer3_scan)
         else
             pcall(task.spawn, __layer3_scan)
@@ -614,8 +621,38 @@ do
     local __hex_rev        = {}
     for __i = 1, 16 do __hex_rev[__hex:sub(__i, __i)] = __i - 1 end
 
+    -- - O10: FS fast-path for the pin — 1 readfile vs ~257 GetTutorialState on a returning run. UGS - \\
+    -- - stays the source of truth; the file is just a validated cache. all FS access pcall-guarded.   - \\
+    local __pin_fs = type(writefile) == 'function' and type(readfile) == 'function' and type(isfile) == 'function'
+    -- - fixed hashed name (pin is device-global, not per-script); bumping __pin_prefix rotates it too. - \\
+    local function __pin_file()
+        return 'lua_aegis/' .. lua_aegis.hmac_sha256.hex('lua_aegis::hwidpin::v1', __pin_prefix):sub(1, 40) .. '.sync7p.json'
+    end
+    local function __pin_file_read()
+        if not __pin_fs then return nil end
+        local __out = nil
+        pcall(function()
+            local __p = __pin_file()
+            if not isfile(__p) then return end
+            local __raw = readfile(__p)
+            if type(__raw) == 'string' and __raw:match('^[0-9a-f]+$') and #__raw == 64 then __out = __raw end
+        end)
+        return __out
+    end
+    local function __pin_file_write(value)
+        if not __pin_fs then return end
+        pcall(function()
+            if type(isfolder) == 'function' and type(makefolder) == 'function' and not isfolder('lua_aegis') then makefolder('lua_aegis') end
+            writefile(__pin_file(), value)
+        end)
+    end
+
     -- - read the stored pin. returns a 64-hex string or nil (no pin / unsupported executor / bad). - \\
     lua_aegis.hwid.read_pin = function()
+
+        -- - O10: try the FS cache first (1 read); miss/invalid → fall through to the UGS bit-scan below. - \\
+        local __cached = __pin_file_read()
+        if __cached then return __cached end
 
         local __out = nil
         pcall(function()
@@ -675,7 +712,7 @@ do
                 -- - W2: in-memory adopt (above) stays sync — every later hwid.get() needs it. the pin   - \\
                 -- - write is ~257 SetTutorialState engine calls that only matter for the NEXT run, so    - \\
                 -- - defer it off the critical path (overlaps the /start RTT). pcall-guarded + idempotent. - \\
-                pcall(task.spawn, function() __write_pin(server_hwid) end)
+                pcall(task.spawn, function() __write_pin(server_hwid) ; __pin_file_write(server_hwid) end)
             end
         end
     end
@@ -1286,18 +1323,7 @@ lua_aegis.ak1.decrypt_b64 = function(encoded, key)
         local plaintext_length = bor(lshift(__ru(fb, 11), 24), lshift(__ru(fb, 12), 16), lshift(__ru(fb, 13), 8), __ru(fb, 14))
         if frame_len < plaintext_length + 17 then return nil end
 
-        -- - checksum over the first (15 + plaintext_length) bytes, read straight from the buffer - \\
-        local acc = 0x61ae
-        for i = 0, (15 + plaintext_length) - 1 do
-            acc = band(bor(lshift(acc, 1), rshift(acc, 15)), 0xffff)
-            acc = bxor(acc, __ru(fb, i), sbox[band(i, 0xff)])
-            if __yc_fast and i > 0 and i % __yc_fast == 0 then lua_aegis.ak1.__yield() end
-        end
-        acc = band(acc, 0xffff)
-        local given = bor(lshift(__ru(fb, 15 + plaintext_length), 8), __ru(fb, 16 + plaintext_length))
-        if acc ~= given then return nil end
-
-        -- - key schedule (reuse the unchanged fn — small, not a bottleneck) - \\
+        -- - key schedule first — keystream needs cipher_state; checksum is key-independent. - \\
         local key_bytes = {}
         for i = 1, #key do key_bytes[i] = key:byte(i) end
         local key_length = #key_bytes
@@ -1306,8 +1332,31 @@ lua_aegis.ak1.decrypt_b64 = function(encoded, key)
         for i = 1, 8 do
             composite[key_length + i] = bxor(salt[i], key_bytes[((i - 1) % key_length) + 1])
         end
-        local cipher_state = lua_aegis.ak1.key_schedule(composite)
-        local keystream    = lua_aegis.ak1.gen_stream(cipher_state, plaintext_length, __yc_fast)   -- - yields only for >120KB blobs - \\
+        local state = lua_aegis.ak1.key_schedule(composite)
+
+        -- - O1: FUSE checksum + keystream into ONE pass (was two ~plen-length passes). checksum folds   - \\
+        -- - frame bytes 0..(14+plen); keystream is an inline RC4 byte-identical to ak1.gen_stream, run    - \\
+        -- - n=1..plen. pre-roll the 15 header bytes, then the body does BOTH per n. XOR stays a separate  - \\
+        -- - 3rd pass AFTER the checksum gate, so no plaintext byte is produced from an unverified frame.  - \\
+        local keystream = (type(table.create) == 'function') and table.create(plaintext_length) or {}
+        local index_i, index_j = 0, 0
+        local acc = 0x61ae
+        for i = 0, 14 do
+            acc = band(bor(lshift(acc, 1), rshift(acc, 15)), 0xffff)
+            acc = bxor(acc, __ru(fb, i), sbox[band(i, 0xff)])
+        end
+        for n = 1, plaintext_length do
+            index_i = band(index_i + 1, 0xff)
+            index_j = band(index_j + state[index_i] + sbox[index_i], 0xff)
+            state[index_i], state[index_j] = state[index_j], state[index_i]
+            keystream[n] = bxor(state[band(state[index_i] + state[index_j], 0xff)], sbox[band(index_i + index_j, 0xff)])
+            acc = band(bor(lshift(acc, 1), rshift(acc, 15)), 0xffff)
+            acc = bxor(acc, __ru(fb, 14 + n), sbox[band(14 + n, 0xff)])
+            if __yc_fast and n % __yc_fast == 0 then lua_aegis.ak1.__yield() end
+        end
+        acc = band(acc, 0xffff)
+        local given = bor(lshift(__ru(fb, 15 + plaintext_length), 8), __ru(fb, 16 + plaintext_length))
+        if acc ~= given then return nil end
 
         -- - XOR cipher⊕keystream → output buffer → ONE native tostring (no string.char / no concat).   - \\
         -- - kept SYNCHRONOUS (no yield) to mirror the slow path: assembled plaintext never spans a yield - \\
@@ -1551,6 +1600,50 @@ do
         local diff = 0
         for i = 1, #a do diff = bxor(diff, bxor(a:byte(i), b:byte(i))) end
         return diff == 0
+    end
+
+    -- - O12: native crypt.hmac fast-path with a FAIL-CLOSED self-test. native C HMAC is ~100x the      - \\
+    -- - pure-Lua SHA-256 above and runs ~3x/auth + every heartbeat. we keep native ONLY if it reproduces - \\
+    -- - the pure-Lua hex output byte-for-byte across vectors (covers algorithm + key-prep + output       - \\
+    -- - encoding in one shot). any mismatch / missing API → keep pure-Lua. CRITICAL: envelope keys are   - \\
+    -- - 64-hex and MUST hex-decode to 32 raw bytes before the native call (a raw-hex key = a different    - \\
+    -- - HMAC → all auth breaks). hmac_sha256.hex is NOT identity-snapshotted, so swapping it here is safe. - \\
+    do
+        local __crypt = rawget(_G, 'crypt')
+        if type(__crypt) ~= 'table' and type(getgenv) == 'function' then
+            local __ok, __ge = pcall(getgenv)
+            if __ok and type(__ge) == 'table' then __crypt = rawget(__ge, 'crypt') end
+        end
+        local __hmac_fn = (type(__crypt) == 'table' and type(__crypt.hmac) == 'function') and __crypt.hmac or nil
+        if __hmac_fn then
+            local __purelua_hex = lua_aegis.hmac_sha256.hex
+            local function __native_hex(key, msg)
+                -- - SAME key-prep as pure-Lua up to the block-pad (HMAC pads ≤64-byte keys internally). - \\
+                local key_bytes = (#key == 64 and key:match('^[0-9a-fA-F]+$')) and hex_to_bytes(key) or key
+                if #key_bytes > 64 then key_bytes = sha256(key_bytes) end
+                local ok, r = pcall(__hmac_fn, key_bytes, msg, 'sha256')
+                if not ok or type(r) ~= 'string' then return nil end
+                -- - normalize to lowercase hex (native may emit hex or raw). - \\
+                if #r == 64 and r:match('^[0-9a-fA-F]+$') then return r:lower() end
+                if #r == 32 then return bytes_to_hex(r) end
+                return nil
+            end
+            -- - vectors: a 64-hex key (exercises the hex-decode path), a short raw key, an empty msg. - \\
+            -- - vectors: 64-hex key (hex-decode → 32-byte key = SAME class as real envelope keys), short - \\
+            -- - raw key, empty msg, a >64-byte key (forces the sha256-shorten branch), multi-block message. - \\
+            local __vectors = {
+                { 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789', 'lua_aegis::hmac::selftest' },
+                { 'short-raw-key', 'another message 12345' },
+                { 'k', '' },
+                { 'this-is-a-very-long-raw-hmac-key-that-exceeds-sixty-four-bytes-in-total-length', 'x' },
+                { 'deadbeef', string.rep('multi block boundary message test ', 4) },
+            }
+            local __native_ok = true
+            for _, __v in ipairs(__vectors) do
+                if __native_hex(__v[1], __v[2]) ~= __purelua_hex(__v[1], __v[2]) then __native_ok = false ; break end
+            end
+            if __native_ok then lua_aegis.hmac_sha256.hex = __native_hex end
+        end
     end
 
 end
@@ -3702,6 +3795,83 @@ do
     local __sealed_gated_unhook_loaders  = lua_aegis.security.gated_unhook_loaders
     local __sealed_frame_snapshot        = lua_aegis.security.frame_snapshot
 
+    -- - WD: getgc dumper-scan helpers for the woven-secure DETECTIVE path. SEALED locals (not public  - \\
+    -- - table entries) so an attacker can't swap them in the post-handoff window. heuristic below is a  - \\
+    -- - verbatim copy of anti_tamper's layer-8b — KEEP IN SYNC if that heuristic ever changes.          - \\
+    local __wd_stdlib = lua_aegis.stdlib
+    local function __wd_resolve(name)
+        local v = __wd_stdlib.rawget(_G, name)
+        if __wd_stdlib.type(v) == 'function' then return v end
+        if __wd_stdlib.type(getgenv) == 'function' then
+            local ok, ge = __wd_stdlib.pcall(getgenv)
+            if ok and __wd_stdlib.type(ge) == 'table' then
+                local g = __wd_stdlib.rawget(ge, name)
+                if __wd_stdlib.type(g) == 'function' then return g end
+            end
+        end
+        return nil
+    end
+    -- - getgc() snapshot (ALL live objects; the scan filters to lclosures) or nil. capture BEFORE the hub - \\
+    -- - loads so the detective scans loader-era closures only → no false-ban on hub closures (loadstring+newcclosure). - \\
+    local __sealed_capture_gc_snapshot = function()
+        local getgc_fn = __wd_resolve('getgc')
+        if __wd_stdlib.type(getgc_fn) ~= 'function' then return nil end
+        local ok, objs = __wd_stdlib.pcall(getgc_fn)
+        if ok and __wd_stdlib.type(objs) == 'table' then return objs end
+        return nil
+    end
+    -- - scan snapshot[from..to] for dumper closures → (ok, reason). do_yield → time-budget yield (30ms). - \\
+    local __sealed_scan_gc_range = function(snapshot, from, to, do_yield)
+        local stdlib = __wd_stdlib
+        local getconstants_fn = (stdlib.type(debug) == 'table' and stdlib.type(debug.getconstants) == 'function') and debug.getconstants or __wd_resolve('getconstants')
+        if stdlib.type(getconstants_fn) ~= 'function' then return true end
+        local __islclosure_fn = (stdlib.type(islclosure) == 'function') and islclosure or nil
+        local __os    = stdlib.rawget(_G, 'os')
+        local __clock = (stdlib.type(__os) == 'table' and stdlib.type(__os.clock) == 'function') and __os.clock or nil
+        local __batch_t0 = __clock and __clock() or 0
+        local __scanned  = 0
+        local __n = #snapshot
+        if to > __n then to = __n end
+        for __gi = from, to do
+            local obj = snapshot[__gi]
+            if stdlib.type(obj) == 'function' and (not __islclosure_fn or __islclosure_fn(obj)) then
+                __scanned = __scanned + 1
+                if do_yield then
+                    if __clock then
+                        if (__clock() - __batch_t0) >= 0.030 then stdlib.pcall(task.wait) ; __batch_t0 = __clock() end
+                    elseif __scanned % 1500 == 0 then
+                        stdlib.pcall(task.wait)
+                    end
+                end
+                local consts_ok, consts = stdlib.pcall(getconstants_fn, obj)
+                if consts_ok and stdlib.type(consts) == 'table' and #consts > 0 then
+                    local has_loadstring_id = false
+                    local has_dump_token    = false
+                    local has_writefile_id  = false
+                    local has_hookfunc_id   = false
+                    local has_aegis_marker  = false
+                    for _, c in stdlib.ipairs(consts) do
+                        if stdlib.type(c) == 'string' then
+                            local lc = c:lower()
+                            if not has_loadstring_id and (lc == 'loadstring' or lc:find('loadstring_', 1, true)) then has_loadstring_id = true end
+                            if not has_dump_token and (lc:find('_dump',  1, true) or lc:find('dump_', 1, true) or lc == 'dump' or lc:find('logs.txt', 1, true)) then has_dump_token = true end
+                            if not has_writefile_id and lc == 'writefile' then has_writefile_id = true end
+                            if not has_hookfunc_id and (lc == 'hookfunction' or lc == 'newcclosure') then has_hookfunc_id = true end
+                            if lc:find('lua_aegis', 1, true) or lc:find('luaegisinit', 1, true) or lc:find('aegis', 1, true) then has_aegis_marker = true; break end
+                        end
+                        if has_loadstring_id and has_dump_token and has_writefile_id and has_hookfunc_id and has_aegis_marker then break end
+                    end
+                    if not has_aegis_marker then
+                        if has_loadstring_id and has_dump_token    then return false, 'gc_dump_loadstring' end
+                        if has_writefile_id  and has_dump_token    then return false, 'gc_dump_writefile' end
+                        if has_hookfunc_id   and has_loadstring_id then return false, 'gc_hookfn_loadstring' end
+                    end
+                end
+            end
+        end
+        return true
+    end
+
 lua_aegis.bootstrapper.steps = {
 
     --#region ══╗ Step 0 — Sync Nodes ╔═════════════════════════════════════════════════════
@@ -4674,8 +4844,11 @@ lua_aegis.bootstrapper.steps = {
         local function __ts(__label)
 
             if not __ts_clock then return end
-            local __now = __ts_clock()
-            lua_aegis.dev.log('timing', string.format('%s +%.0fms', __label, (__now - __ts_prev) * 1000))
+            local __now  = __ts_clock()
+            local __line = string.format('%s +%.0fms', __label, (__now - __ts_prev) * 1000)
+            lua_aegis.dev.log('timing', __line)
+            -- - M1: mirror timing to operator console (testing sessions) — no-op normal session - \\
+            __emit_test('info', 'timing', __line)
             __ts_prev = __now
 
         end
@@ -4708,14 +4881,27 @@ lua_aegis.bootstrapper.steps = {
         -- - and loadstring is where the plaintext script source briefly exists in memory, so an     - \
         -- - attacker hook landing here is the most dangerous one to miss. fast_mode does NOT skip   - \
         -- - this sweep — only the pre-/start sweep is dropped in fast mode.                          - \
+        -- - WD: woven-secure (weave_g + wpl=false) → a loadstring-time dump is string-literal-inert     - \\
+        -- - offline, so the HEAVY getgc deep-scan moves to a DETECTIVE pass after handoff (script runs    - \\
+        -- - first, no freeze). here we run the fast pass + a CAPPED sync slice (in-frame catch, since     - \\
+        -- - frame-gap is skipped for woven) and HOLD a getgc snapshot captured now — before the hub loads - \\
+        -- - — so the detective scans loader-era closures only (no hub false-ban). non-woven keeps the     - \\
+        -- - full sync scan (its dump is NOT inert): byte-for-byte the original behavior.                  - \\
+        local __woven_secure = (ctx.weave_g ~= nil) and (ctx.weave_publish_legacy == false)
+        local __gc_snap = nil
         do
-            -- - FULL pass (no arg): the one place the getgc heap-dumper deep-scan runs — the last pass    - \\
-            -- - before decrypt, i.e. the only pass that guards the about-to-exist plaintext script source. - \\
-            -- - this scan is UNCHANGED from pre-diff; the gate + pre-/start getgc scans that were dropped  - \\
-            -- - ran before any plaintext existed, so they were pure freeze, not protection. time-budget-  - \\
-            -- - yielded (≥12ms → task.wait) so it never freezes a frame, and it runs BEFORE the frame-gap  - \\
-            -- - snapshot so it can't inflate that heuristic.                                               - \\
-            local __pre_exec_ok, __pre_exec_reason = __sealed_gated_anti_tamper()
+            local __pre_exec_ok, __pre_exec_reason
+            if __woven_secure then
+                __pre_exec_ok, __pre_exec_reason = __sealed_gated_anti_tamper(true)
+                if __pre_exec_ok then
+                    __gc_snap = __sealed_capture_gc_snapshot()
+                    if __gc_snap then
+                        __pre_exec_ok, __pre_exec_reason = __sealed_scan_gc_range(__gc_snap, 1, 400, false)
+                    end
+                end
+            else
+                __pre_exec_ok, __pre_exec_reason = __sealed_gated_anti_tamper()
+            end
             __ts('anti_tamper_full')
             if not __pre_exec_ok then
                 lua_aegis.dev.log('security', 'FATAL pre-exec: ' .. stdlib.tostring(__pre_exec_reason))
@@ -4918,6 +5104,30 @@ lua_aegis.bootstrapper.steps = {
             task.spawn(__script_function, ctx.cdn_key, __uw_fn)
         else
             task.spawn(__script_function, ctx.cdn_key)
+        end
+
+        -- - WD: woven-secure DETECTIVE tail — scan the HELD pre-exec snapshot[401..end] (loader-era      - \\
+        -- - closures only → no hub false-ban) off the critical path. dump is string-literal-inert offline, - \\
+        -- - so a late catch still bans (tamper type 5 + crash + HWID/user blacklist) without the source    - \\
+        -- - being usable. gate on __uw_fn (script ACTUALLY ran woven) — decode-fail → broken script, skip. - \\
+        -- - captures only __snap + __uk (not ctx) to avoid keeping the enclosing scope alive.              - \\
+        if __gc_snap and __uw_fn and (ctx.weave_publish_legacy == false) then
+            local __snap = __gc_snap
+            local __uk   = ctx.user_key
+            local __detective = function()
+                local __ok, __reason = __sealed_scan_gc_range(__snap, 401, #__snap, true)
+                if not __ok then
+                    lua_aegis.security.feed_troll_if_loadstring(__reason)
+                    lua_aegis.bootstrapper.__send_tamper_report(5, __uk)
+                    lua_aegis.security.crash_after(1.5)
+                    __sealed_kick_by_key('anti_tamper')
+                end
+            end
+            if stdlib.type(task.delay) == 'function' then
+                stdlib.pcall(task.delay, 4, __detective)
+            else
+                stdlib.pcall(task.spawn, __detective)
+            end
         end
 
         return true
@@ -5594,7 +5804,10 @@ lua_aegis.bootstrapper.run = function()
     -- - PINNED-HWID: load the stored device pin (canonical __hwid from a previous run) BEFORE /init - \\
     -- - so __auth_init can replay it as body.h. nil → first run / unsupported executor → server uses - \\
     -- - the live header. hwid.set() (post-/init) overwrites this with the canonical value + re-pins.  - \\
+    -- - M1: time read_pin (257 UGS calls for returning users) → operator console. dev/testing only. - \\
+    local __pin_t0      = (type(os) == 'table' and type(os.clock) == 'function') and os.clock() or nil
     ctx.device_pin      = __sealed_hwid_read_pin and __sealed_hwid_read_pin() or nil
+    if __pin_t0 then __emit_test('info', 'timing', string.format('read_pin +%.0fms', (os.clock() - __pin_t0) * 1000)) end
     ctx.local_hwid      = ctx.device_pin or __sealed_hwid_get()
     ctx.auth_start_time = os.clock()
 

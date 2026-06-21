@@ -86,21 +86,32 @@ function luaBufferDecrypt(encoded: string, key: string): Uint8Array | null {
   const plen = (((ru(11) << 24) | (ru(12) << 16) | (ru(13) << 8) | ru(14)) >>> 0)
   if (frameLen < plen + 17) return null
 
-  let acc = 0x61ae
-  for (let i = 0; i < 15 + plen; i++) {
-    acc = ((((acc << 1) | (acc >>> 15)) & 0xffff) ^ ru(i) ^ SBOX[i & 0xff]) >>> 0
-  }
-  acc = acc & 0xffff
-  const given = (((ru(15 + plen) << 8) | ru(16 + plen)) >>> 0) & 0xffff
-  if (acc !== given) return null
-
+  // - O1 FUSED MIRROR: key schedule first, then ONE pass = checksum fold + inline keystream (RC4), - \\
+  // - then compare, then XOR. mirrors the fused Lua buffer path exactly (genStream inlined). == ref - \\
+  // - (which still uses the separate-pass genStream) PROVES the fusion is byte-identical.            - \\
   const keyBytes = Array.from(new TextEncoder().encode(key))
   const composite = keyBytes.slice()
   for (let i = 1; i <= 8; i++) {
     composite[keyBytes.length + i - 1] = salt[i - 1] ^ keyBytes[(i - 1) % keyBytes.length]
   }
   const state = keySchedule(composite)
-  const keystream = genStream(state, plen)
+
+  const keystream = new Array<number>(plen)
+  let si = 0, sj = 0
+  let acc = 0x61ae
+  for (let i = 0; i <= 14; i++) {
+    acc = ((((acc << 1) | (acc >>> 15)) & 0xffff) ^ ru(i) ^ SBOX[i & 0xff]) >>> 0
+  }
+  for (let n = 1; n <= plen; n++) {
+    si = (si + 1) & 0xff
+    sj = (sj + state[si] + SBOX[si]) & 0xff
+    const t = state[si]; state[si] = state[sj]; state[sj] = t
+    keystream[n - 1] = state[(state[si] + state[sj]) & 0xff] ^ SBOX[(si + sj) & 0xff]
+    acc = ((((acc << 1) | (acc >>> 15)) & 0xffff) ^ ru(14 + n) ^ SBOX[(14 + n) & 0xff]) >>> 0
+  }
+  acc = acc & 0xffff
+  const given = (((ru(15 + plen) << 8) | ru(16 + plen)) >>> 0) & 0xffff
+  if (acc !== given) return null
 
   const out = new Uint8Array(plen)
   for (let i = 1; i <= plen; i++) out[i - 1] = (ru(14 + i) ^ keystream[i - 1]) & 0xff

@@ -217,7 +217,7 @@ export async function dispatch_panel_action(
 /**
  * @description deliver the loader script for a specific key (by user_id). mirrors the old
  *   get_script.button body but targets the chosen key and threads its user_id into the Mobile Copy
- *   button so the modal pulls the SAME key.
+ *   button so the copy message pulls the SAME key.
  * @param {panel_interaction} interaction
  * @param {panel_ctx} ctx
  * @param {string} identifier

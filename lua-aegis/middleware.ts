@@ -72,12 +72,14 @@ const __is_api_path = (p: string): boolean =>
 // -   /scripts/v4/req/*   — bootstrap modules the loader re-fetches from the resolved node            - \\
 // -   /ws/session/*       — heartbeat WebSocket upgrade                                                - \\
 // -   /server/sync        — node list + clock skew (entry point to node selection)                    - \\
-// - nothing else (dashboard / marketing / /api/v3 / login) is reachable on an auth host.              - \\
+// -   /api/v3/keys/check  — public SDK key pre-flight (signed + rate-limited + read-only), geo-routed  - \\
+// - nothing else (dashboard / marketing / other /api/v3 / login) is reachable on an auth host.        - \\
 const __is_auth_path = (p: string): boolean =>
   p.startsWith('/api/v9/')         ||
   p.startsWith('/scripts/v4/req/') ||
   p.startsWith('/ws/session/')     ||
-  p === '/server/sync'
+  p === '/server/sync'             ||
+  p === '/api/v3/keys/check'
 
 // - docs subdomain owns the public documentation site rooted at /docs. - \\
 const __is_docs_path = (p: string): boolean =>
