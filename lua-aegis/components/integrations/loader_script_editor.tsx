@@ -1,24 +1,24 @@
 'use client'
 
-// - editable Luau code field for the per-panel loader override. a transparent <textarea> sits on top  - \\
-// - of a Shiki-highlighted layer (same font metrics), so the user types plain text while live Luau     - \\
-// - colors render underneath. Geist Mono via the .font-geist-mono utility. dark surface matches the    - \\
-// - docs code blocks. lazy-loaded by the Manage page (next/dynamic, ssr:false) to keep Shiki off other - \\
-// - routes.                                                                                            - \\
+// - editable Luau code field for the per-panel loader override. styled to match the surrounding HeroUI - \\
+// - text inputs (same translucent surface + border + focus ring) — the ONLY difference from a plain    - \\
+// - textarea is the Geist Mono font + live Luau syntax colors. a transparent <textarea> sits on top of - \\
+// - a Shiki-highlighted layer with identical metrics so typing stays in sync. dual-theme (light + dark) - \\
+// - colors are keyed off the <html> theme class via CSS variables (see loader-editor.style.css). lazy- - \\
+// - loaded by the Manage page (next/dynamic, ssr:false) to keep Shiki off other routes.                - \\
 
 import { useState, useEffect, useRef, useCallback } from 'react'
 import type { Highlighter }                         from 'shiki'
-import { CopyButton }                               from '@/components/docs/copy_button'
 
 // - Shiki highlighter is a singleton across every editor instance + survives remounts. created lazily   - \\
-// - on first mount; only the luau grammar + one theme are pulled in.                                    - \\
+// - on first mount; only the luau grammar + the two github themes are pulled in.                        - \\
 let __hl_promise: Promise<Highlighter> | null = null
 
 function __get_highlighter(): Promise<Highlighter> {
 
   if (!__hl_promise) {
     __hl_promise = import('shiki').then(({ createHighlighter }) =>
-      createHighlighter({ themes: ['github-dark-default'], langs: ['luau'] }),
+      createHighlighter({ themes: ['github-dark-default', 'github-light-default'], langs: ['luau'] }),
     )
   }
 
@@ -28,8 +28,6 @@ function __get_highlighter(): Promise<Highlighter> {
 
 // - above this size we skip live highlighting and show plain text — keeps very large pastes responsive. - \\
 const __highlight_cap = 60_000
-
-const __theme = 'github-dark-default'
 
 /**
  * @description escape a raw string into HTML so the un-highlighted fallback can't inject markup.
@@ -42,8 +40,9 @@ function __escape_html(s: string): string {
 
 /**
  * @description render Luau source to an inner-HTML string (the `<code>` body, Shiki's outer `<pre>`
- *   wrapper stripped so it nests cleanly under our own pre). falls back to escaped plain text when the
- *   highlighter isn't ready yet or the input is too large.
+ *   wrapper stripped so it nests cleanly under our own pre). dual-theme: tokens carry --shiki-light /
+ *   --shiki-dark vars, resolved to a color by loader-editor.style.css. falls back to escaped plain text
+ *   when the highlighter isn't ready yet, the input is empty, or it's too large.
  * @param {Highlighter | null} hl
  * @param {string} code
  * @returns {string}
@@ -54,7 +53,11 @@ function __render_html(hl: Highlighter | null, code: string): string {
     return `<code>${__escape_html(code)}</code>`
   }
 
-  const html = hl.codeToHtml(code, { lang: 'luau', theme: __theme })
+  const html = hl.codeToHtml(code, {
+    lang        : 'luau',
+    themes      : { light: 'github-light-default', dark: 'github-dark-default' },
+    defaultColor: false,
+  })
   return html.replace(/^<pre[^>]*>/, '').replace(/<\/pre>$/, '')
 
 }
@@ -66,8 +69,9 @@ interface LoaderScriptEditorProps {
 }
 
 /**
- * @description editable Luau loader editor with live syntax colors. controlled component — `value` /
- *   `onChange` mirror a textarea. highlighting is debounced so typing stays smooth.
+ * @description editable Luau loader editor with live syntax colors, skinned like the adjacent text
+ *   inputs. controlled component — `value` / `onChange` mirror a textarea. highlighting is debounced so
+ *   typing stays smooth.
  * @param {LoaderScriptEditorProps} props
  * @returns {JSX.Element}
  */
@@ -121,42 +125,31 @@ export function LoaderScriptEditor({ value, onChange, placeholder }: LoaderScrip
   }, [onChange])
 
   // - shared metrics: textarea + highlight layer MUST match exactly or the colors drift off the text. - \\
-  const __metrics = 'font-geist-mono text-[12px] leading-[1.6] px-3.5 py-3 whitespace-pre-wrap break-words'
+  const __metrics = 'font-geist-mono text-[12px] leading-[1.6] px-3 py-2 whitespace-pre-wrap break-words'
 
   return (
-    <div className="overflow-hidden rounded-lg border border-foreground/10 bg-[oklch(0.18_0_0)]">
+    <div className="relative w-full overflow-hidden rounded-lg border border-foreground/10 bg-foreground/[0.06] transition-colors focus-within:border-foreground/25">
 
-      {/* header — luau chip + copy */}
-      <div className="flex h-9 items-center justify-between border-b border-foreground/10 pl-3.5 pr-2">
-        <div className="flex items-center gap-2 text-zinc-400">
-          <span className="h-2 w-2 rounded-full bg-[#00a2ff]" />
-          <span className="font-geist-mono text-[12px] tracking-tight">luau</span>
-        </div>
-        <CopyButton text={value} variant="dark" />
-      </div>
-
-      {/* edit area — pre (colors) behind, transparent textarea on top */}
-      <div className="relative">
-        <pre
-          aria-hidden ="true"
-          className   ={`absolute inset-0 m-0 overflow-hidden pointer-events-none text-zinc-200 [&_code]:bg-transparent ${__metrics}`}
-          style       ={{ tabSize: 2 }}
-          {...(value
-            ? { dangerouslySetInnerHTML: { __html: html } }
-            : { children: <span className="text-zinc-600">{placeholder ?? ''}</span> })}
-        />
-        <textarea
-          ref         ={ta_ref}
-          value       ={value}
-          onChange    ={on_input}
-          spellCheck  ={false}
-          autoCorrect ="off"
-          autoCapitalize="off"
-          aria-label  ="Loader script"
-          className   ={`relative block w-full min-h-[7rem] resize-none bg-transparent text-transparent caret-zinc-200 outline-none overflow-hidden selection:bg-sky-400/25 ${__metrics}`}
-          style       ={{ tabSize: 2 }}
-        />
-      </div>
+      {/* color layer behind, transparent textarea on top */}
+      <pre
+        aria-hidden ="true"
+        className   ={`loader-editor-hl absolute inset-0 m-0 overflow-hidden pointer-events-none text-foreground/90 [&_code]:bg-transparent ${__metrics}`}
+        style       ={{ tabSize: 2 }}
+        {...(value
+          ? { dangerouslySetInnerHTML: { __html: html } }
+          : { children: <span className="text-foreground/30">{placeholder ?? ''}</span> })}
+      />
+      <textarea
+        ref         ={ta_ref}
+        value       ={value}
+        onChange    ={on_input}
+        spellCheck  ={false}
+        autoCorrect ="off"
+        autoCapitalize="off"
+        aria-label  ="Loader script"
+        className   ={`relative block w-full min-h-[7rem] resize-none bg-transparent text-transparent caret-foreground outline-none overflow-hidden selection:bg-sky-400/25 ${__metrics}`}
+        style       ={{ tabSize: 2 }}
+      />
 
     </div>
   )

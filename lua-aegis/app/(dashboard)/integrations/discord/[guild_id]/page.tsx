@@ -754,15 +754,16 @@ function PanelCard({
       </div>
 
       {/* auto role sync — whitelist grants the buyer role, unwhitelist removes it. off keeps the manual button flow. */}
-      <div className="flex items-center justify-between gap-3 rounded-lg bg-foreground/[0.03] px-3 py-2.5">
-        <div className="flex flex-col gap-0.5 min-w-0">
-          <span className="text-[12px] text-foreground/75">Auto Add/Delete Role</span>
-          <span className="text-[10.5px] text-foreground/40 leading-snug">Whitelist grants the buyer role · Unwhitelist removes it.</span>
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex flex-col gap-1 min-w-0">
+          <label className="text-[11px] text-foreground/50">Auto Add/Delete Role</label>
+          <span className="text-[11px] text-foreground/35 leading-snug">Whitelist grants the buyer role · Unwhitelist removes it.</span>
         </div>
         <Switch
           isSelected={!!eff('auto_role_sync')}
           onChange  ={(v) => on_change({ auto_role_sync: v })}
           size      ="sm"
+          className ="shrink-0"
           aria-label="Auto add or delete buyer role on whitelist changes"
         >
           <Switch.Control><Switch.Thumb /></Switch.Control>

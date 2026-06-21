@@ -1,0 +1,5 @@
+/* - Luau loader editor — resolve Shiki's dual-theme token vars to a color based on the active     - */
+/* - <html> theme class. tokens carry --shiki-light / --shiki-dark (defaultColor:false); untokenized - */
+/* - text falls back to currentColor (the pre's text-foreground/90).                                 - */
+html.dark  .loader-editor-hl span { color: var(--shiki-dark, currentColor); }
+html.light .loader-editor-hl span { color: var(--shiki-light, currentColor); }

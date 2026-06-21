@@ -4,6 +4,7 @@
 /* - feature styles split into ./styles/*.style.css. keep every @import at the very top of this - */
 /* - file (CSS requires it) and in this order — the cascade matches the old single globals.css.  - */
 @import "./styles/fonts.style.css";
+@import "./styles/loader-editor.style.css";
 @import "./styles/dot-loader.style.css";
 @import "./styles/error-pages.style.css";
 @import "./styles/theme.style.css";
