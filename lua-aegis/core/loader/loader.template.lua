@@ -1001,18 +1001,12 @@ lua_aegis.ak1.sbox = (function()
 
 end)()
 
--- - cooperative yield for heavy decrypt loops: spreads a big blob across frames so the 30s watchdog  - \\
--- - never fires. TIME-BUDGETED (parks a frame only after >=12ms compute) → even cadence, no "patah2"  - \\
--- - stutter. output BYTE-IDENTICAL; the XOR loop never calls __yield; os.clock absent → always-yield. - \\
-lua_aegis.ak1.__yield_clock = (type(os) == 'table' and type(os.clock) == 'function') and os.clock or nil
-lua_aegis.ak1.__yield_last  = 0
-lua_aegis.ak1.__yield = function()
-    local __clk = lua_aegis.ak1.__yield_clock
-    if not __clk then pcall(task.wait) ; return end
-    if (__clk() - lua_aegis.ak1.__yield_last) < 0.012 then return end
-    pcall(task.wait)
-    lua_aegis.ak1.__yield_last = __clk()
-end
+-- - cooperative yield DISABLED: task.wait parks a WHOLE frame, so on a low-FPS client (5-15 FPS) each - \\
+-- - yield costs 66-200ms → a "smooth" chunked decrypt actually balloons wall-time AND still stutters.  - \\
+-- - realistic blobs (<2MB) decrypt fully sync in <1s (far under the 30s watchdog), and a sync decrypt   - \\
+-- - keeps the plaintext window TIGHTER (no yield mid-assembly). output BYTE-IDENTICAL. kept as a no-op  - \\
+-- - so every existing encrypt/decrypt call site stays valid with zero edits.                            - \\
+lua_aegis.ak1.__yield = function() end
 
 -- - Luau `buffer` (C-backed bytes), captured once as a local. enables decrypt_b64's fast-path:      - \\
 -- - string.byte decode + buffer.tostring assembly = byte-identical, ~20x less GC. absent → Lua table - \\
@@ -2578,12 +2572,8 @@ lua_aegis.security.anti_tamper = function(__fast)
             local gc_ok, gc_objects = stdlib.pcall(getgc_fn)
             if gc_ok and stdlib.type(gc_objects) == 'table' then
                 local fn_scan_count = 0
-                -- - cooperative yield, TIME-BUDGETED: this getgc deep-scan is the biggest sync stall in - \
-                -- - the sweep. park a frame only after >30ms compute (fewer hitches at low load-FPS); a - \
-                -- - light heap → 0 yields → 0 added time. detection unchanged; sync if os.clock absent. - \
-                local __os        = stdlib.rawget(_G, 'os')
-                local __clock     = (stdlib.type(__os) == 'table' and stdlib.type(__os.clock) == 'function') and __os.clock or nil
-                local __batch_t0  = __clock and __clock() or 0
+                -- - SYNC scan: the per-30ms task.wait yield was removed — frame-parking on a low-FPS - \\
+                -- - client added wall-time + the "patah2" stutter. one short sync pass (cap 3000) now. - \\
                 -- - numeric for over the array part: getgc(true) returns a dense array, so a plain - \
                 -- - 1..#n loop skips the pairs() hash-iterator overhead on a heap of tens of thousands - \
                 -- - of objects. same objects, same order, same verdict — pure constant-factor speedup.  - \
@@ -2593,16 +2583,7 @@ lua_aegis.security.anti_tamper = function(__fast)
                     local obj = gc_objects[__gi]
                     if stdlib.type(obj) == 'function' and (not __islclosure_fn or __islclosure_fn(obj)) then
                         fn_scan_count = fn_scan_count + 1
-                        -- - yield to draw a frame: time-budgeted when os.clock exists, else fixed-count - \\
-                        -- - fallback (executors that stub os → __clock nil would otherwise full-sync). - \\
-                        if __clock then
-                            if (__clock() - __batch_t0) >= 0.030 then
-                                stdlib.pcall(task.wait)
-                                __batch_t0 = __clock()
-                            end
-                        elseif fn_scan_count % 1500 == 0 then
-                            stdlib.pcall(task.wait)
-                        end
+                        -- - no yield: sync scan (frame-parking removed; see SYNC note above) - \\
                         local consts_ok, consts = stdlib.pcall(getconstants_fn, obj)
                         if consts_ok and stdlib.type(consts) == 'table' and #consts > 0 then
                             local has_loadstring_id = false
@@ -4887,20 +4868,19 @@ lua_aegis.bootstrapper.steps = {
         -- - frame-gap is skipped for woven) and HOLD a getgc snapshot captured now — before the hub loads - \\
         -- - — so the detective scans loader-era closures only (no hub false-ban). non-woven keeps the     - \\
         -- - full sync scan (its dump is NOT inert): byte-for-byte the original behavior.                  - \\
-        local __woven_secure = (ctx.weave_g ~= nil) and (ctx.weave_publish_legacy == false)
+        -- - getgc heavy-scan DEFERRED for ALL scripts (was woven-only): the fast hook-detection pass    - \\
+        -- - (loadstring/load hooks, swap-detection, iscclosure — the primary dump vectors) runs sync     - \\
+        -- - here; the HEAVY getgc deep-scan moves to the post-handoff DETECTIVE (below) so it never       - \\
+        -- - freezes the "Executing script" frame. a capped [1..400] sync slice is an in-frame catch       - \\
+        -- - before exec, and the held snapshot lets the detective sweep the rest after handoff.           - \\
         local __gc_snap = nil
         do
-            local __pre_exec_ok, __pre_exec_reason
-            if __woven_secure then
-                __pre_exec_ok, __pre_exec_reason = __sealed_gated_anti_tamper(true)
-                if __pre_exec_ok then
-                    __gc_snap = __sealed_capture_gc_snapshot()
-                    if __gc_snap then
-                        __pre_exec_ok, __pre_exec_reason = __sealed_scan_gc_range(__gc_snap, 1, 400, false)
-                    end
+            local __pre_exec_ok, __pre_exec_reason = __sealed_gated_anti_tamper(true)
+            if __pre_exec_ok then
+                __gc_snap = __sealed_capture_gc_snapshot()
+                if __gc_snap then
+                    __pre_exec_ok, __pre_exec_reason = __sealed_scan_gc_range(__gc_snap, 1, 400, false)
                 end
-            else
-                __pre_exec_ok, __pre_exec_reason = __sealed_gated_anti_tamper()
             end
             __ts('anti_tamper_full')
             if not __pre_exec_ok then
@@ -5106,12 +5086,12 @@ lua_aegis.bootstrapper.steps = {
             task.spawn(__script_function, ctx.cdn_key)
         end
 
-        -- - WD: woven-secure DETECTIVE tail — scan the HELD pre-exec snapshot[401..end] (loader-era      - \\
-        -- - closures only → no hub false-ban) off the critical path. dump is string-literal-inert offline, - \\
-        -- - so a late catch still bans (tamper type 5 + crash + HWID/user blacklist) without the source    - \\
-        -- - being usable. gate on __uw_fn (script ACTUALLY ran woven) — decode-fail → broken script, skip. - \\
-        -- - captures only __snap + __uk (not ctx) to avoid keeping the enclosing scope alive.              - \\
-        if __gc_snap and __uw_fn and (ctx.weave_publish_legacy == false) then
+        -- - DETECTIVE tail (now ALL scripts) — sweep the HELD pre-exec snapshot[401..end] (loader-era    - \\
+        -- - closures only, no hub false-ban) off the critical path, so the heavy getgc scan NEVER         - \\
+        -- - freezes the exec frame. a late catch still bans (tamper type 5 + crash + HWID/user            - \\
+        -- - blacklist); for non-woven the dumped source is obfuscated (Luraph) and the dumper is banned,  - \\
+        -- - so the small timing window is acceptable. captures only __snap + __uk (not ctx).              - \\
+        if __gc_snap then
             local __snap = __gc_snap
             local __uk   = ctx.user_key
             local __detective = function()
