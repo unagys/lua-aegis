@@ -1620,7 +1620,10 @@ do
             local __ok, __ge = pcall(getgenv)
             if __ok and type(__ge) == 'table' then __crypt = rawget(__ge, 'crypt') end
         end
-        local __hmac_fn = (type(__crypt) == 'table' and type(__crypt.hmac) == 'function') and __crypt.hmac or nil
+        local __hmac_fn  = (type(__crypt) == 'table' and type(__crypt.hmac) == 'function') and __crypt.hmac or nil
+        -- - many UNC executors (Potassium) return crypt.hmac as standard BASE64, not hex/raw — capture - \\
+        -- - the native base64 decoder so __native_hex can normalize that to hex (see below).            - \\
+        local __hmac_b64 = (type(__crypt) == 'table' and type(__crypt.base64decode) == 'function') and __crypt.base64decode or nil
         if __hmac_fn then
             local __purelua_hex = lua_aegis.hmac_sha256.hex
             local function __native_hex(key, msg)
@@ -1632,6 +1635,14 @@ do
                 -- - normalize to lowercase hex (native may emit hex or raw). - \\
                 if #r == 64 and r:match('^[0-9a-fA-F]+$') then return r:lower() end
                 if #r == 32 then return bytes_to_hex(r) end
+                -- - Potassium-style: crypt.hmac returns standard BASE64 (44 chars for SHA-256). decode →  - \\
+                -- - 32 raw bytes → hex. WITHOUT this the base64 return fell through to nil → the self-test - \\
+                -- - failed → native HMAC was silently rejected → pure-Lua HMAC everywhere = the weave     - \\
+                -- - __uw per-literal decode freeze. the byte-for-byte self-test below still guards it.     - \\
+                if __hmac_b64 then
+                    local __dok, __raw = pcall(__hmac_b64, r)
+                    if __dok and type(__raw) == 'string' and #__raw == 32 then return bytes_to_hex(__raw) end
+                end
                 return nil
             end
             -- - vectors: a 64-hex key (exercises the hex-decode path), a short raw key, an empty msg. - \\
