@@ -1062,7 +1062,15 @@ lua_aegis.ak1.wire_decode = function(wire_string)
 
 end
 
-lua_aegis.ak1.key_schedule = function(key_bytes)
+-- - LPH_NO_VIRTUALIZE: real macro injected by Luraph at build → wrapped crypt fns compile NATIVE      - \\
+-- - (NOT VM-virtualized) = ~100-470x faster on the hot 666K-iter blob decrypt loop (the 8-30s freeze). - \\
+-- - LPH_OBFUSCATED true at build → polyfill skipped + macro applied. raw/dev/luaparse fallback below    - \\
+-- - = identity so the un-obfuscated template still parses + runs. matches new.main.luau:29.             - \\
+if not LPH_OBFUSCATED then
+    LPH_NO_VIRTUALIZE = function(...) return ... end
+end
+
+lua_aegis.ak1.key_schedule = LPH_NO_VIRTUALIZE(function(key_bytes)
 
     -- - hoist hot refs out of the 1280-iter loop — byte-identical, fewer lookups - \
     local sbox = lua_aegis.ak1.sbox
@@ -1099,11 +1107,11 @@ lua_aegis.ak1.key_schedule = function(key_bytes)
     end
 
     return state
-end
+end)
 
 -- - yield_chunk (optional): when set, task.wait() every N iterations so a big keystream doesn't block - \\
 -- - the frame. nil (default — encrypt + small weave-key decrypt) = no yield = byte-identical output.  - \\
-lua_aegis.ak1.gen_stream = function(state, length, yield_chunk)
+lua_aegis.ak1.gen_stream = LPH_NO_VIRTUALIZE(function(state, length, yield_chunk)
 
     -- - pre-size the array part so the fill loop never rehashes a big keystream (Luau-only; {} fallback) - \\
     local output  = (type(table.create) == 'function') and table.create(length) or {}
@@ -1127,9 +1135,9 @@ lua_aegis.ak1.gen_stream = function(state, length, yield_chunk)
 
     return output
 
-end
+end)
 
-lua_aegis.ak1.checksum = function(bytes, length, yield_chunk)
+lua_aegis.ak1.checksum = LPH_NO_VIRTUALIZE(function(bytes, length, yield_chunk)
 
     -- - hoist hot refs — byte-identical - \
     local sbox   = lua_aegis.ak1.sbox
@@ -1151,7 +1159,7 @@ lua_aegis.ak1.checksum = function(bytes, length, yield_chunk)
 
     return band(accumulator, 0xffff)
 
-end
+end)
 
 lua_aegis.ak1.decrypt = function(encoded, key)
 
@@ -1258,7 +1266,7 @@ lua_aegis.ak1.encrypt = function(plaintext, key)
 end
 
 -- - decrypt a base64url AK1 blob → frame bytes → AK1 frame parse - \\
-lua_aegis.ak1.decrypt_b64 = function(encoded, key)
+lua_aegis.ak1.decrypt_b64 = LPH_NO_VIRTUALIZE(function(encoded, key)
 
     -- - FAST PATH (buffer + string.byte): byte-identical, no string-alloc loops. falls through to the - \\
     -- - pure-Lua table path when `buffer` is absent. buffer offsets are 0-indexed = table index − 1.   - \\
@@ -1454,7 +1462,7 @@ lua_aegis.ak1.decrypt_b64 = function(encoded, key)
     if cn > 0 then out_parts[#out_parts + 1] = string.char(__unpack(chunk, 1, cn)) end
     return table.concat(out_parts)
 
-end
+end)
 
 --#endregion ═══════════════════════════════════════════════════════════════════════════════
 --#region ══╗ HMAC-SHA256 ╔═════════════════════════════════════════════════════════════════
