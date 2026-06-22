@@ -1343,12 +1343,13 @@ export async function handle_finish(req: NextRequest, params: { slug: string }):
       if (member_state === 'not_member') {
         return enc(models.err_response('Join the Discord server to claim this key', 'DISCORD_SERVER_REQUIRED'), { status: 403 })
       }
-      // - transient 'unavailable' at CLAIM time (bot token flap / Discord 429/5xx/network) must not - \\
-      // - nuke a key the visitor already earned: they passed this exact gate at /start AND cleared   - \\
-      // - every checkpoint. allow-through + log. only a DEFINITIVE 'not_member' (handled above)      - \\
-      // - blocks here; /start stays fail-closed for first contact.                                   - \\
+      // - fail CLOSED on 'unavailable' at claim time. failing open would let a non-member who passed - \\
+      // - /start then LEFT the server ride a transient Discord blip (429 on the shared bot token /   - \\
+      // - 5xx, pinned ~30s by the member-cache) to mint a key — defeating the whole point of the     - \\
+      // - claim-time re-check. an honest member only sees a retryable 503 during the rare blip and    - \\
+      // - gets their key when they retry after Discord recovers.                                      - \\
       if (member_state !== 'member') {
-        console.log(`[ - REWARDS - ] discord member re-check unavailable at /finish, allowing (click=${click.click_token} guild=${r.discord_server_id})`)
+        return enc(models.err_response('Discord server membership could not be verified', 'DISCORD_SERVER_UNAVAILABLE'), { status: 503 })
       }
     }
 
@@ -1360,10 +1361,10 @@ export async function handle_finish(req: NextRequest, params: { slug: string }):
       if (tag_state === 'not_wearing') {
         return enc(models.err_response('Wear the Discord server tag to claim this key', 'DISCORD_TAG_REQUIRED'), { status: 403 })
       }
-      // - transient 'unavailable' at claim time -> allow-through + log (same rationale as the member - \\
-      // - re-check above). definitive 'not_wearing' still blocks; /start stays strict.               - \\
+      // - fail CLOSED on 'unavailable' (same rationale as the member re-check above): a transient    - \\
+      // - blip must not let a non-tag-wearer claim. honest wearers get a retryable 503, not a key.    - \\
       if (tag_state !== 'wearing') {
-        console.log(`[ - REWARDS - ] discord tag re-check unavailable at /finish, allowing (click=${click.click_token} guild=${r.discord_server_id})`)
+        return enc(models.err_response('Discord server tag could not be verified', 'DISCORD_SERVER_UNAVAILABLE'), { status: 503 })
       }
     }
 
