@@ -14,11 +14,11 @@ import * as reward_postbacks         from '@core/database/dal/reward_postbacks'
 // - "trust the redirect" (no-op verify). The modal exposes only the Advanced toggle for Lootlabs.       - \\
 // -                                                                                                      - \\
 // - RACE: visitor return-redirect can land BEFORE Lootlabs's S2S postback. mitigated by polling           - \\
-// - up to 8s — first iteration hits the common case; subsequent iterations cover the race where           - \\
+// - up to 20s — first iteration hits the common case; subsequent iterations cover the race where          - \\
 // - the redirect won by a few hundred ms.                                                                  - \\
 
 const __postback_ttl_ms      = 10 * 60 * 1000
-const __postback_wait_ms     = 8000
+const __postback_wait_ms     = 20000
 const __postback_poll_step_ms = 500
 
 const __url_encryptor_endpoint = 'https://creators.lootlabs.gg/api/public/url_encryptor'

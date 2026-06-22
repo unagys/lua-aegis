@@ -5,6 +5,8 @@ import type { reward_click_row,
               reward_signal_mode }  from '@/models/db'
 import { hmac_verify, sha256 }     from '@core/crypto/hash'
 import * as env                     from '@/lib/env'
+import { normalize_browser,
+         detect_device_type }       from '@core/integrations/rewards/ua_detect'
 
 // - userscript-bypass defense (server-side half). 8 probes evaluated at /ads/callback time. - \\
 // - matches /learned/planned/06-anti-bypass.md §"Server-side probes". the 10 CLIENT-side      - \\
@@ -36,10 +38,13 @@ export interface defense_verdict {
 // - SOFT thresholds tuned per doc 06. aggregate sum ≥ 0.85 → block. - \\
 const __soft_block_threshold = 0.85
 
-// - session-window bounds. doc 06 spec: [4s, 30min] is a wide-enough human band that even a    - \\
-// - cautious legit user lands inside it.                                                        - \\
+// - session-window bounds. lower bound 4s stays the anti-replay floor. upper bound raised to     - \\
+// - 70min to align with the in_progress -> abandoned janitor (reward-janitor __STALE_CUTOFF_S =   - \\
+// - 70*60); below that the janitor is the single source of truth for 'too slow'. the old 30min    - \\
+// - cap false-positived slow / multi-checkpoint mobile users whose elapsed time is cumulative     - \\
+// - from started_at across every checkpoint.                                                       - \\
 const __session_min_ms = 4 * 1000
-const __session_max_ms = 30 * 60 * 1000
+const __session_max_ms = 70 * 60 * 1000
 
 // - time-on-provider min. < 2s between /step redirect and /callback is impossible for a real - \\
 // - ad watch. lower-bound only so legit users who close the tab quickly still pass other probes. - \\
@@ -58,13 +63,14 @@ export async function evaluate_signals(input: {
   checkpoint    : reward_checkpoint_row
   click         : reward_click_row
   request_ip_hash: string                  // - hashed at the callback handler via hash_ip() - \\
+  request_ip_prefix_hash ?: string         // - /24-or-/64 prefix hash for sv-ip-binding (no FP on legacy rows) - \\
   expected_sig ?: string                   // - the HMAC the URL should carry; from the caller (P2.12) - \\
   callback_sig ?: string                   // - the HMAC the URL actually carried; from req.searchParams - \\
   enforce      ?: boolean                  // - per-checkpoint posture override; see shadow_mode below - \\
 
 }): Promise<defense_verdict> {
 
-  const { req, reward, checkpoint, click, request_ip_hash, expected_sig, callback_sig, enforce } = input
+  const { req, reward, checkpoint, click, request_ip_hash, request_ip_prefix_hash, expected_sig, callback_sig, enforce } = input
   const probes: probe_result[] = []
 
   // - shadow_mode: every probe runs + logs, but block is forced false in shadow. the CALLER owns - \\
@@ -108,13 +114,17 @@ export async function evaluate_signals(input: {
   // sv-ip-binding — client IP at /callback must match the hash captured at /start
   // ============================================================================
   {
-    const triggered = click.ip_hash != null && click.ip_hash !== request_ip_hash
+    // - prefix-binding (/24 v4, /64 v6): compare the stored start-time prefix hash from the         - \\
+    // - fingerprint jsonb, not the exact ip_hash, so mobile CGNAT churn doesn't false-positive.     - \\
+    // - legacy rows with no stored prefix -> probe passes (no FP). exact ip stays elsewhere.        - \\
+    const __stored_prefix = (click.fingerprint as { ipp?: string } | null)?.ipp ?? null
+    const triggered       = __stored_prefix != null && request_ip_prefix_hash != null && __stored_prefix !== request_ip_prefix_hash
     probes.push({
       probe_id     : 'sv-ip-binding',
       mode         : 'hard',
       triggered,
       score_contrib: 0,
-      raw          : { expected: click.ip_hash, got: request_ip_hash },
+      raw          : { has_stored: __stored_prefix != null, matches: !triggered },
     })
   }
 
@@ -182,11 +192,14 @@ export async function evaluate_signals(input: {
   // - tolerance: missing ua_hash on the click row (legacy or unflagged path) = probe passes —      - \\
   // -   no false positive when feature was rolled out post-row.                                     - \\
   {
-    const ua_now           = req.headers.get('user-agent')          ?? ''
-    const platform_now     = req.headers.get('sec-ch-ua-platform')  ?? ''
-    const ua_hash_now      = (await sha256(`${ua_now}|${platform_now}`)).slice(0, 16)
+    const ua_now           = req.headers.get('user-agent') ?? ''
+    const fam_now          = normalize_browser(ua_now) ?? 'unknown'
+    const dev_now          = detect_device_type(ua_now)
+    const ua_hash_now      = 'v2:' + (await sha256(`${fam_now}|${dev_now}`)).slice(0, 16)
     const ua_hash_then     = click.ua_hash ?? ''
-    const triggered        = ua_hash_then !== '' && ua_hash_now !== ua_hash_then
+    // - only compare normalized ('v2:') hashes. rows stamped with the pre-normalization raw-UA hash   - \\
+    // - (no prefix, legacy or in-flight at deploy) are skipped so the format change doesn't FP them.  - \\
+    const triggered        = ua_hash_then.startsWith('v2:') && ua_hash_now !== ua_hash_then
     probes.push({
       probe_id     : 'sv-header-consistency',
       mode         : 'hard',
@@ -197,7 +210,7 @@ export async function evaluate_signals(input: {
   }
 
   // ============================================================================
-  // sv-session-window — flow time must be in [4s, 30min]
+  // sv-session-window — flow time must be in [4s, 70min]
   // ============================================================================
   {
     const elapsed_ms = Date.now() - new Date(click.started_at).getTime()

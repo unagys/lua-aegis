@@ -37,6 +37,7 @@ import { generate_hex_token,
          generate_script_key }              from '@core/integrations/rewards/key_gen'
 import { normalize_browser,
          detect_device_type }               from '@core/integrations/rewards/ua_detect'
+import { ip_prefix }                        from '@core/integrations/rewards/ip_prefix'
 import type { reward_row,
               reward_click_row,
               reward_checkpoint_row,
@@ -214,15 +215,24 @@ function slim_fingerprint(
 
 /**
  * @description compute the 16-hex-char UA hash used by sv-header-consistency probe. binds the
- *   visitor's (user-agent, sec-ch-ua-platform) tuple at /start and compares against the same
- *   hash computed at /callback. 16 bytes = 8 hash bits per char × 16 = 64 bits of UA fingerprint
- *   — collision-resistant at our scale, 92% smaller than persisting raw UA.
+ *   visitor's browser FAMILY + device class (normalized, not the raw UA) at /start and compares
+ *   against the same hash computed at /callback. normalizing kills the in-app-webview / "open in
+ *   browser" UA drift that false-positived honest mobile users, while a different browser family
+ *   or device class still flips the hash. 64 bits, ~92% smaller than persisting raw UA.
  * @param {string} ua        from req.headers.get('user-agent')
- * @param {string} platform  from req.headers.get('sec-ch-ua-platform')
- * @returns {Promise<string>} 16-hex-char prefix of sha256(`${ua}|${platform}`)
+ * @param {string} _platform unused — kept so the /start call site stays unchanged
+ * @returns {Promise<string>} 'v2:'-prefixed 16-hex-char prefix of sha256(`${family}|${device}`)
  */
-async function compute_ua_hash(ua: string, platform: string): Promise<string> {
-  return (await sha256(`${ua}|${platform}`)).slice(0, 16)
+async function compute_ua_hash(ua: string, _platform: string): Promise<string> {
+  // - normalize before hashing: bind browser FAMILY + device class, not the raw UA. provider lockers - \\
+  // - open in an in-app webview or 'open in browser' -> the raw UA string changes but the family +    - \\
+  // - device class don't, so this kills the webview FP while a totally different browser (Chrome ->   - \\
+  // - Firefox) or device class still flips the hash. /start and the /callback probe use the same      - \\
+  // - normalize_browser/detect_device_type helpers, so they agree by construction. the 'v2:' prefix   - \\
+  // - marks the normalized format so the probe can skip pre-deploy raw-UA hashes (no in-flight FP).   - \\
+  const __fam = normalize_browser(ua) ?? 'unknown'
+  const __dev = detect_device_type(ua)
+  return 'v2:' + (await sha256(`${__fam}|${__dev}`)).slice(0, 16)
 }
 
 /**
@@ -748,6 +758,11 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
   const __platform_now = req.headers.get('sec-ch-ua-platform')  ?? ''
   const ua_hash        = await compute_ua_hash(__ua_now, __platform_now)
 
+  // - prefix-level IP binding for the callback gate ONLY. stash the /24-or-/64 prefix hash in the  - \\
+  // - existing fingerprint jsonb (no migration). the exact ip_hash column above stays for          - \\
+  // - blacklist + cooldown. salted with __SESSION_SECRET so it is non-reversible.                  - \\
+  const __ip_prefix_hash = await hash_ip(ip_prefix(ip), __SESSION_SECRET())
+
   // - per-plan monthly visitor cap. PLAN_LIMITS[plan].registered_visitors caps the number of      - \\
   // - reward_clicks rows credited to owner_id within the current UTC month. HARD reject when at   - \\
   // - cap: new visitors see a generic "reward unavailable" error and the funnel won't proceed.    - \\
@@ -782,7 +797,7 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
     turnstile_ok   : turnstile_ok,
     discord_user_id: discord?.discord_id ?? null,
     ua_hash        : ua_hash,
-    fingerprint    : slim_fingerprint(fp_payload, __bot),
+    fingerprint    : { ...(slim_fingerprint(fp_payload, __bot) ?? {}), ipp: __ip_prefix_hash },
   })
 
   const resp: reward_start_response = {
@@ -944,15 +959,20 @@ export async function handle_callback_opaque(
     return redirect(req, `/ad-reward/${r.slug}?err=session_expired`)
   }
 
-  // - tuple-binding: ip_hash MUST match the value stamped at /start. previously the comment claimed   - \\
-  // - this but the check was missing — the callback handler accepted any IP. that let bypassers fire   - \\
-  // - callbacks from a different network than the one /s ran on. now enforced explicitly. set           - \\
-  // - REWARDS_IP_BINDING_OFF=1 to disable (only useful when ISP-NAT churn breaks legit visitors).        - \\
-  const current_ip_hash = await hash_ip(middleware.get_client_ip(req), __SESSION_SECRET())
+  // - tuple-binding: the visitor's NETWORK PREFIX (/24 v4, /64 v6) must match the value stamped at   - \\
+  // - /start. binding at the prefix instead of the exact host lets mobile CGNAT / LTE<->WiFi handoff  - \\
+  // - churn through host-octet changes WITHIN the same carrier, while a cross-network replay          - \\
+  // - (different carrier / VPN exit) still lands in a different prefix and is blocked. the exact      - \\
+  // - ip_hash is still computed below for evaluate_signals + adapter cross-checks, and stays the      - \\
+  // - blacklist/cooldown key elsewhere. legacy rows with no stored prefix fall through (PASS) — the   - \\
+  // - velocity floor + provider verify still gate them. set REWARDS_IP_BINDING_OFF=1 to disable.      - \\
+  const current_ip_hash    = await hash_ip(middleware.get_client_ip(req), __SESSION_SECRET())
+  const __cur_prefix_hash  = await hash_ip(ip_prefix(middleware.get_client_ip(req)), __SESSION_SECRET())
+  const __stored_prefix    = (click.fingerprint as { ipp?: string } | null)?.ipp ?? null
   if (
     process.env.REWARDS_IP_BINDING_OFF !== '1' &&
-    click.ip_hash &&
-    click.ip_hash !== current_ip_hash
+    __stored_prefix &&
+    __stored_prefix !== __cur_prefix_hash
   ) {
     await reward_clicks.click_update(click.id, { status: 'blocked', abandoned_at: new Date().toISOString() })
     return NextResponse.json(models.err_response('Origin mismatch', 'BLOCKED'), { status: 403 })
@@ -960,6 +980,27 @@ export async function handle_callback_opaque(
 
   const adapter = get_provider_adapter(cp.provider)
   if (!adapter) return NextResponse.json(models.err_response('Provider adapter missing', 'INTERNAL'), { status: 500 })
+
+  // - IDEMPOTENT REPLAY: a completion row for (click, checkpoint) is durable proof this checkpoint - \\
+  // - was ALREADY legitimately cleared (we only insert after a passing verify). on a refresh, a    - \\
+  // - back-button, or a provider double-fire the single-use proof is gone (Work.ink burned the     - \\
+  // - token, Linkvertise's 10s hash expired, the Lootlabs postback was consumed), so re-verifying  - \\
+  // - would falsely 'Verification failed' an honest user. when the row exists we skip probes +     - \\
+  // - verify and replay the same redirect the first pass produced. NO bypass: a replayer firing    - \\
+  // - captured tuples from another machine ran their OWN /start = a different click.id with no      - \\
+  // - prior row, so they fall through to the full ip-binding + defense + verify path unchanged.     - \\
+  // - no key is minted here (that's /finish, which re-counts rows independently), so replay grants  - \\
+  // - nothing new.                                                                                  - \\
+  const __already_done = await reward_completions.completion_exists(click.id, cp.id).catch(() => false)
+  if (__already_done) {
+    const __total = await reward_checkpoints.checkpoint_count(r.id)
+    if (cp.position < __total) {
+      const __next_done = await reward_checkpoints.checkpoint_at_position(r.id, cp.position + 1).catch(() => null)
+      const __next_qs   = __next_done?.provider ? `&np=${encodeURIComponent(__next_done.provider)}` : ''
+      return redirect(req, `/ad-reward/${r.slug}?cp=${cp.position}&total=${__total}${__next_qs}`)
+    }
+    return redirect(req, `/ad-reward/${r.slug}?ct=${encodeURIComponent(click.click_token)}`)
+  }
 
   // - P1.5: userscript-bypass defense (server-side probes). evaluate_signals runs all 8       - \\
   // - probes; we persist every row to reward_signal_log regardless of shadow mode so the      - \\
@@ -982,13 +1023,14 @@ export async function handle_callback_opaque(
     : (!__is_verified_checkpoint(cp) || __defense_mode === 'enforce')
   const verdict = await evaluate_signals({
     req,
-    reward         : r,
-    checkpoint     : cp,
+    reward                : r,
+    checkpoint            : cp,
     click,
-    request_ip_hash: current_ip_hash,
+    request_ip_hash       : current_ip_hash,
+    request_ip_prefix_hash: __cur_prefix_hash,
     expected_sig,
     callback_sig,
-    enforce        : __enforce_defense,
+    enforce               : __enforce_defense,
   })
 
   // - signal log policy (aggregate schema, migrations 061 + 063 + 066):                              - \\
@@ -1050,7 +1092,7 @@ export async function handle_callback_opaque(
   // -   Advanced (Postback API):                                                                   - \\
   // -     Lootlabs hits our /ads/postback/<owner_token> S2S after completion. requires a public    - \\
   // -     URL (won't reach a LAN IP from Lootlabs's server). verify_via_postback polls for the     - \\
-  // -     matching row up to 8s.                                                                    - \\
+  // -     matching row up to 20s.                                                                   - \\
   // -                                                                                                - \\
   // - so for Lootlabs we ONLY call the adapter (which polls postback) when Advanced is explicit.    - \\
   // - Basic-only Lootlabs = trust the encrypted redirect. owners can stack both for defence in      - \\
@@ -1301,8 +1343,12 @@ export async function handle_finish(req: NextRequest, params: { slug: string }):
       if (member_state === 'not_member') {
         return enc(models.err_response('Join the Discord server to claim this key', 'DISCORD_SERVER_REQUIRED'), { status: 403 })
       }
+      // - transient 'unavailable' at CLAIM time (bot token flap / Discord 429/5xx/network) must not - \\
+      // - nuke a key the visitor already earned: they passed this exact gate at /start AND cleared   - \\
+      // - every checkpoint. allow-through + log. only a DEFINITIVE 'not_member' (handled above)      - \\
+      // - blocks here; /start stays fail-closed for first contact.                                   - \\
       if (member_state !== 'member') {
-        return enc(models.err_response('Discord server membership could not be verified', 'DISCORD_SERVER_UNAVAILABLE'), { status: 503 })
+        console.log(`[ - REWARDS - ] discord member re-check unavailable at /finish, allowing (click=${click.click_token} guild=${r.discord_server_id})`)
       }
     }
 
@@ -1314,8 +1360,10 @@ export async function handle_finish(req: NextRequest, params: { slug: string }):
       if (tag_state === 'not_wearing') {
         return enc(models.err_response('Wear the Discord server tag to claim this key', 'DISCORD_TAG_REQUIRED'), { status: 403 })
       }
+      // - transient 'unavailable' at claim time -> allow-through + log (same rationale as the member - \\
+      // - re-check above). definitive 'not_wearing' still blocks; /start stays strict.               - \\
       if (tag_state !== 'wearing') {
-        return enc(models.err_response('Discord server tag could not be verified', 'DISCORD_SERVER_UNAVAILABLE'), { status: 503 })
+        console.log(`[ - REWARDS - ] discord tag re-check unavailable at /finish, allowing (click=${click.click_token} guild=${r.discord_server_id})`)
       }
     }
 

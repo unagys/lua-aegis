@@ -688,7 +688,13 @@ async function __collect_private_signals(): Promise<__signal_def[]> {
   if ('storage' in navigator && typeof navigator.storage.estimate === 'function') {
     try {
       const { quota = 0 } = await navigator.storage.estimate()
-      quota_low = quota > 0 && quota < 1_073_741_824
+      // - desktop: <1 GiB quota strongly implies incognito. mobile: a normal phone with little free   - \\
+      // - disk legitimately reports <1 GiB, so use a much lower floor that only real mobile incognito - \\
+      // - (quota capped to a small fraction) trips — kills the honest-low-disk-phone false positive.  - \\
+      // - real mobile incognito that clears this floor is still caught by the OPFS-exhaustion probe.  - \\
+      const __is_mobile = /Android|iPhone|iPad|iPod|Mobile|Silk|Kindle/i.test(navigator.userAgent)
+      const __floor     = __is_mobile ? 200 * 1024 * 1024 : 1_073_741_824
+      quota_low = quota > 0 && quota < __floor
     } catch { /* swallow */ }
   }
   out.push({ name: 'quota_low', weight: 1.00, fired: quota_low })
@@ -837,6 +843,13 @@ function __headless_signals(detected_fonts: string[]): { score: number; signals:
   const signals: string[] = []
   let   score             = 0
 
+  // - mobile / in-app webviews legitimately trip the desktop-Chrome heuristics below (they resolve   - \\
+  // - few of the Win/Mac probe fonts, navigator.plugins is empty, window.chrome.runtime is absent),  - \\
+  // - which false-flagged honest phone visitors as headless (few_fonts +3 + chrome_runtime_missing   - \\
+  // - +2 = 5 = block). gate those SOFT signals to non-mobile UAs; the HARD tells (webdriver,         - \\
+  // - HeadlessChrome / Phantom UA) still fire on every platform so real automation is unaffected.    - \\
+  const __is_mobile = /Android|iPhone|iPad|iPod|Mobile|Silk|Kindle/i.test(navigator.userAgent)
+
   // - navigator.webdriver === true (every automated browser) - \\
   if (navigator.webdriver) { signals.push('webdriver_flag'); score += 5 }
 
@@ -844,17 +857,19 @@ function __headless_signals(detected_fonts: string[]): { score: number; signals:
   if (/HeadlessChrome/i.test(navigator.userAgent)) { signals.push('headless_chrome_ua'); score += 5 }
   if (/PhantomJS|SlimerJS/i.test(navigator.userAgent)) { signals.push('phantomjs_ua'); score += 5 }
 
-  // - no fonts detected = likely headless (most VPS images strip system fonts) - \\
-  if (detected_fonts.length < 3) { signals.push('few_fonts'); score += 3 }
+  // - no fonts detected = likely headless (most VPS images strip system fonts). desktop-only: mobile - \\
+  // - legitimately resolves few of the Win/Mac probe fonts.                                          - \\
+  if (!__is_mobile && detected_fonts.length < 3) { signals.push('few_fonts'); score += 3 }
 
-  // - no plugins on Chrome (Chrome headless has 0 plugins) - \\
-  if (/Chrome/i.test(navigator.userAgent) && navigator.plugins.length === 0) {
+  // - no plugins on Chrome (Chrome headless has 0 plugins). desktop-only: mobile Chrome reports 0.   - \\
+  if (!__is_mobile && /Chrome/i.test(navigator.userAgent) && navigator.plugins.length === 0) {
     signals.push('chrome_no_plugins'); score += 2
   }
 
-  // - chrome.runtime missing on a Chrome UA = headless Chrome - \\
+  // - chrome.runtime missing on a Chrome UA = headless Chrome. desktop-only: mobile Chrome /          - \\
+  // - in-app webviews frequently lack it.                                                             - \\
   const w_chrome = (window as unknown as { chrome?: { runtime?: unknown } }).chrome
-  if (/Chrome/i.test(navigator.userAgent) && (!w_chrome || !w_chrome.runtime)) {
+  if (!__is_mobile && /Chrome/i.test(navigator.userAgent) && (!w_chrome || !w_chrome.runtime)) {
     signals.push('chrome_runtime_missing'); score += 2
   }
 

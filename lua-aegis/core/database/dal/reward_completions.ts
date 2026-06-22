@@ -43,6 +43,29 @@ export async function completion_count_by_click(click_id: string): Promise<numbe
 
 }
 
+/**
+ * @description does a completion row already exist for this exact (click, checkpoint) pair? a
+ *   present row is provider-grade proof the checkpoint was already cleared — it is ONLY ever
+ *   written after a passing verify — so the callback can short-circuit to idempotent PASS on a
+ *   refresh / provider double-fire instead of re-running a now-burned one-shot provider verify.
+ *   head-only count keyed on the UNIQUE(click_id, checkpoint_id) index (migration 046) — no rows.
+ * @param {string} click_id
+ * @param {string} checkpoint_id
+ * @returns {Promise<boolean>}
+ */
+export async function completion_exists(click_id: string, checkpoint_id: string): Promise<boolean> {
+
+  const { count, error } = await get_supabase()
+    .from('reward_completions')
+    .select('id', { count: 'exact', head: true })
+    .eq('click_id',     click_id)
+    .eq('checkpoint_id', checkpoint_id)
+
+  if (error) throw error
+  return (count ?? 0) > 0
+
+}
+
 // !!! WRITES !!! \\
 
 /**

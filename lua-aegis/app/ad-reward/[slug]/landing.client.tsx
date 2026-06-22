@@ -438,11 +438,11 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
     const ct = params.get('ct')
     if (!ct) return
 
-    // - strip ?ct= from the URL without reloading - \\
-    params.delete('ct')
-    const new_url = window.location.pathname + (params.toString() ? `?${params}` : '')
-    window.history.replaceState({}, '', new_url)
-
+    // - do NOT strip ?ct= here. if /b fails (network / 503) the session never lands and the result   - \\
+    // - modal never opens; keeping ?ct in the URL lets a refresh re-detect it and retry the claim.    - \\
+    // - it is stripped only after a successful issue (see the success effect). /finish is idempotent   - \\
+    // - (status 'completed' -> respond_with_existing) so a re-fire returns the SAME key, never a new   - \\
+    // - one — the re-claim is safe.                                                                     - \\
     set_result_ct(ct)
     set_result_err(null)
     set_result_code(null)
@@ -533,6 +533,13 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
   // - keying the guard by click_token means each token fires at most once per page load.                - \\
   const __finish_fired_for = useRef<string | null>(null)
 
+  // - latch set the moment a claim succeeds. the incognito gate effect depends on result_ct, which the - \\
+  // - success effect nulls — that re-fires the gate, and since the render key sorts 'incognito' above   - \\
+  // - 'result' a residual false-positive would throw the un-dismissable "open in a regular tab" wall    - \\
+  // - OVER the key the visitor just earned. once latched, the gate bails so a success can never be      - \\
+  // - re-blocked.                                                                                        - \\
+  const __claim_done = useRef(false)
+
   const do_finish = useCallback(async (captcha_token: string | null) => {
 
     if (!result_ct) return
@@ -593,6 +600,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
         return
       }
       set_result_phase('success')
+      __claim_done.current = true
 
       // - surface the freshly-issued key in the main table right away — the panel auto-advances to - \\
       // - the Get-Key view and /k isn't re-fetched, so add it to `keys` so the visitor doesn't lose it. - \\
@@ -644,6 +652,15 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
     const t = setTimeout(() => {
       set_result_open(false)
       set_result_ct(null)
+      // - claim succeeded: NOW strip ?ct= so a later refresh doesn't re-open the flow. deferred to     - \\
+      // - here (not mount) so a failed /b leaves ?ct= recoverable via refresh.                         - \\
+      if (typeof window !== 'undefined') {
+        const __p = new URLSearchParams(window.location.search)
+        if (__p.has('ct')) {
+          __p.delete('ct')
+          window.history.replaceState({}, '', window.location.pathname + (__p.toString() ? `?${__p}` : ''))
+        }
+      }
     }, 1000)
     return () => clearTimeout(t)
 
@@ -973,6 +990,8 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
 
     if (!boot) return
     if (!session) return
+    // - never re-run the incognito gate once a claim has succeeded — it would re-block over the key. - \\
+    if (__claim_done.current) return
     let cancelled = false
 
       ; (async () => {
@@ -996,7 +1015,10 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
           || engine_incognito.is_private
           || fp.webdriver
           || fp.headless.score >= 5
-        if (boot.block_incognito && looks_incognito) {
+        // - never pre-empt a return-to-claim trip: a visitor coming back with ?ct= already cleared    - \\
+        // - /start's incognito gate, so re-blocking here would hide the key they just earned behind    - \\
+        // - the un-dismissable modal (it sorts before the result modal in the render key).             - \\
+        if (boot.block_incognito && looks_incognito && !result_ct) {
           set_incognito_block_open(true)
           return
         }
@@ -1011,7 +1033,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
 
     return () => { cancelled = true }
 
-  }, [boot, session, slug_token])
+  }, [boot, session, slug_token, result_ct])
 
   // - on_start fires the visitor flow. intent decides what happens at /finish when a row for   - \\
   // - (reward, identity) already exists:                                                        - \\

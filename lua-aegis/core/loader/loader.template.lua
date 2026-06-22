@@ -2204,8 +2204,9 @@ end
 -- - __fast: skips ONLY the getgc(true) heap-dumper scan (layer 8b — the freeze source); every hook-     - \\
 -- - detection layer still runs. that scan guards the decrypted SCRIPT SOURCE, which exists only after   - \\
 -- - decrypt (= after pre-exec), so running it 1×/auth at pre-exec — not at the gate/start — loses zero   - \\
--- - real coverage. yielded → no freeze.                                                                 - \\
-lua_aegis.security.anti_tamper = function(__fast)
+-- - real coverage. yielded → no freeze. __light (pre-/start defense-in-depth only): ALSO skips the      - \\
+-- - heavy newcclosure reflection battery — that re-run was the 'Authenticating session' freeze.          - \\
+lua_aegis.security.anti_tamper = function(__fast, __light)
     local stdlib = lua_aegis.stdlib
 
     -- - shared resolvers (executors vary on namespace): __resolve_g = _G→getgenv, __resolve_dbg = - \
@@ -2405,6 +2406,22 @@ lua_aegis.security.anti_tamper = function(__fast)
 
     local probe_ok, probe_reason = lua_aegis.security.loadstring_probe()
     if not probe_ok then return false, probe_reason end
+
+    -- - LIGHT tier (pre-/start defense-in-depth re-check only): everything above (stdlib swaps incl     - \\
+    -- - loadstring, the loadstring behavioral probe + loadstring_probe) + the WRAPPER's rawequal        - \\
+    -- - identity snapshot on ak1.decrypt/decrypt_b64 (runs every call) + the islclosure check below     - \\
+    -- - cover THIS window's only threat: a loadstring / ak1.decrypt hook installed between /init and     - \\
+    -- - /start to capture the cdn_key. the heavy newcclosure reflection battery below (getupvalue        - \\
+    -- - 1..32, getconstants, getprotos, getinfo, iscclosure/isexecutorclosure loops) already ran in     - \\
+    -- - FULL at the step-3 gate ms earlier AND runs again at pre-exec — re-running it here was the       - \\
+    -- - 'Authenticating session' freeze. skip it on the light pass only; gate + pre-exec unchanged.      - \\
+    if __light then
+        if stdlib.type(islclosure) == 'function' then
+            if not islclosure(lua_aegis.ak1.decrypt)     then return false, 'aegis_decrypt_hooked'     end
+            if not islclosure(lua_aegis.ak1.decrypt_b64) then return false, 'aegis_decrypt_b64_hooked' end
+        end
+        return true, nil
+    end
 
     -- - newcclosure hook detection: multi-layer, targets different executor implementations - \
     do
@@ -2882,14 +2899,15 @@ end
 
 -- - dev gate: skip anti_tamper entirely when dev_mode is on (DEV ONLY). reads __sealed_dev_mode - \\
 -- - upvalue (chunk-level local) — attacker flipping lua_aegis.config.dev_mode at runtime CAN'T    - \\
--- - bypass this. returns same (ok, reason) shape as anti_tamper for drop-in replacement.           - \\
-lua_aegis.security.gated_anti_tamper = function(__fast)
+-- - bypass this. returns same (ok, reason) shape as anti_tamper for drop-in replacement. __light     - \\
+-- - threads through to anti_tamper (lighter pre-/start sweep — skips the heavy reflection battery).    - \\
+lua_aegis.security.gated_anti_tamper = function(__fast, __light)
 
     if __sealed_dev_mode then
         lua_aegis.dev.log('security', 'anti_tamper bypassed (dev_mode on)')
         return true, nil
     end
-    return lua_aegis.security.anti_tamper(__fast)
+    return lua_aegis.security.anti_tamper(__fast, __light)
 
 end
 
@@ -3182,7 +3200,7 @@ do
     local __snap_orig_gated          = lua_aegis.security.gated_anti_tamper
 
     -- - wrap anti_tamper: check identity of every critical fn EXCEPT anti_tamper itself - \
-    lua_aegis.security.anti_tamper = function(__fast)
+    lua_aegis.security.anti_tamper = function(__fast, __light)
         if not stdlib.rawequal(lua_aegis.security.kick,                __snap_kick)                then return false, 'identity:kick'                end
         if not stdlib.rawequal(lua_aegis.security.kick_by_key,         __snap_kick_by_key)         then return false, 'identity:kick_by_key'         end
         if not stdlib.rawequal(lua_aegis.security.kick_by_server_code, __snap_kick_by_server_code) then return false, 'identity:kick_by_server_code' end
@@ -3201,18 +3219,18 @@ do
         if not stdlib.rawequal(lua_aegis.json.encode,                  __snap_json_encode)         then return false, 'identity:json.encode'         end
         if not stdlib.rawequal(lua_aegis.json.decode,                  __snap_json_decode)         then return false, 'identity:json.decode'         end
         if not stdlib.rawequal(lua_aegis.base64.decode_url,            __snap_base64_decode_url)   then return false, 'identity:base64.decode_url'   end
-        return __snap_orig_anti_tamper(__fast)
+        return __snap_orig_anti_tamper(__fast, __light)
     end
 
     -- - re-snapshot the WRAPPED anti_tamper so gated_anti_tamper's identity check uses the new ref - \
     local __snap_wrapped_anti_tamper = lua_aegis.security.anti_tamper
 
     -- - wrap gated_anti_tamper: catch anti_tamper itself being replaced (table-entry swap) - \
-    lua_aegis.security.gated_anti_tamper = function(__fast)
+    lua_aegis.security.gated_anti_tamper = function(__fast, __light)
         if not stdlib.rawequal(lua_aegis.security.anti_tamper, __snap_wrapped_anti_tamper) then
             return false, 'identity:anti_tamper_swapped'
         end
-        return __snap_orig_gated(__fast)
+        return __snap_orig_gated(__fast, __light)
     end
 
 end
@@ -3768,82 +3786,10 @@ do
     local __sealed_gated_unhook_loaders  = lua_aegis.security.gated_unhook_loaders
     local __sealed_frame_snapshot        = lua_aegis.security.frame_snapshot
 
-    -- - WD: getgc dumper-scan helpers for the woven-secure DETECTIVE path. SEALED locals (not public  - \\
-    -- - table entries) so an attacker can't swap them in the post-handoff window. heuristic below is a  - \\
-    -- - verbatim copy of anti_tamper's layer-8b — KEEP IN SYNC if that heuristic ever changes.          - \\
-    local __wd_stdlib = lua_aegis.stdlib
-    local function __wd_resolve(name)
-        local v = __wd_stdlib.rawget(_G, name)
-        if __wd_stdlib.type(v) == 'function' then return v end
-        if __wd_stdlib.type(getgenv) == 'function' then
-            local ok, ge = __wd_stdlib.pcall(getgenv)
-            if ok and __wd_stdlib.type(ge) == 'table' then
-                local g = __wd_stdlib.rawget(ge, name)
-                if __wd_stdlib.type(g) == 'function' then return g end
-            end
-        end
-        return nil
-    end
-    -- - getgc() snapshot (ALL live objects; the scan filters to lclosures) or nil. capture BEFORE the hub - \\
-    -- - loads so the detective scans loader-era closures only → no false-ban on hub closures (loadstring+newcclosure). - \\
-    local __sealed_capture_gc_snapshot = function()
-        local getgc_fn = __wd_resolve('getgc')
-        if __wd_stdlib.type(getgc_fn) ~= 'function' then return nil end
-        local ok, objs = __wd_stdlib.pcall(getgc_fn)
-        if ok and __wd_stdlib.type(objs) == 'table' then return objs end
-        return nil
-    end
-    -- - scan snapshot[from..to] for dumper closures → (ok, reason). do_yield → time-budget yield (30ms). - \\
-    local __sealed_scan_gc_range = function(snapshot, from, to, do_yield)
-        local stdlib = __wd_stdlib
-        local getconstants_fn = (stdlib.type(debug) == 'table' and stdlib.type(debug.getconstants) == 'function') and debug.getconstants or __wd_resolve('getconstants')
-        if stdlib.type(getconstants_fn) ~= 'function' then return true end
-        local __islclosure_fn = (stdlib.type(islclosure) == 'function') and islclosure or nil
-        local __os    = stdlib.rawget(_G, 'os')
-        local __clock = (stdlib.type(__os) == 'table' and stdlib.type(__os.clock) == 'function') and __os.clock or nil
-        local __batch_t0 = __clock and __clock() or 0
-        local __scanned  = 0
-        local __n = #snapshot
-        if to > __n then to = __n end
-        for __gi = from, to do
-            local obj = snapshot[__gi]
-            if stdlib.type(obj) == 'function' and (not __islclosure_fn or __islclosure_fn(obj)) then
-                __scanned = __scanned + 1
-                if do_yield then
-                    if __clock then
-                        if (__clock() - __batch_t0) >= 0.030 then stdlib.pcall(task.wait) ; __batch_t0 = __clock() end
-                    elseif __scanned % 1500 == 0 then
-                        stdlib.pcall(task.wait)
-                    end
-                end
-                local consts_ok, consts = stdlib.pcall(getconstants_fn, obj)
-                if consts_ok and stdlib.type(consts) == 'table' and #consts > 0 then
-                    local has_loadstring_id = false
-                    local has_dump_token    = false
-                    local has_writefile_id  = false
-                    local has_hookfunc_id   = false
-                    local has_aegis_marker  = false
-                    for _, c in stdlib.ipairs(consts) do
-                        if stdlib.type(c) == 'string' then
-                            local lc = c:lower()
-                            if not has_loadstring_id and (lc == 'loadstring' or lc:find('loadstring_', 1, true)) then has_loadstring_id = true end
-                            if not has_dump_token and (lc:find('_dump',  1, true) or lc:find('dump_', 1, true) or lc == 'dump' or lc:find('logs.txt', 1, true)) then has_dump_token = true end
-                            if not has_writefile_id and lc == 'writefile' then has_writefile_id = true end
-                            if not has_hookfunc_id and (lc == 'hookfunction' or lc == 'newcclosure') then has_hookfunc_id = true end
-                            if lc:find('lua_aegis', 1, true) or lc:find('luaegisinit', 1, true) or lc:find('aegis', 1, true) then has_aegis_marker = true; break end
-                        end
-                        if has_loadstring_id and has_dump_token and has_writefile_id and has_hookfunc_id and has_aegis_marker then break end
-                    end
-                    if not has_aegis_marker then
-                        if has_loadstring_id and has_dump_token    then return false, 'gc_dump_loadstring' end
-                        if has_writefile_id  and has_dump_token    then return false, 'gc_dump_writefile' end
-                        if has_hookfunc_id   and has_loadstring_id then return false, 'gc_hookfn_loadstring' end
-                    end
-                end
-            end
-        end
-        return true
-    end
+    -- - WD getgc dumper-scan helpers REMOVED (owner speed choice): the pre-exec snapshot + [1..400]    - \\
+    -- - slice + post-handoff detective that called them were deleted, so these were dead code. the     - \\
+    -- - loadstring/decrypt hook coverage now lives in the light sweep + gated_unhook_loaders +         - \\
+    -- - frame-gap + the wrapper rawequal identity battery.                                             - \\
 
 lua_aegis.bootstrapper.steps = {
 
@@ -4189,10 +4135,11 @@ lua_aegis.bootstrapper.steps = {
         -- - anti-tamper runs for BOTH whitelist AND FFA. on detection the tamper report carries        - \
         -- - ctx.user_key: whitelist → user_ban + HWID blacklist; FFA (random/derived key) →            - \
         -- - HWID-only blacklist (server resolves no user). dev_mode still short-circuits to ok=true.    - \
-        -- - fast-tier (true): every hook-detection layer runs; only the getgc heap-dumper deep-scan is  - \
-        -- - deferred to pre-exec. that scan guards the decrypted script source, which doesn't exist this - \
-        -- - early — so running it here only froze the preflight without protecting anything.             - \
-        local anti_tamper_ok, anti_tamper_reason = __sealed_gated_anti_tamper(true)
+        -- - LIGHT pass (true, true): cheap stdlib/loadstring/ak1.decrypt-hook checks + the wrapper        - \
+        -- - rawequal identity battery. the heavy reflection battery + getgc dump-scan were REMOVED       - \
+        -- - (owner speed choice) — they froze the preflight for marginal anti-dump now covered by        - \
+        -- - gated_unhook_loaders + frame-gap + rawequal. dev_mode still short-circuits to ok=true.        - \
+        local anti_tamper_ok, anti_tamper_reason = __sealed_gated_anti_tamper(true, true)
         if not anti_tamper_ok then
             lua_aegis.dev.log('security', 'FATAL: anti_tamper failed reason=' .. stdlib.tostring(anti_tamper_reason))
             -- - loadstring hook → feed the attacker's hook a troll payload before we kick. - \
@@ -4558,10 +4505,13 @@ lua_aegis.bootstrapper.steps = {
         if ctx.is_fast_mode then
             lua_aegis.dev.log('security', 'pre-start anti_tamper bypassed (fast mode)')
         else
-            -- - fast-tier (true): skips ONLY the getgc heap-dumper deep-scan (it runs at pre-exec, the    - \\
-            -- - only pass before the script is decrypted). every hook probe incl. getupvalue 1..32 still  - \\
-            -- - runs here. this is what removes the freeze from the 'Authenticating session' window.        - \\
-            local __at_ok, __at_reason = __sealed_gated_anti_tamper(true)
+            -- - LIGHT pass (fast + light): runs the cheap stdlib/swap/loadstring + ak1.decrypt-hook       - \\
+            -- - checks but SKIPS the heavy newcclosure reflection battery (getupvalue 1..32 / getconstants - \\
+            -- - / getinfo / iscclosure loops) + the getgc scan. that battery already ran in FULL at the     - \\
+            -- - step-3 gate ms ago AND runs again at pre-exec, so re-running it here was the only thing      - \\
+            -- - freezing the 'Authenticating session' window. core cdn_key-hook coverage (loadstring +      - \\
+            -- - ak1.decrypt) kept; the deep reflection is covered by the two full passes that bracket this. - \\
+            local __at_ok, __at_reason = __sealed_gated_anti_tamper(true, true)
             if not __at_ok then
                 lua_aegis.dev.log('security', 'FATAL pre-start: ' .. stdlib.tostring(__at_reason))
                 lua_aegis.bootstrapper.__send_tamper_report(5, user_key)
@@ -4865,15 +4815,13 @@ lua_aegis.bootstrapper.steps = {
         -- - here; the HEAVY getgc deep-scan moves to the post-handoff DETECTIVE (below) so it never       - \\
         -- - freezes the "Executing script" frame. a capped [1..400] sync slice is an in-frame catch       - \\
         -- - before exec, and the held snapshot lets the detective sweep the rest after handoff.           - \\
-        local __gc_snap = nil
         do
-            local __pre_exec_ok, __pre_exec_reason = __sealed_gated_anti_tamper(true)
-            if __pre_exec_ok then
-                __gc_snap = __sealed_capture_gc_snapshot()
-                if __gc_snap then
-                    __pre_exec_ok, __pre_exec_reason = __sealed_scan_gc_range(__gc_snap, 1, 400, false)
-                end
-            end
+            -- - OWNER CHOICE (speed): pre-exec runs the LIGHT sweep only — cheap stdlib/loadstring/ak1-hook  - \\
+            -- - checks + the wrapper rawequal identity battery (every call). the heavy getgc dump-snapshot +  - \\
+            -- - the [1..400] reflection slice were REMOVED — that was the device-freezing brutal scan for      - \\
+            -- - marginal anti-dump (woven dumps are literal-inert; a loadstring hook is neutralized by         - \\
+            -- - gated_unhook_loaders + the frame-gap check below, not by this scan).                           - \\
+            local __pre_exec_ok, __pre_exec_reason = __sealed_gated_anti_tamper(true, true)
             __ts('anti_tamper_full')
             if not __pre_exec_ok then
                 lua_aegis.dev.log('security', 'FATAL pre-exec: ' .. stdlib.tostring(__pre_exec_reason))
@@ -4992,7 +4940,7 @@ lua_aegis.bootstrapper.steps = {
 
         -- - wipe plaintext source: drop the ref now (immediately collectible); DEFER the full GC to a - \\
         -- - side thread (task.wait → next frame) so the 50-200ms collect doesn't hitch this frame. the - \\
-        -- - getgc + frame-gap scans that guard the plaintext already ran BEFORE decrypt, so the few-    - \\
+        -- - the frame-gap scan that guards the plaintext ran BEFORE decrypt (getgc dump-scan removed),  - \\
         -- - frame delay is safe. bytecode stays newcclosure-wrapped. no scheduler → collect sync.       - \\
         __script_source = nil
         stdlib.pcall(task.spawn, function()
@@ -5078,29 +5026,9 @@ lua_aegis.bootstrapper.steps = {
             task.spawn(__script_function, ctx.cdn_key)
         end
 
-        -- - DETECTIVE tail (now ALL scripts) — sweep the HELD pre-exec snapshot[401..end] (loader-era    - \\
-        -- - closures only, no hub false-ban) off the critical path, so the heavy getgc scan NEVER         - \\
-        -- - freezes the exec frame. a late catch still bans (tamper type 5 + crash + HWID/user            - \\
-        -- - blacklist); for non-woven the dumped source is obfuscated (Luraph) and the dumper is banned,  - \\
-        -- - so the small timing window is acceptable. captures only __snap + __uk (not ctx).              - \\
-        if __gc_snap then
-            local __snap = __gc_snap
-            local __uk   = ctx.user_key
-            local __detective = function()
-                local __ok, __reason = __sealed_scan_gc_range(__snap, 401, #__snap, true)
-                if not __ok then
-                    lua_aegis.security.feed_troll_if_loadstring(__reason)
-                    lua_aegis.bootstrapper.__send_tamper_report(5, __uk)
-                    lua_aegis.security.crash_after(1.5)
-                    __sealed_kick_by_key('anti_tamper')
-                end
-            end
-            if stdlib.type(task.delay) == 'function' then
-                stdlib.pcall(task.delay, 4, __detective)
-            else
-                stdlib.pcall(task.spawn, __detective)
-            end
-        end
+        -- - getgc DETECTIVE removed together with the pre-exec snapshot (owner speed choice — see the     - \\
+        -- - pre-exec note above). loadstring/decrypt hooks stay covered by the light sweep + the wrapper   - \\
+        -- - rawequal identity battery + gated_unhook_loaders + the frame-gap check; no getgc heap walk.    - \\
 
         return true
 
