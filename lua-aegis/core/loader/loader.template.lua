@@ -1011,13 +1011,26 @@ lua_aegis.ak1.__yield = function() end
 -- - Luau `buffer` (C-backed bytes), captured once as a local. enables decrypt_b64's fast-path:      - \\
 -- - string.byte decode + buffer.tostring assembly = byte-identical, ~20x less GC. absent → Lua table - \\
 -- - fallback. not security-sensitive: a bad buffer just fails the AK1 checksum → nil → fail-closed.   - \\
-local __ak1_buffer = (type(buffer) == 'table'
-    and type(buffer.create)     == 'function'
-    and type(buffer.fromstring) == 'function'
-    and type(buffer.readu8)     == 'function'
-    and type(buffer.writeu8)    == 'function'
-    and type(buffer.len)        == 'function'
-    and type(buffer.tostring)   == 'function') and buffer or nil
+-- - gate relaxed to the 4 methods the fast path ACTUALLY uses (create/readu8/writeu8/tostring).      - \\
+-- - buffer.fromstring is only the optional native-b64 branch (pcall-guarded below); buffer.len is    - \\
+-- - never used. requiring all 6 kicked partial/sandboxed-buffer executors to the pure-Lua SLOW path  - \\
+-- - = the ~490K-table GC freeze. SELF-TEST: a present-but-BROKEN/stubbed core method would throw      - \\
+-- - mid-decrypt → uncaught in bootstrapper.run → permanent hang, so round-trip the 4 methods ONCE     - \\
+-- - here; on ANY failure __ak1_buffer stays nil → the pure-Lua slow path runs. output byte-identical.  - \\
+local __ak1_buffer = nil
+if type(buffer) == 'table'
+    and type(buffer.create)   == 'function'
+    and type(buffer.readu8)   == 'function'
+    and type(buffer.writeu8)  == 'function'
+    and type(buffer.tostring) == 'function' then
+    local __bok, __bprobe = pcall(function()
+        local __b = buffer.create(2)
+        buffer.writeu8(__b, 0, 0xa1)
+        buffer.writeu8(__b, 1, 0x61)
+        return buffer.readu8(__b, 0) == 0xa1 and buffer.readu8(__b, 1) == 0x61 and buffer.tostring(__b) == string.char(0xa1, 0x61)
+    end)
+    if __bok and __bprobe == true then __ak1_buffer = buffer end
+end
 
 -- - native base64 decode (crypt.base64decode). standard encoding → byte-identical to the Lua decoder, - \\
 -- - just one C call instead of the ~40%-of-iters base64 loop. call site pcall's + length-checks, falls - \\
@@ -1268,11 +1281,13 @@ lua_aegis.ak1.decrypt_b64 = function(encoded, key)
         -- - decode base64 → frame buffer. prefer native crypt.base64decode, accept only if it yields - \\
         -- - the AK1 magic, else fall back to the string.byte + writeu8 decoder. checksum is final guard. - \\
         local fb, frame_len
-        if __ak1_b64decode then
+        if __ak1_b64decode and type(__buf.fromstring) == 'function' then
             local __ok, __raw = pcall(__ak1_b64decode, std)
             if __ok and type(__raw) == 'string' and #__raw >= 17 then
-                local __try = __buf.fromstring(__raw)
-                if __ru(__try, 0) == lua_aegis.ak1.magic_0 and __ru(__try, 1) == lua_aegis.ak1.magic_1 then
+                -- - pcall-guard fromstring: a present-but-broken fromstring would THROW → uncaught →  - \\
+                -- - loader hang. on failure __try stays falsy → the string.byte decoder below runs.    - \\
+                local __fok, __try = pcall(__buf.fromstring, __raw)
+                if __fok and __try and __ru(__try, 0) == lua_aegis.ak1.magic_0 and __ru(__try, 1) == lua_aegis.ak1.magic_1 then
                     fb        = __try
                     frame_len = #__raw   -- - native decode already stripped '=' padding - \\
                 end
@@ -1406,12 +1421,6 @@ lua_aegis.ak1.decrypt_b64 = function(encoded, key)
     )
     if frame_length < plaintext_length + 17 then return nil end
 
-    local cipher_bytes = {}
-    for index = 1, plaintext_length do
-        cipher_bytes[index] = frame_bytes[15 + index]
-        if __yc and index % __yc == 0 then lua_aegis.ak1.__yield() end
-    end
-
     local given_checksum = bit32.bor(bit32.lshift(frame_bytes[16 + plaintext_length], 8), frame_bytes[16 + plaintext_length + 1])
     local body_checksum  = lua_aegis.ak1.checksum(frame_bytes, 15 + plaintext_length, __yc)
     if body_checksum ~= given_checksum then return nil end
@@ -1427,12 +1436,23 @@ lua_aegis.ak1.decrypt_b64 = function(encoded, key)
 
     local cipher_state    = lua_aegis.ak1.key_schedule(composite)
     local keystream       = lua_aegis.ak1.gen_stream(cipher_state, plaintext_length, __yc)
-    -- - final XOR kept synchronous so assembled plaintext never spans a yield (no wider getgc window) - \\
-    local plaintext_bytes = {}
+    -- - O: chunked XOR → string.char in 4096-byte blocks (was per-byte string.char into a ~490K-elem  - \\
+    -- - table = the slow-path GC freeze). reads frame_bytes[15+n] directly (cipher_bytes intermediate  - \\
+    -- - removed). checksum already gated above → plaintext only from a verified frame. byte-identical.  - \\
+    local __unpack  = table.unpack or unpack
+    local out_parts = {}
+    local chunk     = {}
+    local cn        = 0
     for index = 1, plaintext_length do
-        plaintext_bytes[index] = string.char(bit32.bxor(cipher_bytes[index], keystream[index]))
+        cn        = cn + 1
+        chunk[cn] = bit32.bxor(frame_bytes[15 + index], keystream[index])
+        if cn == 4096 then
+            out_parts[#out_parts + 1] = string.char(__unpack(chunk, 1, 4096))
+            cn = 0
+        end
     end
-    return table.concat(plaintext_bytes)
+    if cn > 0 then out_parts[#out_parts + 1] = string.char(__unpack(chunk, 1, cn)) end
+    return table.concat(out_parts)
 
 end
 
