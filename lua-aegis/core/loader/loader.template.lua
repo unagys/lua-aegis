@@ -1258,6 +1258,28 @@ lua_aegis.ak1.encrypt = function(plaintext, key)
 end
 
 -- - decrypt a base64url AK1 blob → frame bytes → AK1 frame parse - \\
+-- - O: hot RC4 loop compiled NATIVE via loadstring (executor's compiler, OUTSIDE the Luraph VM) →      - \\
+-- - the ~490K-iter decrypt runs native ~100ms instead of virtualized 8-30s. byte-identical to the      - \\
+-- - inline fallback in decrypt_b64; loadstring absent / compile fail → __rc4_native stays nil → inline  - \\
+-- - loop runs (slower but ALWAYS works, never bricks). src is a Luraph-encrypted string in the blob     - \\
+-- - (static-dump safe); only the arithmetic loop is native — no keys/frame/auth. resolve like b64dec.   - \\
+local __rc4_native
+do
+    local __src = "return function(st,sb,fb,out,plen,acc,ru,wu,bd,br,bx,ls,rs) local i,j=0,0 for n=1,plen do i=bd(i+1,255) j=bd(j+st[i]+sb[i],255) st[i],st[j]=st[j],st[i] local ks=bx(st[bd(st[i]+st[j],255)],sb[bd(i+j,255)]) local cb=ru(fb,14+n) acc=bd(br(ls(acc,1),rs(acc,15)),65535) acc=bx(acc,cb,sb[bd(14+n,255)]) wu(out,n-1,bx(cb,ks)) end return acc end"
+    local __ls = rawget(_G, 'loadstring')
+    if type(__ls) ~= 'function' and type(getgenv) == 'function' then
+        local __gok, __g = pcall(getgenv)
+        if __gok and type(__g) == 'table' then __ls = __g.loadstring end
+    end
+    if type(__ls) == 'function' then
+        local __cok, __chunk = pcall(__ls, __src)
+        if __cok and type(__chunk) == 'function' then
+            local __fok, __fn = pcall(__chunk)
+            if __fok and type(__fn) == 'function' then __rc4_native = __fn end
+        end
+    end
+end
+
 lua_aegis.ak1.decrypt_b64 = function(encoded, key)
 
     -- - FAST PATH (buffer + string.byte): byte-identical, no string-alloc loops. falls through to the - \\
@@ -1354,15 +1376,21 @@ lua_aegis.ak1.decrypt_b64 = function(encoded, key)
             acc = band(bor(lshift(acc, 1), rshift(acc, 15)), 0xffff)
             acc = bxor(acc, __ru(fb, i), sbox[band(i, 0xff)])
         end
-        for n = 1, plaintext_length do
-            index_i = band(index_i + 1, 0xff)
-            index_j = band(index_j + state[index_i] + sbox[index_i], 0xff)
-            state[index_i], state[index_j] = state[index_j], state[index_i]
-            local __ks = bxor(state[band(state[index_i] + state[index_j], 0xff)], sbox[band(index_i + index_j, 0xff)])
-            local __cb = __ru(fb, 14 + n)
-            acc = band(bor(lshift(acc, 1), rshift(acc, 15)), 0xffff)
-            acc = bxor(acc, __cb, sbox[band(14 + n, 0xff)])
-            __wu(out, n - 1, bxor(__cb, __ks))
+        -- - native loop (loadstring'd, ~100ms) when compiled; byte-identical inline fallback otherwise.  - \\
+        -- - acc threaded in + returned; both paths leave `out` filled + final `acc` for the checksum.    - \\
+        if __rc4_native then
+            acc = __rc4_native(state, sbox, fb, out, plaintext_length, acc, __ru, __wu, band, bor, bxor, lshift, rshift)
+        else
+            for n = 1, plaintext_length do
+                index_i = band(index_i + 1, 0xff)
+                index_j = band(index_j + state[index_i] + sbox[index_i], 0xff)
+                state[index_i], state[index_j] = state[index_j], state[index_i]
+                local __ks = bxor(state[band(state[index_i] + state[index_j], 0xff)], sbox[band(index_i + index_j, 0xff)])
+                local __cb = __ru(fb, 14 + n)
+                acc = band(bor(lshift(acc, 1), rshift(acc, 15)), 0xffff)
+                acc = bxor(acc, __cb, sbox[band(14 + n, 0xff)])
+                __wu(out, n - 1, bxor(__cb, __ks))
+            end
         end
         acc = band(acc, 0xffff)
         local given = bor(lshift(__ru(fb, 15 + plaintext_length), 8), __ru(fb, 16 + plaintext_length))
