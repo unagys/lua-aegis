@@ -126,9 +126,9 @@ const __provider_panel: Partial<Record<reward_provider, provider_panel_config>> 
   'Work.ink': {
     mode          : 'callback-hash',
     section_title : 'Work.ink Settings',
-    toggle_desc   : 'Required by Work.ink to verify completions. Enable in your Work.ink publisher settings first.',
+    toggle_desc   : 'Keep this on so completions are verified. Work.ink fills in the {TOKEN} placeholder in the callback URL below.',
     token_label   : 'API key',
-    token_help    : 'Required. Copy from your Work.ink publisher dashboard.',
+    token_help    : 'Optional — verification uses the token in the callback URL, so no API key is needed.',
     callback_panel: 'callback-url',
   },
   Lootlabs: {
@@ -314,9 +314,14 @@ function CheckpointModal({
     const __abs  = ads_url(__path)
     // - if ads_url returned a relative path (dev / unset env), prepend window.location.origin so - \\
     // - the owner still gets an absolute URL to paste — the provider needs absolute.              - \\
-    return __abs.startsWith('http') ? __abs : `${window.location.origin}${__abs}`
+    const __base = __abs.startsWith('http') ? __abs : `${window.location.origin}${__abs}`
+    // - Work.ink only sends the verification token when the destination URL carries the literal   - \\
+    // - {TOKEN} placeholder (work.ink replaces it on completion). without it the callback arrives  - \\
+    // - tokenless and anti-bypass verify always fails. Linkvertise / Lockr / GPL shorteners don't - \\
+    // - need it (Linkvertise auto-appends its own ?hash=), so they keep the bare URL.             - \\
+    return provider === 'Work.ink' ? `${__base}?token={TOKEN}` : __base
 
-  }, [reward_start_token, checkpoint?.finish_token])
+  }, [reward_start_token, checkpoint?.finish_token, provider])
 
   // - Lootlabs Postback URL the owner pastes into their Advanced tab. trailing query string is - \\
   // - Lootlabs's macro syntax — they substitute {CLICK_ID} / {IP} / {UNIQUE_ID} server-side at   - \\
@@ -621,7 +626,9 @@ function CheckpointModal({
                             </div>
                             <p className="text-[11px] text-foreground/40 mt-2 leading-relaxed flex items-start gap-1.5">
                               <InfoCircle size={11} color="currentColor" weight="Bold" className="text-foreground/35 mt-0.5 shrink-0" />
-                              Paste this URL into your provider's dashboard as the destination of the link. Visitors land here after they finish.
+                              {provider === 'Work.ink'
+                                ? 'Paste this as the destination of your Work.ink link. Keep {TOKEN} exactly as shown — Work.ink replaces it with the verification token when a visitor finishes.'
+                                : "Paste this URL into your provider's dashboard as the destination of the link. Visitors land here after they finish."}
                             </p>
                           </div>
                         )}

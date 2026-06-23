@@ -1,12 +1,17 @@
 import type { provider_adapter } from '@core/integrations/rewards/types'
 
-// - Work.ink returns a UUID v4 token in the callback URL (substituted from the literal   - \\
-// - {TOKEN} placeholder in the destination URL the owner configured on Work.ink). we      - \\
-// - exchange it server-side at /token/isValid, optionally with ?deleteToken=1 for         - \\
-// - strict single-use semantics. unlike Linkvertise's 10s window, Work.ink's TTL is        - \\
-// - publisher-configurable per-link, so the budget here is generous (5s).                  - \\
+// - Work.ink substitutes its verification token into the literal {TOKEN} placeholder the       - \\
+// - owner puts in the link's destination URL (e.g. .../ads/callback/<x>/<y>?token={TOKEN}).    - \\
+// - we exchange it server-side at /token/isValid, optionally with ?deleteToken=1 for strict    - \\
+// - single-use semantics. unlike Linkvertise's 10s window, Work.ink's TTL is publisher-         - \\
+// - configurable per-link, so the budget here is generous (5s). NOTE: Linkvertise auto-appends  - \\
+// - its own ?hash=, but Work.ink ONLY sends a token when {TOKEN} is in the destination URL.     - \\
 
-const __uuid_v4_re = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+// - lenient token-shape guard: drop empty / oversized / junk before the network round-trip, but - \\
+// - do NOT hard-fail on exact format — work.ink tokens are UUID-shaped today, and the           - \\
+// - /token/isValid call below is the real authority either way. an over-strict regex here would - \\
+// - false-reject a valid token if the format ever shifts.                                        - \\
+const __token_shape_re = /^[A-Za-z0-9._-]{8,128}$/
 
 interface workink_verify_body {
   valid   : boolean
@@ -32,9 +37,15 @@ export const workink: provider_adapter = {
 
   async verify_completion(click_token, returned_hash, config) {
 
-    // - cheap pre-check: a non-UUID-v4 string can never be a valid Work.ink token, save - \\
-    // - the network round-trip and reject early.                                          - \\
-    if (!returned_hash || !__uuid_v4_re.test(returned_hash)) return false
+    // - empty token = the owner's Work.ink destination URL is missing ?token={TOKEN} (or used a - \\
+    // - param we don't read). log loudly so the setup gap is visible in prod — console.error      - \\
+    // - survives the removeConsole prod strip; console.log does not.                               - \\
+    if (!returned_hash) {
+      console.error(`[ - REWARDS - ] workink: MISSING token in callback (click_token=${click_token}) — add ?token={TOKEN} to the Work.ink link's destination URL`)
+      return false
+    }
+    // - malformed token: reject before the network round-trip. /token/isValid is the real gate. - \\
+    if (!__token_shape_re.test(returned_hash)) return false
 
     const cfg = config as { single_use?: boolean }
     // - default to single-use: burn the token at the provider (deleteToken=1) so a captured token - \\
