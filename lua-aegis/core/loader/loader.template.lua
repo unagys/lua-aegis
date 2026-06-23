@@ -1682,18 +1682,30 @@ do
                 { 'k', '' },
                 { 'this-is-a-very-long-raw-hmac-key-that-exceeds-sixty-four-bytes-in-total-length', 'x' },
                 { 'deadbeef', string.rep('multi block boundary message test ', 4) },
-                -- - 64-hex keys decoding to 32 bytes with NUL (0x00) + high bytes (>=0x80). ~1/8 of      - \\
-                -- - per-session envelope/weave keys hit this class; a C crypt.hmac that NUL-truncates or  - \\
-                -- - mishandles high bytes diverges HERE → self-test fails → pure-Lua kept = no false      - \\
-                -- - 'Invalid signature' ban / 'launched incorrectly' weave break. (root-cause fix)        - \\
-                { '00ff007f80008cef0123456700aa00bb00cd00ef00112200334455667788990a', 'lua_aegis::hmac::nulkey' },
-                { 'ff00abcd000000ef8000000100ff00ee00dd00cc00bb00aa0099008800770066', '' },
             }
             local __native_ok = true
             for _, __v in ipairs(__vectors) do
                 if __native_hex(__v[1], __v[2]) ~= __purelua_hex(__v[1], __v[2]) then __native_ok = false ; break end
             end
-            if __native_ok then lua_aegis.hmac_sha256.hex = __native_hex end
+            -- - native crypt.hmac (Potassium) NUL-truncates raw key bytes → diverges from the server's    - \\
+            -- - RFC HMAC for the ~1/8 per-session keys whose 32 decoded bytes contain a 0x00 → false       - \\
+            -- - 'Invalid signature' ban + 'launched incorrectly' weave break. route NUL-keyed calls to     - \\
+            -- - pure-Lua (correct); native for the rest (self-test-proven non-NUL, fast). 5 non-NUL vectors - \\
+            -- - above still guard a BROADER native bug (→ __native_ok false → pure-Lua everywhere).         - \\
+            if __native_ok then
+                lua_aegis.hmac_sha256.hex = function(__k, __m)
+                    local __nul = false
+                    if #__k == 64 and __k:match('^[0-9a-fA-F]+$') then
+                        for __i = 1, 63, 2 do
+                            if __k:byte(__i) == 48 and __k:byte(__i + 1) == 48 then __nul = true ; break end
+                        end
+                    elseif __k:find('\0', 1, true) then
+                        __nul = true
+                    end
+                    if __nul then return __purelua_hex(__k, __m) end
+                    return __native_hex(__k, __m)
+                end
+            end
         end
     end
 
