@@ -14,7 +14,6 @@ import * as projects_dal             from '@core/database/dal/projects'
 import { get_script_file_cached }    from '@core/storage/r2'
 import { derive_envelope_key }       from '@core/crypto/envelope'
 import * as v9                       from './_v9_envelope'
-import * as blacklist               from '@core/blacklist/blacklist_config'
 import { __auth_uuid_re }            from '@/lib/constants'
 import * as env                      from '@/lib/env'
 
@@ -84,12 +83,9 @@ export async function handle_v9_script_serve(
 
   const parsed = await v9.parse_v9_request<v9_serve_body>(req, session.key, t, opts)
   if (!parsed.ok) {
-    if (parsed.reason === 'envelope_sig') {
-      const __uname_ss1 = typeof session.metadata?.roblox_username === 'string' ? session.metadata.roblox_username as string : null
-      // - envelope forge (type 1): TEMPORARY ban (not permanent) so a transient envelope/clock bug    - \\
-      // - can't lock a real user out forever. duration from _tamper_blacklist.json (invalid_signature). - \\
-      return v9.v9_tamper_kick({ type_code: 1, opts, ip_hash: __ip_hash, project_id: session.project_id ?? '', ban_duration_s: blacklist.invalid_signature_ban_seconds(), user_id: session.user_id ?? null, hwid_hash: session.hwid, roblox_username: __uname_ss1 })
-    }
+    // - envelope_sig no longer auto-bans. loader crypto varies across executors (native crypt.hmac) → - \\
+    // - a legit device can emit a sig the server rejects → real users got the "Invalid signature" ban. - \\
+    // - single-use nonce + HMAC stay the real gate; this falls through to the audited 401 (parse logged). - \\
     return parsed.response
   }
   const { body, ip_hash } = parsed

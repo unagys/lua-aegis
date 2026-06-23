@@ -75,83 +75,6 @@ function __safe_username(raw: unknown): string | null {
 }
 
 /**
- * @description /init forged-envelope escalation. a bad envelope HMAC can only come from an attacker
- *   (the AK1 wire layer already decrypted, so the cipher was right but the inner signature was
- *   forged). best-effort recover the script + hwid from the UNVERIFIED body and blacklist the hwid —
- *   plus the key's user if it resolves to a whitelisted entry — for 1 day with reason "invalid
- *   signature". falls back to a generic 401 when there's no project to scope the ban to.
- * @param {NextRequest} req
- * @param {string} k - user_key from the query string
- * @param {v9_init_body} body - UNVERIFIED inner body; used only to derive script_uuid + hwid
- * @param {v9.v9_parse_opts} opts
- * @param {string} ip_hash
- * @returns {Promise<NextResponse>}
- */
-async function __kick_invalid_signature(
-
-  req     : NextRequest,
-  k       : string,
-  body    : v9_init_body,
-  opts    : v9.v9_parse_opts,
-  ip_hash : string,
-
-): Promise<NextResponse> {
-
-  // - need a script_uuid to scope the HWID ban to a project. unparseable → generic 401, no leak. - \\
-  const __p         = typeof body.p === 'string' ? body.p : ''
-  const __pipe_idx  = __p.indexOf('|')
-  const script_uuid = __pipe_idx === -1 ? __p : __p.slice(0, __pipe_idx)
-  if (!__auth_uuid_re.test(script_uuid)) return v9.v9_unauthorized('envelope_sig', opts, ip_hash)
-
-  // - hash the hwid the SAME way the normal path + ban gate do, so the ban matches on re-auth.    - \\
-  // - executor header is the single source of truth (body.h removed). missing header → '?' so the - \\
-  // - ban still lands on a stable per-project sentinel value.                                       - \\
-  const __sec      = env.session_secret()
-  const __exec_fp  = middleware.get_executor_fingerprint(req)
-  const hwid       = await hash.hash_hwid(__exec_fp?.fingerprint ?? '?', __sec)
-
-  const script_row = await projects_dal.script_by_id(script_uuid).catch(() => null)
-  if (!script_row?.project_id) return v9.v9_unauthorized('envelope_sig', opts, ip_hash)
-
-  // - resolve key best-effort to learn whether THIS device is the bound one. reuse the script row - \\
-  // - already fetched above so resolve_key skips its internal script_by_id lookup (dedupe).        - \\
-  const __resolved = await resolve_key(k, script_uuid, hwid, script_row).catch(() => null)
-
-  // - M-7 PARITY for the envelope_sig path: only ESCALATE to a user-level ban when the request proves - \\
-  // - it came from the bound device (resolved key's stored hwid === the live header hwid). a forged    - \\
-  // - sig from an unbound / different device must NOT ban the key owner — a holder of a leaked/shared  - \\
-  // - key could otherwise brick the owner from any machine (there is no /init rate limit). an attacker - \\
-  // - can't force "proven": matching the stored hash needs a sha256 preimage of the executor           - \\
-  // - fingerprint, and body.h is attacker-controllable so the pin is deliberately NOT trusted here.    - \\
-  const __bound_hwid     = __resolved?.result?.hwid ?? null
-  const __binding_proven = __bound_hwid !== null && __bound_hwid === hwid
-
-  // - HWID-ban only against a REAL executor fingerprint; with no header the hwid is the '?' sentinel   - \\
-  // - which would block every header-less caller on the project for the ban window, so skip it.        - \\
-  const __ban_hwid = __exec_fp ? hwid : null
-
-  // - unproven AND nothing safe to ban → silent 401, no escalation. the actual gate stays the envelope - \\
-  // - HMAC + single-use nonce; the ban was only ever a best-effort tamper signal.                      - \\
-  if (!__binding_proven && !__ban_hwid) {
-    return v9.v9_unauthorized('envelope_sig', opts, ip_hash, { reported_via: 'init_sig', script_uuid })
-  }
-
-  return v9.v9_tamper_kick({
-    type_code      : 1,
-    opts,
-    ip_hash,
-    project_id     : script_row.project_id,
-    ban_duration_s : blacklist.invalid_signature_ban_seconds(),
-    user_id        : __binding_proven ? (__resolved?.user_id ?? null) : null,
-    hwid_hash      : __ban_hwid,
-    roblox_username: __safe_username(body.u),
-    reason_override: blacklist.invalid_signature_reason(),
-    meta           : { reported_via: 'init_sig', script_uuid, key_prefix: k.slice(0, 12), binding_proven: __binding_proven },
-  })
-
-}
-
-/**
  * @description GET /api/v9/auth/init — v9 signed handshake (step 1/2).
  *   wire shape: ?t=<ak1(envelope_json)>&k=<user_key>
  *   envelope is HMAC-signed with derive_envelope_key(BOOTSTRAP_SECRET, user_key, 'init').
@@ -203,15 +126,12 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
     exec_ctx    : __exec_ctx,
   }
 
-  // - parse + verify envelope, consume nonce. on any failure returns pre-built 401 — EXCEPT a forged - \\
-  // - envelope HMAC (envelope_sig): the AK1 layer decrypted fine, so only an attacker could produce  - \\
-  // - a wrong signature. blacklist the hwid (+ key's user if whitelisted) for 1 day instead of a     - \\
-  // - silent 401.                                                                                      - \\
+  // - parse + verify envelope, consume nonce. ALL failures (incl. a forged envelope HMAC) return the  - \\
+  // - pre-built audited 401. envelope_sig used to auto-ban here, but loader crypto varies across       - \\
+  // - executors (native crypt.hmac) → legit devices emitted rejected sigs → real users got the         - \\
+  // - "Invalid signature" ban. the single-use nonce + envelope HMAC stay the real gate.                 - \\
   const parsed = await v9.parse_v9_request<v9_init_body>(req, k, t, opts)
   if (!parsed.ok) {
-    if (parsed.reason === 'envelope_sig' && parsed.unverified_body) {
-      return await __kick_invalid_signature(req, k, parsed.unverified_body as v9_init_body, opts, parsed.ip_hash)
-    }
     return parsed.response
   }
   const { body, ip_hash } = parsed

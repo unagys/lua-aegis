@@ -8,7 +8,6 @@ import * as outbound                 from '@core/database/dal/outbound_messages'
 import * as ws_registry              from '@core/realtime/ws_registry'
 import { derive_envelope_key }       from '@core/crypto/envelope'
 import * as v9                       from './_v9_envelope'
-import * as blacklist               from '@core/blacklist/blacklist_config'
 import { __auth_uuid_re,
          __hb_extend_s }              from '@/lib/constants'
 import * as env                      from '@/lib/env'
@@ -89,14 +88,9 @@ export async function handle_v9_heartbeat(req: NextRequest): Promise<NextRespons
 
   const parsed = await v9.parse_v9_request<v9_heartbeat_body>(req, __session_key, t, opts)
   if (!parsed.ok) {
-    if (parsed.reason === 'envelope_sig') {
-      const __uname_hb1 = typeof __session_meta.roblox_username === 'string' ? __session_meta.roblox_username : null
-      // - envelope forge (type 1): a wrong HMAC over a valid nonce can only come from an attacker, but - \\
-      // - we ban TEMPORARILY (not permanently) so a transient envelope/clock bug can't lock a real     - \\
-      // - user out forever. duration sourced from _tamper_blacklist.json (invalid_signature → tune     - \\
-      // - there). nonce single-use + envelope HMAC remain the actual gate.                              - \\
-      return v9.v9_tamper_kick({ type_code: 1, opts, ip_hash: __ip_hash, project_id: __raw_session.project_id ?? '', ban_duration_s: blacklist.invalid_signature_ban_seconds(), user_id: __raw_session.user_id ?? null, hwid_hash: __raw_session.hwid_hash ?? null, roblox_username: __uname_hb1 })
-    }
+    // - envelope_sig no longer auto-bans. loader crypto varies across executors (native crypt.hmac) → - \\
+    // - a legit device can emit a sig the server rejects → real users got the "Invalid signature" ban. - \\
+    // - single-use nonce + HMAC stay the real gate; this falls through to the audited 401 (parse logged). - \\
     return parsed.response
   }
   const { ip_hash } = parsed

@@ -21,7 +21,6 @@ import { __FORMAT2_MIN_LOADER_VERSION,
          __WEAVE_MIN_LOADER_VERSION,
          __BODY_TRAILER_MIN_LOADER_VERSION }  from '@core/loader/loader_version'
 import * as v9                        from './_v9_envelope'
-import * as blacklist                 from '@core/blacklist/blacklist_config'
 import { check_rate_limit, rl_key_ip } from '@core/security/rateLimit'
 import { __auth_uuid_re,
          __auth_active_session_ttl_s } from '@/lib/constants'
@@ -235,16 +234,12 @@ export async function handle_v9_auth_start(
     extra       : { session_id },
   }
 
-  // - parse + verify envelope. AK1 layer uses session.key (the user_key from /init). escalate     - \\
-  // - envelope_sig failures into auto-ban (type 1) since only an attacker can produce a forged sig. - \\
-  // - TEMPORARY ban (not permanent) so a transient envelope/clock bug can't lock a real user out     - \\
-  // - forever; duration from _tamper_blacklist.json (invalid_signature). consistent with init/hb/serve. - \\
+  // - parse + verify envelope. AK1 layer uses session.key (the user_key from /init). envelope_sig    - \\
+  // - failures do NOT auto-ban: loader crypto varies across executors (native crypt.hmac), so a legit - \\
+  // - device can emit a sig the server rejects → real users got the "Invalid signature" ban. the      - \\
+  // - single-use nonce + envelope HMAC stay the real gate; a forged sig falls through to the audited 401. - \\
   const parsed = await v9.parse_v9_request<v9_start_body>(req, session.key, t, opts)
   if (!parsed.ok) {
-    if (parsed.reason === 'envelope_sig') {
-      const __uname_ts = typeof session.metadata?.roblox_username === 'string' ? session.metadata.roblox_username as string : null
-      return v9.v9_tamper_kick({ type_code: 1, opts, ip_hash: __ip_hash, project_id: session.project_id ?? '', ban_duration_s: blacklist.invalid_signature_ban_seconds(), user_id: session.user_id ?? null, hwid_hash: hwid_device, roblox_username: __uname_ts })
-    }
     return parsed.response
   }
   const { body, ip_hash } = parsed
