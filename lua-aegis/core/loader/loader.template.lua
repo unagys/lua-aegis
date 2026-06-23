@@ -48,7 +48,7 @@
     
 ]]
 
---@ lua-aegis luaegisinit — reads _bsdata0 globals, anti-tamper → /init → /start → heartbeat
+--@ lua-aegis luaegisinit — reads _bsdata0 globals, anti-tamper → /init → /start → heartbeat p
 
 local __entry_user_key = select(1, ...)
 local lua_aegis = {}
