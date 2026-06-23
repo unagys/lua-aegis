@@ -1682,6 +1682,12 @@ do
                 { 'k', '' },
                 { 'this-is-a-very-long-raw-hmac-key-that-exceeds-sixty-four-bytes-in-total-length', 'x' },
                 { 'deadbeef', string.rep('multi block boundary message test ', 4) },
+                -- - 64-hex keys decoding to 32 bytes with NUL (0x00) + high bytes (>=0x80). ~1/8 of      - \\
+                -- - per-session envelope/weave keys hit this class; a C crypt.hmac that NUL-truncates or  - \\
+                -- - mishandles high bytes diverges HERE → self-test fails → pure-Lua kept = no false      - \\
+                -- - 'Invalid signature' ban / 'launched incorrectly' weave break. (root-cause fix)        - \\
+                { '00ff007f80008cef0123456700aa00bb00cd00ef00112200334455667788990a', 'lua_aegis::hmac::nulkey' },
+                { 'ff00abcd000000ef8000000100ff00ee00dd00cc00bb00aa0099008800770066', '' },
             }
             local __native_ok = true
             for _, __v in ipairs(__vectors) do
