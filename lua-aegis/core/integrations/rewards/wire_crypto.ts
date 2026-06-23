@@ -189,11 +189,8 @@ export async function read_encrypted_request<T = Record<string, unknown>>(
   endpoint_tag: string,
 ): Promise<decrypted_ok<T> | decrypted_err> {
 
-  // - field names rotate daily. read using today's names; everything else stays the same.    - \\
-  const f_st = daily_name('st')
-  const f_b  = daily_name('b')
-  const f_n  = daily_name('n')
-
+  // - field names rotate daily. read tolerantly (today / yesterday / tomorrow) so a request that    - \\
+  // - crosses 00:00 UTC or carries a skewed client clock still resolves; encode below stays today.  - \\
   let st: string | null = null
   let b : string | null = null
   let n : string | null = null
@@ -201,9 +198,9 @@ export async function read_encrypted_request<T = Record<string, unknown>>(
   if (req.method === 'POST') {
     try {
       const raw = await req.json() as Record<string, unknown>
-      const r_st = raw[f_st]
-      const r_b  = raw[f_b]
-      const r_n  = raw[f_n]
+      const r_st = __read_daily_field(nm => raw[nm], 'st')
+      const r_b  = __read_daily_field(nm => raw[nm], 'b')
+      const r_n  = __read_daily_field(nm => raw[nm], 'n')
       st = typeof r_st === 'string' ? r_st : null
       b  = typeof r_b  === 'string' ? r_b  : null
       n  = typeof r_n  === 'string' ? r_n  : null
@@ -211,9 +208,9 @@ export async function read_encrypted_request<T = Record<string, unknown>>(
       return { ok: false, err: __bad_request() }
     }
   } else {
-    st = req.nextUrl.searchParams.get(f_st)
-    b  = req.nextUrl.searchParams.get(f_b)
-    n  = req.nextUrl.searchParams.get(f_n)
+    st = __read_daily_field(nm => req.nextUrl.searchParams.get(nm), 'st')
+    b  = __read_daily_field(nm => req.nextUrl.searchParams.get(nm), 'b')
+    n  = __read_daily_field(nm => req.nextUrl.searchParams.get(nm), 'n')
   }
 
   // - basic shape check on session_token - \\
@@ -290,8 +287,16 @@ const __FIELD_PEPPER = new Uint8Array([
   0x18, 0x84, 0xD7, 0x21, 0x66, 0xFB, 0x09, 0x3C,
 ])
 
-function __utc_day(): string {
-  return new Date().toISOString().slice(0, 10)
+function __utc_day(offset_days = 0): string {
+  const d = new Date()
+  if (offset_days !== 0) d.setUTCDate(d.getUTCDate() + offset_days)
+  return d.toISOString().slice(0, 10)
+}
+
+function __field_name_for_day(slot: 'st' | 'b' | 'n' | 'd', day: string): string {
+  const buf = Buffer.from(__FIELD_PEPPER)
+  const h   = createHmac('sha256', buf).update('rwd-field-' + slot + '-' + day).digest()
+  return __b64u_encode(new Uint8Array(h.buffer, h.byteOffset, 9))
 }
 
 /**
@@ -305,11 +310,25 @@ function __utc_day(): string {
  * @returns {string} 12-char base64url
  */
 export function daily_name(slot: 'st' | 'b' | 'n' | 'd'): string {
+  return __field_name_for_day(slot, __utc_day())
+}
 
-  const buf = Buffer.from(__FIELD_PEPPER)
-  const h   = createHmac('sha256', buf).update('rwd-field-' + slot + '-' + __utc_day()).digest()
-  return __b64u_encode(new Uint8Array(h.buffer, h.byteOffset, 9))
-
+/**
+ * @description read a rotating field tolerantly across ±1 UTC day. the client (browser clock) and
+ *   the server (node clock) compute the UTC day independently, so a request crossing 00:00 UTC — or
+ *   a client with a skewed clock — would otherwise look up a different day's name and hard-fail
+ *   (400 / "Unable to issue key"). ENCODE always uses today; DECODE tries today, then yesterday,
+ *   then tomorrow, so a ±1-day skew is absorbed. only the JSON envelope key NAMES rotate (the AES
+ *   key + AAD do not), so the tolerance costs nothing security-wise. happy path (same day) matches
+ *   on the first lookup → behaviour is unchanged for the common case.
+ * @param {(name: string) => T} get   field getter (obj[name] for POST bodies, searchParams.get for GET)
+ * @param {'st'|'b'|'n'|'d'}    slot
+ * @returns {T} the value under whichever day's name is present (nullish if none of the three)
+ */
+function __read_daily_field<T>(get: (name: string) => T, slot: 'st' | 'b' | 'n' | 'd'): T {
+  return get(__field_name_for_day(slot, __utc_day()))
+      ?? get(__field_name_for_day(slot, __utc_day(-1)))
+      ?? get(__field_name_for_day(slot, __utc_day(1)))
 }
 
 // !!! COOKIE VALUE ENCRYPTION !!! \\

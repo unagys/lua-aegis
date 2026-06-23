@@ -53,6 +53,11 @@
 local __entry_user_key = select(1, ...)
 local lua_aegis = {}
 
+-- - stamp boot start at the VERY top so the user-facing "Authenticated in" reflects the FULL load - \
+-- - time (decrypt + anti-tamper + key resolve + auth), not just from auth_start_time. os.clock-stubbed - \
+-- - executors fall back to auth_start_time at display time. - \
+lua_aegis.__boot_t0 = (type(os) == 'table' and type(os.clock) == 'function') and os.clock() or nil
+
 -- - server-baked HMAC key, verifies _bsdata0 slots 1..20 (sig at slot 21). NEVER read from _bsdata0. - \
 lua_aegis.bsdata_hmac_key = '__AEGIS_BSDATA_HMAC_KEY__'
 
@@ -3349,6 +3354,15 @@ lua_aegis.debug.state = {
     script_label = __initial_script_label,
     silent       = false,
 
+    -- - animated progress bar state: display_pct chases target_pct one fill-char per tick, so the - \\
+    -- - bar visibly GROWS ( ====  ->  =====  ->  ====== ) instead of snapping per step.            - \\
+    head         = '',      -- - "[ label ] step / total - message " — everything left of the bar - \\
+    target_pct   = 0,       -- - real % from the latest edit() — where the bar is heading - \\
+    display_pct  = 0,       -- - currently-painted % — eases toward target_pct in the anim loop - \\
+    bar_width    = 15,      -- - fill-char count at 100% - \\
+    anim_running = false,   -- - single-thread guard so edit() never spawns duplicate loops - \\
+    terminal     = false,   -- - true once a green/red final edit lands → loop stops after catching up - \\
+
     -- - color codes per status: y=loading (yellow), g=done (green), r=failed (red) - \\
     colors = {
         y = Color3.fromRGB(255, 200,   0),
@@ -3365,7 +3379,12 @@ lua_aegis.debug.progress_bar = function(percentage, total_width)
     local filled_count = math.floor(total_width * percentage / 100 + 0.5)
     if filled_count > total_width then filled_count = total_width end
     if filled_count < 0           then filled_count = 0           end
-    return '[ ' .. string.rep('=', filled_count) .. string.rep(' ', total_width - filled_count) .. ' ' .. tostring(percentage) .. '% ]'
+    -- - round the printed % to a whole number — display_pct is a float mid-ease, raw tostring would - \\
+    -- - spew "6.6666666666667%". clamp 0..100 too. - \\
+    local pct_int = math.floor(percentage + 0.5)
+    if pct_int > 100 then pct_int = 100 end
+    if pct_int < 0   then pct_int = 0   end
+    return '[ ' .. string.rep('=', filled_count) .. string.rep(' ', total_width - filled_count) .. ' ' .. tostring(pct_int) .. '% ]'
 
 end
 
@@ -3475,19 +3494,88 @@ lua_aegis.debug.add = function(uuid)
 
 end
 
--- - edit the anchor entry; status_color: 'y'=loading, 'g'=done, 'r'=failed (default 'y') - \\
+-- - compose head + the animated bar at the current display_pct, then paint. cheap; runs each tick. - \\
+lua_aegis.debug.render = function()
+
+    local state = lua_aegis.debug.state
+    state.text  = state.head .. lua_aegis.debug.progress_bar(state.display_pct, state.bar_width)
+    lua_aegis.debug.apply()
+
+end
+
+-- - one background loop that eases display_pct so the bar AND the % count up smoothly instead of - \\
+-- - snapping. three tiers per ~30ms tick:                                                          - \\
+-- -   • behind the confirmed step  → climb ~1.2%/tick so the number reads every value (34,35,36…). - \\
+-- -   • caught up, still loading    → trickle a few % past the step (slowing near a soft cap) so a  - \\
+-- -     network wait never looks frozen; capped < next step so it never has to jump backward.       - \\
+-- -   • terminal (green/red) edit   → rush up to 100 and freeze the final frame.                     - \\
+-- - starts on the first edit(); cosmetic only → fully pcall'd. - \\
+lua_aegis.debug.start_anim = function()
+
+    local state = lua_aegis.debug.state
+    if state.anim_running or state.silent then return end
+    state.anim_running = true
+
+    task.spawn(function()
+        while true do
+            local display = state.display_pct
+            local target  = state.target_pct
+
+            if state.terminal then
+                -- - final edit landed → rush smoothly up to target (usually 100), then stop. - \\
+                if display < target then
+                    display = display + math.max(2, (target - display) * 0.25)
+                    if display > target then display = target end
+                    state.display_pct = display
+                    pcall(lua_aegis.debug.render)
+                end
+                if state.display_pct >= target then
+                    state.anim_running = false
+                    return
+                end
+
+            elseif display < target then
+                -- - catch up to the confirmed step ~1.2%/tick → the number ticks through every value. - \\
+                display = display + 1.2
+                if display > target then display = target end
+                state.display_pct = display
+                pcall(lua_aegis.debug.render)
+
+            else
+                -- - past the confirmed step → trickle toward a soft cap, easing out so it keeps inching - \\
+                -- - during a wait. cap = target+6 stays under the next step (min gap ~10%) → no rewind. - \\
+                local soft_cap = math.min(target + 6, 99)
+                if display < soft_cap then
+                    display = display + (soft_cap - display) * 0.05 + 0.05
+                    if display > soft_cap then display = soft_cap end
+                    state.display_pct = display
+                    pcall(lua_aegis.debug.render)
+                end
+            end
+
+            task.wait(0.03)
+        end
+    end)
+
+end
+
+-- - edit the anchor entry; status_color: 'y'=loading, 'g'=done, 'r'=failed (default 'y'). sets the - \\
+-- - bar's TARGET — the background anim loop grows the visible fill up to it. - \\
 lua_aegis.debug.edit = function(current_step, total_steps, message, status_color)
 
     local state = lua_aegis.debug.state
     if state.silent then return end
 
     local percentage = math.floor((current_step / total_steps) * 100 + 0.5)
-    state.text  = string.format(
-        '[ %s ] %d / %d - %s %s',
-        state.script_label, current_step, total_steps, message, lua_aegis.debug.progress_bar(percentage)
-    )
-    state.color = state.colors[status_color or 'y']
-    lua_aegis.debug.apply()
+    state.head       = string.format('[ %s ] %d / %d - %s ', state.script_label, current_step, total_steps, message)
+    state.target_pct = percentage
+    -- - backward jump (rare: a smaller total_steps) → snap rather than crawl in reverse. - \\
+    if state.display_pct > percentage then state.display_pct = percentage end
+    state.color      = state.colors[status_color or 'y']
+    state.terminal   = (status_color == 'g' or status_color == 'r')
+
+    lua_aegis.debug.render()
+    lua_aegis.debug.start_anim()
 
 end
 
@@ -5070,8 +5158,11 @@ lua_aegis.bootstrapper.steps = {
         lua_aegis.dev.log('exec', 'loadstring compiled OK, calling with cdn_key as proof token')
 
         -- - show done BEFORE pcall: user scripts yield indefinitely so pcall never returns - \\
-        lua_aegis.debug.edit(3, 3, string.format('Authenticated in %.2fs', os.clock() - ctx.auth_start_time), 'g')
-        lua_aegis.dev.log('exec', string.format('authenticated in %.2fs — handing off to user script', os.clock() - ctx.auth_start_time))
+        -- - measure from __boot_t0 (very top of bootstrap) so the number is the FULL load time, not - \\
+        -- - just the auth leg. fall back to auth_start_time if os.clock was stubbed at boot. - \\
+        local __load_elapsed = os.clock() - (lua_aegis.__boot_t0 or ctx.auth_start_time)
+        lua_aegis.debug.edit(3, 3, string.format('Authenticated in %.2fs', __load_elapsed), 'g')
+        lua_aegis.dev.log('exec', string.format('authenticated in %.2fs — handing off to user script', __load_elapsed))
 
         -- - flip auth phase OFF so subsequent kicks (heartbeat session expired, owner shutdown,    - \
         -- - script-thrown errors) are NOT mislabeled "Unable to authenticate" — by this point auth  - \
@@ -5097,10 +5188,15 @@ lua_aegis.bootstrapper.steps = {
         -- - conditional-W: woven scripts get __uw as a 2nd arg (the wrapper expects arity 2 + injects it - \\
         -- - so the woven literals decode). un-woven scripts get the legacy single cdn_key arg — the old   - \\
         -- - 1-arg wrapper's arity check stays satisfied, so a stale woven/un-woven mix never false-kicks.  - \\
-        if __uw_fn then
-            task.spawn(__script_function, ctx.cdn_key, __uw_fn)
+        -- - secure handoff: cdn_key + __uw_fn ride as upvalues in an __ncl_wrap C-closure, NOT as bare    - \\
+        -- - task.spawn varargs — else a hooked task.spawn captures __uw_fn (the weave decoder) → de-weave. - \\
+        -- - VULN-001 guarantees __ncl_wrap truly hides upvalues; alias to locals so the closure won't grab - \\
+        -- - ctx (which holds the envelope/user keys). same arity reaches the chunk's `...` as before.      - \\
+        local __ck, __uwf = ctx.cdn_key, __uw_fn
+        if __uwf then
+            task.spawn(__ncl_wrap(function() __script_function(__ck, __uwf) end))
         else
-            task.spawn(__script_function, ctx.cdn_key)
+            task.spawn(__ncl_wrap(function() __script_function(__ck) end))
         end
 
         -- - getgc DETECTIVE removed together with the pre-exec snapshot (owner speed choice — see the     - \\

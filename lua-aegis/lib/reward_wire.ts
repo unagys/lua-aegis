@@ -125,6 +125,9 @@ export async function reward_request<R = unknown>(
   const init: RequestInit = {
     method,
     credentials: 'same-origin',
+    // - 15s timeout so a stalled origin (e.g. mid web-app restart) surfaces a recoverable error    - \\
+    // - instead of an indefinitely-hung spinner. callers already try/catch the throw.              - \\
+    signal: AbortSignal.timeout(15000),
   }
 
   if (method === 'POST') {
@@ -149,8 +152,10 @@ export async function reward_request<R = unknown>(
 
   const res = await fetch(target, init)
   const raw = await res.json() as Record<string, string>
-  const r_b = raw[f_b]
-  const r_n = raw[f_n]
+  // - decode tolerantly: the server may have encoded the response under a different UTC day than - \\
+  // - this browser computes (flow crossing 00:00 UTC / skewed clock). f_b/f_n above are today's. - \\
+  const r_b = read_daily_field(raw, 'b')
+  const r_n = read_daily_field(raw, 'n')
   if (typeof r_b !== 'string' || typeof r_n !== 'string') {
     throw new Error('malformed response envelope')
   }
@@ -177,14 +182,22 @@ const __FIELD_PEPPER = new Uint8Array([
   0x18, 0x84, 0xD7, 0x21, 0x66, 0xFB, 0x09, 0x3C,
 ])
 
-function __utc_day(): string {
-  return new Date().toISOString().slice(0, 10)
+function __utc_day(offset_days = 0): string {
+  const d = new Date()
+  if (offset_days !== 0) d.setUTCDate(d.getUTCDate() + offset_days)
+  return d.toISOString().slice(0, 10)
 }
 
 function __b64u_encode_raw(bytes: Uint8Array): string {
   let bin = ''
   for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i])
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+function __field_name_for_day(slot: 'st' | 'b' | 'n' | 'd', day: string): string {
+  const msg = new TextEncoder().encode('rwd-field-' + slot + '-' + day)
+  const h   = hmac(sha256, __FIELD_PEPPER, msg)
+  return __b64u_encode_raw(h.slice(0, 9))
 }
 
 /**
@@ -198,10 +211,24 @@ function __b64u_encode_raw(bytes: Uint8Array): string {
  * @returns {string} 12-char base64url
  */
 export function daily_name(slot: 'st' | 'b' | 'n' | 'd'): string {
+  return __field_name_for_day(slot, __utc_day())
+}
 
-  const msg = new TextEncoder().encode('rwd-field-' + slot + '-' + __utc_day())
-  const h   = hmac(sha256, __FIELD_PEPPER, msg)
-  return __b64u_encode_raw(h.slice(0, 9))
+/**
+ * @description read a rotating response field tolerantly across ±1 UTC day. mirrors the server's
+ *   wire_crypto.ts __read_daily_field. the server (node clock) may have encoded the response under a
+ *   different UTC day than this client (browser clock) computes — a flow crossing 00:00 UTC or a
+ *   skewed clock — so try today, then yesterday, then tomorrow. encode always stays today; only the
+ *   decode tolerates, so the happy path (same day) matches on the first lookup and is unchanged.
+ * @param {Record<string, string>} obj  parsed response envelope
+ * @param {'st'|'b'|'n'|'d'}        slot
+ * @returns {string | undefined}        value under whichever day's name is present
+ */
+export function read_daily_field(obj: Record<string, string>, slot: 'st' | 'b' | 'n' | 'd'): string | undefined {
+
+  return obj[__field_name_for_day(slot, __utc_day())]
+      ?? obj[__field_name_for_day(slot, __utc_day(-1))]
+      ?? obj[__field_name_for_day(slot, __utc_day(1))]
 
 }
 

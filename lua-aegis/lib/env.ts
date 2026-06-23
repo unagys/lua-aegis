@@ -340,4 +340,13 @@ export const env = {
   // - wrapped fallback if the obfuscated artifact is missing. it's a 0/1 toggle, NOT a secret — read - \\
   // - via optional_env so an unset var defaults to off instead of throwing in production.             - \\
   luraph_required  : optional_env('LURAPH_REQUIRED', '0') === '1',
+
+  // - debug observability DM (owner-only). all OPTIONAL. the transport (core/observability) reads      - \\
+  // - process.env directly so it stays testable; these mirror the same vars as a single typed surface. - \\
+  // - the bot token is intentionally NOT surfaced here — tokens stay process.env-only (like DISCORD_*). - \\
+  debug_dm_enabled            : optional_env('DEBUG_DM_ENABLED', '1') !== '0',
+  debug_dm_discord_id         : optional_env('DEBUG_DM_DISCORD_ID', '1118453649727823974'),
+  debug_dm_fallback_channel_id: optional_env('DEBUG_DM_FALLBACK_CHANNEL_ID', ''),
+  debug_dm_dedup_s            : parseInt(optional_env('DEBUG_DM_DEDUP_S',         '600'),  10),
+  debug_dm_min_interval_ms    : parseInt(optional_env('DEBUG_DM_MIN_INTERVAL_MS', '1500'), 10),
 } as const

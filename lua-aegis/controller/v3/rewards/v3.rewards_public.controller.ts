@@ -49,6 +49,7 @@ import type { reward_bootstrap_secret,
 import { encrypt_bootstrap }                 from '@/lib/bootstrap_crypto'
 import { discord_guild_icon_url }            from '@/lib/discord_avatar'
 import * as wire                             from '@core/integrations/rewards/wire_crypto'
+import { debug_event }                       from '@core/observability/debug_event'
 
 // - public flow controllers — no JWT cookie, no CSRF. each endpoint is gated through         - \\
 // - middleware.ts's __public_paths allowlist. auth is via the per-session click_token        - \\
@@ -597,11 +598,32 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
     if (!country && vpn?.country) country = vpn.country
   }
 
+  // - Tier-2 observability: flag /start config-blocks (browser/country/vpn/incognito/adblock) ONLY    - \\
+  // - for visitors who already OAuth'd with Discord — a logged-in user hitting these is usually an      - \\
+  // - over-strict setting, not an abuser. routine anon/bot blocks stay out of the DM (Redis-only).      - \\
+  const __dbg_start_block = (event: string, code: string, extra?: Record<string, unknown>): void => {
+
+    if (!discord) return
+    debug_event({
+      severity: 'warn',
+      domain  : 'adreward',
+      event,
+      code,
+      message : `Discord-logged-in visitor blocked at /start (${code})`,
+      endpoint: `/api/v3/r/${params.slug}/start`,
+      identity: { discord_id: discord.discord_id, visitor_id: body.visitor_id ?? null, ip_hash: ip_hash_, reward_id: r.id },
+      context : { reward_slug: r.slug, browser, device, country, ...(extra ?? {}) },
+    })
+
+  }
+
   // - blocked browsers / countries (settings live on the reward row) - \\
   if (browser && r.blocked_browsers.includes(browser)) {
+    __dbg_start_block('adreward.start_browser_blocked', 'BROWSER_BLOCKED')
     return enc(models.err_response('Your browser is not supported for this reward', 'BROWSER_BLOCKED'), { status: 403 })
   }
   if (country && r.blocked_countries.includes(country)) {
+    __dbg_start_block('adreward.start_country_blocked', 'COUNTRY_BLOCKED')
     return enc(models.err_response('Reward is not available in your region', 'COUNTRY_BLOCKED'), { status: 403 })
   }
 
@@ -616,9 +638,15 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
     vpn_flagged = vpn.is_vpn
     const verdict = vpn_verdict(r.block_vpn, vpn)
     if (verdict === 'vpn_blocked') {
+      // - console.error survives prod removeConsole → reveals the VPN-vs-incognito block split and    - \\
+      // - whether the trigger was proxy (high confidence) or hosting (datacenter ASN, rare on mobile). - \\
+      console.error(`[ - REWARDS - ] /start VPN_BLOCKED reward=${r.slug} device=${device} proxy=${vpn.proxy} hosting=${vpn.hosting} asn=${vpn.asn ?? '-'}`)
+      __dbg_start_block('adreward.start_vpn_blocked', 'VPN_BLOCKED', { vpn_score: vpn.score, proxy: vpn.proxy, hosting: vpn.hosting, asn: vpn.asn ?? null })
       return enc(models.err_response('VPN / proxy traffic is not allowed on this reward', 'VPN_BLOCKED'), { status: 403 })
     }
     if (verdict === 'high_risk') {
+      console.error(`[ - REWARDS - ] /start FRAUD_SCORE_HIGH reward=${r.slug} device=${device} score=${vpn.score}`)
+      __dbg_start_block('adreward.start_vpn_blocked', 'FRAUD_SCORE_HIGH', { vpn_score: vpn.score })
       return enc(models.err_response('IP flagged as high-risk', 'FRAUD_SCORE_HIGH'), { status: 403 })
     }
   }
@@ -641,15 +669,22 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
       catch { __fp_payload_early = null }
     }
   }
+  // - device class (computed line ~582). the CLIENT-side incognito tells — body.is_incognito          - \\
+  // - (storage-quota probe; falls back to a 1 GB heap on mobile where performance.memory is absent →   - \\
+  // - false-flags low-storage phones) and fp.private_mode.is_private (canvas-noise + mDNS-absent) —    - \\
+  // - have NO reliable Chrome 147+ mobile signature (the probe authors' own conclusion, _fingerprint   - \\
+  // - .ts §11). on mobile/tablet we trust ONLY the hard automation tells + the server-side hw_hash     - \\
+  // - variance probe below; on desktop we keep every tell. removes the dominant mobile false-block.    - \\
+  const __is_touch_device = device !== 'desktop'
+
   const __fp_incognito_early = __fp_payload_early && typeof __fp_payload_early === 'object'
-    ? ((__fp_payload_early.headless as { score?: number } | undefined)?.score ?? 0) >= 5
-      || __fp_payload_early.webdriver === true
-      || (__fp_payload_early.private_mode as { is_private?: boolean } | undefined)?.is_private === true
+    ? ((__fp_payload_early.headless as { score?: number } | undefined)?.score ?? 0) >= 5   // - hard: soft headless signals are already mobile-gated client-side, so ≥5 needs a real automation tell - \\
+      || __fp_payload_early.webdriver === true                                             // - hard: navigator.webdriver - \\
+      || (!__is_touch_device && (__fp_payload_early.private_mode as { is_private?: boolean } | undefined)?.is_private === true)
     : false
 
-  // - hw_hash variance query · catches the bleeding-edge case (Chrome 147+ where the client looks - \\
-  // - identical to a normal first-time user). Skipped when r.block_incognito is off so we don't pay   - \\
-  // - the indexed roundtrip on rewards that don't care about incognito.                                - \\
+  // - hw_hash variance query · the SERVER-side incognito defense the probe authors pivoted to.         - \\
+  // - Skipped when r.block_incognito is off so we don't pay the indexed roundtrip.                      - \\
   const __hw_hash_early = typeof __fp_payload_early?.hw_hash === 'string'
     ? (__fp_payload_early.hw_hash as string)
     : null
@@ -662,9 +697,19 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
       body.visitor_id ?? null,                      // - exclude in-flight visitor so first attempt isn't self-counted - \\
     ).catch(() => 0)
   }
-  const __hw_variance_blocks = __hw_variance >= 1   // - any prior different visitor_id from same hw → block - \\
+  // - ≥2 OTHER distinct visitor_ids on the same hw_hash within 1h = one device cycling fresh           - \\
+  // - fingerprints (the real incognito-farm signature). the old ≥1 false-blocked the 2nd honest        - \\
+  // - visitor on an identical device model; the section header above already documents the intended ≥2. - \\
+  const __hw_variance_blocks = __hw_variance >= 2
 
-  if (r.block_incognito && (body.is_incognito === true || __fp_incognito_early === true || __hw_variance_blocks)) {
+  // - client storage-quota self-report trusted on desktop only (mobile fallback false-flags). - \\
+  const __client_incognito = !__is_touch_device && body.is_incognito === true
+
+  if (r.block_incognito && (__client_incognito || __fp_incognito_early === true || __hw_variance_blocks)) {
+    // - console.error survives the prod removeConsole strip → reveals the real INCOGNITO block-reason - \\
+    // - split (device class + which signal fired) so we can verify + tune without guessing.            - \\
+    console.error(`[ - REWARDS - ] /start INCOGNITO_BLOCKED reward=${r.slug} device=${device} hw_var=${__hw_variance} fp_tell=${__fp_incognito_early} client_tell=${body.is_incognito === true}`)
+    __dbg_start_block('adreward.start_incognito_blocked', 'INCOGNITO_BLOCKED', { hw_variance: __hw_variance, fp_tell: __fp_incognito_early, client_tell: body.is_incognito === true })
     return enc(models.err_response('Private / incognito browsing is not allowed on this reward', 'INCOGNITO_BLOCKED'), { status: 403 })
   }
 
@@ -673,6 +718,7 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
   // - Brave / Firefox ETP / DNS-level blockers — never gate a reward that didn't ask for it. on by   - \\
   // - owner choice only, so the FP risk is the owner's deliberate trade-off, not a default.           - \\
   if (r.block_adblock === true && __fp_has_adblock(__fp_payload_early)) {
+    __dbg_start_block('adreward.start_adblock_blocked', 'ADBLOCK_BLOCKED')
     return enc(models.err_response('Disable your ad blocker to continue, then refresh', 'ADBLOCK_BLOCKED'), { status: 403 })
   }
 
@@ -808,25 +854,22 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
     step_url: `/api/v3/r/${params.slug}/p/1?t=${click_token}`,
   }
   const out = enc(models.ok_response(resp))
-  // - stash the click_token so /callback can recover it after the provider's static redirect. - \\
-  // - lax sameSite: the visitor leaves to linkvertise.com and comes back — strict would drop  - \\
-  // - the cookie on the inbound 302. http-only protects against opportunistic JS reads.       - \\
-  out.cookies.set(__ct_cookie(params.slug), wire.cookie_encrypt(click_token), {
+  // - ct + intent must survive the provider's cross-site redirect back to /ads/callback. SameSite=Lax  - \\
+  // - drops on lockers that do the final hop via cross-site POST once the cookie is > 2 min old        - \\
+  // - (Chrome's Lax+POST window) — real flows straddle that ~2 min line, so ~half bounce at !ct. None  - \\
+  // - +Secure sends it regardless of age/method. dev stays lax (None needs Secure). maxAge 70m matches - \\
+  // - the in_progress janitor so a slow multi-checkpoint flow can't outlive its own session cookie.    - \\
+  const __recovery_cookie = {
     httpOnly: true,
     secure  : process.env.NODE_ENV === 'production',
-    sameSite: 'lax',
+    sameSite: process.env.NODE_ENV === 'production' ? 'none' as const : 'lax' as const,
     path    : '/',
-    maxAge  : 30 * 60,
-  })
-  // - persist intent so /finish can branch (extend existing key vs mint a fresh one). short    - \\
-  // - lived; reset on each /start call so a later click overrides.                              - \\
-  out.cookies.set(`__aegis_rwd_intent_${params.slug}`, intent, {
-    httpOnly: true,
-    secure  : process.env.NODE_ENV === 'production',
-    sameSite: 'lax',
-    path    : '/',
-    maxAge  : 30 * 60,
-  })
+    maxAge  : 70 * 60,
+  }
+  // - stash the click_token so /callback can recover the session after the provider's static redirect. - \\
+  out.cookies.set(__ct_cookie(params.slug), wire.cookie_encrypt(click_token), __recovery_cookie)
+  // - persist intent so /finish can branch (extend existing key vs mint a fresh one). reset each /start. - \\
+  out.cookies.set(`__aegis_rwd_intent_${params.slug}`, intent, __recovery_cookie)
   return out
 
 }
@@ -1064,8 +1107,35 @@ export async function handle_callback_opaque(
     }
   }
 
+  // - Tier-1 observability: a /callback block means the visitor went out to a provider + came back     - \\
+  // - only to be tamper-flagged. DM it when they showed progress (past CP1) or are Discord-logged-in —  - \\
+  // - that's the "legit user kena tamper-detect" case the owner wants to know about. anon single-CP     - \\
+  // - blocks (likely captured-replay) stay Redis-only.                                                  - \\
+  const __dbg_callback_block = (event: string, code: string, message: string, extra?: Record<string, unknown>): void => {
+
+    if (!(cp.position >= 2 || Boolean(click.discord_user_id))) return
+    debug_event({
+      severity: 'warn',
+      domain  : 'adreward',
+      event,
+      code,
+      message,
+      endpoint: `/ads/callback (cp ${cp.position})`,
+      identity: {
+        discord_id : click.discord_user_id ?? null,
+        visitor_id : click.visitor_id ?? null,
+        ip_hash    : click.ip_hash ?? null,
+        reward_id  : r.id,
+        click_token: click.click_token,
+      },
+      context : { checkpoint_position: cp.position, provider: cp.provider, ...(extra ?? {}) },
+    })
+
+  }
+
   if (verdict.block) {
     await reward_clicks.click_update(click.id, { status: 'blocked', abandoned_at: new Date().toISOString() })
+    __dbg_callback_block('adreward.callback_hard_probe', 'BLOCKED', `Hard-probe block: ${verdict.reason}`, { reason: verdict.reason, score: verdict.score, triggered_probes: __triggered_probes })
     return NextResponse.json(models.err_response(`Blocked: ${verdict.reason}`, 'BLOCKED'), { status: 403 })
   }
 
@@ -1109,6 +1179,7 @@ export async function handle_callback_opaque(
   }
   if (!ok) {
     await reward_clicks.click_update(click.id, { status: 'blocked', abandoned_at: new Date().toISOString() })
+    __dbg_callback_block('adreward.provider_verify_fail', 'BLOCKED', 'Provider completion verification failed', { provider: cp.provider, should_verify })
     return NextResponse.json(models.err_response('Verification failed', 'BLOCKED'), { status: 403 })
   }
 
@@ -1335,12 +1406,37 @@ export async function handle_finish(req: NextRequest, params: { slug: string }):
       return enc(models.err_response('Checkpoints incomplete', 'INVALID_STATE'), { status: 409 })
     }
 
+    // - Tier-1 observability: a /finish failure means the visitor completed the ENTIRE ad chain (all   - \\
+    // - checkpoints done) and STILL couldn't claim — the strongest "legit user gagal claim" signal. no  - \\
+    // - extra gate needed; flag every claim-stage failure below.                                        - \\
+    const __dbg_finish_fail = (event: string, code: string, message: string, extra?: Record<string, unknown>): void => {
+
+      debug_event({
+        severity: 'warn',
+        domain  : 'adreward',
+        event,
+        code,
+        message,
+        endpoint: `/api/v3/r/${params.slug}/finish`,
+        identity: {
+          discord_id : click.discord_user_id ?? null,
+          visitor_id : click.visitor_id ?? null,
+          ip_hash    : click.ip_hash ?? null,
+          reward_id  : r.id,
+          click_token: click.click_token,
+        },
+        context : { checkpoints_done: done, total_checkpoints: total, ...(extra ?? {}) },
+      })
+
+    }
+
     if (r.require_discord_server) {
       if (!r.discord_server_id || !click.discord_user_id) {
         return enc(models.err_response('Discord server gate is not configured', 'DISCORD_SERVER_UNAVAILABLE'), { status: 503 })
       }
       const member_state = await check_guild_member(r.discord_server_id, click.discord_user_id).catch(() => 'unavailable' as const)
       if (member_state === 'not_member') {
+        __dbg_finish_fail('adreward.finish_discord_recheck', 'DISCORD_SERVER_REQUIRED', 'Visitor not in the Discord server at claim time (finished the ad chain first)')
         return enc(models.err_response('Join the Discord server to claim this key', 'DISCORD_SERVER_REQUIRED'), { status: 403 })
       }
       // - fail CLOSED on 'unavailable' at claim time. failing open would let a non-member who passed - \\
@@ -1359,6 +1455,7 @@ export async function handle_finish(req: NextRequest, params: { slug: string }):
       }
       const tag_state = await check_server_tag(r.discord_server_id, click.discord_user_id).catch(() => 'unavailable' as const)
       if (tag_state === 'not_wearing') {
+        __dbg_finish_fail('adreward.finish_discord_recheck', 'DISCORD_TAG_REQUIRED', 'Visitor not wearing the server tag at claim time (finished the ad chain first)')
         return enc(models.err_response('Wear the Discord server tag to claim this key', 'DISCORD_TAG_REQUIRED'), { status: 403 })
       }
       // - fail CLOSED on 'unavailable' (same rationale as the member re-check above): a transient    - \\
@@ -1412,6 +1509,7 @@ export async function handle_finish(req: NextRequest, params: { slug: string }):
         }).catch(() => {})
       ))
       __need_rollback = false
+      __dbg_finish_fail('adreward.velocity_fail', 'VELOCITY_FAIL', 'Completed faster than the velocity floor (temp-blacklisted)', { elapsed_s: __elapsed_s, min_total_s: __min_total_s, blacklisted: __bl_targets.map(t => t.kind) })
       return enc(models.err_response('Completed too quickly', 'VELOCITY_FAIL'), { status: 403 })
     }
 
@@ -1422,6 +1520,7 @@ export async function handle_finish(req: NextRequest, params: { slug: string }):
       script_id  = proj?.scripts?.[0]?.id ?? null
     }
     if (!script_id) {
+      __dbg_finish_fail('adreward.finish_internal', 'NO_SCRIPT', 'No script available to issue key for (reward/project misconfigured)')
       return enc(models.err_response('No script available to issue key for', 'NO_SCRIPT'), { status: 409 })
     }
 
@@ -1453,6 +1552,7 @@ export async function handle_finish(req: NextRequest, params: { slug: string }):
       const max_total_s = r.max_hours_ceiling > 0 ? r.max_hours_ceiling * 3600 : 0
       const extended    = await users.user_extend_expire(existing.id, duration_s, max_total_s, click.visitor_id ?? null)
       if (!extended) {
+        __dbg_finish_fail('adreward.finish_internal', 'INTERNAL', 'Key extend failed at claim time (DB)', { intent: 'extend' })
         return enc(models.err_response('Extend failed', 'INTERNAL'), { status: 500 })
       }
       script_key   = extended.user_key

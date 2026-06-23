@@ -54,3 +54,7 @@ core/loader/*.patched.lua
 # reason as loader.obfuscated.luau: a committed dev/VPS-built artifact would ship the wrong loader via git.
 core/loader/loader_builds/
 
+# Heavy raw source video for the marketing hero. Only the web-optimized preview.mp4 (+ poster.jpg) is
+# committed/served; keep the multi-MB .mov local — never commit/deploy it.
+public/assets/content/*.mov
+

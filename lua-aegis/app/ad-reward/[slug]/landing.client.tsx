@@ -575,10 +575,15 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
         credentials: 'same-origin',
         headers,
         body: JSON.stringify({ [f_st]: session.session_token, [f_b]: env.b, [f_n]: env.n }),
+        // - 15s timeout: a stalled origin (mid web-app restart) becomes a recoverable error, not a    - \\
+        // - forever-stuck "issuing" spinner. /finish is idempotent (CAS → respond_with_existing), so  - \\
+        // - a retry returns the same key.                                                              - \\
+        signal: AbortSignal.timeout(15000),
       })
       const raw = await res.json() as Record<string, string>
-      const r_b = raw[f_b]
-      const r_n = raw[f_n]
+      // - decode tolerantly across ±1 UTC day (server day may differ from this browser's day). - \\
+      const r_b = rw.read_daily_field(raw, 'b')
+      const r_n = rw.read_daily_field(raw, 'n')
       if (typeof r_b !== 'string' || typeof r_n !== 'string') {
         set_result_err('Unable to issue key')
         set_result_code(null)
@@ -696,7 +701,9 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
       // - GCM envelope with pepper-derived key. parallelism with /k removed — /k needs session     - \\
       // - credentials that /b is responsible for handing back. response shape is bare              - \\
       // - `{ [daily_d]: <blob> }` — no success/data/requestid envelope, HTTP status signals errors. - \\
-      const boot_res = await fetch(`/api/v3/r/${slug_token}/b`, { credentials: 'same-origin', headers })
+      // - 15s timeout: a stalled origin (mid web-app restart) must surface a recoverable error, not - \\
+      // - leave the page spinning forever with no session. set_err lets the visitor reload + retry.  - \\
+      const boot_res = await fetch(`/api/v3/r/${slug_token}/b`, { credentials: 'same-origin', headers, signal: AbortSignal.timeout(15000) })
       if (!boot_res.ok) {
         set_err('Unable to load reward')
         return
@@ -705,8 +712,8 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
 
       let session_ctx: { session_token: string; session_key: Uint8Array }
       try {
-        const f_d = rw.daily_name('d')
-        const blob = boot_json[f_d]
+        // - decode tolerantly across ±1 UTC day (server day may differ from this browser's day). - \\
+        const blob = rw.read_daily_field(boot_json, 'd')
         if (typeof blob !== 'string') {
           set_err('Unable to verify reward configuration')
           return

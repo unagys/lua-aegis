@@ -119,7 +119,7 @@ export default function RewardDoneClient({ slug, slug_token }: { slug: string; s
 
     ;(async () => {
       try {
-        const res = await fetch(`/api/v3/r/${slug_token}/b`, { credentials: 'same-origin' })
+        const res = await fetch(`/api/v3/r/${slug_token}/b`, { credentials: 'same-origin', signal: AbortSignal.timeout(15000) })
         if (!res.ok) {
           if (!cancelled) {
             set_err('Unable to verify reward')
@@ -128,8 +128,8 @@ export default function RewardDoneClient({ slug, slug_token }: { slug: string; s
           return
         }
         const json = await res.json() as bootstrap_envelope
-        const f_d  = rw.daily_name('d')
-        const blob = json[f_d]
+        // - decode tolerantly across ±1 UTC day (server day may differ from this browser's day). - \\
+        const blob = rw.read_daily_field(json, 'd')
         if (typeof blob !== 'string') {
           if (!cancelled) {
             set_err('Unable to verify reward')
@@ -181,10 +181,12 @@ export default function RewardDoneClient({ slug, slug_token }: { slug: string; s
         credentials: 'same-origin',
         headers,
         body       : JSON.stringify({ [f_st]: session.session_token, [f_b]: env_payload.b, [f_n]: env_payload.n }),
+        signal     : AbortSignal.timeout(15000),   // - stalled origin → recoverable error, not a stuck spinner; /finish is idempotent - \\
       })
       const raw = await res.json() as Record<string, string>
-      const r_b = raw[f_b]
-      const r_n = raw[f_n]
+      // - decode tolerantly across ±1 UTC day (server day may differ from this browser's day). - \\
+      const r_b = rw.read_daily_field(raw, 'b')
+      const r_n = rw.read_daily_field(raw, 'n')
       if (typeof r_b !== 'string' || typeof r_n !== 'string') {
         set_err('We could not issue your key. Try again in a moment.')
         set_phase_state('error')

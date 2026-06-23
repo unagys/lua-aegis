@@ -14,6 +14,7 @@ import { useResolvedNav,
          type resolved_sub_item }     from '@/lib/use_resolved_nav'
 import { useSession,
          get_plan }                   from '@/components/layout/layout_components'
+import type { session_user }          from '@/components/layout/layout_components'
 import { on_glow_move,
          CursorGlowLayers }           from '@/components/layout/cursor_glow'
 
@@ -78,9 +79,7 @@ function SubLink({ item }: { item: resolved_sub_item }) {
  * @description profile widget at the top of the sidebar. avatar + name + plan chip, link to settings.
  *   single source of identity across all (dashboard) routes.
  */
-function ProfileHero() {
-
-  const { user }   = useSession()
+function ProfileHero({ user }: { user: session_user | null }) {
 
   // - the dashboard layout is auth-gated by middleware, so reaching here with user === null means - \\
   // - the session JWT cookie is still hydrating (TopbarProvider populates it on mount). render     - \\
@@ -150,31 +149,38 @@ function ProfileHero() {
 // !!! SIDEBAR !!! \\
 
 /**
- * @description sticky desktop sidebar — profile hero + parented nav. all "is this a parent?" logic
- *   comes from useResolvedNav, so this component just walks __nav_items and asks the hook for
- *   active state + sub-items. add new parented items in lib/use_resolved_nav.ts, not here.
- *
- *   exported `Sidebar` below wraps this in a Suspense boundary because useResolvedNav transitively
- *   calls useSearchParams (via useProjectSubNav's `?tab=` read), and Next 16 bails prerender on any
- *   page that mounts a useSearchParams caller without one.
- *
+ * @description pure presentational sidebar — profile hero + parented nav rows. takes the resolved
+ *   nav data through props (no hooks) so it can be rendered by the real dashboard sidebar (live
+ *   session + route, via SidebarInner) AND the marketing hero preview (mock user + static active
+ *   state). add new parented items in lib/use_resolved_nav.ts; active / sub-item resolution stays
+ *   caller-supplied here.
+ * @param {{ user, items, isActive, subItemsFor }} props
  * @returns {JSX.Element}
  */
-function SidebarInner() {
-
-  const nav      = useResolvedNav()
-  const { user } = useSession()
-  // - hide operator-only items (e.g. exec-logs) from everyone but the operator discord_id. - \\
-  const __items  = __nav_items.filter(i => !i.operator_only || user?.discord_id === __OPERATOR_DISCORD_ID)
+export function SidebarView({
+  user,
+  items,
+  isActive,
+  subItemsFor,
+  force_visible = false,
+}: {
+  user         : session_user | null
+  items        : nav_item[]
+  isActive     : (item: nav_item) => boolean
+  subItemsFor  : (parent_href: string) => resolved_sub_item[] | null
+  // - preview-only: keep the sidebar shown below the sm breakpoint (the hero renders a desktop-width - \\
+  // -  layout scaled down). default off = real sidebar stays hidden on mobile (drawer takes over).    - \\
+  force_visible?: boolean
+}) {
 
   return (
-    <aside className="hidden sm:flex flex-col w-52 shrink-0 sticky top-24 gap-0.5">
+    <aside className={cn('flex-col w-52 shrink-0 sticky top-24 gap-0.5', force_visible ? 'flex' : 'hidden sm:flex')}>
 
-      <ProfileHero />
+      <ProfileHero user={user} />
 
-      {__items.map((item, idx) => {
-        const active = nav.is_active(item)
-        const subs   = nav.sub_items(item.href)
+      {items.map((item, idx) => {
+        const active = isActive(item)
+        const subs   = subItemsFor(item.href)
         return (
           <div key={item.href}>
             {item.section_title && (
@@ -220,6 +226,37 @@ function SidebarInner() {
 
     </aside>
   )
+
+}
+
+/**
+ * @description sticky desktop sidebar — wires live session + route nav into the presentational
+ *   <SidebarView/>. all "is this a parent?" logic comes from useResolvedNav, so this just walks
+ *   __nav_items and asks the hook for active state + sub-items, then hides operator-only rows from
+ *   everyone but the operator discord_id.
+ *
+ *   exported `Sidebar` below wraps this in a Suspense boundary because useResolvedNav transitively
+ *   calls useSearchParams (via useProjectSubNav's `?tab=` read), and Next 16 bails prerender on any
+ *   page that mounts a useSearchParams caller without one.
+ *
+ * @returns {JSX.Element}
+ */
+function SidebarInner() {
+
+  const nav      = useResolvedNav()
+  const { user } = useSession()
+  // - hide operator-only items (e.g. exec-logs) from everyone but the operator discord_id. - \\
+  const __items  = __nav_items.filter(i => !i.operator_only || user?.discord_id === __OPERATOR_DISCORD_ID)
+
+  return (
+    <SidebarView
+      user        ={user}
+      items       ={__items}
+      isActive    ={(item) => nav.is_active(item)}
+      subItemsFor ={(href) => nav.sub_items(href)}
+    />
+  )
+
 }
 
 /**

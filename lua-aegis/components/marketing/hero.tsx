@@ -1,12 +1,13 @@
 'use client'
 
 import Link                                                    from 'next/link'
-import Image                                                   from 'next/image'
 import { motion, useMotionValue, useSpring, useTransform,
-         useReducedMotion, useInView }                      from 'motion/react'
+         useReducedMotion }                                 from 'motion/react'
 import { useEffect, useRef, useState }                         from 'react'
 import { ArrowRight }                                          from '@solar-icons/react'
 import { MARKETING_HERO }                                      from '@/lib/marketing_content'
+import { MarketingHeroBackground }                             from '@/components/marketing/hero_background'
+import dynamic                                                 from 'next/dynamic'
 
 // - hero, cinematic & dramatic edition.                                                            - \\
 // -   - headline drops in word-by-word with 3D pitch (rotateX) + heavy blur dissolve.                - \\
@@ -44,6 +45,29 @@ function __split_words(text: string): string[] {
 
 }
 
+// - poster placeholder shown before the interactive dashboard preview mounts (and while its chunk - \\
+// -  loads). same aspect as the preview so the frame doesn't reflow on swap.                        - \\
+function PreviewPoster() {
+
+  return (
+    <img
+      src       ="/assets/content/preview_poster.jpg"
+      alt       ="Lua Aegis dashboard preview"
+      width     ={1920}
+      height    ={1174}
+      className ="block w-full aspect-[1920/1174] object-cover object-top"
+    />
+  )
+
+}
+
+// - the real dashboard UI (shell + overview) with curated mock data, fully interactive. client-only - \\
+// -  (ssr:false) + lazy so the chart engine + globe.json stay out of the initial landing bundle.     - \\
+const DashboardPreview = dynamic(() => import('@/components/marketing/dashboard_preview'), {
+  ssr    : false,
+  loading: () => <PreviewPoster />,
+})
+
 /**
  * @description landing-page hero with cinematic entrance + mouse-driven dashboard parallax
  * @returns {JSX.Element}
@@ -53,6 +77,7 @@ export function MarketingHero() {
   // - mouse position in the section, normalized to [-1, 1] on each axis. springs damp the raw values - \\
   // -  so the parallax feels weighted instead of jittery.                                             - \\
   const __section_ref = useRef<HTMLElement>(null)
+  const __preview_ref = useRef<HTMLDivElement>(null)
   const __reduce      = useReducedMotion()
   const __mouse_x     = useMotionValue(0)
   const __mouse_y     = useMotionValue(0)
@@ -71,8 +96,9 @@ export function MarketingHero() {
   // -  defaults off so SSR + the no-pointer path never paint the tilting layer.                   - \\
   const [__can_tilt, __set_can_tilt] = useState(false)
 
-  // - in-view via motion's IntersectionObserver wrapper. pauses the ambient glow off-screen. - \\
-  const __in_view = useInView(__section_ref, { margin: '0px' })
+  // - heavy interactive preview (chart engine + globe.json) mounts only once its frame nears the    - \\
+  // -  viewport, so first paint stays on the lightweight poster and the landing's initial JS is small. - \\
+  const [__mount_preview, __set_mount_preview] = useState(false)
 
   useEffect(() => {
 
@@ -82,6 +108,31 @@ export function MarketingHero() {
     __set_can_tilt(!__reduce && window.matchMedia('(hover: hover) and (pointer: fine)').matches)
 
   }, [__reduce])
+
+  // - mount the interactive preview once its frame nears the viewport (it's above the fold, so this - \\
+  // -  fires right after first paint on desktop). keeps the chart engine + globe.json off the critical - \\
+  // -  path; the poster holds the space until then. one-shot: disconnect after mounting.               - \\
+  useEffect(() => {
+
+    const __node = __preview_ref.current
+    if (!__node) return
+    if (typeof IntersectionObserver === 'undefined') { __set_mount_preview(true); return }
+
+    const __io = new IntersectionObserver(
+      ([__entry]) => {
+        if (__entry.isIntersecting) {
+          __set_mount_preview(true)
+          __io.disconnect()
+        }
+      },
+      { rootMargin: '200px' },
+    )
+
+    __io.observe(__node)
+
+    return () => __io.disconnect()
+
+  }, [])
 
   useEffect(() => {
 
@@ -147,25 +198,22 @@ export function MarketingHero() {
 
   const __headline_words = __split_words(MARKETING_HERO.headline.line1)
 
-  // - masked preview card: liquid-glass ring + dashboard image, faded at the bottom so it - \\
-  // -  reads as severed by the wave divider.                                                - \\
+  // - masked preview card: liquid-glass ring + autoplay/loop dashboard video, faded at the - \\
+  // -  bottom so it reads as severed by the wave divider.                                    - \\
+  // - parent glass frame: liquid-glass border + a mask that softly fades the bottom edge. holds the - \\
+  // -  poster first, then swaps in the real auto-scrolling dashboard preview once it lazily mounts.    - \\
   const __preview_card = (
     <div
+      ref       ={__preview_ref}
       className ="liquid-glass-border relative overflow-hidden rounded-[32px] border border-white/[0.08] bg-[#0a0a0c] p-2 sm:p-4"
       style     ={{
         WebkitMaskImage: 'linear-gradient(to bottom, black 0%, black 62%, rgba(0,0,0,0.15) 74%, transparent 82%)',
         maskImage      : 'linear-gradient(to bottom, black 0%, black 62%, rgba(0,0,0,0.15) 74%, transparent 82%)',
       }}
     >
-      <Image
-        src       ="/assets/rewards/test1.png"
-        alt       ="Lua Aegis dashboard preview"
-        width     ={1721}
-        height    ={1219}
-        priority
-        sizes     ="(max-width: 1024px) 100vw, 1024px"
-        className ="relative w-full rounded-2xl bg-[#0a0a0c] sm:rounded-[26px]"
-      />
+      <div className="relative block w-full overflow-hidden rounded-2xl bg-[#0a0a0c] sm:rounded-[26px]">
+        {__mount_preview ? <DashboardPreview /> : <PreviewPoster />}
+      </div>
     </div>
   )
 
@@ -176,28 +224,8 @@ export function MarketingHero() {
       style     ={{ perspective: 1400 }}
     >
 
-      {/* - radial gradient pinned to bottom: transparent at top → black at 75%. - */}
-      <div
-        aria-hidden="true"
-        className="absolute inset-0 -z-10 size-full"
-        style={{ background: 'radial-gradient(125% 125% at 50% 100%, transparent 0%, #000 75%)' }}
-      />
-
-      {/* - ambient breathing emerald wash. opacity oscillates on a slow 6s loop so the page feels    - */}
-      {/* -  alive without distracting from the content. sits below content (z=-10) and is purely         - */}
-      {/* -  decorative.                                                                                  - */}
-      <motion.div
-        aria-hidden ="true"
-        className   ="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[60%]"
-        style       ={{
-          background: 'radial-gradient(60% 50% at 50% 0%, rgba(16, 185, 129, 0.18), transparent 70%)',
-        }}
-        initial     ={{ opacity: 0 }}
-        animate     ={{ opacity: __in_view ? [0.4, 0.85, 0.4] : 0.5 }}
-        transition  ={__in_view
-          ? { duration: 6,   ease: 'easeInOut', repeat: Infinity, delay: 0.4 }
-          : { duration: 0.6, ease: 'easeOut' }}
-      />
+      {/* - black top → green halftone dot-glow rising from the bottom + bottom-edge progressive blur. - */}
+      <MarketingHeroBackground />
 
       <motion.div
         initial    ="hidden"
