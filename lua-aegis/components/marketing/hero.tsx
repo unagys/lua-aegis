@@ -1,19 +1,17 @@
 'use client'
 
-import Link                                                    from 'next/link'
-import { motion, useMotionValue, useSpring, useTransform,
-         useReducedMotion }                                 from 'motion/react'
-import { useEffect, useRef, useState }                         from 'react'
-import { ArrowRight }                                          from '@solar-icons/react'
-import { MARKETING_HERO }                                      from '@/lib/marketing_content'
-import { MarketingHeroBackground }                             from '@/components/marketing/hero_background'
-import dynamic                                                 from 'next/dynamic'
+import Link                            from 'next/link'
+import { motion }                      from 'motion/react'
+import { useEffect, useRef, useState } from 'react'
+import { ArrowRight }                  from '@solar-icons/react'
+import { MARKETING_HERO }              from '@/lib/marketing_content'
+import { MarketingHeroBackground }     from '@/components/marketing/hero_background'
+import dynamic                         from 'next/dynamic'
 
 // - hero, cinematic & dramatic edition.                                                            - \\
 // -   - headline drops in word-by-word with 3D pitch (rotateX) + heavy blur dissolve.                - \\
 // -   - brand "Lua Aegis" gets its own emerald scale-up + glow flash so it lands like a logo stamp.   - \\
 // -   - dashboard preview rises from far below with deep blur + slight tilt, then settles via spring.  - \\
-// -   - dashboard tracks mouse position with a damped 3D parallax (subtle rotateX/rotateY).            - \\
 // -   - ambient emerald glow above the section breathes on a 6s loop for a "live" feel.                - \\
 // -   - wave divider draws, then a shimmer pulse runs along the curve after the draw completes.        - \\
 
@@ -61,53 +59,24 @@ function PreviewPoster() {
 
 }
 
-// - the real dashboard UI (shell + overview) with curated mock data, fully interactive. client-only - \\
-// -  (ssr:false) + lazy so the chart engine + globe.json stay out of the initial landing bundle.     - \\
+// - the real dashboard UI (shell + overview) with curated mock data. client-only (ssr:false) + lazy - \\
+// -  so the chart engine + globe.json stay out of the initial landing bundle.                         - \\
 const DashboardPreview = dynamic(() => import('@/components/marketing/dashboard_preview'), {
   ssr    : false,
   loading: () => <PreviewPoster />,
 })
 
 /**
- * @description landing-page hero with cinematic entrance + mouse-driven dashboard parallax
+ * @description landing-page hero with cinematic entrance + lazy dashboard preview
  * @returns {JSX.Element}
  */
 export function MarketingHero() {
 
-  // - mouse position in the section, normalized to [-1, 1] on each axis. springs damp the raw values - \\
-  // -  so the parallax feels weighted instead of jittery.                                             - \\
-  const __section_ref = useRef<HTMLElement>(null)
   const __preview_ref = useRef<HTMLDivElement>(null)
-  const __reduce      = useReducedMotion()
-  const __mouse_x     = useMotionValue(0)
-  const __mouse_y     = useMotionValue(0)
-  const __spring_x    = useSpring(__mouse_x, { stiffness: 50, damping: 18, mass: 0.6 })
-  const __spring_y    = useSpring(__mouse_y, { stiffness: 50, damping: 18, mass: 0.6 })
-
-  // - rotateY follows horizontal mouse, rotateX follows vertical (inverted so cursor "lifts" the     - \\
-  // -  near edge). translates pile on a tiny lateral drift so the preview reads as floating in space. - \\
-  const __rotate_x  = useTransform(__spring_y, [-1, 1], [4,   -4 ])
-  const __rotate_y  = useTransform(__spring_x, [-1, 1], [-6,   6 ])
-  const __shift_x   = useTransform(__spring_x, [-1, 1], [-10, 10 ])
-  const __shift_y   = useTransform(__spring_y, [-1, 1], [-6,   6 ])
-
-  // - mouse-tilt gate. the parallax only makes sense with a real pointer + motion allowed; on - \\
-  // -  touch / reduced-motion the preview stays a flat static frame with no GPU layer promoted.  - \\
-  // -  defaults off so SSR + the no-pointer path never paint the tilting layer.                   - \\
-  const [__can_tilt, __set_can_tilt] = useState(false)
 
   // - heavy interactive preview (chart engine + globe.json) mounts only once its frame nears the    - \\
   // -  viewport, so first paint stays on the lightweight poster and the landing's initial JS is small. - \\
   const [__mount_preview, __set_mount_preview] = useState(false)
-
-  useEffect(() => {
-
-    if (typeof window === 'undefined') return
-
-    // - real pointer (desktop mouse) + motion allowed. - \\
-    __set_can_tilt(!__reduce && window.matchMedia('(hover: hover) and (pointer: fine)').matches)
-
-  }, [__reduce])
 
   // - mount the interactive preview once its frame nears the viewport (it's above the fold, so this - \\
   // -  fires right after first paint on desktop). keeps the chart engine + globe.json off the critical - \\
@@ -134,74 +103,11 @@ export function MarketingHero() {
 
   }, [])
 
-  useEffect(() => {
-
-    // - no pointer / reduced-motion: skip the listener so the preview stays at rest. - \\
-    if (!__can_tilt) return
-
-    const node = __section_ref.current
-    if (!node) return
-
-    // - rect dibaca sekali per frame, bukan tiap event — biar ga maksa layout reflow terus. - \\
-    let __rect : DOMRect | null = null
-    let __raf  = 0
-    let __cx   = 0
-    let __cy   = 0
-
-    function __apply() {
-
-      __raf = 0
-      if (!__rect) __rect = node!.getBoundingClientRect()
-      const nx = ((__cx - __rect.left) / __rect.width  - 0.5) * 2
-      const ny = ((__cy - __rect.top ) / __rect.height - 0.5) * 2
-      __mouse_x.set(Math.max(-1, Math.min(1, nx)))
-      __mouse_y.set(Math.max(-1, Math.min(1, ny)))
-
-    }
-
-    function __on_move(e: MouseEvent) {
-
-      // - simpan posisi, jadwalkan ke rAF — coalesce banyak event jadi 1 update per frame. - \\
-      __cx = e.clientX
-      __cy = e.clientY
-      if (!__raf) __raf = requestAnimationFrame(__apply)
-
-    }
-
-    function __on_leave() {
-
-      if (__raf) { cancelAnimationFrame(__raf); __raf = 0 }
-      __mouse_x.set(0)
-      __mouse_y.set(0)
-
-    }
-
-    // - rect di-invalidate saat scroll/resize karena posisi section berubah. - \\
-    function __invalidate() { __rect = null }
-
-    node.addEventListener('mousemove', __on_move)
-    node.addEventListener('mouseleave', __on_leave)
-    window.addEventListener('scroll', __invalidate, { passive: true })
-    window.addEventListener('resize', __invalidate)
-
-    return () => {
-
-      if (__raf) cancelAnimationFrame(__raf)
-      node.removeEventListener('mousemove', __on_move)
-      node.removeEventListener('mouseleave', __on_leave)
-      window.removeEventListener('scroll', __invalidate)
-      window.removeEventListener('resize', __invalidate)
-
-    }
-
-  }, [__mouse_x, __mouse_y, __can_tilt])
-
   const __headline_words = __split_words(MARKETING_HERO.headline.line1)
 
-  // - masked preview card: liquid-glass ring + autoplay/loop dashboard video, faded at the - \\
-  // -  bottom so it reads as severed by the wave divider.                                    - \\
-  // - parent glass frame: liquid-glass border + a mask that softly fades the bottom edge. holds the - \\
-  // -  poster first, then swaps in the real auto-scrolling dashboard preview once it lazily mounts.    - \\
+  // - masked preview card: liquid-glass ring + the real dashboard UI, faded at the bottom so it - \\
+  // -  reads as severed by the wave divider. holds the poster first, then swaps in the real preview - \\
+  // -  once it lazily mounts.                                                                          - \\
   const __preview_card = (
     <div
       ref       ={__preview_ref}
@@ -219,7 +125,6 @@ export function MarketingHero() {
 
   return (
     <section
-      ref       ={__section_ref}
       className ="relative isolate overflow-hidden pt-16 pb-16 sm:pt-24 sm:pb-24 lg:pb-32"
       style     ={{ perspective: 1400 }}
     >
@@ -401,8 +306,7 @@ export function MarketingHero() {
       </div>
 
       {/* - dashboard preview. cinematic rise from far below with deep blur and a slight rotateX pitch - */}
-      {/* -  forward, then settles. mouse-driven parallax (rotateX/rotateY/translate) layers continuous - */}
-      {/* -  motion on top of the static placement.                                                       - */}
+      {/* -  forward, then settles. no continuous motion once it lands.                                  - */}
       <motion.div
         initial    ={{ opacity: 0, y: 90, scale: 0.94, rotateX: 12, filter: 'blur(20px)' }}
         animate    ={{ opacity: 1, y: 0,  scale: 1,    rotateX: 0,  filter: 'blur(0px)'  }}
@@ -411,26 +315,10 @@ export function MarketingHero() {
         style      ={{ transformPerspective: 1400, transformOrigin: '50% 0%' }}
       >
 
-        {/* - static premium frame (no animated beam). a cheap 3D mouse tilt is layered on only - */}
-        {/* -  for desktop pointers; touch / reduced-motion get a flat frame, no GPU layer.       - */}
-        <motion.div
-          className ={__preview_frame_cls}
-          style     ={__can_tilt
-            ? {
-                rotateX             : __rotate_x,
-                rotateY             : __rotate_y,
-                x                   : __shift_x,
-                y                   : __shift_y,
-                transformPerspective: 1400,
-                willChange          : 'transform',
-                // - paksa layer GPU sendiri biar transform ga nge-repaint mask tiap frame. - \\
-                backfaceVisibility  : 'hidden',
-                transformStyle      : 'preserve-3d',
-              }
-            : undefined}
-        >
+        {/* - static premium frame: liquid-glass ring + depth shadow. no animated beam, no mouse tilt. - */}
+        <div className={__preview_frame_cls}>
           {__preview_card}
-        </motion.div>
+        </div>
 
       </motion.div>
 
