@@ -337,8 +337,8 @@ export const MARKETING_FOOTER = {
     {
       heading: 'Product',
       links  : [
-        { label: 'Pricing',     href: '#pricing'           },
-        { label: 'FAQ',         href: '#faq'               },
+        { label: 'Pricing',     href: '/#pricing'          },
+        { label: 'FAQ',         href: '/#faq'              },
         { label: 'Get started', href: '/login?tab=signup'  },
       ],
     },

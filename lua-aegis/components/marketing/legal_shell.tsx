@@ -4,6 +4,7 @@ import Link                                       from 'next/link'
 import { useEffect, useMemo, useRef, useState }   from 'react'
 import { AltArrowDown }                            from '@solar-icons/react'
 import { MarketingFooterMini }                     from '@/components/marketing/footer_mini'
+import { scroll_to_section }                       from '@/lib/marketing_scroll'
 import type { legal_doc, legal_block, legal_section } from '@/lib/legal_content'
 
 // - shared chrome for the marketing legal pages (terms / privacy / cookies). renders a long-form     - \\
@@ -14,39 +15,12 @@ import type { legal_doc, legal_block, legal_section } from '@/lib/legal_content'
 // - content is data-driven from lib/legal_content.ts so all three pages share identical type, spacing, - \\
 // -  numbering, and TOC behavior. edit copy there, not here.                                            - \\
 
-// - lenis instance the marketing layout exposes on window. mirrors the navbar's scroll plumbing so    - \\
-// -  TOC clicks scroll through the same raf loop instead of fighting it. - \\
-type lenis_window = Window & { __lenis?: { scrollTo: (t: number | HTMLElement, o?: { offset?: number }) => void } }
-
 // - flat anchor descriptor for both the TOC and the scroll-spy observer (sections + subsections). - \\
 interface toc_entry {
   id    : string
   number: string
   title : string
   child : boolean
-}
-
-/**
- * @description smooth-scroll to a section heading, preferring the page's Lenis instance and falling
- *   back to native scroll. honors reduced-motion by jumping instantly.
- * @param {string} id - the target heading element id
- * @returns {void}
- */
-function scroll_to_section(id: string): void {
-
-  const el = document.getElementById(id)
-  if (!el) return
-
-  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  if (reduce) {
-    el.scrollIntoView({ behavior: 'auto', block: 'start' })
-    return
-  }
-
-  const lenis = (window as lenis_window).__lenis
-  if (lenis) lenis.scrollTo(el, { offset: -88 })
-  else       el.scrollIntoView({ behavior: 'smooth', block: 'start' })
-
 }
 
 /**

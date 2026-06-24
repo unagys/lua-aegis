@@ -22,7 +22,7 @@ const __ease_cinematic: [number, number, number, number] = [0.16, 1, 0.3,  1]
 
 // - frame chrome for the preview: liquid-glass ring + a static depth shadow with a faint        - \\
 // -  emerald halo (replaces the removed animated border-beam — no perpetual GPU work).           - \\
-const __preview_frame_cls = 'relative mx-auto max-w-5xl rounded-[32px] ring-1 ring-white/4 shadow-[0_24px_70px_-24px_rgba(0,0,0,0.6),0_0_60px_-28px_rgba(16,185,129,0.22)]'
+const __preview_frame_cls = 'relative mx-auto max-w-5xl rounded-2xl ring-1 ring-white/4 shadow-[0_24px_70px_-24px_rgba(0,0,0,0.6),0_0_60px_-28px_rgba(16,185,129,0.22)] sm:rounded-[32px]'
 
 // - word-level reveal. each word ships with a 3D pitch from above + heavy blur so the headline reads - \\
 // -  as a row of cards landing into place rather than a flat fade.                                     - \\
@@ -111,13 +111,13 @@ export function MarketingHero() {
   const __preview_card = (
     <div
       ref       ={__preview_ref}
-      className ="liquid-glass-border relative overflow-hidden rounded-[32px] border border-white/[0.08] bg-[#0a0a0c] p-2 sm:p-4"
+      className ="liquid-glass-border relative overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0a0a0c] p-2 sm:rounded-[32px] sm:p-4"
       style     ={{
         WebkitMaskImage: 'linear-gradient(to bottom, black 0%, black 62%, rgba(0,0,0,0.15) 74%, transparent 82%)',
         maskImage      : 'linear-gradient(to bottom, black 0%, black 62%, rgba(0,0,0,0.15) 74%, transparent 82%)',
       }}
     >
-      <div className="relative block w-full overflow-hidden rounded-2xl bg-[#0a0a0c] sm:rounded-[26px]">
+      <div className="relative block w-full overflow-hidden rounded-xl bg-[#0a0a0c] sm:rounded-[26px]">
         {__mount_preview ? <DashboardPreview /> : <PreviewPoster />}
       </div>
     </div>
@@ -232,7 +232,7 @@ export function MarketingHero() {
 
       {/* - emerald wave divider. paths draw in over 1.4s, then a shimmer pulse runs along the top via - */}
       {/* -  a sliding gradient mask so the curve looks like it's catching light.                         - */}
-      <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-32 z-30 h-20 w-full overflow-hidden sm:bottom-44 sm:h-28 lg:bottom-56">
+      <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-32 z-30 hidden h-20 w-full overflow-hidden sm:bottom-44 sm:block sm:h-28 lg:bottom-56">
         <svg
           viewBox             ="0 0 1440 100"
           preserveAspectRatio ="none"

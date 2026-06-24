@@ -1,9 +1,11 @@
 'use client'
 
 import Link                       from 'next/link'
+import { usePathname }            from 'next/navigation'
 import { motion }                 from 'motion/react'
 import { AegisLogo }              from '@/components/icons/aegis_logo'
 import { useSession }             from '@/components/layout/topbar'
+import { scroll_to_top, scroll_to_section } from '@/lib/marketing_scroll'
 
 // - marketing-only navbar. the global dashboard <Topbar /> bails on `/` (see __DEV_TOPBAR_HIDDEN_   - \\
 // -  PREFIXES in layout_components.tsx) so this is the sole header on the landing surface.            - \\
@@ -12,43 +14,20 @@ import { useSession }             from '@/components/layout/topbar'
 // -  to the right, then the session-aware CTA.                                                          - \\
 
 interface nav_item {
-  label : string
-  href  : string          // - route path, or '#<id>' for an in-page section - \\
-  scroll: string | null   // - section id for smooth-scroll, or null for a real route - \\
+  label  : string
+  href   : string          // - real route, or '/#<id>' for a landing-page section - \\
+  section: string | null   // - landing section id for smooth-scroll, or null for a real route - \\
 }
 
-// - real destinations on this site. - \\
+// - real destinations. section links are absolute (`/#id`) so they resolve from ANY marketing page   - \\
+// -  (terms / privacy / cookies), not just `/`. on `/` we intercept the click for a Lenis-smooth       - \\
+// -  in-page scroll; elsewhere the Link navigates home and the landing page scrolls there on arrival.   - \\
 const __nav_items: nav_item[] = [
-  { label: 'Features', href: '#features', scroll: 'features' },
-  { label: 'Pricing',  href: '#pricing',  scroll: 'pricing'  },
-  { label: 'FAQ',      href: '#faq',      scroll: 'faq'      },
-  { label: 'Docs',     href: '/docs',     scroll: null       },
+  { label: 'Features', href: '/#features', section: 'features' },
+  { label: 'Pricing',  href: '/#pricing',  section: 'pricing'  },
+  { label: 'FAQ',      href: '/#faq',      section: 'faq'      },
+  { label: 'Docs',     href: '/docs',      section: null       },
 ]
-
-type lenis_window = Window & { __lenis?: { scrollTo: (t: number | HTMLElement, o?: { offset?: number }) => void } }
-
-/**
- * @description smooth-scroll to a section (or the top), preferring the page's Lenis instance and
- *   falling back to native smooth scroll when it isn't mounted.
- * @param {string} target - section id, or 'top'
- * @returns {void}
- */
-function scroll_to(target: string): void {
-
-  const lenis = (window as lenis_window).__lenis
-
-  if (target === 'top') {
-    if (lenis) lenis.scrollTo(0)
-    else       window.scrollTo({ top: 0, behavior: 'smooth' })
-    return
-  }
-
-  const el = document.getElementById(target)
-  if (!el) return
-  if (lenis) lenis.scrollTo(el, { offset: -88 })
-  else       el.scrollIntoView({ behavior: 'smooth' })
-
-}
 
 /**
  * @description fixed marketing navbar — bare brand on the left, plain text nav links plus a
@@ -57,7 +36,13 @@ function scroll_to(target: string): void {
  */
 export function MarketingNavbar() {
 
-  const { user } = useSession()
+  const { user }   = useSession()
+  const pathname   = usePathname()
+
+  // - on `/` we intercept section clicks for a Lenis-smooth in-page scroll; on every other marketing  - \\
+  // -  page the links navigate home to `/#section` (and the brand logo goes home too) — the landing    - \\
+  // -  page scrolls to the section on arrival, see smooth_scroll_provider.                             - \\
+  const on_landing = pathname === '/'
 
   // - signed-in visitors get a direct route into the app; everyone else gets the sign-up CTA. - \\
   const __cta = user
@@ -76,7 +61,7 @@ export function MarketingNavbar() {
         {/* - left: pure brand — logo mark + wordmark, no frame - */}
         <Link
           href     ="/"
-          onClick  ={(e) => { e.preventDefault(); scroll_to('top') }}
+          onClick  ={on_landing ? (e) => { e.preventDefault(); scroll_to_top() } : undefined}
           className="flex shrink-0 items-center gap-2.5"
         >
           <AegisLogo className="size-5 text-white" />
@@ -90,14 +75,15 @@ export function MarketingNavbar() {
 
           <nav className="hidden items-center gap-7 md:flex">
             {__nav_items.map((item) => (
-              <a
+              <Link
                 key      ={item.label}
                 href     ={item.href}
-                onClick  ={item.scroll ? (e) => { e.preventDefault(); scroll_to(item.scroll as string) } : undefined}
+                scroll   ={item.section ? false : undefined}
+                onClick  ={item.section && on_landing ? (e) => { e.preventDefault(); scroll_to_section(item.section as string) } : undefined}
                 className="text-[14px] text-white/60 transition-colors duration-200 hover:text-white"
               >
                 {item.label}
-              </a>
+              </Link>
             ))}
           </nav>
 
