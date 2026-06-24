@@ -161,11 +161,19 @@ export async function evaluate_signals(input: {
     const sfs       = (req.headers.get('sec-fetch-site') ?? '').toLowerCase()
     const ref_host  = __referer_host(req.headers.get('referer') ?? '')
     const is_bypass = ref_host !== '' && __host_matches(ref_host, __bypass_referer_hosts)
+    const __is_prod = process.env.NODE_ENV === 'production'
 
-    // - Tier-1: a provider redirect is always cross-site; 'none' = the visitor typed/pasted/bookmarked - \\
-    // - the callback URL. empty sfs ('' — stripped header / ancient browser) is NOT 'none' so it       - \\
-    // - passes (favour no-FP). a bypass-host Referer is unambiguous regardless of sfs.                  - \\
-    const tier1 = sfs === 'none' || is_bypass
+    // - Tier-1 (zero-FP, hard): a real provider completion ALWAYS arrives as a CROSS-SITE provider     - \\
+    // - redirect. 'none' = the visitor typed/pasted/bookmarked the callback URL (the izen.lol flow:    - \\
+    // - copy locker → unlock → paste the resolved /ads/callback link) → block everywhere. in PROD,     - \\
+    // - additionally fail CLOSED for trust-redirect on anything that isn't 'cross-site' (absent header - \\
+    // - OR same-site): every trust-redirect provider is an EXTERNAL site, and behind Cloudflare a real - \\
+    // - browser always sends sec-fetch-site, so a non-cross-site value at the callback = a direct hit, - \\
+    // - never a genuine completion. dev stays lenient (local Demo redirects same-site; curl omits it). - \\
+    // - a bypass-host Referer (izen.lol et al.) is unambiguous regardless of sfs.                       - \\
+    const direct_hit = sfs === 'none'
+                       || (is_trust_redirect === true && __is_prod && sfs !== 'cross-site')
+    const tier1 = direct_hit || is_bypass
 
     // - Tier-2: shadow by default. only meaningful for trust-redirect checkpoints (verified providers  - \\
     // - have the provider hash as the gate). a present Referer that's neither a bypass host nor the     - \\
