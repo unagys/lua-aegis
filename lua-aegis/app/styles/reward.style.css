@@ -20,3 +20,19 @@
 @media (prefers-reduced-motion: reduce) {
   .reward-keys-table tbody tr { animation: none; }
 }
+
+/* - theme switch (ad-reward toggle): the new theme slides/wipes in from the right (toggle side).    - */
+/* - scoped to html.theme-sliding so it ONLY fires for the toggle's startViewTransition, never some  - */
+/* - other view transition. the old snapshot holds static underneath; the new clips in over it.      - */
+@keyframes theme-slide-in   { from { clip-path: inset(0 0 0 100%); } to { clip-path: inset(0 0 0 0); } }
+@keyframes theme-slide-hold { from { opacity: 1; } to { opacity: 1; } }
+
+html.theme-sliding::view-transition-old(root),
+html.theme-sliding::view-transition-new(root) { mix-blend-mode: normal; }
+html.theme-sliding::view-transition-old(root) { animation: theme-slide-hold 0.5s linear both; }
+html.theme-sliding::view-transition-new(root) { animation: theme-slide-in 0.5s cubic-bezier(0.65, 0, 0.35, 1) both; }
+
+@media (prefers-reduced-motion: reduce) {
+  html.theme-sliding::view-transition-old(root),
+  html.theme-sliding::view-transition-new(root) { animation: none; }
+}

@@ -141,7 +141,7 @@ export async function handle_v9_heartbeat(req: NextRequest): Promise<NextRespons
   // - started flag from the row we already loaded so session_refresh skips its internal re-read. .catch  - \\
   // - keeps a transient outbound-read blip from 500-ing a beat — matches this endpoint's retryable bias. - \\
   const [refreshed, __messages] = await Promise.all([
-    session_store.session_refresh(session_id, __hb_extend_s, __raw_session.started),
+    session_store.session_refresh(session_id, __hb_extend_s, __raw_session.started, __raw_session.expires_at),
     outbound.outbound_drain_for_session(session_id).catch(() => [] as string[]),
   ])
 

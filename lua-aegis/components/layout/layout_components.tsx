@@ -450,6 +450,13 @@ function DashboardShell({
   // - the containing block for fixed-position descendants — which silently breaks `position: fixed`     - \\
   // - layouts inside (e.g. the marketing navbar). a plain div keeps fixed/sticky relative to the         - \\
   // - viewport. the push-drawer transform only matters on dashboard routes, so it stays scoped there.    - \\
+  // - ad-reward landing owns its own light/dark surface (it has an on-page theme toggle), so it must - \\
+  // - NOT be force-darkened — render a neutral wrapper so it follows the <html> .light/.dark class.   - \\
+  // - the static /ad-reward/terms + /privacy legal pages aren't themed, so they keep the dark wrapper. - \\
+  if (pathname.startsWith('/ad-reward/') && !pathname.startsWith('/ad-reward/terms') && !pathname.startsWith('/ad-reward/privacy')) {
+    return <div className="relative min-h-screen">{children}</div>
+  }
+
   if (!is_dashboard) {
     // - non-dashboard routes (marketing + auth) stay dark regardless of the user's dashboard theme: - \\
     // - force `.dark` here so HeroUI tokens resolve dark even when <html> is .light. - \\

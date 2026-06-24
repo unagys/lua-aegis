@@ -62,6 +62,18 @@ export const MARKETING_USERS = {
   },
 }
 
+// !!! AD REWARD (section 4.5) !!! \\
+
+// - sits between Users and Analytics. pitch: monetize scripts via ad-gated key rewards — creators - \\
+// -  set the access rules (the Edit Reward modal Access tab), visitors watch an ad to unlock a key   - \\
+// -  (the public ad-reward page). the visual is a LIVE auto-cycling deck of those surfaces, built in - \\
+// -  components/marketing/ad_reward_* — so there's no baked `preview` asset here.                    - \\
+export const MARKETING_AD_REWARD = {
+  headline_line1: 'Monetize your scripts.',
+  headline_line2: 'They watch, you earn.',
+  subhead       : 'Visitors unlock a key by watching an ad, and you earn from the traffic. Set the duration, cooldown, and exactly who qualifies, right down to country and browser.',
+}
+
 // !!! ANALYTICS (section 5) !!! \\
 
 export interface MarketingAnalyticsStat {

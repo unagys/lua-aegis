@@ -61,6 +61,29 @@ export const __rl_admin_account  = { window_ms: 60_000, max: 60 }  // - 60 accou
 export const __rl_ads_callback   = { window_ms: 10_000, max: 5  }  // - 5 callbacks / 10s per ip — protects /ads/callback - \\
 export const __rl_ads_postback   = { window_ms: 10_000, max: 30 }  // - 30 postbacks / 10s per ip — Lootlabs can fire bursty - \\
 
+// - link-unlocker / "bypass" services. a visitor routes a provider locker URL through one of these  - \\
+// - to resolve our STATIC /ads/callback destination and skip the ad entirely (e.g. izen.lol). a       - \\
+// - callback whose Referer host is one of these is 100%-confidence bypass — zero legit traffic ever    - \\
+// - originates here — so the sv-provider-origin probe hard-blocks it. owner-extensible: append hosts   - \\
+// - as new unlockers surface. matched case-insensitively, exact OR as a parent domain of the ref host. - \\
+export const __bypass_referer_hosts: readonly string[] = [
+  'izen.lol',
+  'bypass.city',
+  'bypass.vip',
+  'bypass.bot.nu',
+]
+
+// - per-provider legit redirect domains for the SHADOW provider-origin allowlist (sv-provider-origin   - \\
+// - Tier-2). a real completion's final hop is a cross-site redirect FROM the provider, so its Referer   - \\
+// - host is one of these. keyed by the reward_provider union value (e.g. 'Lockr.so'). a provider with   - \\
+// - NO entry here is never Tier-2-flagged (can't validate → never block). SEED VALUES ARE UNCONFIRMED:  - \\
+// - run SIGNAL_LOG_VERBOSE=1, watch the ref_host logged on passing trust-redirect callbacks, confirm     - \\
+// - the real domains, THEN flip REWARDS_PROVIDER_REFERER_ENFORCE=1. until that env flag is set this map   - \\
+// - is log-only and cannot false-block anyone. matched case-insensitively, exact OR parent domain.        - \\
+export const __provider_referer_allow: Readonly<Record<string, readonly string[]>> = {
+  'Lockr.so': ['lockr.so', 'lockr.net'],
+}
+
 // - replay protection window - \\
 export const __replay_window_s = 300  // - 5 min - \\
 
@@ -112,6 +135,13 @@ export const __rl_heartbeat  = __rl_loader
 // - that whole window with margin. trade-off: a genuinely-dead session lingers "active" on the dashboard - \\
 // - a bit longer (clean exits still delete instantly via the WS sessionkill frame), which is acceptable. - \\
 export const __hb_extend_s = 360
+
+// - heartbeat PG-write throttle threshold. when SESSION_REFRESH_THROTTLE=on, session_refresh skips the - \\
+// - per-beat PG `expires_at` write while the row is still more than this many seconds from expiry,       - \\
+// - bumping only the Redis TTL. PG is rewritten once headroom drops below this, so PG stays > now+thresh - \\
+// - while the session beats → the pg_cron purge (expires_at < now) can never delete a live row. must be  - \\
+// - comfortably larger than heartbeat_interval × a few retries so transient write failures don't lapse.  - \\
+export const __hb_pg_write_threshold_s = 180
 
 // - heartbeat nonce is NOT strictly single-use: Roblox's HTTP layer (and Cloudflare) retries a      - \\
 // - timed-out GET with the SAME token, so the retry carries the same nonce. single-use turned that   - \\

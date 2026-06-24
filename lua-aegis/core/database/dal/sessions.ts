@@ -2,16 +2,23 @@ import { get_supabase }              from '@core/database/supabase'
 import type { session_row }           from '@/models/db'
 import { session_cache_seed,
          session_cache_invalidate,
-         session_cache_get }            from '@core/cache/session_cache'
+         session_cache_get,
+         session_cache_refresh_ttl }    from '@core/cache/session_cache'
+import { __hb_pg_write_threshold_s }   from '@/lib/constants'
+
+// - throttle flag: opt-in via env so the heartbeat PG-write reduction ships DARK and can be reverted - \\
+// - instantly (no redeploy) if the purge interaction ever misbehaves like the earlier P0.2 attempt.  - \\
+const __session_refresh_throttle = process.env.SESSION_REFRESH_THROTTLE === 'on'
 
 // - sessions DAL — ephemeral session state for pre-auth + active runs - \\
 // - HWID binding is NOT the source of truth here; it lives on users (durable) - \\
 // - if a session row vanishes, the users row keeps the binding intact - \\
 // -                                                                                              - \\
-// - P0.2 (round 6): Redis row cache offloads heartbeat refresh egress. session_refresh tries      - \\
-// - Redis EXPIRE first (atomic TTL extend on cached row) — if cache alive, no PG write at all.     - \\
-// - PG fallback runs on cache miss + re-seeds. invalidation on force-expire + delete + metadata     - \\
-// - mutations keeps cache coherent. graceful: when Redis unavailable, all paths fall through to PG.   - \\
+// - heartbeat egress: a Redis row cache serves session_get (~99% hit). session_refresh can also      - \\
+// - THROTTLE the per-beat PG write (SESSION_REFRESH_THROTTLE=on) — bump only the Redis TTL while the   - \\
+// - row's expires_at is still > now + __hb_pg_write_threshold_s, write PG once it drops below. the      - \\
+// - earlier P0.2 round skipped PG on ANY cache hit → unbounded drift → purge deleted live rows; the     - \\
+// - threshold gate bounds the drift so that can't recur. graceful: Redis down → every path writes PG.   - \\
 
 export interface session_create_input {
   session_id      : string
@@ -232,20 +239,42 @@ export async function session_clear_ws_token(session_id: string): Promise<void> 
  */
 export async function session_refresh(
 
-  session_id: string,
-  extend_s  : number,
+  session_id      : string,
+  extend_s        : number,
+  known_expires_at?: number,
 
 ): Promise<session_row | null> {
 
   const __now        = Math.floor(Date.now() / 1000)
   const __expires_at = __now + extend_s
 
-  // - PG IS AUTHORITATIVE. always UPDATE PG so the dashboard list query (sessions_active_by_user, - \\
-  // - which hits PG directly) and the periodic purge (sessions_purge_expired) see the right        - \\
-  // - expires_at. previously this function returned early on a cache hit and only wrote PG on a    - \\
-  // - cache miss — PG `expires_at` drifted behind cache, the purge job deleted the still-live row,  - \\
-  // - and the WS-tick's `session_get` kept hitting the warm cache forever, leaving a phantom        - \\
-  // - session that the dashboard couldn't see.                                                       - \\
+  // - THROTTLE (opt-in: SESSION_REFRESH_THROTTLE=on + caller passes the row's current expires_at).      - \\
+  // - the heartbeat fires every ~20s per session; writing PG every beat was ~22% of ALL Supabase egress. - \\
+  // - skip that write while expires_at is still comfortably ahead — bump only the Redis TTL (the real     - \\
+  // - per-beat liveness signal). PG is rewritten once headroom drops below __hb_pg_write_threshold_s.      - \\
+  // -                                                                                                       - \\
+  // - WHY gate on known_expires_at (PG's OWN value), NOT just cache-liveness: the earlier P0.2 attempt      - \\
+  // - skipped PG whenever the cache was warm → PG expires_at drifted UNBOUNDED → the pg_cron purge (DELETE  - \\
+  // - WHERE expires_at < now, zero Redis visibility) deleted still-live rows = mass false-kicks. rewriting  - \\
+  // - PG before headroom < threshold keeps PG > now+threshold while the session beats, so purge can never   - \\
+  // - catch a live row. bounded drift, not unbounded — that's the fix the naive version lacked.             - \\
+  if (
+    __session_refresh_throttle &&
+    known_expires_at != null &&
+    known_expires_at - __now > __hb_pg_write_threshold_s
+  ) {
+    const __alive = await session_cache_refresh_ttl(session_id, extend_s)
+    if (__alive) {
+      const __cached = await session_cache_get(session_id)
+      if (__cached) return __cached
+    }
+    // - cache miss / Redis down → fall through to the authoritative PG write (current behavior) - \\
+  }
+
+  // - PG IS AUTHORITATIVE on this path. UPDATE PG so the dashboard list query (sessions_active_by_user, - \\
+  // - hits PG directly) + the periodic purge (sessions_purge_expired) see the right expires_at. runs     - \\
+  // - whenever throttle is off / no known_expires_at / row near expiry / Redis down — the throttle block  - \\
+  // - above guarantees a live row's PG expires_at never lags far enough for the purge to delete it.       - \\
   const { data, error } = await get_supabase()
     .from('sessions')
     .update({ expires_at: __expires_at })

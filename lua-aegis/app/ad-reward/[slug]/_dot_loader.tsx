@@ -18,7 +18,7 @@ const __ring: readonly number[] = [1, 2, 3, 9, 14, 19, 23, 22, 21, 15, 10, 5]
 export function DotLoader({ className = '' }: { className?: string }) {
 
   return (
-    <div role="status" aria-label="Loading" className={`grid grid-cols-5 gap-1.5 ${className}`}>
+    <div role="status" aria-label="Loading" className={`grid grid-cols-5 gap-1.5 text-[#1b1b1b] dark:text-white ${className}`}>
       {Array.from({ length: 25 }).map((_, i) => {
         const row    = Math.floor(i / 5)
         const col    = i % 5
@@ -27,14 +27,14 @@ export function DotLoader({ className = '' }: { className?: string }) {
         const order = __ring.indexOf(i)
         if (order === -1) {
           // - inner masked dot — faint, centre slightly brighter (matches BASE_OPACITY / centre). - \\
-          return <span key={i} className="w-1.5 h-1.5 rounded-full bg-white" style={{ opacity: i === 12 ? 0.18 : 0.08 }} aria-hidden />
+          return <span key={i} className="w-1.5 h-1.5 rounded-full bg-current" style={{ opacity: i === 12 ? 0.18 : 0.08 }} aria-hidden />
         }
         // - ring dot — chasing pulse, staggered by ring position so the highlight rotates. - \\
         return (
           <span
             key       ={i}
             aria-hidden
-            className ="w-1.5 h-1.5 rounded-full bg-white animate-dmx-ring"
+            className ="w-1.5 h-1.5 rounded-full bg-current animate-dmx-ring"
             style     ={{ animationDelay: `${-(order / __ring.length) * 1.2}s` } as CSSProperties}
           />
         )

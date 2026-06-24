@@ -15,6 +15,8 @@ import { decrypt_bootstrap } from '@/lib/bootstrap_crypto'
 import * as rw from '@/lib/reward_wire'
 import { detect_incognito } from '@/lib/incognito_detect'
 import { AegisLogo } from '@/components/icons/aegis_logo'
+import { DiscordLogo } from '@/components/icons/discord_logo'
+import { ThemeToggle } from './_theme_toggle'
 import { discord_avatar_url, normalise_discord_avatar } from '@/lib/discord_avatar'
 
 // - public /r/<slug> — key management surface for the visitor. shows the reward header  - \\
@@ -104,21 +106,28 @@ interface stored_key {
 // - shape of an ad-reward legal doc (privacy /pp + terms /tos). rendered in-panel by LegalDocBody. - \\
 type legal_doc_content = { title: string; intro: string; sections: { heading: string; body: string[] }[] }
 
-// !!! GLASS TOKENS (SKILL.md → todo/ad-reward-glass.md) — glass-over-photo, matched to Figma !!!
+// !!! SPLIT-LAYOUT TOKENS — Monet hero card (left) + light/dark content panel (right). !!!
+// - light-first; every `rdark:` half flips with the app's .dark class. the root layout seeds that  - \\
+// - class from the __atmc__theme cookie + OS fallback, and this page has no layout override, so it  - \\
+// - follows the visitor's preference — that's the "supports dark mode" behaviour.                   - \\
 
-const __scene_fallbk = 'bg-black'
-// - panel per Figma: rgba(33,33,33,0.8) tint + 50px blur. blur lives on this FIXED surface only. - \\
-const __glass_panel = 'bg-[#212121]/80 backdrop-blur-[50px]'
-// - soft float shadow. Figma shows none; a faint one stops the panel looking pasted onto the photo. - \\
-const __glass_panel_x = 'shadow-[0_30px_80px_-40px_#000000aa]'
-// - inset rows / wells — NO backdrop-blur (they sit inside the scroll area; blur there = repaint). - \\
-const __glass_inset = 'bg-white/[0.06]'
-// - white pill CTA (Start + sign-in) per Figma: white fill, black text, hairline edge. - \\
-const __btn_white = 'bg-white text-black border-[0.5px] border-white/20 hover:bg-white/90'
+// - page surface behind the split. - \\
+const __page = 'bg-white rdark:bg-[#0e0e0e]'
+// - text grades. head = title/body, sub = muted subline, soft/faint = the chip's two lines. - \\
+const __t_head  = 'text-[#1b1b1b] rdark:text-white'
+const __t_sub   = 'text-[#8d8d8d] rdark:text-white/50'
+const __t_soft  = 'text-[#6c6c6c] rdark:text-white/60'
+const __t_faint = 'text-[#9a9a9a] rdark:text-white/40'
+// - primary Start pill: charcoal on light, inverts to a white pill on dark (app CTA convention). - \\
+const __pill = 'bg-[#2d2d2d] text-white hover:bg-[#262626] rdark:bg-white rdark:text-[#1a1a1a] rdark:hover:bg-white/90'
+// - secondary / soft pill (Try again, manual verify). - \\
+const __pill_soft = 'bg-black/[0.05] text-[#1b1b1b] hover:bg-black/[0.08] rdark:bg-white/[0.08] rdark:text-white rdark:hover:bg-white/[0.12]'
+// - inset well — key rows + skeletons. - \\
+const __inset = 'bg-black/[0.04] rdark:bg-white/[0.06]'
 // - tactile press easing for buttons + rows. - \\
 const __ease = 'ease-[cubic-bezier(0.32,0.72,0,1)]'
-// - legibility for the brand + legal links sitting directly on the (un-scrimmed) photo. - \\
-const __photo_text_shadow: React.CSSProperties = { textShadow: '0 1px 14px rgba(0,0,0,0.55)' }
+// - white legibility shadow for brand + headline + legal sitting on the bright painting. - \\
+const __photo_text_shadow: React.CSSProperties = { textShadow: '0 1px 16px rgba(0,0,0,0.45)' }
 
 // - iOS-style continuous-corner smoothing. `corner-shape: squircle` is the proposed CSS standard - \\
 // - that ships behind a flag in Chromium 131+ and is being implemented in WebKit; browsers that  - \\
@@ -271,7 +280,7 @@ function CopyKeyButton({ script_key, copied, on_copy }: copy_key_button_props) {
     <button
       onClick={on_copy}
       title={copied ? 'Copied!' : 'Click to copy'}
-      className={`group inline-flex items-center gap-2 max-w-[260px] text-left cursor-pointer text-white/45 hover:text-white transition-colors ${__ease}`}
+      className={`group inline-flex items-center gap-2 max-w-[260px] text-left cursor-pointer text-[#8d8d8d] hover:text-[#1b1b1b] rdark:text-white/45 rdark:hover:text-white transition-colors ${__ease}`}
     >
       {/* icon-swap slot: Copy (a) cross-fades to the check (b); the check also runs success-check. */}
       <span className="t-icon-swap shrink-0" data-state={copied ? 'b' : 'a'}>
@@ -286,7 +295,7 @@ function CopyKeyButton({ script_key, copied, on_copy }: copy_key_button_props) {
       </span>
       <span
         ref={text_ref}
-        className="t-text-swap min-w-0 truncate font-mono text-[13px] text-white/85 group-hover:text-white"
+        className="t-text-swap min-w-0 truncate font-mono text-[13px] text-[#2c2c2c] group-hover:text-black rdark:text-white/85 rdark:group-hover:text-white"
       >
         {script_key}
       </span>
@@ -309,19 +318,33 @@ function LegalDocBody({ doc }: { doc: legal_doc_content | null }) {
 
   return (
     <>
-      <h1 className="text-[20px] sm:text-[24px] font-medium text-white tracking-[-1px]">{doc.title}</h1>
+      <h1 className="text-[20px] sm:text-[24px] font-medium text-[#1b1b1b] rdark:text-white tracking-[-1px]">{doc.title}</h1>
       <div className="mt-4 space-y-5 pb-2">
-        <p className="text-[14px] sm:text-[15px] leading-relaxed text-white/55">{doc.intro}</p>
+        <p className="text-[14px] sm:text-[15px] leading-relaxed text-[#6c6c6c] rdark:text-white/55">{doc.intro}</p>
         {doc.sections.map((s, i) => (
           <div key={i} className="space-y-1.5">
-            <h2 className="text-[15px] sm:text-[16px] font-medium text-white/85">{s.heading}</h2>
+            <h2 className="text-[15px] sm:text-[16px] font-medium text-[#2c2c2c] rdark:text-white/85">{s.heading}</h2>
             {s.body.map((b, j) => (
-              <p key={j} className="text-[14px] sm:text-[15px] leading-relaxed text-white/55">{b}</p>
+              <p key={j} className="text-[14px] sm:text-[15px] leading-relaxed text-[#6c6c6c] rdark:text-white/55">{b}</p>
             ))}
           </div>
         ))}
       </div>
     </>
+  )
+
+}
+
+// - shared "success" mark: a check glyph in a muted circle. one source for the checkpoint-complete, - \\
+// - key-issued, and server-verified beats so all three stay visually identical.                      - \\
+function SuccessCheckGlyph() {
+
+  return (
+    <div className="flex items-center justify-center w-12 h-12 rounded-full bg-black/[0.05] rdark:bg-white/10">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className={__t_head} aria-hidden>
+        <path d="M5 12.5l4.5 4.5L19 7.5" />
+      </svg>
+    </div>
   )
 
 }
@@ -384,6 +407,8 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
   const [legal_view, set_legal_view] = useState<'terms' | 'privacy' | null>(null)
   // - browser/country block — set when /s returns BROWSER_BLOCKED / COUNTRY_BLOCKED. terminal. - \\
   const [blocked, set_blocked] = useState<{ kind: 'browser' | 'country'; name?: string } | null>(null)
+  // - anti-bypass flag — set when the /ads callback bounces back with ?err=bypass (hard-probe block). terminal. - \\
+  const [bypass_detected, set_bypass_detected] = useState(false)
 
   // - intermediate-checkpoint return. the /ads callback now bounces the visitor back here with   - \\
   // - ?cp=<position> instead of redirecting straight to the next step, so we can flash a          - \\
@@ -497,6 +522,12 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
     params.delete('err')
     const new_url = window.location.pathname + (params.toString() ? `?${params}` : '')
     window.history.replaceState({}, '', new_url)
+
+    // - bypass bounce (?err=bypass) gets its own terminal panel, not the generic "start over" error. - \\
+    if (code === 'bypass' || code === 'bypassing') {
+      set_bypass_detected(true)
+      return
+    }
 
     set_flow_error(code === 'session_expired'
       ? 'Your session expired or was already completed. Start over to try again.'
@@ -775,10 +806,11 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
     if (not_found)        return                  // - no reward to bootstrap (unresolved slug)    - \\
     if (checkpoint_done)  return                  // - bouncing to the next step in 2s — skip /b   - \\
     if (flow_error)       return                  // - error panel up; "Start over" reloads clean  - \\
+    if (bypass_detected)  return                  // - bypass panel up; terminal, no bootstrap      - \\
     if (__sitekey !== '') return                  // - verify gate handles the fetch trigger      - \\
     fetch_bootstrap(null)                         // - no captcha required = direct fetch on mount - \\
 
-  }, [fetch_bootstrap, not_found, checkpoint_done, flow_error])
+  }, [fetch_bootstrap, not_found, checkpoint_done, flow_error, bypass_detected])
 
   // - countdown ticker - \\
   useEffect(() => {
@@ -846,7 +878,9 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
           console.log('[turnstile] token expired — clearing')
           set_turnstile_token(null)
         },
-        theme: 'dark',
+        // - 'auto' follows the visitor's OS colour scheme. Cloudflare doesn't read our .dark class, - \\
+        // - but first-time reward visitors have no theme cookie so .dark already mirrors the OS.    - \\
+        theme: 'auto',
         size: 'flexible',
       })
       // - render() returns undefined when CF rejects the call up-front (e.g. invalid sitekey - \\
@@ -1259,53 +1293,71 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
 
   return (
     <div
-      className={`relative isolate h-dvh w-full overflow-hidden ${__scene_fallbk} text-white`}
+      className={`relative isolate h-dvh w-full overflow-hidden ${__page} ${__t_head}`}
       style={{ '--font-sans': "'Cursor Gothic', ui-sans-serif, system-ui, sans-serif", fontSynthesis: 'none', letterSpacing: '-0.5px' } as React.CSSProperties}
     >
 
-      {/* PHOTO BACKDROP — full-bleed, NO scrim (Figma keeps the photo bright). the LCP element; */}
-      {/* next/image serves webp/avif so the large source ships small. behind everything at -z-10. */}
-      <Image
-        src="/musixerexi/adbg.png"
-        alt=""
-        fill
-        priority
-        quality={80}
-        sizes="100vw"
-        className="object-cover -z-10 select-none pointer-events-none"
-      />
+      {/* SPLIT LAYOUT — Monet hero card (left) + content panel (right); stacks vertically on mobile. */}
+      <div className="flex flex-col lg:flex-row h-full w-full">
 
-      {/* BRAND LOCKUP — top-left, over the photo. */}
-      <motion.header {...rise(0.1)} className="absolute top-0 left-0 z-10 p-6 sm:p-9 lg:p-12">
-        <div className="flex items-center gap-3" style={__photo_text_shadow}>
-          <AegisLogo className="w-5 h-6 sm:w-6 sm:h-7 text-white shrink-0" />
-          <span className="text-[17px] sm:text-[20px] font-medium text-white whitespace-nowrap">
-            Lua Aegis - Ad Reward
-          </span>
-        </div>
-      </motion.header>
-
-      {/* LEGAL LINKS — bottom-left, over the photo. */}
-      <motion.footer {...rise(0.2)} className="absolute bottom-0 left-0 z-10 p-6 sm:p-9 lg:p-12">
-        <div className="flex items-center gap-6 text-[14px] sm:text-[17px]" style={__photo_text_shadow}>
-          <button onClick={() => set_legal_view('terms')} className="text-white/50 hover:text-white transition-colors">Terms of Service</button>
-          <button onClick={() => set_legal_view('privacy')} className="text-white/50 hover:text-white transition-colors">Privacy Policy</button>
-        </div>
-      </motion.footer>
-
-      {/* GLASS PANEL — right-pinned ~48% on lg, near-full-width on mobile, ~12px margins (Figma). */}
-      {/* the container is pointer-events-none so the exposed photo + brand/footer stay clickable. */}
-      <div className="absolute inset-0 z-20 flex justify-center lg:justify-end items-end lg:items-stretch p-3 sm:p-4 pointer-events-none">
+        {/* LEFT HERO — the painting fills a rounded card. brand (top), greeting headline (middle), */}
+        {/* legal links (bottom) sit on top of it in white with a soft shadow for legibility. */}
         <section
           style={__squircle}
-          className={`pointer-events-auto relative flex flex-col w-full lg:w-[48%] max-w-[860px] h-[60dvh] lg:h-auto rounded-[40px] lg:rounded-[70px] overflow-hidden ${__glass_panel} ${__glass_panel_x}`}
+          className="relative isolate shrink-0 w-full h-[34dvh] lg:h-auto lg:w-1/2 rounded-t-none rounded-b-[40px] lg:rounded-bl-none lg:rounded-tr-[52px] lg:rounded-br-[52px] overflow-hidden select-none"
         >
+          {/* the painting is the LCP element; next/image ships it as webp/avif. */}
+          <Image
+            src="/assets/content/reward.bg.png"
+            alt=""
+            fill
+            priority
+            quality={85}
+            sizes="(min-width: 1024px) 50vw, 100vw"
+            className="object-cover pointer-events-none"
+          />
+          {/* scrim: none on light (keep the painting bright), a hair on dark for mood. */}
+          <div className="absolute inset-0 bg-transparent rdark:bg-black/15 pointer-events-none" />
 
-          {/* PANEL STATE MACHINE — verify (Figma 597:18) → sign-in (597:286) → signed-in, all in-panel (no modals). */}
-          {/* keyed by state so the panel slides in on each transition (e.g. verification → get key). */}
+          <div className="relative z-10 flex h-full flex-col p-7 sm:p-9 lg:p-12">
+            {/* brand (left) + theme toggle (top-right of the painting) */}
+            <motion.div {...rise(0.1)} className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3" style={__photo_text_shadow}>
+                <AegisLogo className="w-5 h-6 sm:w-6 sm:h-7 text-white shrink-0" />
+                <span className="text-[16px] sm:text-[19px] font-medium text-white whitespace-nowrap">
+                  Lua Aegis - Ad Reward
+                </span>
+              </div>
+              <ThemeToggle className="shrink-0" />
+            </motion.div>
+
+            {/* greeting headline — name shows once signed in; otherwise the greeting stands alone. */}
+            <motion.h1
+              {...rise(0.18)}
+              suppressHydrationWarning
+              style={__photo_text_shadow}
+              className="mt-12 lg:mt-[20%] max-w-full break-words text-[34px] sm:text-[44px] lg:text-[58px] leading-[1.04] font-medium text-white tracking-[-2px]"
+            >
+              {signed_in && boot?.discord_user
+                ? <>{greeting},<br />{boot.discord_user.username}.</>
+                : <>{greeting}.</>}
+            </motion.h1>
+
+            {/* legal */}
+            <motion.div {...rise(0.26)} className="mt-auto flex items-center gap-6 text-[14px] sm:text-[15px]" style={__photo_text_shadow}>
+              <button onClick={() => set_legal_view('terms')} className="text-white/85 hover:text-white transition-colors">Terms of Service</button>
+              <button onClick={() => set_legal_view('privacy')} className="text-white/85 hover:text-white transition-colors">Privacy Policy</button>
+            </motion.div>
+          </div>
+        </section>
+
+        {/* RIGHT PANEL — the state machine. each state owns its padding; this column just fills height. */}
+        {/* keyed by state so the panel slides in on each transition. overflow-hidden clips the slide; */}
+        {/* the account Popover is portaled, so it isn't affected. */}
+        <section className="flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden">
           <AnimatePresence mode="wait">
           <motion.div
-            key={not_found ? 'notfound' : legal_view ? `legal-${legal_view}` : flow_error ? 'flowerr' : checkpoint_done ? 'cpdone' : verify_open ? 'verify' : privacy_open ? 'privacy' : incognito_block_open ? 'incognito' : blocked ? 'block' : result_open ? 'result' : loading ? 'loading' : needs_discord ? 'signin' : show_server_step ? 'servergate' : 'main'}
+            key={not_found ? 'notfound' : legal_view ? `legal-${legal_view}` : flow_error ? 'flowerr' : bypass_detected ? 'bypass' : checkpoint_done ? 'cpdone' : verify_open ? 'verify' : privacy_open ? 'privacy' : incognito_block_open ? 'incognito' : blocked ? 'block' : result_open ? 'result' : loading ? 'loading' : needs_discord ? 'signin' : show_server_step ? 'servergate' : 'main'}
             className="flex flex-1 min-h-0 flex-col"
             initial={reduce_motion ? { opacity: 0 } : { opacity: 0, x: 22, scale: 0.985 }}
             animate={reduce_motion ? { opacity: 1 } : { opacity: 1, x: 0, scale: 1 }}
@@ -1315,13 +1367,13 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
           {not_found ? (
             <div className="flex-1 flex flex-col justify-center px-9 sm:px-14">
               {/* file-not-found glyph (inline; Solar's file marks differ from the Figma). */}
-              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" aria-hidden className="text-white/90">
+              <svg width="48" height="48" viewBox="0 0 24 24" fill="none" aria-hidden className={`${__t_head} opacity-90`}>
                 <path fill="currentColor" d="M6 2.75A2.25 2.25 0 0 0 3.75 5v14A2.25 2.25 0 0 0 6 21.25h12A2.25 2.25 0 0 0 20.25 19V8.5L14.5 2.75z" />
                 <path fill="currentColor" fillOpacity="0.5" d="M14.25 3v4.5A1.5 1.5 0 0 0 15.75 9h4.4z" />
-                <path stroke="#212121" strokeWidth="1.8" strokeLinecap="round" d="m6.8 14.4 2.7 2.7m0-2.7-2.7 2.7" />
+                <path className="stroke-white rdark:stroke-[#0e0e0e]" strokeWidth="1.8" strokeLinecap="round" d="m6.8 14.4 2.7 2.7m0-2.7-2.7 2.7" />
               </svg>
-              <h1 className="mt-4 text-[20px] sm:text-[24px] font-medium text-white tracking-[-1px]">Reward not found!</h1>
-              <p className="mt-2 text-[15px] sm:text-[17px] text-white/50 max-w-[420px]">
+              <h1 className={`mt-4 text-[20px] sm:text-[24px] font-medium ${__t_head} tracking-[-1px]`}>Reward not found!</h1>
+              <p className={`mt-2 text-[15px] sm:text-[17px] ${__t_sub} max-w-[420px]`}>
                 We couldn&apos;t find this reward in our database. Check the URL or ask the reward owner.
               </p>
             </div>
@@ -1332,39 +1384,43 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
                 <LegalDocBody doc={legal_view === 'privacy' ? pp : tos} />
               </ScrollShadow>
               <div className="shrink-0 flex justify-end pt-4">
-                <motion.button onClick={() => set_legal_view(null)} {...press} className={`rounded-full ${__btn_white} px-9 py-2.5 text-[15px] font-medium transition-colors ${__ease}`}>Back</motion.button>
+                <motion.button onClick={() => set_legal_view(null)} {...press} className={`rounded-full ${__pill} px-9 py-2.5 text-[15px] font-medium transition-colors ${__ease}`}>Back</motion.button>
               </div>
             </div>
           ) : flow_error ? (
             <div className="flex-1 flex flex-col justify-center px-9 sm:px-14">
-              <DangerCircle size={50} color="currentColor" weight="Bold" className="text-white/85" aria-hidden />
-              <h1 className="mt-4 text-[20px] sm:text-[24px] font-medium text-white tracking-[-1px]">Session expired</h1>
-              <p className="mt-2 text-[15px] sm:text-[17px] text-white/50 max-w-[420px]">{flow_error}</p>
+              <DangerCircle size={50} color="currentColor" weight="Bold" className={`${__t_head} opacity-80`} aria-hidden />
+              <h1 className={`mt-4 text-[20px] sm:text-[24px] font-medium ${__t_head} tracking-[-1px]`}>Session expired</h1>
+              <p className={`mt-2 text-[15px] sm:text-[17px] ${__t_sub} max-w-[420px]`}>{flow_error}</p>
               <motion.button
                 onClick={() => window.location.reload()}
                 {...press}
-                className={`mt-7 w-fit rounded-full ${__btn_white} px-9 py-3 text-[15px] font-medium transition-colors ${__ease}`}
+                className={`mt-7 w-fit rounded-full ${__pill} px-9 py-3 text-[15px] font-medium transition-colors ${__ease}`}
               >
                 Start over
               </motion.button>
             </div>
+          ) : bypass_detected ? (
+            <div className="flex-1 flex flex-col justify-center px-9 sm:px-14">
+              <ConfoundedSquare size={50} color="currentColor" weight="Bold" className={__t_sub} aria-hidden />
+              <h1 className={`mt-4 text-[20px] sm:text-[24px] font-medium ${__t_head} tracking-[-1px]`}>Bypassing Detected!</h1>
+              <p className="mt-2 text-[15px] sm:text-[17px] text-[#8d8d8d] rdark:text-white/50 max-w-[420px]">
+                You got flagged for bypassing. If you think this is a mistake, let us know!
+              </p>
+            </div>
           ) : checkpoint_done ? (
             <div className="flex-1 flex flex-col justify-center px-9 sm:px-14">
               {/* check glyph in a muted circle — same treatment as the final-checkpoint success view. */}
-              <div className="flex items-center justify-center w-12 h-12 rounded-full bg-white/10">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className="text-white/90" aria-hidden>
-                  <path d="M5 12.5l4.5 4.5L19 7.5" />
-                </svg>
-              </div>
-              <h1 className="mt-4 text-[20px] sm:text-[24px] font-medium text-white tracking-[-1px]">Checkpoint {checkpoint_done.position} completed!</h1>
-              <p className="mt-2 text-[15px] sm:text-[17px] text-white/50 max-w-[420px]">Taking you to the next checkpoint…</p>
+              <SuccessCheckGlyph />
+              <h1 className={`mt-4 text-[20px] sm:text-[24px] font-medium ${__t_head} tracking-[-1px]`}>Checkpoint {checkpoint_done.position} completed!</h1>
+              <p className={`mt-2 text-[15px] sm:text-[17px] ${__t_sub} max-w-[420px]`}>Taking you to the next checkpoint…</p>
               {/* - tertiary line: only shown when the server attached the next provider name on the   - */}
               {/* - bounce URL. small + low-emphasis so it reads as a footnote, not a second subtitle.    - */}
               {/* - provider icon pulled from /assets/rewards/<provider>.reward.png via the lookup map.    - */}
               {/* - unknown providers omit the icon and just show the name.                                - */}
               {checkpoint_done.next_provider && (
-                <p className="mt-6 text-[12px] sm:text-[13px] text-white/35">
-                  Redirecting to next checkpoint ( <span className="inline-flex items-center gap-1.5 text-white/55 align-middle">
+                <p className={`mt-6 text-[12px] sm:text-[13px] ${__t_faint}`}>
+                  Redirecting to next checkpoint ( <span className={`inline-flex items-center gap-1.5 ${__t_soft} align-middle`}>
                     {__provider_icons[checkpoint_done.next_provider] && (
                       <img
                         src    ={__provider_icons[checkpoint_done.next_provider]}
@@ -1380,14 +1436,14 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
             </div>
           ) : verify_open ? (
             <div className="flex-1 flex flex-col justify-center px-9 sm:px-14">
-              <h1 className="text-[20px] sm:text-[24px] font-medium text-white max-w-[460px] tracking-[-1px]">
+              <h1 className={`text-[20px] sm:text-[24px] font-medium ${__t_head} max-w-[460px] tracking-[-1px]`}>
                 Complete the Human Verification
               </h1>
               {/* Turnstile mounts into this ref via the existing effect (gated on verify_open). */}
               <div className="mt-6 w-full max-w-[420px] min-h-[68px]">
                 <div ref={turnstile_widget_ref} />
               </div>
-              {err && <p className="mt-4 text-[13px] text-rose-300/80">{err}</p>}
+              {err && <p className="mt-4 text-[13px] text-rose-500 rdark:text-rose-300/80">{err}</p>}
             </div>
           ) : privacy_open ? (
             <div className="flex-1 flex flex-col min-h-0 px-9 sm:px-12 pt-9 sm:pt-12 pb-7">
@@ -1396,49 +1452,49 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
                 <LegalDocBody doc={pp} />
               </ScrollShadow>
               <div className="shrink-0 flex justify-end pt-4">
-                <motion.button onClick={accept_privacy} {...press} className={`rounded-full ${__btn_white} px-9 py-2.5 text-[15px] font-medium transition-colors ${__ease}`}>Ok.</motion.button>
+                <motion.button onClick={accept_privacy} {...press} className={`rounded-full ${__pill} px-9 py-2.5 text-[15px] font-medium transition-colors ${__ease}`}>Ok.</motion.button>
               </div>
             </div>
           ) : incognito_block_open ? (
             <div className="flex-1 flex flex-col justify-center px-9 sm:px-14">
               {/* incognito glyph (hat + glasses) — Solar has none, so inline like the Discord mark. */}
-              <svg width="50" height="50" viewBox="0 0 24 24" fill="currentColor" aria-hidden className="text-white/90">
+              <svg width="50" height="50" viewBox="0 0 24 24" fill="currentColor" aria-hidden className={__t_head}>
                 <path d="M7.7 9.3l.8-3C8.8 5 9.7 4.3 11 4.3h2c1.3 0 2.2.7 2.5 2l.8 3z" />
                 <rect x="3.5" y="9.4" width="17" height="1.7" rx="0.85" />
                 <circle cx="7.8" cy="15" r="2.9" />
                 <circle cx="16.2" cy="15" r="2.9" />
                 <rect x="10.4" y="14" width="3.2" height="1.5" rx="0.75" />
               </svg>
-              <h1 className="mt-4 text-[20px] sm:text-[24px] font-medium text-white tracking-[-1px]">Open this in a regular tab!</h1>
-              <p className="mt-2 text-[15px] sm:text-[17px] text-white/50 max-w-[420px]">
+              <h1 className={`mt-4 text-[20px] sm:text-[24px] font-medium ${__t_head} tracking-[-1px]`}>Open this in a regular tab!</h1>
+              <p className="mt-2 text-[15px] sm:text-[17px] text-[#8d8d8d] rdark:text-white/50 max-w-[420px]">
                 This reward can&apos;t run in a private or incognito window. Switch to a normal tab and reload to continue.
               </p>
             </div>
           ) : blocked ? (
             <div className="flex-1 flex flex-col justify-center px-9 sm:px-14">
-              <ConfoundedSquare size={50} color="currentColor" weight="Bold" className="text-white/85" aria-hidden />
-              <h1 className="mt-4 text-[20px] sm:text-[24px] font-medium text-white tracking-[-1px]">{blocked.kind === 'browser' ? 'Browser Blocked!' : 'Country Blocked!'}</h1>
-              <p className="mt-2 text-[15px] sm:text-[17px] text-white/50 max-w-[420px]">
+              <ConfoundedSquare size={50} color="currentColor" weight="Bold" className={`${__t_head} opacity-80`} aria-hidden />
+              <h1 className={`mt-4 text-[20px] sm:text-[24px] font-medium ${__t_head} tracking-[-1px]`}>{blocked.kind === 'browser' ? 'Browser Blocked!' : 'Country Blocked!'}</h1>
+              <p className="mt-2 text-[15px] sm:text-[17px] text-[#8d8d8d] rdark:text-white/50 max-w-[420px]">
                 {blocked.kind === 'browser'
-                  ? <>This browser{blocked.name ? <> (<span className="text-white/70">{blocked.name}</span>)</> : ''} is blocked by this reward&apos;s owner. Switch to a different browser to continue.</>
+                  ? <>This browser{blocked.name ? <> (<span className="text-[#4a4a4a] rdark:text-white/70">{blocked.name}</span>)</> : ''} is blocked by this reward&apos;s owner. Switch to a different browser to continue.</>
                   : "This reward isn't available in your region — the owner has blocked it where you are."}
               </p>
             </div>
           ) : blacklisted ? (
             <div className="flex-1 flex flex-col justify-center px-9 sm:px-14">
-              <ConfoundedSquare size={50} color="currentColor" weight="Bold" className="text-white/85" aria-hidden />
-              <h1 className="mt-4 text-[20px] sm:text-[24px] font-medium text-white tracking-[-1px]">Blacklisted{blacklisted.hours > 0 ? ` for ${blacklisted.hours} Hour${blacklisted.hours === 1 ? '' : 's'}` : ''}!</h1>
-              <p className="mt-2 text-[15px] sm:text-[17px] text-white/50 max-w-[420px]">
-                You&apos;re blacklisted{blacklisted.hours > 0 ? ` for ${blacklisted.hours} hour${blacklisted.hours === 1 ? '' : 's'}` : ''}{blacklisted.reason ? <> due to <span className="text-white/70">‘{blacklisted.reason}’</span> activity</> : ''}.
+              <ConfoundedSquare size={50} color="currentColor" weight="Bold" className={`${__t_head} opacity-80`} aria-hidden />
+              <h1 className={`mt-4 text-[20px] sm:text-[24px] font-medium ${__t_head} tracking-[-1px]`}>Blacklisted{blacklisted.hours > 0 ? ` for ${blacklisted.hours} Hour${blacklisted.hours === 1 ? '' : 's'}` : ''}!</h1>
+              <p className="mt-2 text-[15px] sm:text-[17px] text-[#8d8d8d] rdark:text-white/50 max-w-[420px]">
+                You&apos;re blacklisted{blacklisted.hours > 0 ? ` for ${blacklisted.hours} hour${blacklisted.hours === 1 ? '' : 's'}` : ''}{blacklisted.reason ? <> due to <span className="text-[#4a4a4a] rdark:text-white/70">‘{blacklisted.reason}’</span> activity</> : ''}.
               </p>
             </div>
           ) : result_open ? (
             <div className="flex-1 flex flex-col justify-center px-9 sm:px-14">
               {result_phase === 'error' ? (
                 <>
-                  <DangerCircle size={50} color="currentColor" weight="Bold" className="text-white/85" aria-hidden />
-                  <h1 className="mt-4 text-[20px] sm:text-[24px] font-medium text-white tracking-[-1px]">Couldn&apos;t issue your key</h1>
-                  <p className="mt-2 text-[15px] sm:text-[17px] text-white/50 max-w-[420px]">{result_err ?? 'Something went wrong. Reload and try again.'}</p>
+                  <DangerCircle size={50} color="currentColor" weight="Bold" className={`${__t_head} opacity-80`} aria-hidden />
+                  <h1 className={`mt-4 text-[20px] sm:text-[24px] font-medium ${__t_head} tracking-[-1px]`}>Couldn&apos;t issue your key</h1>
+                  <p className="mt-2 text-[15px] sm:text-[17px] text-[#8d8d8d] rdark:text-white/50 max-w-[420px]">{result_err ?? 'Something went wrong. Reload and try again.'}</p>
                   <div className="mt-6 flex flex-wrap items-center gap-2">
                     {result_code === 'DISCORD_SERVER_REQUIRED' && boot?.discord_server_invite && (
                       <motion.a
@@ -1446,7 +1502,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
                         target   ="_blank"
                         rel      ="noopener noreferrer"
                         {...press}
-                        className={`inline-flex items-center gap-2 rounded-full ${__btn_white} px-5 py-2.5 text-[14px] font-medium transition-colors ${__ease}`}
+                        className={`inline-flex items-center gap-2 rounded-full ${__pill} px-5 py-2.5 text-[14px] font-medium transition-colors ${__ease}`}
                       >
                         Join Server
                         <ArrowRight size={14} color="currentColor" weight="Linear" aria-hidden />
@@ -1455,7 +1511,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
                     <button
                       type    ="button"
                       onClick ={() => do_finish(null)}
-                      className={`inline-flex items-center gap-2 rounded-full bg-white/10 hover:bg-white/15 px-5 py-2.5 text-[14px] font-medium text-white transition-colors ${__ease}`}
+                      className={`inline-flex items-center gap-2 rounded-full ${__pill_soft} px-5 py-2.5 text-[14px] font-medium transition-colors ${__ease}`}
                     >
                       Try Again
                     </button>
@@ -1464,13 +1520,9 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
               ) : (
                 <>
                   {/* check glyph in a muted circle (Figma checkpoint-complete frame). */}
-                  <div className="flex items-center justify-center w-12 h-12 rounded-full bg-white/10">
-                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className="text-white/90" aria-hidden>
-                      <path d="M5 12.5l4.5 4.5L19 7.5" />
-                    </svg>
-                  </div>
-                  <h1 className="mt-4 text-[20px] sm:text-[24px] font-medium text-white tracking-[-1px]">Checkpoint completed!</h1>
-                  <p className="mt-2 text-[15px] sm:text-[17px] text-white/50 max-w-[420px]">You can continue in a second.</p>
+                  <SuccessCheckGlyph />
+                  <h1 className={`mt-4 text-[20px] sm:text-[24px] font-medium ${__t_head} tracking-[-1px]`}>Checkpoint completed!</h1>
+                  <p className="mt-2 text-[15px] sm:text-[17px] text-[#8d8d8d] rdark:text-white/50 max-w-[420px]">You can continue in a second.</p>
                 </>
               )}
             </div>
@@ -1480,20 +1532,20 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
             </div>
           ) : needs_discord ? (
             <div className="flex-1 flex flex-col justify-center px-9 sm:px-14">
-              <h1 className="text-[22px] sm:text-[27px] font-medium text-white">Sign in first</h1>
-              <p className="mt-2 text-[15px] sm:text-[17px] text-white/50 max-w-[420px]">
+              <h1 className={`text-[22px] sm:text-[27px] font-medium ${__t_head}`}>Sign in first</h1>
+              <p className="mt-2 text-[15px] sm:text-[17px] text-[#8d8d8d] rdark:text-white/50 max-w-[420px]">
                 {boot?.require_discord_server
                   ? 'Two quick steps and the reward is yours.'
                   : 'You need to log in first to claim this reward.'}
               </p>
               {boot?.require_discord_server && (
                 <div className="mt-4 space-y-2">
-                  <div className="flex items-center gap-2.5 text-[14px] sm:text-[15px] text-white/75">
-                    <span className="grid place-items-center w-5 h-5 rounded-full bg-white/15 text-[11px] font-medium text-white/90 shrink-0">1</span>
+                  <div className="flex items-center gap-2.5 text-[14px] sm:text-[15px] text-[#4a4a4a] rdark:text-white/75">
+                    <span className="grid place-items-center w-5 h-5 rounded-full bg-black/[0.06] rdark:bg-white/15 text-[11px] font-medium text-[#1b1b1b] rdark:text-white/90 shrink-0">1</span>
                     Sign in with Discord
                   </div>
-                  <div className="flex items-center gap-2.5 text-[14px] sm:text-[15px] text-white/40">
-                    <span className="grid place-items-center w-5 h-5 rounded-full bg-white/[0.08] text-[11px] font-medium text-white/50 shrink-0">2</span>
+                  <div className="flex items-center gap-2.5 text-[14px] sm:text-[15px] text-[#9a9a9a] rdark:text-white/40">
+                    <span className="grid place-items-center w-5 h-5 rounded-full bg-black/[0.04] rdark:bg-white/[0.08] text-[11px] font-medium text-[#8d8d8d] rdark:text-white/50 shrink-0">2</span>
                     Join {boot?.discord_server_name ?? 'the server'}
                   </div>
                 </div>
@@ -1501,14 +1553,12 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
               <motion.a
                 href={boot?.oauth_start_url}
                 {...press}
-                className={`mt-7 inline-flex items-center gap-2.5 w-fit rounded-full ${__btn_white} pl-5 pr-6 py-3 text-[15px] font-medium transition-colors ${__ease}`}
+                className={`mt-7 inline-flex items-center gap-2.5 w-fit rounded-full ${__pill} pl-5 pr-6 py-3 text-[15px] font-medium transition-colors ${__ease}`}
               >
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-                  <path d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.078.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028 14.09 14.09 0 0 0 1.226-1.994.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.03zM8.02 15.33c-1.182 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z" />
-                </svg>
+                <DiscordLogo size={20} />
                 Sign in with Discord
               </motion.a>
-              {err && <p className="mt-4 text-[13px] text-rose-300/80">{err}</p>}
+              {err && <p className="mt-4 text-[13px] text-rose-500 rdark:text-rose-300/80">{err}</p>}
             </div>
           ) : show_server_step ? (
             <div className="flex-1 flex flex-col justify-center px-9 sm:px-14">
@@ -1516,26 +1566,22 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
                 /* success beat — same muted-circle check as checkpoint_done / result success; */
                 /* auto-advances to Get Key once just_verified clears (~1.6s).                  */
                 <>
-                  <div className="flex items-center justify-center w-12 h-12 rounded-full bg-white/10">
-                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className="text-white/90" aria-hidden>
-                      <path d="M5 12.5l4.5 4.5L19 7.5" />
-                    </svg>
-                  </div>
-                  <h1 className="mt-4 text-[20px] sm:text-[24px] font-medium text-white tracking-[-1px]">You&apos;re in</h1>
-                  <p className="mt-2 text-[15px] sm:text-[17px] text-white/50 max-w-[420px]">Taking you to your key…</p>
+                  <SuccessCheckGlyph />
+                  <h1 className={`mt-4 text-[20px] sm:text-[24px] font-medium ${__t_head} tracking-[-1px]`}>You&apos;re in</h1>
+                  <p className="mt-2 text-[15px] sm:text-[17px] text-[#8d8d8d] rdark:text-white/50 max-w-[420px]">Taking you to your key…</p>
                 </>
               ) : !checked_once ? (
                 /* first silent membership probe still in flight — a brief beat so existing members */
                 /* never flash the Join step before the panel jumps straight to Get Key for them.  */
                 <div className="flex flex-col items-center justify-center gap-4 py-6">
                   <DotLoader />
-                  <p className="text-[14px] text-white/45">Checking your membership…</p>
+                  <p className={`text-[14px] ${__t_sub}`}>Checking your membership…</p>
                 </div>
               ) : (
                 /* the gate, promoted to a full panel step ahead of the Get Key view. */
                 <>
                   {/* server icon sits inline right after the server name, sized to the heading text. */}
-                  <h1 className="text-[22px] sm:text-[27px] font-medium text-white tracking-[-1px]">
+                  <h1 className={`text-[22px] sm:text-[27px] font-medium ${__t_head} tracking-[-1px]`}>
                     {gate_title_lead}
                     <span className="whitespace-nowrap">
                       {__gate_srv}
@@ -1544,17 +1590,17 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
                           src      ={boot.discord_server_icon_url}
                           alt      =""
                           aria-hidden
-                          className="inline-block align-[-0.15em] ml-2 h-[1em] w-[1em] rounded-md object-cover ring-1 ring-white/10"
+                          className="inline-block align-[-0.15em] ml-2 h-[1em] w-[1em] rounded-md object-cover ring-1 ring-black/10 rdark:ring-white/10"
                         />
                       ) : (
-                        <span className="inline-grid place-items-center align-[-0.15em] ml-2 h-[1em] w-[1em] rounded-md bg-white/10 text-[0.55em] font-medium text-white/80">
+                        <span className="inline-grid place-items-center align-[-0.15em] ml-2 h-[1em] w-[1em] rounded-md bg-black/[0.06] rdark:bg-white/10 text-[0.55em] font-medium text-[#4a4a4a] rdark:text-white/80">
                           {(boot?.discord_server_name ?? 'S').slice(0, 1).toUpperCase()}
                         </span>
                       )}
                     </span>
                     {gate_title_trail}
                   </h1>
-                  <p className="mt-2 text-[15px] sm:text-[17px] text-white/50 max-w-[440px]">{gate_sub}</p>
+                  <p className="mt-2 text-[15px] sm:text-[17px] text-[#8d8d8d] rdark:text-white/50 max-w-[440px]">{gate_sub}</p>
 
                   <div className="mt-7 flex flex-col sm:flex-row gap-2.5">
                     {boot?.discord_server_invite && (
@@ -1563,7 +1609,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
                         target   ="_blank"
                         rel      ="noopener noreferrer"
                         {...press}
-                        className={`inline-flex items-center justify-center gap-2 rounded-full ${__btn_white} px-6 py-3 text-[15px] font-medium transition-colors ${__ease}`}
+                        className={`inline-flex items-center justify-center gap-2 rounded-full ${__pill} px-6 py-3 text-[15px] font-medium transition-colors ${__ease}`}
                       >
                         Join Server
                         <ArrowRight size={15} color="currentColor" weight="Linear" aria-hidden />
@@ -1573,11 +1619,11 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
                       type     ="button"
                       onClick  ={() => check_membership({ manual: true })}
                       disabled ={verify_state === 'checking'}
-                      className={`inline-flex items-center justify-center gap-2 rounded-full bg-white/[0.08] text-white border border-white/10 hover:bg-white/[0.12] px-6 py-3 text-[15px] font-medium disabled:opacity-60 transition-colors ${__ease}`}
+                      className={`inline-flex items-center justify-center gap-2 rounded-full ${__pill_soft} border border-black/10 rdark:border-white/10 px-6 py-3 text-[15px] font-medium disabled:opacity-60 transition-colors ${__ease}`}
                     >
                       {verify_state === 'checking' ? (
                         <>
-                          <span className="w-3.5 h-3.5 rounded-full border-2 border-white/30 border-t-white animate-spin" aria-hidden />
+                          <span className="w-3.5 h-3.5 rounded-full border-2 border-black/30 border-t-black rdark:border-white/30 rdark:border-t-white animate-spin" aria-hidden />
                           Checking…
                         </>
                       ) : needs_tag && !needs_join ? "I've done it — verify" : "I've joined — verify"}
@@ -1591,7 +1637,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
                         initial   ={{ opacity: 0, y: -3 }}
                         animate   ={{ opacity: 1, y: 0 }}
                         exit      ={{ opacity: 0 }}
-                        className ="mt-4 text-[13px] text-amber-300/85"
+                        className ="mt-4 text-[13px] text-amber-600 rdark:text-amber-300/85"
                       >
                         We don&apos;t see you in {boot?.discord_server_name ?? 'the server'} yet — make sure you joined, then verify again.
                       </motion.p>
@@ -1602,7 +1648,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
                         initial   ={{ opacity: 0, y: -3 }}
                         animate   ={{ opacity: 1, y: 0 }}
                         exit      ={{ opacity: 0 }}
-                        className ="mt-4 text-[13px] text-amber-300/85"
+                        className ="mt-4 text-[13px] text-amber-600 rdark:text-amber-300/85"
                       >
                         Not wearing {boot?.discord_server_name ?? 'the server'}&apos;s tag yet — equip it on your Discord profile, then verify again.
                       </motion.p>
@@ -1613,14 +1659,14 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
                         initial   ={{ opacity: 0, y: -3 }}
                         animate   ={{ opacity: 1, y: 0 }}
                         exit      ={{ opacity: 0 }}
-                        className ="mt-4 text-[13px] text-rose-300/80"
+                        className ="mt-4 text-[13px] text-rose-500 rdark:text-rose-300/80"
                       >
                         Couldn&apos;t verify your membership right now. Try again in a moment.
                       </motion.p>
                     )}
                   </AnimatePresence>
 
-                  {err && <p className="mt-4 text-[13px] text-rose-300/80">{err}</p>}
+                  {err && <p className="mt-4 text-[13px] text-rose-500 rdark:text-rose-300/80">{err}</p>}
                 </>
               )}
             </div>
@@ -1630,15 +1676,15 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
               <div className="relative z-10 shrink-0 px-9 sm:px-14 pt-9 sm:pt-12">
                 {loading ? (
                   <div className="space-y-2.5">
-                    <div className="h-6 w-56 rounded-lg bg-white/10 animate-pulse" />
-                    <div className="h-4 w-40 rounded-md bg-white/10 animate-pulse" />
+                    <div className="h-7 w-56 rounded-lg bg-black/[0.06] rdark:bg-white/10 animate-pulse" />
+                    <div className="h-4 w-40 rounded-md bg-black/[0.06] rdark:bg-white/10 animate-pulse" />
                   </div>
                 ) : (
                   <>
-                    <motion.h1 {...rise(0.05)} className="text-[22px] sm:text-[27px] font-medium text-white truncate tracking-[-1px]">
+                    <motion.h1 {...rise(0.05)} className={`text-[24px] sm:text-[30px] font-medium ${__t_head} truncate tracking-[-1px]`}>
                       Get Key for {boot?.reward_name ?? 'Reward'}
                     </motion.h1>
-                    <motion.p {...rise(0.13)} className="mt-1.5 text-[15px] sm:text-[17px] text-white/60 truncate">
+                    <motion.p {...rise(0.13)} className="mt-1.5 text-[16px] sm:text-[18px] text-[#8d8d8d] rdark:text-white/55 truncate">
                       {signed_in && boot?.discord_user
                         ? <>Signed in as {boot.discord_user.username}</>
                         : (boot?.project_name ?? ' ')}
@@ -1654,10 +1700,10 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
                 {loading && (
                   <div className="h-full flex flex-col justify-center gap-2.5">
                     {[0, 1].map(i => (
-                      <div key={i} style={__squircle} className={`rounded-2xl ${__glass_inset} px-4 py-3.5 flex items-center gap-3`}>
-                        <div className="h-3.5 flex-1 rounded-md bg-white/10 animate-pulse" />
-                        <div className="h-3.5 w-16 rounded-md bg-white/10 animate-pulse" />
-                        <div className="h-4 w-14 rounded-lg bg-white/10 animate-pulse" />
+                      <div key={i} style={__squircle} className={`rounded-2xl ${__inset} px-4 py-3.5 flex items-center gap-3`}>
+                        <div className="h-3.5 flex-1 rounded-md bg-black/[0.06] rdark:bg-white/10 animate-pulse" />
+                        <div className="h-3.5 w-16 rounded-md bg-black/[0.06] rdark:bg-white/10 animate-pulse" />
+                        <div className="h-4 w-14 rounded-lg bg-black/[0.06] rdark:bg-white/10 animate-pulse" />
                       </div>
                     ))}
                   </div>
@@ -1665,22 +1711,24 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
 
                 {/* EMPTY */}
                 {!loading && visible_keys.length === 0 && (
-                  <div className="h-full min-h-[260px] flex flex-col items-center justify-center text-center">
-                    <motion.div {...rise(0.05)}>
-                      <Gift size={40} color="currentColor" weight="Linear" className="text-white" aria-hidden />
-                    </motion.div>
-                    <motion.p {...rise(0.13)} className="mt-4 text-[15px] sm:text-[17px] text-white">No keys yet. Press Start to earn one.</motion.p>
-                    {err && <p className="mt-3 text-[13px] text-rose-300/80">{err}</p>}
+                  <div className="h-full min-h-[220px] flex items-center justify-center">
+                    <div className="flex flex-col items-start">
+                      <motion.div {...rise(0.05)}>
+                        <Gift size={38} color="currentColor" weight="Bold" className={__t_head} aria-hidden />
+                      </motion.div>
+                      <motion.p {...rise(0.13)} className={`mt-4 text-[16px] sm:text-[18px] ${__t_head}`}>No keys yet. Press Start to earn one.</motion.p>
+                      {err && <p className="mt-3 text-[13px] text-rose-500 rdark:text-rose-300/80">{err}</p>}
+                    </div>
                   </div>
                 )}
 
                 {/* WITH KEYS — HeroUI Table, made transparent for the dark glass panel. */}
                 {!loading && visible_keys.length > 0 && (
                   <>
-                    {err && <p className="pb-2 text-[13px] text-rose-300/80">{err}</p>}
+                    {err && <p className="pb-2 text-[13px] text-rose-500 rdark:text-rose-300/80">{err}</p>}
                     <Table
                       aria-label="Your reward keys"
-                      className="reward-keys-table [&_table]:bg-transparent [&_th]:bg-transparent [&_th]:text-white/45 [&_th]:font-normal [&_th]:text-[12px] [&_th]:normal-case [&_td]:align-middle [&_td]:border-white/[0.06] [&_tr]:bg-transparent"
+                      className="reward-keys-table [&_table]:bg-transparent [&_th]:bg-transparent [&_th]:text-[#8d8d8d] rdark:[&_th]:text-white/45 [&_th]:font-normal [&_th]:text-[12px] [&_th]:normal-case [&_td]:align-middle [&_td]:border-black/[0.06] rdark:[&_td]:border-white/[0.06] [&_tr]:bg-transparent"
                     >
                       <Table.ScrollContainer>
                         <Table.Content>
@@ -1709,7 +1757,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
                                     />
                                   </Table.Cell>
                                   <Table.Cell>
-                                    <span className={`text-[13px] tabular-nums ${active ? 'text-white/70' : 'text-white/35'}`}>
+                                    <span className={`text-[13px] tabular-nums ${active ? 'text-[#4a4a4a] rdark:text-white/70' : 'text-[#b0b0b0] rdark:text-white/35'}`}>
                                       {remaining === Infinity ? 'Perpetual' : fmt_remaining(remaining)}
                                     </span>
                                   </Table.Cell>
@@ -1754,7 +1802,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
                     transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
                     className="relative z-10 shrink-0 px-9 sm:px-14 pb-3"
                   >
-                    <p className="text-[13px] text-rose-300/80">
+                    <p className="text-[13px] text-rose-500 rdark:text-rose-300/80">
                       Cooldown active — try again in {fmt_duration_long(cooldown_remaining)}
                     </p>
                   </motion.div>
@@ -1764,17 +1812,29 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
               {/* PANEL FOOTER — white Start pill (left) + discord chip (right), per Figma. */}
               <div className="relative z-10 shrink-0 px-9 sm:px-14 pb-9 sm:pb-12 flex items-center justify-between gap-4">
                 {loading ? (
-                  <div className="h-[50px] w-[136px] rounded-full bg-white/10 animate-pulse" />
+                  <div className="h-[52px] w-[136px] rounded-full bg-black/[0.06] rdark:bg-white/10 animate-pulse" />
                 ) : (
-                  <button
-                    onClick={() => on_start('new')}
-                    disabled={starting || !boot || verify_open}
-                    className={`group inline-flex items-center gap-2 rounded-full ${__btn_white} px-9 py-3 text-[15px] sm:text-[16px] font-medium disabled:opacity-50 transition-colors ${__ease}`}
+                  <motion.button
+                    layout
+                    onClick   ={() => on_start('new')}
+                    disabled  ={starting || !boot || verify_open}
+                    transition={{ layout: { duration: reduce_motion ? 0 : 0.42, ease: [0.32, 0.72, 0, 1] } }}
+                    className ={`relative inline-flex items-center justify-center overflow-hidden rounded-full ${__pill} px-8 py-3.5 text-[15px] sm:text-[16px] font-medium disabled:opacity-50 transition-colors ${__ease}`}
                   >
-                    <span className="text-nowrap">{starting ? 'Starting…' : 'Start'}</span>
-                    {/* on-hover: ONLY the arrow slides (button itself stays put); thin Linear arrow, not filled. */}
-                    <ArrowRight size={16} color="currentColor" weight="Linear" className="transition-transform group-hover:translate-x-1" />
-                  </button>
+                    {/* smooth label swap — old text rolls up + out, new text rolls up + in; the pill width eases to fit. */}
+                    <AnimatePresence mode="popLayout" initial={false}>
+                      <motion.span
+                        key       ={starting ? 'redir' : 'start'}
+                        initial   ={reduce_motion ? { opacity: 0 } : { y: '120%', opacity: 0 }}
+                        animate   ={reduce_motion ? { opacity: 1 } : { y: '0%', opacity: 1 }}
+                        exit      ={reduce_motion ? { opacity: 0 } : { y: '-120%', opacity: 0 }}
+                        transition={{ duration: reduce_motion ? 0.15 : 0.34, ease: [0.32, 0.72, 0, 1] }}
+                        className ="text-nowrap"
+                      >
+                        {starting ? 'Redirecting…' : 'Start'}
+                      </motion.span>
+                    </AnimatePresence>
+                  </motion.button>
                 )}
 
                 {signed_in && boot?.discord_user && (
@@ -1785,15 +1845,15 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
                         className="flex items-center gap-2.5 min-w-0 cursor-pointer rounded-full transition hover:opacity-80 active:scale-[0.97]"
                       >
                         <div className="flex flex-col items-end min-w-0 leading-tight">
-                          <span className="text-[13px] sm:text-[15px] font-medium text-white truncate max-w-[180px]">{greeting}</span>
-                          <span className="text-[12px] sm:text-[13px] text-white/45 truncate max-w-[180px]">{boot.discord_user.username}</span>
+                          <span className={`text-[14px] sm:text-[16px] ${__t_faint} truncate max-w-[180px]`}>{greeting}</span>
+                          <span className={`text-[13px] sm:text-[15px] ${__t_soft} truncate max-w-[180px]`}>{boot.discord_user.username}</span>
                         </div>
                         <img
                           src={normalise_discord_avatar(boot.discord_user.id, boot.discord_user.avatar) ?? discord_avatar_url(boot.discord_user.id, null)}
                           alt={boot.discord_user.username}
-                          width={36}
-                          height={36}
-                          className="rounded-full shrink-0 ring-1 ring-white/15"
+                          width={44}
+                          height={44}
+                          className="rounded-full shrink-0 ring-1 ring-black/10 rdark:ring-white/15"
                         />
                       </button>
                     </Popover.Trigger>
@@ -1814,12 +1874,9 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
           )}
           </motion.div>
           </AnimatePresence>
-
         </section>
+
       </div>
-
-
-
     </div>
   )
 

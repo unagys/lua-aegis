@@ -1074,6 +1074,9 @@ export async function handle_callback_opaque(
     expected_sig,
     callback_sig,
     enforce               : __enforce_defense,
+    // - sv-provider-origin Tier-2 only validates the Referer domain for trust-redirect checkpoints   - \\
+    // - (verified providers gate on the provider hash). same predicate that drives __enforce_defense. - \\
+    is_trust_redirect     : !__is_verified_checkpoint(cp),
   })
 
   // - signal log policy (aggregate schema, migrations 061 + 063 + 066):                              - \\
@@ -1136,7 +1139,8 @@ export async function handle_callback_opaque(
   if (verdict.block) {
     await reward_clicks.click_update(click.id, { status: 'blocked', abandoned_at: new Date().toISOString() })
     __dbg_callback_block('adreward.callback_hard_probe', 'BLOCKED', `Hard-probe block: ${verdict.reason}`, { reason: verdict.reason, score: verdict.score, triggered_probes: __triggered_probes })
-    return NextResponse.json(models.err_response(`Blocked: ${verdict.reason}`, 'BLOCKED'), { status: 403 })
+    // - bounce to the friendly "Bypassing Detected!" panel instead of dumping raw JSON on this top-level nav. - \\
+    return redirect(req, `/ad-reward/${r.slug}?err=bypass`)
   }
 
   const cred = cp.credential_id

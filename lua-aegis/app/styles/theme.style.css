@@ -9,3 +9,36 @@
   .light { color-scheme: light; --glow-rgb: 99 102 241;  --topbar-shadow: 0 1px 6px rgba(0,0,0,0.04); }
   .dark  { color-scheme: dark;  --glow-rgb: 140 150 255; --topbar-shadow: 0 2px 24px rgba(0,0,0,0.55); }
 }
+
+/* - HeroUI's `--color-*` aliases are declared ONLY on :root,:host, so they're computed ONCE at      - */
+/* - <html> and inherited as a fixed value — a NESTED .dark/.light (the marketing force-dark wrapper  - */
+/* - + the dashboard preview) can't re-theme them. with a light <html> (theme cookie = light) a nested - */
+/* - .dark kept `--color-default` WHITE → the preview's secondary nav button rendered light. re-assert - */
+/* - the aliases at every theme boundary so they recompute against THAT boundary's base tokens. values - */
+/* - mirror @heroui/styles :root,:host. unlayered → wins the declaration on nested theme nodes.        - */
+.light, .default, [data-theme="light"], [data-theme="default"],
+.dark, [data-theme="dark"] {
+  --color-black: #000;
+  --color-white: #fff;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface-secondary: var(--surface-secondary);
+  --color-surface-tertiary: var(--surface-tertiary);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-focus: var(--focus);
+  --color-default: var(--default);
+  --color-default-foreground: var(--default-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-danger: var(--danger);
+  --color-danger-foreground: var(--danger-foreground);
+  --color-field-border: var(--field-border, var(--border));
+  --color-field-focus: var(--field-background, var(--default));
+  --color-accent-soft-foreground: var(--accent);
+  --color-danger-soft-foreground: var(--danger);
+  --color-warning-soft-foreground: var(--warning);
+  --color-success-soft-foreground: var(--success);
+}

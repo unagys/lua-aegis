@@ -2,6 +2,7 @@ import { MarketingHero }                                from '@/components/marke
 import { MarketingTelemetrySection }                    from '@/components/marketing/telemetry_section'
 import { MarketingManagementSection }                   from '@/components/marketing/management_section'
 import { MarketingUsersSection }                        from '@/components/marketing/users_section'
+import { MarketingAdRewardSection }                     from '@/components/marketing/ad_reward_section'
 import { MarketingAnalyticsSection }                    from '@/components/marketing/analytics_section'
 import { MarketingSecuritySection }                     from '@/components/marketing/security_section'
 import { MarketingPricingSection }                      from '@/components/marketing/pricing_section'
@@ -24,6 +25,7 @@ export default function MarketingLanding() {
       <MarketingTelemetrySection />
       <MarketingManagementSection />
       <MarketingUsersSection />
+      <MarketingAdRewardSection />
       <MarketingAnalyticsSection />
       <MarketingSecuritySection />
       <ScrollEnterWrapper>

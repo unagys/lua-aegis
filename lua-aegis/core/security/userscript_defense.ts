@@ -7,6 +7,8 @@ import { hmac_verify, sha256 }     from '@core/crypto/hash'
 import * as env                     from '@/lib/env'
 import { normalize_browser,
          detect_device_type }       from '@core/integrations/rewards/ua_detect'
+import { __bypass_referer_hosts,
+         __provider_referer_allow } from '@/lib/constants'
 
 // - userscript-bypass defense (server-side half). 8 probes evaluated at /ads/callback time. - \\
 // - matches /learned/planned/06-anti-bypass.md §"Server-side probes". the 10 CLIENT-side      - \\
@@ -51,7 +53,39 @@ const __session_max_ms = 70 * 60 * 1000
 const __time_on_provider_min_ms = 2 * 1000
 
 /**
- * @description run all 8 server-side probes and return an aggregated verdict.
+ * @description parse the host out of a Referer header, lowercased. returns '' when the header is
+ *   absent or not a valid absolute URL — callers treat '' as "no provenance evidence" (never a
+ *   block on its own, so a stripped Referer can't false-positive).
+ * @param {string} referer  raw Referer header value
+ * @returns {string} lowercase hostname, or '' when absent / unparseable
+ */
+function __referer_host(referer: string): string {
+
+  if (!referer) return ''
+  try {
+    return new URL(referer).hostname.toLowerCase()
+  } catch {
+    return ''
+  }
+
+}
+
+/**
+ * @description test whether a host equals OR is a subdomain of any entry in a domain list. matches
+ *   'izen.lol' and 'go.izen.lol' against ['izen.lol'] but never 'notizen.lol' (subdomain boundary
+ *   enforced via the leading dot). list entries are assumed already-lowercase.
+ * @param {string}            host  lowercase hostname (from __referer_host)
+ * @param {readonly string[]} list  lowercase domains to match against
+ * @returns {boolean}
+ */
+function __host_matches(host: string, list: readonly string[]): boolean {
+
+  return list.some(d => host === d || host.endsWith(`.${d}`))
+
+}
+
+/**
+ * @description run all 9 server-side probes and return an aggregated verdict.
  *   the controller persists every `probes[]` row to reward_signal_log regardless of shadow mode.
  * @param {object} input
  * @returns {Promise<defense_verdict>}
@@ -67,10 +101,11 @@ export async function evaluate_signals(input: {
   expected_sig ?: string                   // - the HMAC the URL should carry; from the caller (P2.12) - \\
   callback_sig ?: string                   // - the HMAC the URL actually carried; from req.searchParams - \\
   enforce      ?: boolean                  // - per-checkpoint posture override; see shadow_mode below - \\
+  is_trust_redirect ?: boolean             // - true when the provider has no completion proof (sv-provider-origin Tier-2) - \\
 
 }): Promise<defense_verdict> {
 
-  const { req, reward, checkpoint, click, request_ip_hash, request_ip_prefix_hash, expected_sig, callback_sig, enforce } = input
+  const { req, reward, checkpoint, click, request_ip_hash, request_ip_prefix_hash, expected_sig, callback_sig, enforce, is_trust_redirect } = input
   const probes: probe_result[] = []
 
   // - shadow_mode: every probe runs + logs, but block is forced false in shadow. the CALLER owns - \\
@@ -108,6 +143,59 @@ export async function evaluate_signals(input: {
       raw       = { reason: 'no_sig_provided' }
     }
     probes.push({ probe_id: 'sv-hmac', mode: 'hard', triggered, score_contrib: 0, raw })
+  }
+
+  // ============================================================================
+  // sv-provider-origin — callback navigation provenance (anti link-unlocker, e.g. izen.lol)
+  // ============================================================================
+  // - a real provider completion reaches /ads/callback as a CROSS-SITE top-level redirect FROM the   - \\
+  // - provider (Sec-Fetch-Site: cross-site, Referer = provider domain). link-unlockers resolve our    - \\
+  // - STATIC /ads/callback URL and hand it to the visitor, who then PASTES it (Sec-Fetch-Site: none — - \\
+  // - a redirect is NEVER 'none') or CLICKS it from the unlocker page (Referer = the unlocker host).  - \\
+  // - Sec-Fetch-* are forbidden headers — page JS can't forge them, the browser sets them from the    - \\
+  // - real navigation — so this is the one provenance signal a bypass can't fake.                     - \\
+  // -   Tier-1 (zero-FP, always hard): direct-hit ('none') OR a known bypass-host Referer.            - \\
+  // -   Tier-2 (shadow unless REWARDS_PROVIDER_REFERER_ENFORCE=1): trust-redirect callback whose       - \\
+  // -   Referer is present but isn't the provider's own domain. an ABSENT Referer is never flagged.    - \\
+  {
+    const sfs       = (req.headers.get('sec-fetch-site') ?? '').toLowerCase()
+    const ref_host  = __referer_host(req.headers.get('referer') ?? '')
+    const is_bypass = ref_host !== '' && __host_matches(ref_host, __bypass_referer_hosts)
+
+    // - Tier-1: a provider redirect is always cross-site; 'none' = the visitor typed/pasted/bookmarked - \\
+    // - the callback URL. empty sfs ('' — stripped header / ancient browser) is NOT 'none' so it       - \\
+    // - passes (favour no-FP). a bypass-host Referer is unambiguous regardless of sfs.                  - \\
+    const tier1 = sfs === 'none' || is_bypass
+
+    // - Tier-2: shadow by default. only meaningful for trust-redirect checkpoints (verified providers  - \\
+    // - have the provider hash as the gate). a present Referer that's neither a bypass host nor the     - \\
+    // - provider's own domain is suspicious — but providers vary, so don't enforce until the owner      - \\
+    // - confirms the real domains from SIGNAL_LOG_VERBOSE logs and flips the env flag. providers with   - \\
+    // - no allowlist entry are never flagged here.                                                      - \\
+    // - NOTE: Tier-2 needs its OWN gate, it can't ride the shared shadow_mode — trust-redirect already  - \\
+    // - runs shadow_mode=false (enforce=true), so folding Tier-2 into `triggered` unconditionally would - \\
+    // - hard-block Lockr on the UNVALIDATED allowlist immediately. the env flag keeps Tier-1 enforced   - \\
+    // - while Tier-2 stays log-only (ref_unknown still rides `raw` for SIGNAL_LOG_VERBOSE review).      - \\
+    const __t2_on     = process.env.REWARDS_PROVIDER_REFERER_ENFORCE === '1'
+    // - Array.isArray guard, not `?? null`: checkpoint.provider is a dynamic key, so a non-own/proto - \\
+    // - key ('__proto__') would resolve to a non-array and throw on .some(). isArray collapses both   - \\
+    // - "no entry" and "weird key" to null safely.                                                    - \\
+    const __allow_raw = __provider_referer_allow[checkpoint.provider]
+    const __allow     = Array.isArray(__allow_raw) ? __allow_raw : null
+    const ref_unknown = is_trust_redirect === true
+                        && ref_host !== ''
+                        && !is_bypass
+                        && __allow !== null
+                        && !__host_matches(ref_host, __allow)
+    const tier2 = __t2_on && ref_unknown
+
+    probes.push({
+      probe_id     : 'sv-provider-origin',
+      mode         : 'hard',
+      triggered    : tier1 || tier2,
+      score_contrib: 0,
+      raw          : { sfs: sfs || null, ref_host: ref_host || null, is_bypass, ref_unknown, tier: tier1 ? 1 : (tier2 ? 2 : 0) },
+    })
   }
 
   // ============================================================================

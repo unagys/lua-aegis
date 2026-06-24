@@ -22,3 +22,8 @@
 @import "./styles/docs.style.css";
 @import "./styles/console.style.css";
 @import "./styles/overlays.style.css";
+
+/* - ad-reward manual theme: class-ONLY dark variant (no prefers-color-scheme fallback). the stock - */
+/* - `dark:` also matches @media(prefers-color-scheme:dark), so on a dark-OS machine an explicit     - */
+/* - .light can't switch it off; `rdark:` keys off the .dark class alone so the toggle flips the page. - */
+@custom-variant rdark (&:is(.dark, .dark *));
