@@ -161,18 +161,21 @@ export async function evaluate_signals(input: {
     const sfs       = (req.headers.get('sec-fetch-site') ?? '').toLowerCase()
     const ref_host  = __referer_host(req.headers.get('referer') ?? '')
     const is_bypass = ref_host !== '' && __host_matches(ref_host, __bypass_referer_hosts)
-    const __is_prod = process.env.NODE_ENV === 'production'
 
-    // - Tier-1 (zero-FP, hard): a real provider completion ALWAYS arrives as a CROSS-SITE provider     - \\
-    // - redirect. 'none' = the visitor typed/pasted/bookmarked the callback URL (the izen.lol flow:    - \\
-    // - copy locker → unlock → paste the resolved /ads/callback link) → block everywhere. in PROD,     - \\
-    // - additionally fail CLOSED for trust-redirect on anything that isn't 'cross-site' (absent header - \\
-    // - OR same-site): every trust-redirect provider is an EXTERNAL site, and behind Cloudflare a real - \\
-    // - browser always sends sec-fetch-site, so a non-cross-site value at the callback = a direct hit, - \\
-    // - never a genuine completion. dev stays lenient (local Demo redirects same-site; curl omits it). - \\
-    // - a bypass-host Referer (izen.lol et al.) is unambiguous regardless of sfs.                       - \\
+    // - Tier-1 (zero-FP, hard): a real trust-redirect completion ALWAYS arrives as a CROSS-SITE         - \\
+    // - provider redirect — the navigation chain crosses out to the provider (Lockr/Linkvertise/…) and  - \\
+    // - back, so the browser stamps Sec-Fetch-Site: cross-site. every other value is a bypass:           - \\
+    // -   'none'        → visitor typed/pasted/bookmarked the callback URL (izen.lol: unlock → copy →    - \\
+    // -                   paste the resolved /ads/callback link).                                        - \\
+    // -   'same-origin' / 'same-site' → an in-page userscript navigated straight to /ads/callback from   - \\
+    // -                   our own page, never visiting the provider.                                     - \\
+    // -   '' (absent)   → stripped header / non-browser client.                                          - \\
+    // - so fail CLOSED on anything that isn't 'cross-site'. Sec-Fetch-* are forbidden headers (page JS   - \\
+    // - can't forge them), so a bypass can't fake 'cross-site'. only the dev-only Demo provider (no real - \\
+    // - ad hop) legitimately lands non-cross-site → exempt it. real external providers are ALWAYS        - \\
+    // - cross-site, so this never false-blocks a genuine completion. bypass-host Referer caught too.     - \\
     const direct_hit = sfs === 'none'
-                       || (is_trust_redirect === true && __is_prod && sfs !== 'cross-site')
+                       || (is_trust_redirect === true && sfs !== 'cross-site' && checkpoint.provider !== 'Demo')
     const tier1 = direct_hit || is_bypass
 
     // - Tier-2: shadow by default. only meaningful for trust-redirect checkpoints (verified providers  - \\

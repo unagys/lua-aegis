@@ -1079,6 +1079,24 @@ export async function handle_callback_opaque(
     is_trust_redirect     : !__is_verified_checkpoint(cp),
   })
 
+  // - BYPASS FORENSICS (active incident 2026-06-25): when REWARDS_CALLBACK_TRACE=1, log the EXACT      - \\
+  // - navigation provenance of every /ads/callback hit. lets us see what an izen.lol bypass actually    - \\
+  // - sends (sec-fetch-site / referer) vs a real provider redirect, instead of assuming. console.error  - \\
+  // - survives prod removeConsole. set the env, reproduce the bypass once, read PM2 logs, then tighten   - \\
+  // - the block precisely. remove this block once the vector is confirmed.                              - \\
+  if (process.env.REWARDS_CALLBACK_TRACE === '1') {
+    const __po = verdict.probes.find(p => p.probe_id === 'sv-provider-origin')?.raw ?? {}
+    console.error(
+      `[ - ADS_CB TRACE - ] cp=${cp.position} provider=${cp.provider} trust=${!__is_verified_checkpoint(cp)} ` +
+      `block=${verdict.block} reason=${verdict.reason} ` +
+      `sfs=${req.headers.get('sec-fetch-site') ?? '-'} sfm=${req.headers.get('sec-fetch-mode') ?? '-'} ` +
+      `sfd=${req.headers.get('sec-fetch-dest') ?? '-'} sfu=${req.headers.get('sec-fetch-user') ?? '-'} ` +
+      `ref=${req.headers.get('referer') ?? '-'} ct_src=${req.nextUrl.searchParams.get('ct') ? 'query' : 'cookie'} ` +
+      `cf=${req.headers.get('cf-ray') ? 'y' : 'n'} ua=${(req.headers.get('user-agent') ?? '-').slice(0, 40)}`,
+      __po,
+    )
+  }
+
   // - signal log policy (aggregate schema, migrations 061 + 063 + 066):                              - \\
   // -   default → write ONE aggregate row per (click_token, checkpoint_id). UNIQUE constraint        - \\
   // -             (migration 066) dedupes retries / refreshes idempotently.                           - \\

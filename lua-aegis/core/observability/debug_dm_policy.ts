@@ -1,4 +1,3 @@
-import { createHash }        from 'node:crypto'
 import { get_redis }         from '@core/cache/redis'
 import type { debug_record } from './debug_types'
 
@@ -22,6 +21,23 @@ function __window_s(): number {
 
 }
 
+// - non-crypto stable hash (cyrb53). cuma dipakai buat key dedup Redis, jadi nggak butuh sha256 —    - \\
+// - bonusnya nggak narik node:crypto ke edge runtime (instrumentation.onRequestError ke-bundle edge). - \\
+function __cyrb53(str: string, seed: number): number {
+
+  let __h1 = 0xdeadbeef ^ seed
+  let __h2 = 0x41c6ce57 ^ seed
+  for (let i = 0; i < str.length; i++) {
+    const __ch = str.charCodeAt(i)
+    __h1 = Math.imul(__h1 ^ __ch, 2654435761)
+    __h2 = Math.imul(__h2 ^ __ch, 1597334677)
+  }
+  __h1 = Math.imul(__h1 ^ (__h1 >>> 16), 2246822507) ^ Math.imul(__h2 ^ (__h2 >>> 13), 3266489909)
+  __h2 = Math.imul(__h2 ^ (__h2 >>> 16), 2246822507) ^ Math.imul(__h1 ^ (__h1 >>> 13), 3266489909)
+  return 4294967296 * (2097151 & __h2) + (__h1 >>> 0)
+
+}
+
 /**
  * @description stable dedup signature for an event: domain + event + code + primary identity
  *   (discord_id ?? visitor_id ?? ip_hash ?? endpoint). hashed + truncated to keep the key short.
@@ -33,7 +49,9 @@ export function debug_signature(record: debug_record): string {
   const __id  = record.identity ?? {}
   const __who = __id.discord_id ?? __id.visitor_id ?? __id.ip_hash ?? record.endpoint ?? ''
   const __raw = `${record.domain}|${record.event}|${record.code ?? ''}|${__who}`
-  return createHash('sha256').update(__raw).digest('hex').slice(0, 24)
+  const __a   = __cyrb53(__raw, 0).toString(16).padStart(14, '0')
+  const __b   = __cyrb53(__raw, 0x9e3779b1).toString(16).padStart(14, '0')
+  return (__a + __b).slice(0, 24)
 
 }
 
