@@ -1,8 +1,9 @@
 'use client'
 
-// - iOS-style hint card: solid (non-transparent) dark surface keyed to severity, large rounded     - \\
-// - corners, icon inline with the title only. four severities.                                     - \\
-// - 'use client' boundary required because @solar-icons/react touches createContext at module load. - \\
+// - inline hint card, theme-aware. the surface is a soft tint of the severity hue mixed into the    - \\
+// - page --surface, so it reads as a tinted card in BOTH light and dark. text stays on --foreground  - \\
+// - so it inverts with the theme — the old hardcoded-dark surfaces left dark text on a dark card in   - \\
+// - light mode (unreadable). 'use client' required: @solar-icons/react touches createContext at load. - \\
 import { InfoCircle,
          DangerTriangle,
          CheckCircle,
@@ -12,41 +13,40 @@ import { cn }             from '@/lib/utils'
 type variant = 'info' | 'success' | 'warning' | 'danger'
 
 interface hint_style {
-  bg     : string
-  border : string
-  Icon   : React.ComponentType<{ size?: number; color?: string; weight?: 'Bold' | 'Linear' }>
+  bg    : string
+  border: string
+  Icon  : React.ComponentType<{ size?: number; color?: string; weight?: 'Bold' | 'Linear' }>
+  token : string
 }
 
-// - solid surfaces keyed to severity hue (no alpha, no color-mix). chroma kept low so the card     - \\
-// - reads as "a tinted dark surface" rather than a vivid alert. matching border ~2 steps lighter.   - \\
+// - severity → HeroUI theme token (--accent is overridden to emerald inside .docs-root). info maps to - \\
+// - --accent to match DocsCallout. tint % kept low so the card stays a soft surface, not a vivid alert. - \\
+// - warning carries a touch more tint because amber reads lighter against a pale surface.               - \\
 const __styles: Record<variant, hint_style> = {
   info: {
-    bg     : 'bg-[oklch(0.22_0.04_250)]',
-    border : 'border-[oklch(0.30_0.06_250)]',
-    Icon   : InfoCircle,
+    bg    : 'bg-[color-mix(in_oklab,var(--accent)_7%,var(--surface))]',
+    border: 'border-[color-mix(in_oklab,var(--accent)_22%,var(--surface))]',
+    Icon  : InfoCircle,
+    token : 'var(--accent)',
   },
   success: {
-    bg     : 'bg-[oklch(0.22_0.05_150)]',
-    border : 'border-[oklch(0.30_0.07_150)]',
-    Icon   : CheckCircle,
+    bg    : 'bg-[color-mix(in_oklab,var(--success)_8%,var(--surface))]',
+    border: 'border-[color-mix(in_oklab,var(--success)_22%,var(--surface))]',
+    Icon  : CheckCircle,
+    token : 'var(--success)',
   },
   warning: {
-    bg     : 'bg-[oklch(0.23_0.05_75)]',
-    border : 'border-[oklch(0.32_0.07_75)]',
-    Icon   : DangerTriangle,
+    bg    : 'bg-[color-mix(in_oklab,var(--warning)_10%,var(--surface))]',
+    border: 'border-[color-mix(in_oklab,var(--warning)_26%,var(--surface))]',
+    Icon  : DangerTriangle,
+    token : 'var(--warning)',
   },
   danger: {
-    bg     : 'bg-[oklch(0.22_0.06_25)]',
-    border : 'border-[oklch(0.32_0.09_25)]',
-    Icon   : DangerCircle,
+    bg    : 'bg-[color-mix(in_oklab,var(--danger)_8%,var(--surface))]',
+    border: 'border-[color-mix(in_oklab,var(--danger)_24%,var(--surface))]',
+    Icon  : DangerCircle,
+    token : 'var(--danger)',
   },
-}
-
-const __icon_color: Record<variant, string> = {
-  info   : 'oklch(0.78 0.16 250)',
-  success: 'oklch(0.78 0.17 150)',
-  warning: 'oklch(0.80 0.18 75)',
-  danger : 'oklch(0.72 0.22 25)',
 }
 
 interface props {
@@ -56,8 +56,9 @@ interface props {
 }
 
 /**
- * @description Solid (non-transparent) hint card with iOS-style large rounded corners. The icon sits
- *              inline beside the title only — body text spans the full width below for a clean,
+ * @description Theme-aware hint card with iOS-style large rounded corners. The surface is a soft tint
+ *              of the severity hue over the page surface, so the card reads in both light and dark. The
+ *              icon sits inline beside the title only — body text spans the full width below for a clean,
  *              flush-left reading column.
  * @param variant info | success | warning | danger
  * @param title   optional heading line beside the icon
@@ -78,7 +79,7 @@ export function DocsHint({ variant = 'info', title, children }: props) {
     >
       {title && (
         <p className="mb-1.5 flex items-center gap-2 font-medium text-foreground">
-          <Icon size={16} color={__icon_color[variant]} weight="Bold" />
+          <Icon size={16} color={style.token} weight="Bold" />
           <span>{title}</span>
         </p>
       )}

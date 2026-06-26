@@ -154,15 +154,15 @@ export const MARKETING_PRICING = {
       highlighted  : false,
       inherits_from: null,
       cta_label    : 'Start with Starter',
-      cta_href     : 'https://discord.gg/getsades',
+      cta_href     : 'https://discord.gg/qeMAFDWrn6',
       cta_variant  : 'ghost',
       features     : [
-        { icon: 'key',    label: '500 active keys'           },
-        { icon: 'shield', label: '100 obfuscations / month'  },
-        { icon: 'code',   label: '4 active scripts'          },
-        { icon: 'folder', label: '1 project folder'          },
-        { icon: 'server', label: 'Full developer access'     },
-        { icon: 'link',   label: 'Webhook integrations'      },
+        { icon: 'key',    label: '500 active keys'        },
+        { icon: 'shield', label: 'Unlimited obfuscations' },
+        { icon: 'code',   label: '4 active scripts'       },
+        { icon: 'folder', label: '1 project folder'       },
+        { icon: 'server', label: 'Full developer access'  },
+        { icon: 'link',   label: 'Webhook integrations'   },
       ],
     },
     {
@@ -173,11 +173,11 @@ export const MARKETING_PRICING = {
       highlighted  : false,
       inherits_from: 'Everything in Starter, plus:',
       cta_label    : 'Upgrade to Pro',
-      cta_href     : 'https://discord.gg/getsades',
+      cta_href     : 'https://discord.gg/qeMAFDWrn6',
       cta_variant  : 'ghost',
       features     : [
         { icon: 'key',        label: '2,000 active keys'        },
-        { icon: 'shield',     label: '500 obfuscations / month' },
+        { icon: 'shield',     label: 'Unlimited obfuscations'   },
         { icon: 'code',       label: '10 active scripts'        },
         { icon: 'folder',     label: '5 project folders'        },
         { icon: 'crown',      label: 'Free-For-All mode'        },
@@ -193,14 +193,14 @@ export const MARKETING_PRICING = {
       highlighted  : true,
       inherits_from: 'Everything in Pro, plus:',
       cta_label    : 'Upgrade to Pro+',
-      cta_href     : 'https://discord.gg/getsades',
+      cta_href     : 'https://discord.gg/qeMAFDWrn6',
       cta_variant  : 'emerald',
       features     : [
-        { icon: 'key',    label: '15,000 active keys'         },
-        { icon: 'shield', label: '2,000 obfuscations / month'  },
-        { icon: 'code',   label: '25 active scripts'           },
-        { icon: 'folder', label: '15 project folders'          },
-        { icon: 'bolt',   label: 'REST API — 120 / 20s'        },
+        { icon: 'key',    label: '15,000 active keys'     },
+        { icon: 'shield', label: 'Unlimited obfuscations' },
+        { icon: 'code',   label: '25 active scripts'      },
+        { icon: 'folder', label: '15 project folders'     },
+        { icon: 'bolt',   label: 'REST API — 120 / 20s'   },
       ],
     },
     {
@@ -211,7 +211,7 @@ export const MARKETING_PRICING = {
       highlighted  : false,
       inherits_from: 'Everything in Pro+, plus:',
       cta_label    : 'Get Max',
-      cta_href     : 'https://discord.gg/getsades',
+      cta_href     : 'https://discord.gg/qeMAFDWrn6',
       cta_variant  : 'white',
       features     : [
         { icon: 'key',        label: '150,000 active keys'         },
@@ -244,18 +244,18 @@ export const MARKETING_PRICING_COMPARISON = {
   taglines: ['Solo', 'Growing', 'Studio', 'Heavy traffic'] as const,
 
   rows: [
-    { label: 'Active keys',             values: ['500', '2,000', '15,000', '150,000']          },
-    { label: 'Obfuscations / month',    values: ['100', '500', '2,000', 'Unlimited']           },
-    { label: 'Active scripts',          values: ['4', '10', '25', 'Unlimited']                 },
-    { label: 'Project folders',         values: ['1', '5', '15', 'Unlimited']                  },
-    { label: 'Reward checkpoints',      values: ['15', '50', '70', 'Unlimited']                },
-    { label: 'Free-For-All mode',       values: [false, true, true, true]                      },
-    { label: 'Webhook integrations',    values: [true, true, true, true]                       },
-    { label: 'Custom shutdown message', values: [false, true, true, true]                      },
-    { label: 'Dashboard access',        values: ['Full', 'Full', 'Full', 'Priority']           },
-    { label: 'REST API access',         values: [false, true, true, true]                      },
-    { label: 'API rate limit',          values: [false, '60 / 20s', '120 / 20s', 'No limit']   },
-    { label: 'Priority support',        values: [false, false, false, true]                    },
+    { label: 'Active keys',             values: ['500', '2,000', '15,000', '150,000']                },
+    { label: 'Obfuscations / month',    values: ['Unlimited', 'Unlimited', 'Unlimited', 'Unlimited'] },
+    { label: 'Active scripts',          values: ['4', '10', '25', 'Unlimited']                       },
+    { label: 'Project folders',         values: ['1', '5', '15', 'Unlimited']                        },
+    { label: 'Reward checkpoints',      values: ['15', '50', '70', 'Unlimited']                      },
+    { label: 'Free-For-All mode',       values: [false, true, true, true]                            },
+    { label: 'Webhook integrations',    values: [true, true, true, true]                             },
+    { label: 'Custom shutdown message', values: [false, true, true, true]                            },
+    { label: 'Dashboard access',        values: ['Full', 'Full', 'Full', 'Priority']                 },
+    { label: 'REST API access',         values: [false, true, true, true]                            },
+    { label: 'API rate limit',          values: [false, '60 / 20s', '120 / 20s', 'No limit']         },
+    { label: 'Priority support',        values: [false, false, false, true]                          },
   ] satisfies MarketingComparisonRow[],
 }
 
@@ -313,7 +313,7 @@ export interface MarketingFooterColumn {
   links  : MarketingFooterLink[]
 }
 
-export type MarketingFooterSocialIcon = 'discord' | 'x' | 'github'
+export type MarketingFooterSocialIcon = 'discord'
 
 export interface MarketingFooterSocial {
   label: string
@@ -338,11 +338,9 @@ export const MARKETING_FOOTER = {
   },
 
   // - Discord link routes through redirect.luaegis.net so the invite URL can be rotated server-side - \\
-  // - without touching any client code. middleware handles the 302 → discord.gg/getsades.            - \\
+  // - without touching any client code. middleware handles the 302 → discord.gg/qeMAFDWrn6.          - \\
   socials: [
     { label: 'Discord', href: __discord_redirect, icon: 'discord' },
-    { label: 'X',       href: '/x',               icon: 'x'       },
-    { label: 'GitHub',  href: '/github',          icon: 'github'  },
   ] satisfies MarketingFooterSocial[],
 
   columns: [

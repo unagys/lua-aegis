@@ -90,7 +90,7 @@ const __is_sdk_path = (p: string): boolean =>
   p.startsWith('/sdk/')
 
 // - redirect subdomain owns short-link vanity routes. each entry is a top-level path that 302s    - \\
-// - to an external destination (e.g. /discord → discord.gg/getsades). add new paths here as the   - \\
+// - to an external destination (e.g. /discord → discord.gg/qeMAFDWrn6). add new paths here as the - \\
 // - corresponding route handler under app/<path>/route.ts is created.                              - \\
 const __redirect_paths = new Set(['/discord'])
 const __is_redirect_path = (p: string): boolean => __redirect_paths.has(p)

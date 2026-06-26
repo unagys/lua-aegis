@@ -1361,7 +1361,7 @@ webhooks.send_webhook = LPH_NO_VIRTUALIZE(function()
                 "**Average Ping:** " .. average_ping.get_average_ping() .. "ms",
                 "**Session Start:** <t:" .. math.floor((farm_data.start_unix_timestamp or os.time() * 1000) / 1000) .. ":R>",
                 "**Made with love by Atomicals**",
-                "Join our discord server: [Invite Code](https://discord.gg/getsades)"
+                "Join our discord server: [Invite Code](https://discord.gg/qeMAFDWrn6)"
             }, "\n"),
             color = 61183
         }

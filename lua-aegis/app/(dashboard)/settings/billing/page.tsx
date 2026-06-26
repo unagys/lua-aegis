@@ -224,7 +224,7 @@ function BillingPageInner() {
             size     ="sm"
             variant  ="secondary"
             className="shrink-0"
-            onPress  ={() => window.open('https://discord.gg/getsades', '_blank', 'noopener')}
+            onPress  ={() => window.open('https://discord.gg/qeMAFDWrn6', '_blank', 'noopener')}
           >
             Explore plans
           </Button>
@@ -438,7 +438,7 @@ function BillingPageInner() {
             <Button
               size     ="sm"
               className="shrink-0"
-              onPress  ={() => window.open('https://discord.gg/getsades', '_blank', 'noopener')}
+              onPress  ={() => window.open('https://discord.gg/qeMAFDWrn6', '_blank', 'noopener')}
             >
               See plans
             </Button>

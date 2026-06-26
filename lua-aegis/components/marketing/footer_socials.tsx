@@ -3,20 +3,8 @@ import type { MarketingFooterSocial, MarketingFooterSocialIcon } from '@/lib/mar
 
 // - shared social chip row for both footers (full landing footer + simple footer).                     - \\
 // -                                                                                                      - \\
-// - icon exception: solar-icons does not ship platform brand marks, so X / Discord / GitHub render      - \\
-// -  as inline SVGs from each platform's official brand kit — the same exception used across the         - \\
-// -  marketing surface for brand glyphs.                                                                  - \\
-
-// - X (twitter) brand mark. - \\
-function __XIcon() {
-
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor" className="size-[15px]">
-      <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
-    </svg>
-  )
-
-}
+// - icon exception: solar-icons does not ship platform brand marks, so Discord renders as an inline      - \\
+// -  SVG from the platform's official brand kit — the same exception used across the marketing surface.   - \\
 
 // - discord brand mark. - \\
 function __DiscordIcon() {
@@ -29,21 +17,8 @@ function __DiscordIcon() {
 
 }
 
-// - github brand mark. - \\
-function __GitHubIcon() {
-
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor" className="size-4">
-      <path d="M12 .5C5.37.5 0 5.78 0 12.292c0 5.211 3.438 9.63 8.205 11.188.6.111.82-.254.82-.567 0-.28-.01-1.022-.015-2.005-3.338.711-4.042-1.582-4.042-1.582-.546-1.361-1.335-1.725-1.335-1.725-1.087-.731.084-.716.084-.716 1.205.082 1.838 1.215 1.838 1.215 1.07 1.803 2.809 1.282 3.495.981.108-.763.417-1.282.76-1.577-2.665-.295-5.466-1.309-5.466-5.827 0-1.287.465-2.339 1.235-3.164-.135-.298-.54-1.497.105-3.121 0 0 1.005-.316 3.3 1.209.96-.262 1.98-.392 3-.398 1.02.006 2.04.136 3 .398 2.28-1.525 3.285-1.209 3.285-1.209.645 1.624.24 2.823.12 3.121.765.825 1.23 1.877 1.23 3.164 0 4.53-2.805 5.527-5.475 5.817.435.36.81 1.096.81 2.221 0 1.606-.015 2.898-.015 3.286 0 .315.21.69.825.57C20.565 21.917 24 17.495 24 12.292 24 5.78 18.627.5 12 .5z" />
-    </svg>
-  )
-
-}
-
 const __social_icon_map: Record<MarketingFooterSocialIcon, () => React.JSX.Element> = {
-  x       : __XIcon,
   discord : __DiscordIcon,
-  github  : __GitHubIcon,
 }
 
 /**

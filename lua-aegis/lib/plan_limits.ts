@@ -30,7 +30,7 @@ export const PLAN_LIMITS: Record<account_plan, plan_limit_row> = {
   },
   starter: {
     active_keys        : 500,
-    obfuscations_mo    : 100,
+    obfuscations_mo    : Infinity,
     scripts            : 4,
     projects           : 1,
     checkpoints        : 15,
@@ -42,7 +42,7 @@ export const PLAN_LIMITS: Record<account_plan, plan_limit_row> = {
   },
   pro: {
     active_keys        : 2_000,
-    obfuscations_mo    : 500,
+    obfuscations_mo    : Infinity,
     scripts            : 10,
     projects           : 5,
     checkpoints        : 50,
@@ -54,7 +54,7 @@ export const PLAN_LIMITS: Record<account_plan, plan_limit_row> = {
   },
   pro_plus: {
     active_keys        : 15_000,
-    obfuscations_mo    : 2_000,
+    obfuscations_mo    : Infinity,
     scripts            : 25,
     projects           : 15,
     checkpoints        : 70,
@@ -181,7 +181,7 @@ export function plan_active_keys_cap(plan: account_plan): number {
 }
 
 /**
- * @description monthly obfuscation cap for the given plan. 0 for free, Infinity for max.
+ * @description obfuscation cap for the given plan. 0 for free (locked), Infinity for every paid plan.
  * @param {account_plan} plan
  * @returns {number}
  */

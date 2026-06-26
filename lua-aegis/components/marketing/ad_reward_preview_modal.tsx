@@ -217,7 +217,7 @@ function AccessBody() {
               <div>
                 <p className="mb-1.5 px-0.5 text-[11px] text-foreground/50">Invite link</p>
                 <div className="relative">
-                  <Input aria-label="Discord invite link" defaultValue="https://discord.gg/getsades" readOnly fullWidth className="bg-foreground/[0.06] pr-9" />
+                  <Input aria-label="Discord invite link" defaultValue="https://discord.gg/qeMAFDWrn6" readOnly fullWidth className="bg-foreground/[0.06] pr-9" />
                   <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2">
                     <CheckCircle size={16} color="currentColor" weight="Bold" className="text-emerald-400/90" />
                   </span>

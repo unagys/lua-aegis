@@ -118,7 +118,7 @@ export function Steps({ children }: { children: ReactNode }) {
                 'relative z-10 mt-[2px] inline-flex h-7 w-7 items-center justify-center rounded-full text-[12.5px] font-semibold transition-colors duration-200',
                 is_read
                   ? 'bg-[#006FEE] text-white'
-                  : 'bg-[oklch(0.27_0_0)] text-foreground/50',
+                  : 'bg-default text-foreground/50',
               )}
             >
               {i + 1}
