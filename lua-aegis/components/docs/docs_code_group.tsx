@@ -22,7 +22,10 @@ interface props {
 }
 
 export async function CodeGroup({ tabs }: props) {
+  'use cache'
 
+  // - shiki tokenises deterministically per (code, theme). caching keeps the build's static  - \\
+  // - prerender from tripping on Date.now() inside shiki's engine (Cache Components).         - \\
   const items: tab_data[] = await Promise.all(
     tabs.map(async ({ title, lang = 'ts', code }) => {
 

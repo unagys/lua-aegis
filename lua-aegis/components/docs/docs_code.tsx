@@ -34,7 +34,10 @@ const __label_map: Record<string, string> = {
 }
 
 export async function DocsCode({ code, lang = 'ts', label }: props) {
+  'use cache'
 
+  // - shiki tokenises deterministically per (code, theme). caching keeps the build's static  - \\
+  // - prerender from tripping on Date.now() inside shiki's engine (Cache Components).         - \\
   const { tokens } = await codeToTokens(code, {
     lang,
     theme: 'github-dark-default',
