@@ -1,5 +1,9 @@
 // - analytics placeholder page - \\
 
+// TODO: Cache Components adoption. Refactor this route so this opt-out can be removed.
+// See: https://nextjs.org/docs/app/guides/migrating-to-cache-components
+export const instant = false;
+
 export default function AnalyticsPage() {
   return (
     <div className="flex flex-col items-center justify-center py-32 gap-3 text-center">

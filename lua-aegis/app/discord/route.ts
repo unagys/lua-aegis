@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server'
+import { NextResponse, connection } from 'next/server'
 
 // - vanity short link served on the redirect subdomain: redirect.luaegis.net/discord → discord.gg/getsades. - \\
 // -  one place to change the invite if it ever rotates — every "Join our Discord" CTA on the marketing      - \\
@@ -11,16 +11,18 @@ import { NextResponse } from 'next/server'
 
 const __DISCORD_INVITE = 'https://discord.gg/getsades'
 
-// - force runtime so the redirect is evaluated per request — keeps room to add referer logging / a/b - \\
-// - destinations later without an export-static surprise.                                            - \\
-export const dynamic = 'force-dynamic'
+// - cacheComponents rejects `export const dynamic`. connection() is the equivalent: it forces the   - \\
+// - redirect to be evaluated per request — keeps room to add referer logging / a/b destinations      - \\
+// - later without an export-static surprise.                                                          - \\
 
 /**
  * @description redirect to the public Discord invite. uses 302 (not 301) so we can swap the invite later
  *  without cached redirects pinning users to a dead URL.
- * @returns {NextResponse}
+ * @returns {Promise<NextResponse>}
  */
-export function GET(): NextResponse {
+export async function GET(): Promise<NextResponse> {
+
+  await connection()
 
   return NextResponse.redirect(__DISCORD_INVITE, 302)
 

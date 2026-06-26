@@ -10,6 +10,10 @@ import { MarketingFAQSection }                          from '@/components/marke
 import { MarketingFooter }                              from '@/components/marketing/footer'
 import { ScrollEnterWrapper }                           from '@/components/marketing/scroll_transition'
 
+// TODO: Cache Components adoption. Refactor this route so this opt-out can be removed.
+// See: https://nextjs.org/docs/app/guides/migrating-to-cache-components
+export const instant = false;
+
 // - marketing landing page at `/` (root). dashboard moved to `/dashboard`. signed-in users still see  - \\
 // - the marketing surface here — no auto-redirect into the app, by design.                            - \\
 // - the persistent dashboard <Topbar /> (mounted by TopbarProvider in app/layout.tsx) renders the      - \\

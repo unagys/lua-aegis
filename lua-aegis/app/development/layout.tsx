@@ -1,6 +1,10 @@
 import { notFound }     from 'next/navigation'
 import { DevDocsShell } from './_shared/docs-shell'
 
+// TODO: Cache Components adoption. Refactor this route so this opt-out can be removed.
+// See: https://nextjs.org/docs/app/guides/migrating-to-cache-components
+export const instant = false;
+
 /**
  * @description docs-shell wrapper for the internal /development route group. SSR-side 404 gate
  *   keeps the entire group hidden in production. The shell renders a sidebar nav + main pane;

@@ -675,6 +675,54 @@ async function __detect_extension_presence(): Promise<{ extensions_present: bool
 
 }
 
+/**
+ * @description detect a userscript manager / link-bypass userscript active in the page (izen.lol-
+ *   style). distinct from __detect_extension_presence (privacy axis) — this targets the bypass
+ *   userscripts that resolve locker links client-side. HONEST LIMITS: this is SPOOFABLE (a userscript
+ *   running in @sandbox page mode could patch these probes) and only sees page-context scripts —
+ *   Tampermonkey's default @sandbox isolated mode hides GM_* from us. So it catches NAIVE page-mode
+ *   bypass userscripts; isolated-sandbox scripts and the manual copy-paste flow evade it. The server
+ *   treats the result as a SOFT signal (persist + log, opt-in block), never a hard gate by default.
+ * @returns {{ present: boolean; diag: string }} same shape as the extension probe (joined tells)
+ */
+function __detect_userscript(): { present: boolean; diag: string } {
+
+  const tells: string[] = []
+
+  try {
+    const w   = window as unknown as Record<string, unknown>
+    const win = (key: string): boolean => key in w && w[key] !== undefined && w[key] !== null
+
+    // - 1. userscript-manager GM_* APIs · exposed to the page ONLY in @sandbox page mode. their      - \\
+    // -    presence means a userscript is running in this page's JS context (no legit reason here).   - \\
+    const __gm_apis = ['GM_info', 'GM_xmlhttpRequest', 'GM_setValue', 'GM_getValue', 'GM_addStyle',
+                       'GM_registerMenuCommand', 'GM_setClipboard', 'GM_openInTab']
+    const __gm_hit  = __gm_apis.find(k => win(k))
+    if (__gm_hit)            tells.push(`gm:${__gm_hit}`)
+    if (win('unsafeWindow')) tells.push('unsafe_window')
+
+    // - manager name from GM_info.scriptHandler (Tampermonkey / Violentmonkey / Greasemonkey) - \\
+    const __gm_info = w.GM_info as { scriptHandler?: string } | undefined
+    if (__gm_info && typeof __gm_info.scriptHandler === 'string') {
+      tells.push(`mgr:${__gm_info.scriptHandler.toLowerCase().replace(/[^a-z]/g, '').slice(0, 14)}`)
+    }
+
+    // - 2. izen-specific · its userscript stashes the original locker URL in window.name before       - \\
+    // -    bouncing to izen.lol. a stray http(s) URL in window.name on our page = strong tell (our    - \\
+    // -    flow never sets it). cross-origin nav clears window.name, so this fires rarely but is       - \\
+    // -    near-zero-FP when it does.                                                                  - \\
+    if (typeof window.name === 'string' && /^https?:\/\//i.test(window.name.trim())) tells.push('winname_url')
+
+    // - 3. known bypass DOM/iframe injection (izen widget). querySelector guarded — never throws out. - \\
+    const has = (sel: string): boolean => { try { return !!document.querySelector(sel) } catch { return false } }
+    if (has('iframe[src*="izen.lol"]') || has('[id*="izen-"]')) tells.push('dom:izen')
+
+  } catch { /* detection must never break the fingerprint - \\ */ }
+
+  return { present: tells.length > 0, diag: tells.length > 0 ? tells.join('+') : 'none' }
+
+}
+
 async function __collect_private_signals(): Promise<__signal_def[]> {
 
   const out: __signal_def[] = []
@@ -809,6 +857,14 @@ async function __collect_private_signals(): Promise<__signal_def[]> {
   out.push({ name: 'no_extensions_detected', weight: 0, fired: !__ext.extensions_present })
   // - diagnostic · which extension(s) (if any) the probe actually found. - \\
   out.push({ name: `ext_diag:${__ext.diag}`, weight: 0, fired: true })
+
+  // - userscript / link-bypass detector (izen.lol-style). WEIGHT 0 — observational only, does NOT     - \\
+  // - touch the incognito score. rides private_mode.signals as `us_diag:` so it's persisted via       - \\
+  // - slim_fingerprint with zero extra plumbing; the server lifts it (__fp_has_userscript) and        - \\
+  // - logs / opt-in-blocks. SPOOFABLE → soft by design (see __detect_userscript docstring).           - \\
+  const __us = __detect_userscript()
+  out.push({ name: 'no_userscript_detected', weight: 0, fired: !__us.present })
+  out.push({ name: `us_diag:${__us.diag}`, weight: 0, fired: true })
 
   return out
 

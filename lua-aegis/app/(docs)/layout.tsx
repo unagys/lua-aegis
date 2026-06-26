@@ -9,6 +9,10 @@
 import { GeistMono }  from 'geist/font/mono'
 import { DocsShell }  from '@/components/docs/docs_shell'
 
+// TODO: Cache Components adoption. Refactor this route so this opt-out can be removed.
+// See: https://nextjs.org/docs/app/guides/migrating-to-cache-components
+export const instant = false;
+
 export const metadata = {
   title      : 'Lua Aegis Docs',
   description: 'Build and ship Lua Aegis integrations: API keys, ad system, macros, SDK.',

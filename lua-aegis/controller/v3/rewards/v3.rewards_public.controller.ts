@@ -156,6 +156,24 @@ function __fp_has_adblock(fp: Record<string, unknown> | null): boolean {
 
 }
 
+/**
+ * @description detect whether the client fingerprint flagged a userscript manager / link-bypass
+ *   userscript (izen.lol-style) running in the page. the client probe (_fingerprint.ts
+ *   __detect_userscript) folds its verdict into private_mode.signals as `us_diag:<tells>` (or
+ *   `us_diag:none`). we scan for any us_diag carrying real tells. SPOOFABLE (a page-mode userscript
+ *   could suppress the probe), so callers treat it as a SOFT signal — log always, hard-block only
+ *   behind the REWARDS_BLOCK_USERSCRIPT opt-in.
+ * @param {Record<string, unknown> | null} fp - decrypted /init fingerprint payload
+ * @returns {boolean}
+ */
+function __fp_has_userscript(fp: Record<string, unknown> | null): boolean {
+
+  const priv = (fp?.private_mode ?? {}) as { signals?: unknown }
+  const sigs = Array.isArray(priv.signals) ? priv.signals : []
+  return sigs.some(s => typeof s === 'string' && s.startsWith('us_diag:') && s !== 'us_diag:none')
+
+}
+
 function slim_fingerprint(
   fp : Record<string, unknown> | null,
   bot?: bot_verdict | null,
@@ -192,6 +210,9 @@ function slim_fingerprint(
     // - clean adblock boolean lifted from private_sigs (ext_diag:…+adblock+…) for forensics +    - \\
     // - clustering. the block_adblock gate reads the same source via __fp_has_adblock.            - \\
     adblock       : Array.isArray(priv.signals) && (priv.signals as unknown[]).some(s => typeof s === 'string' && s.includes('adblock')),
+    // - clean userscript boolean lifted from private_sigs (us_diag:<tells>) for forensics + clustering. - \\
+    // - the start-gate reads the same source via __fp_has_userscript. izen.lol-style bypass tool tell.  - \\
+    userscript    : Array.isArray(priv.signals) && (priv.signals as unknown[]).some(s => typeof s === 'string' && s.startsWith('us_diag:') && s !== 'us_diag:none'),
     // - http-layer bot detector output (core/security/bot_signals.ts). hard signals (curl /        - \\
     // - python-requests / Selenium / Playwright UA) block at /start; soft signals (missing sec-     - \\
     // - fetch-* on a Chrome 90+ UA) are persisted but stay below the block threshold by design.    - \\
@@ -720,6 +741,20 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
   if (r.block_adblock === true && __fp_has_adblock(__fp_payload_early)) {
     __dbg_start_block('adreward.start_adblock_blocked', 'ADBLOCK_BLOCKED')
     return enc(models.err_response('Disable your ad blocker to continue, then refresh', 'ADBLOCK_BLOCKED'), { status: 403 })
+  }
+
+  // - client userscript / link-bypass detector (izen.lol-style). SPOOFABLE → SOFT by default: every  - \\
+  // - hit is logged for forensics, but it hard-blocks ONLY when REWARDS_BLOCK_USERSCRIPT=1 (opt-in).  - \\
+  // - it catches NAIVE page-mode bypass userscripts; isolated-sandbox scripts + manual copy-paste     - \\
+  // - evade it (browser can't reach into them) — so this is a cost-raising layer, not a real gate.    - \\
+  // - console.error survives prod removeConsole → the detection rate stays visible for tuning.        - \\
+  if (__fp_has_userscript(__fp_payload_early)) {
+    const __us_enforce = process.env.REWARDS_BLOCK_USERSCRIPT === '1'
+    console.error(`[ - REWARDS - ] /start userscript-detected reward=${r.slug} device=${device} enforce=${__us_enforce}`)
+    __dbg_start_block('adreward.start_userscript', 'USERSCRIPT_DETECTED')
+    if (__us_enforce) {
+      return enc(models.err_response('Disable bypass tools / userscripts to continue, then refresh', 'USERSCRIPT_BLOCKED'), { status: 403 })
+    }
   }
 
   // - blacklist (visitor / ip / discord). cached bool for the fast path; on a hit, fetch the    - \\

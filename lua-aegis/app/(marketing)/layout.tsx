@@ -3,6 +3,10 @@ import localFont                    from 'next/font/local'
 import { SmoothScrollProvider }     from '@/components/marketing/smooth_scroll_provider'
 import { MarketingNavbar }          from '@/components/marketing/navbar'
 
+// TODO: Cache Components adoption. Refactor this route so this opt-out can be removed.
+// See: https://nextjs.org/docs/app/guides/migrating-to-cache-components
+export const instant = false;
+
 // - marketing route group layout — passthrough only. root layout (app/layout.tsx) already wraps  - \\
 // - children with TopbarProvider + ToastProvider + SystemGuard, so we don't re-mount any of those. - \\
 // - this layout's only jobs:                                                                        - \\

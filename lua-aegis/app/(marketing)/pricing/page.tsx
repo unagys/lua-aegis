@@ -2,6 +2,10 @@ import type { Metadata }            from 'next'
 import { MarketingPricingPage }     from '@/components/marketing/pricing_page'
 import { MarketingFooterMini }      from '@/components/marketing/footer_mini'
 
+// TODO: Cache Components adoption. Refactor this route so this opt-out can be removed.
+// See: https://nextjs.org/docs/app/guides/migrating-to-cache-components
+export const instant = false;
+
 // - dedicated `/pricing` route — reference-styled pricing layout (cards + comparison table) + the  - \\
 // -  shared FAQ + footer. the marketing layout's <MarketingNavbar /> is the header here (this route   - \\
 // -  is in __DEV_TOPBAR_HIDDEN_PREFIXES so the dashboard Topbar bails).                                 - \\

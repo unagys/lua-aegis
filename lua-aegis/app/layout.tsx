@@ -12,6 +12,10 @@ import { __THEME_COOKIE,
 import { get_session_user }   from '@core/security/session'
 import './globals.css'
 
+// TODO: Cache Components adoption. Refactor this route so this opt-out can be removed.
+// See: https://nextjs.org/docs/app/guides/migrating-to-cache-components
+export const instant = false;
+
 // - no-flash theme bootstrap: runs synchronously before first paint. reads the theme cookie, falls - \\
 // - back to the OS preference when it's 'system' / absent, and writes the resolved .light/.dark     - \\
 // - class onto <html>. dashboard-only: marketing + auth subtrees force their own .dark wrapper.     - \\
