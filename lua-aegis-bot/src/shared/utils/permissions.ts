@@ -4,6 +4,7 @@ import { ChatInputCommandInteraction,
          PermissionFlagsBits }     from 'discord.js'
 import * as component               from '@utils/components'
 import { theme }                    from '@utils/theme'
+import { cfg }                      from '@startup/config'
 
 // - server-side permission gate. .setDefaultMemberPermissions(Administrator) on the slash schema is   - \\
 // - only a Discord UI hint — guild admins can override it per-command via Server Settings →           - \\
@@ -25,10 +26,39 @@ export function has_administrator(interaction: ChatInputCommandInteraction): boo
 }
 
 /**
- * @description gate an admin command on Administrator. if the invoker lacks it, replies with an
- *   ephemeral denial and returns false so the caller can early-exit. call this BEFORE the handler
- *   dispatches (i.e. before any deferReply) — handlers defer themselves and would error on a
- *   double-defer.
+ * @description true when the invoker is an Administrator in the central staff guild
+ *   (cfg.support_guild_id). lets staff run admin commands in any guild the bot serves, even where
+ *   they hold no local admin role. fetches the guild + member fresh (no cache, per bot convention)
+ *   and fails closed — returns false if support gating is off, the bot isn't in the staff guild, or
+ *   the invoker isn't a member there.
+ * @param {ChatInputCommandInteraction} interaction
+ * @returns {Promise<boolean>}
+ */
+export async function is_support_guild_admin(
+
+  interaction: ChatInputCommandInteraction,
+
+): Promise<boolean> {
+
+  const guild_id = cfg.support_guild_id
+  if (!guild_id) return false
+
+  try {
+    const guild  = await interaction.client.guilds.fetch(guild_id)
+    const member = await guild.members.fetch(interaction.user.id)
+    return member.permissions.has(PermissionFlagsBits.Administrator)
+  } catch {
+    return false
+  }
+
+}
+
+/**
+ * @description gate an admin command on Administrator. grants when the invoker is an Administrator
+ *   in the current guild OR in the central staff guild (cross-guild access). if neither holds,
+ *   replies with an ephemeral denial and returns false so the caller can early-exit. call this
+ *   BEFORE the handler dispatches (i.e. before any deferReply) — handlers defer themselves and
+ *   would error on a double-defer.
  * @param {ChatInputCommandInteraction} interaction
  * @param {string} command_label - e.g. "/key generate" for the message body
  * @returns {Promise<boolean>}
@@ -40,7 +70,8 @@ export async function require_admin(
 
 ): Promise<boolean> {
 
-  if (has_administrator(interaction)) return true
+  if (has_administrator(interaction))            return true
+  if (await is_support_guild_admin(interaction)) return true
 
   await interaction.reply({
     ...component.build_message({

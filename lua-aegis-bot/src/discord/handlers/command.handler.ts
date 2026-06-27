@@ -70,12 +70,15 @@ export async function load_commands(client: extended_client): Promise<void> {
   const rest = new REST({ version: '10' }).setToken(cfg.discord_token)
 
   try {
-    if (cfg.guild_id) {
-      await rest.put(
-        Routes.applicationGuildCommands(cfg.client_id, cfg.guild_id),
-        { body: commands_data },
-      )
-      logger.info('COMMAND HANDLER', `guild commands registered (${cfg.guild_id})`)
+    if (cfg.command_guild_ids.length > 0) {
+      // - register per-guild so the commands appear in every authorized guild (primary + staff). - \\
+      for (const guild_id of cfg.command_guild_ids) {
+        await rest.put(
+          Routes.applicationGuildCommands(cfg.client_id, guild_id),
+          { body: commands_data },
+        )
+        logger.info('COMMAND HANDLER', `guild commands registered (${guild_id})`)
+      }
     } else {
       await rest.put(
         Routes.applicationCommands(cfg.client_id),

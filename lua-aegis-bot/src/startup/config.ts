@@ -59,11 +59,20 @@ function optional_uuid(key: string, fallback: string): string {
 
 }
 
+// - guild scoping. GUILD_ID is the primary install guild; SUPPORT_GUILD_ID is the central staff  - \\
+// - server (default 1155344062451290235) whose admins get cross-guild bot access. commands        - \\
+// - register into both. de-duped + empties dropped so an unset/duplicate value can't double-       - \\
+// - register or fall through to a global registration by accident.                                 - \\
+const __guild_id         = optional_env('GUILD_ID', '')
+const __support_guild_id = optional_env('SUPPORT_GUILD_ID', '1155344062451290235')
+
 export const cfg = {
   // - discord - \\
   discord_token       : require_env('DISCORD_TOKEN'),
   client_id           : require_env('CLIENT_ID'),
-  guild_id            : optional_env('GUILD_ID', ''),
+  guild_id            : __guild_id,
+  support_guild_id    : __support_guild_id,
+  command_guild_ids   : Array.from(new Set([__guild_id, __support_guild_id].filter(Boolean))),
 
   // - lua-aegis api - \\
   aegis_base_url      : require_url('AEGIS_BASE_URL'),

@@ -9,4 +9,5 @@ export { plan_label }   from './plans'
 export { edit_panel,
          reply_error }  from './reply'
 export { has_administrator,
+         is_support_guild_admin,
          require_admin } from './permissions'
