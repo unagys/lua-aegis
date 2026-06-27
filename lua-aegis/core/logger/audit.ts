@@ -1,5 +1,7 @@
 // - structured audit logger for security events - \\
 
+import { audit_log_insert } from '@core/database/dal/audit_logs'
+
 export type audit_event_type =
   | 'key.generate'
   | 'key.validate'
@@ -32,6 +34,13 @@ export interface audit_entry {
   timestamp : string
 }
 
+// - SECURITY-relevant events persisted to the audit_logs table (durable + queryable). everything else - \\
+// - stays stdout-only: cdn.preload.serve / script.execute / auth.login are high-volume and would blow  - \\
+// - up Supabase writes + egress. this set is exactly the crack/bypass signal + the ban actions.        - \\
+const __PERSIST_EVENTS: ReadonlySet<audit_event_type> = new Set<audit_event_type>([
+  'auth.failure', 'anomaly.detected', 'key.ban', 'hwid.ban',
+])
+
 /**
  * @description emit a structured audit log entry
  * @param {audit_entry} entry
@@ -43,14 +52,15 @@ export function audit_log(entry: Omit<audit_entry, 'timestamp'>): void {
     timestamp: new Date().toISOString(),
   }
 
-  // - log to stdout in every env. structured JSON so a SIEM / log aggregator can parse + index   - \\
-  // - by event type. previously gated to development-only, which meant ALL prod audit events     - \\
-  // - (auth.failure, key.ban, anomaly.detected, tamper signals) silently vanished — defeating    - \\
-  // - the purpose of having an audit log.                                                          - \\
+  // - log to stdout in every env. structured JSON for SIEM / log-aggregator ingest. NOTE: prod build  - \\
+  // - strips console.log (removeConsole), so the audit_logs table below — not stdout — is the durable  - \\
+  // - sink for the security subset.                                                                     - \\
   console.log(`[ - AUDIT - ] ${record.event}`, JSON.stringify(record))
 
-  // - TODO: persist to audit_logs table via db_query (the in-DB sink is the next step; stdout     - \\
-  // - alone is enough for SIEM ingest via the process's log driver).                                - \\
+  // - persist ONLY security-relevant events to audit_logs (fire-and-forget; never throws). gating here - \\
+  // - keeps high-volume success events out of the DB (egress-safe) while making crack / bypass probing - \\
+  // - (auth.failure: envelope_sig / nonce_replay / binding_mismatch) + ban actions queryable.           - \\
+  if (__PERSIST_EVENTS.has(entry.event)) audit_log_insert(record)
 }
 
 // !!! v9 AUTH FAILURE LOGGING !!! \\

@@ -137,7 +137,11 @@ function _lua_str_escape(s: string): string {
     .replace(/'/g, "\\'")
     .replace(/\r/g, '\\r')
     .replace(/\n/g, '\\n')
-    .replace(/--/g, '-\\45')
+    // - zero-PAD the decimal escape (`\045` not `\45`): Lua reads up to 3 decimal digits, so an unpadded - \\
+    // - `\45` FOLLOWED BY a digit (base64url `ct` can emit `--7`) becomes `\457` > 255 = "decimal escape - \\
+    // - too large" → chunk won't compile. `\045` is exactly 3 digits so a trailing digit stays separate. - \\
+    // - byte-identical on the un-woven path (no `--` there) → canonical wrapper unchanged.                - \\
+    .replace(/--/g, '-\\045')
 
 }
 

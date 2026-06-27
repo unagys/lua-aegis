@@ -10,7 +10,7 @@ import { derive_cdn_key,
          derive_ffa_cdn_key }         from '@core/crypto/derive_key'
 import { derive_envelope_key }        from '@core/crypto/envelope'
 import { _derive_cdn_marker }         from '@core/loader/wrap_script'
-import { rekey_core, weave_field, is_cache_enabled } from './_v9_rekey'
+import { rekey_core, weave_field, is_cache_enabled, loader_delivery_block } from './_v9_rekey'
 import { consume_resume_token }       from '@core/security/resume_token'
 import { check_rate_limit, rl_key_ip, rl_key_credential } from '@core/security/rateLimit'
 import { __auth_active_session_ttl_s } from '@/lib/constants'
@@ -152,6 +152,17 @@ export async function handle_v9_rs(req: NextRequest): Promise<NextResponse> {
   if (!updated) return __fallback(hdrs)
 
   const __script = await projects_dal.script_by_id(updated.script_uuid).catch(() => null)
+
+  // - loader-version delivery gate (mirror /start, shared via loader_delivery_block → no drift): a    - \\
+  // - stale loader resuming into a re-keyed / WOVEN script would get an undecodable reblob or a broken - \\
+  // - arity-2 woven wrapper (the fresh VM calls it with 1 arg → the wrapper's arity gate false-kicks a - \\
+  // - LEGIT session). kick OUTDATED so the loader falls back to a fresh /init+/start and self-heals.   - \\
+  const { outdated: __lv_outdated, weave_only: __lv_weave_only } =
+    loader_delivery_block(__script?.obf_format ?? 1, __script?.obf_weave ?? false, updated.metadata)
+  if (__lv_outdated) {
+    return v9.v9_user_kick('outdated_loader', __opts, ip_hash, 'OUTDATED_LOADER',
+      { session_id, reason: __lv_weave_only ? 'weave_needs_new_loader' : 'format2_needs_new_loader' })
+  }
 
   // - cdn_key MUST match /pl + /auth/start exactly (same is_cache_enabled): under default-on the blob - \\
   // - is fetched from /pl with a BUILD-STABLE key, so resume must hand back the SAME build-stable key  - \\

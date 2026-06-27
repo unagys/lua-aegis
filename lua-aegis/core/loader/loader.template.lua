@@ -1283,6 +1283,45 @@ do
             if __fok and type(__fn) == 'function' then __rc4_native = __fn end
         end
     end
+
+    -- - O: one-shot self-test — native RC4 must be byte-identical to the inline reference, else a       - \\
+    -- - divergent compile (bit32/overflow quirk) could pass the keystream-INDEPENDENT checksum while     - \\
+    -- - corrupting plaintext (or silently building a wrong 64-byte weave key W → garbage woven script).  - \\
+    -- - on ANY mismatch/throw, drop native → decrypt_b64 falls to the always-correct inline loop. fail-  - \\
+    -- - safe (worst case keeps the proven inline path); CPU-free after this single init check.            - \\
+    if __rc4_native then
+        local __band, __bor, __bxor, __lsf, __rsf = bit32.band, bit32.bor, bit32.bxor, bit32.lshift, bit32.rshift
+        local function __ru_t(__t, __i) return __t[__i] or 0 end
+        local function __wu_t(__t, __i, __v) __t[__i] = __v end
+        -- - reference: EXACT mirror of decrypt_b64's inline else-branch (band 0xff index / 0xffff acc). - \\
+        local function __rc4_ref(st, sb, fb, out, plen, acc, ru, wu, bd, br, bx, lsf, rsf)
+            local ii, jj = 0, 0
+            for n = 1, plen do
+                ii = bd(ii + 1, 0xff)
+                jj = bd(jj + st[ii] + sb[ii], 0xff)
+                st[ii], st[jj] = st[jj], st[ii]
+                local __ks = bx(st[bd(st[ii] + st[jj], 0xff)], sb[bd(ii + jj, 0xff)])
+                local __cb = ru(fb, 14 + n)
+                acc = bd(br(lsf(acc, 1), rsf(acc, 15)), 0xffff)
+                acc = bx(acc, __cb, sb[bd(14 + n, 0xff)])
+                wu(out, n - 1, bx(__cb, __ks))
+            end
+            return acc
+        end
+        local __ok_self = pcall(function()
+            local __plen = 64
+            local __sb, __fb = {}, {}
+            for i = 0, 255       do __sb[i] = (i * 31 + 5) % 256 end
+            for i = 0, 14 + __plen do __fb[i] = (i * 17 + 3) % 256 end
+            local function __mk() local s = {} for i = 0, 255 do s[i] = (i * 7 + 13) % 256 end return s end
+            local __on, __orf = {}, {}
+            local __an = __rc4_native(__mk(), __sb, __fb, __on,  __plen, 0x1234, __ru_t, __wu_t, __band, __bor, __bxor, __lsf, __rsf)
+            local __ar = __rc4_ref   (__mk(), __sb, __fb, __orf, __plen, 0x1234, __ru_t, __wu_t, __band, __bor, __bxor, __lsf, __rsf)
+            if __an ~= __ar then error('rc4_acc') end
+            for i = 0, __plen - 1 do if __on[i] ~= __orf[i] then error('rc4_out') end end
+        end)
+        if not __ok_self then __rc4_native = nil end
+    end
 end
 
 lua_aegis.ak1.decrypt_b64 = function(encoded, key)
@@ -3979,9 +4018,15 @@ lua_aegis.bootstrapper.steps = {
             return true
         end
 
-        -- - clock offset dari `st` (server unix time). - \\
+        -- - clock offset dari `st` (server unix time). clamp skew absurd (>1h) biar sync node yang clock- - \\
+        -- - drift parah / di-substitusi ga bisa racun server_time() ke luar window freshness ±60s envelope - \\
+        -- - = false kick. ga ada device clock yang waras meleset >1 jam, jadi koreksi normal ga pernah     - \\
+        -- - ketolak. (skew sub-menit dari stale-CDN = urusan CF no-store, bukan di sini.) - \\
         local st = tonumber(data.st)
-        if st then __clock_offset = st - os.time() end
+        if st then
+            local __off = st - os.time()
+            if __off > -3600 and __off < 3600 then __clock_offset = __off end
+        end
 
         -- - host gate: strip trailing slash; force https + host-suffix match vs __sealed_base_host.        - \\
         -- - rejects http (non-https), malformed, hosts di luar registrable domain dari __sealed_base_url.  - \\
@@ -4442,10 +4487,21 @@ lua_aegis.bootstrapper.steps = {
         -- - response also envelope-wrapped (server signs with same bsdata-master key). _bs_init_get  - \\
         -- - is a get_v9 variant that uses the sealed bsdata_hmac_key internally instead of taking it - \\
         -- - as a parameter — closes the only remaining /init-key-on-stack window.                     - \\
-        local init_response, init_error = lua_aegis._bs_init_get(string.format(
-            '%s/api/v9/auth/init?t=%s&k=%s',
-            __resolved_base_url, __init_token, user_key
-        ), user_key)
+        -- - bounded retry on TRANSPORT/crypto failure (flaky atau stale relay node): mirror toleransi - \\
+        -- - multi-strike heartbeat biar 1 blip WiFi / edge / node-restart ga langsung nge-kick legit    - \\
+        -- - user. attempt ke-3 fallback ke sealed ORIGIN host. server rejection definitif ('! <code>',  - \\
+        -- - termasuk OUTDATED_LOADER) break early → langsung di-handle di bawah, ga buang retry.         - \\
+        local init_response, init_error
+        for __try = 1, 3 do
+            local __base = (__try >= 3) and __sealed_base_url or __resolved_base_url
+            init_response, init_error = lua_aegis._bs_init_get(string.format(
+                '%s/api/v9/auth/init?t=%s&k=%s',
+                __base, __init_token, user_key
+            ), user_key)
+            if init_response then break end
+            if stdlib.tostring(init_error or ''):sub(1, 2) == '! ' then break end
+            if __try < 3 then task.wait(0.4 * __try) end
+        end
         if not init_response then
             local __error_message = stdlib.tostring(init_error or '')
             lua_aegis.dev.log('init', 'FATAL: ' .. __error_message)
@@ -5089,10 +5145,13 @@ lua_aegis.bootstrapper.steps = {
 
         -- - frame-gap check (runs BEFORE the GC sweep). tolerance >4 absorbs one legit stalled frame; - \\
         -- - a deliberate cross-coroutine yield mid-loadstring burns many more. dev_mode/FFA skip via   - \\
-        -- - the __frame_t0=nil short-circuit. WOVEN scripts skip it too (not __uw_fn): a yield-dump of  - \\
-        -- - a woven body is already inert offline (no session W → __uw decodes garbage), so the heuristic - \\
-        -- - is redundant here — and the larger woven source makes the window noisier (false-kick risk).  - \\
-        if __frame_t0 and not __uw_fn and stdlib.type(__sealed_frame_snapshot) == 'function' then
+        -- - the __frame_t0=nil short-circuit. WOVEN scripts skip it too (not ctx.weave_g — gated on IS- - \\
+        -- - woven, NOT on __uw_fn/W-decrypt-success): a yield-dump of a woven body is already inert       - \\
+        -- - offline (no session W → __uw decodes garbage), so the heuristic is redundant here. gating on  - \\
+        -- - __uw_fn alone false-banned legit users whose per-session W failed to decrypt (rk/HWID skew,   - \\
+        -- - resume, null-rekey) while ctx.weave_g stayed set — and the larger woven source makes the       - \\
+        -- - window noisier (false-kick risk). ctx.weave_g rides inside the envelope HMAC = unspoofable.    - \\
+        if __frame_t0 and not __uw_fn and not ctx.weave_g and stdlib.type(__sealed_frame_snapshot) == 'function' then
             local __frame_gap = __sealed_frame_snapshot() - __frame_t0
             if __frame_gap > 4 then
                 lua_aegis.dev.log('security', 'FATAL frame_gap=' .. stdlib.tostring(__frame_gap) .. ' (>4 frames — suspect yield-based dump)')

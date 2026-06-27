@@ -4,6 +4,8 @@ import { derive_inner_key,
          derive_weave_key }        from '@core/crypto/derive_key'
 import { derive_envelope_key }     from '@core/crypto/envelope'
 import { get_script_file_cached }  from '@core/storage/r2'
+import { __FORMAT2_MIN_LOADER_VERSION,
+         __WEAVE_MIN_LOADER_VERSION } from '@core/loader/loader_version'
 
 // - shared per-session re-key helpers used by BOTH /api/v9/auth/start AND /api/v9/auth/rs (resume). - \\
 // - kept in one module so the security-critical rk derivation can never drift between the two paths. - \\
@@ -93,5 +95,38 @@ export function weave_field(
   const W  = derive_weave_key(script_row.weave_id, bs_secret)
   const rk = derive_rekey_key(derive_envelope_key(bs_secret, session_id, 'session'), session_hwid)
   return ak1.ak1_encrypt_b64(W, rk)
+
+}
+
+/**
+ * @description loader-version delivery gate, shared by BOTH /start AND /rs so it can NEVER drift. a
+ *   re-keyed body (format-2 / fmt1-rekey) needs a loader that runs the reblob path; a WOVEN body ships
+ *   the weave key `g` AND bakes an arity-2 wrapper — an older loader passes only 1 arg → the wrapper's
+ *   arity gate false-kicks a LEGIT session. so when the session's loader is too old for what we're about
+ *   to deliver, the caller must kick OUTDATED_LOADER (→ self-heal to a new build) instead of serving an
+ *   undecodable reblob or a broken arity-2 woven wrapper. PURE decision (no NextResponse) so the rekey
+ *   module stays kick-construction-free; each controller builds its own kick from the result.
+ * @param {number} obf_format - script obfuscation format (1 = legacy, 2 = re-keyed)
+ * @param {boolean} obf_weave - script is constant-woven (ships `g`, arity-2 wrapper)
+ * @param {Record<string, unknown> | null | undefined} metadata - session metadata (carries loader_version)
+ * @returns {{ outdated: boolean; weave_only: boolean }} outdated → caller kicks; weave_only picks the reason
+ */
+export function loader_delivery_block(
+  obf_format: number,
+  obf_weave : boolean,
+  metadata  : Record<string, unknown> | null | undefined,
+): { outdated: boolean; weave_only: boolean } {
+
+  // - a body ships re-keyed when fmt2 (always) OR fmt1 w/ rekey-flag → loader must support reblob. a   - \\
+  // - body ships `g` (and an arity-2 wrapper) when WOVEN → loader must thread W. gate against the       - \\
+  // - highest applicable minimum; neither applies → never blocks.                                       - \\
+  const __needs_reblob = obf_format >= 2 || is_fmt1_rekey_enabled()
+  if (!__needs_reblob && !obf_weave) return { outdated: false, weave_only: false }
+  const __min = Math.max(
+    __needs_reblob ? __FORMAT2_MIN_LOADER_VERSION : 0,
+    obf_weave      ? __WEAVE_MIN_LOADER_VERSION   : 0,
+  )
+  const __session_lv = typeof metadata?.loader_version === 'number' ? metadata.loader_version as number : 0
+  return { outdated: __session_lv < __min, weave_only: obf_weave && !__needs_reblob }
 
 }

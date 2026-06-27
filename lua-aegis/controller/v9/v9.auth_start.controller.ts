@@ -16,10 +16,8 @@ import { derive_cdn_key,
          derive_ffa_cdn_key }         from '@core/crypto/derive_key'
 import { derive_envelope_key }        from '@core/crypto/envelope'
 import { _derive_cdn_marker }         from '@core/loader/wrap_script'
-import { rekey_core, weave_field, is_fmt1_rekey_enabled, is_cache_enabled } from './_v9_rekey'
-import { __FORMAT2_MIN_LOADER_VERSION,
-         __WEAVE_MIN_LOADER_VERSION,
-         __BODY_TRAILER_MIN_LOADER_VERSION }  from '@core/loader/loader_version'
+import { rekey_core, weave_field, is_cache_enabled, loader_delivery_block } from './_v9_rekey'
+import { __BODY_TRAILER_MIN_LOADER_VERSION }  from '@core/loader/loader_version'
 import * as v9                        from './_v9_envelope'
 import { check_rate_limit, rl_key_ip } from '@core/security/rateLimit'
 import { __auth_uuid_re,
@@ -95,22 +93,12 @@ function __format2_loader_guard(
   session_id: string,
 ): NextResponse | null {
 
-  // - a body ships re-keyed when fmt2 (always) OR fmt1 w/ rekey-flag → loader must support reblob.  - \\
-  // - a body ships the weave key `g` when the script is WOVEN → loader must thread W. either one     - \\
-  // - needs a new-enough loader; gate against the highest applicable minimum, OUTDATED→self-heal so  - \\
-  // - a stale loader never gets an undecodable reblob or a broken arity-2 woven wrapper.             - \\
-  const __needs_reblob = obf_format >= 2 || is_fmt1_rekey_enabled()
-  if (!__needs_reblob && !obf_weave) return null
-  const __min = Math.max(
-    __needs_reblob ? __FORMAT2_MIN_LOADER_VERSION : 0,
-    obf_weave      ? __WEAVE_MIN_LOADER_VERSION   : 0,
-  )
-  const __session_lv = typeof metadata?.loader_version === 'number' ? metadata.loader_version as number : 0
-  if (__session_lv < __min) {
-    return v9.v9_user_kick('outdated_loader', opts, ip_hash, 'OUTDATED_LOADER',
-      { session_id, reason: obf_weave && !__needs_reblob ? 'weave_needs_new_loader' : 'format2_needs_new_loader' })
-  }
-  return null
+  // - delegate the version decision to the shared _v9_rekey helper so /start and /rs can NEVER drift; - \\
+  // - construct the OUTDATED_LOADER kick here (the rekey module stays NextResponse-free).             - \\
+  const { outdated, weave_only } = loader_delivery_block(obf_format, obf_weave, metadata)
+  if (!outdated) return null
+  return v9.v9_user_kick('outdated_loader', opts, ip_hash, 'OUTDATED_LOADER',
+    { session_id, reason: weave_only ? 'weave_needs_new_loader' : 'format2_needs_new_loader' })
 
 }
 
