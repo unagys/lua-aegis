@@ -1,18 +1,18 @@
 ---
 title: "Get Started"
 icon : "key"
-description: "Sign up, create an API key, and make your first call in about five minutes."
+description: "Sign up, create an API key, and make your first call."
 ---
 
 # Get your API key
 
-Five steps to get an API key working: sign in, create the key from the dashboard, copy it, and run your first request. Total time: about **five minutes**.
+Sign in, create the key, copy it, and run your first request. Total time: about five minutes.
 
 ## Sign in
 
 Open [luaegis.net/login](https://luaegis.net/login).
 
-**If you're new:** click the **Sign up** tab, paste your invite code, then click **Connect Discord**.
+New user: click the **Sign up** tab, paste your invite code, then click **Connect Discord**.
 
 <Screenshot
   src ="/assets/docs/_getstated/stepone.png"
@@ -23,7 +23,7 @@ Open [luaegis.net/login](https://luaegis.net/login).
   Invites come from your plan purchase. If you bought a plan and didn't get one, message us in [Discord](https://redirect.luaegis.net/discord).
 </Info>
 
-**If you already have an account:** click the **Sign in** tab. You can either paste your existing API key, or click **Continue with Discord**.
+Returning user: click the **Sign in** tab, then paste your API key or click **Continue with Discord**.
 
 <Screenshot
   src ="/assets/docs/_getstated/steptwo.png"
@@ -32,7 +32,7 @@ Open [luaegis.net/login](https://luaegis.net/login).
 
 ## Open the API Tokens page
 
-Once you're logged in, click your profile, then go to **Settings → API Tokens**. This page is where every key you create lives.
+Click your profile, then go to **Settings → API Tokens**.
 
 <Screenshot
   src ="/assets/docs/_getstated/step3.png"
@@ -41,17 +41,17 @@ Once you're logged in, click your profile, then go to **Settings → API Tokens*
 
 ## Create a token
 
-Click **Generate Token**. A small form pops up. Fill it in:
+Click **Generate Token** and fill in the form:
 
-- **Token Name** — anything you'll recognize later. Examples: "My bot", "CI/CD pipeline", "Testing".
-- **Allowlist IPs** *(optional)* — if you know exactly which servers will use this key, paste their IPs here, one per line. Anyone else trying the key from a different IP gets blocked. Skip this if you're not sure yet.
-- **Permissions** — what this key is allowed to do:
-  - **Read Only** *(recommended for testing)* — the key can read your data but can't change anything.
-  - **Update Script** — can update existing scripts. Nothing else.
-  - **Delete** — can delete things. Use only with a paired read role.
-  - **Administrator** — full power. Can create, change, and delete anything.
+- **Token Name** — anything you'll recognize later.
+- **Allowlist IPs** *(optional)* — paste IPs one per line to restrict access to known servers. Skip if unsure.
+- **Permissions** — what this key can do:
+  - **Read Only** *(recommended for testing)* — read access, no writes.
+  - **Update Script** — update existing scripts only.
+  - **Delete** — delete access. Use with a paired read role.
+  - **Administrator** — full create, update, and delete access.
 
-Click **Generate** when you're done.
+Click **Generate**.
 
 <Screenshot
   src ="/assets/docs/_getstated/step4.png"
@@ -64,9 +64,7 @@ Click **Generate** when you're done.
 
 ## Copy the key — you only get one chance
 
-Your new key appears in a banner at the top of the page. **Click Copy now.** Paste it into a password manager or your bot's `.env` file before you close the dialog.
-
-If you dismiss the banner without copying, the key is gone — you'll have to delete it and create a new one.
+Your new key appears in a banner at the top of the page. Copy it now and paste it into a password manager or your `.env` file. If you dismiss the banner without copying, the key is gone and you'll need to delete it and create a new one.
 
 <Screenshot
   src ="/assets/docs/_getstated/step5.png"
@@ -79,14 +77,14 @@ If you dismiss the banner without copying, the key is gone — you'll have to de
 
 ## Test it
 
-Run this in your terminal. Replace `YOUR_API_KEY` with the key you just copied.
+Replace `YOUR_API_KEY` and run:
 
 ```bash
 curl https://api.luaegis.net/api/v3/me/account \
   -H "Authorization: Bearer YOUR_API_KEY"
 ```
 
-The response depends on what happens. Pick the tab that matches the HTTP status you got back:
+Pick the tab that matches the status you got:
 
 <CodeGroup tabs={[
   {
@@ -111,17 +109,17 @@ The response depends on what happens. Pick the tab that matches the HTTP status 
   },
 ]} />
 
-If you got `200 OK`, your key works. Every other endpoint at `api.luaegis.net/api/v3/...` follows the same pattern: send your key in the `Authorization: Bearer …` header.
+`200 OK` means your key works. Every endpoint at `api.luaegis.net/api/v3/...` uses the same `Authorization: Bearer …` header.
 
-What the error codes mean:
+Error codes:
 
-- **401** — your key is wrong, expired, or you forgot the `Bearer ` prefix.
-- **403** — your key is valid but doesn't have permission for that endpoint. Generate a stronger key.
-- **429** — too many requests. Wait `retry_after_seconds` and try again.
+- **401** — key is wrong, expired, or missing the `Bearer ` prefix.
+- **403** — key is valid but lacks permission for that endpoint. Generate a stronger key.
+- **429** — rate limited. Wait `retry_after_seconds` and retry.
 
 ## Where to go next
 
-- **[Connect the Discord bot](/docs/discord-bot)** — if you run a Discord server alongside your scripts, link the bot and manage users, sessions, and commands from there.
-- The full API reference, the Roblox SDK library, ad reward flow guides, and the macro docs are still being written. They'll show up here as we ship them.
+- [Connect the Discord bot](/docs/discord-bot) — link the bot to manage users, sessions, and commands from Discord.
+- The full API reference, Roblox SDK, ad reward guides, and macro docs are in progress.
 
-If you get stuck, ping us in [Discord](https://redirect.luaegis.net/discord) — we usually reply within an hour.
+Ping us in [Discord](https://redirect.luaegis.net/discord) if you get stuck.

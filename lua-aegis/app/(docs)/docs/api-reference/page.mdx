@@ -1,12 +1,12 @@
 ---
 title: "API Reference Overview"
 icon : "api"
-description: "Authentication, base URL, response envelope, identifier kinds, and rate limits shared by every public Lua Aegis API endpoint."
+description: "Auth, base URL, response envelope, identifier kinds, and rate limits for the Lua Aegis API."
 ---
 
 # Overview
 
-The Lua Aegis API lets you script the same actions the dashboard performs: look up your account, list projects, manage users, and act on live sessions. Every endpoint in this section authenticates with an **API token** you generate on the dashboard and returns the same JSON envelope.
+Every endpoint authenticates with an API token and returns the same JSON envelope.
 
 ## Authentication
 
@@ -16,26 +16,26 @@ Every request must carry an API token in the `Authorization` header:
 Authorization: Bearer YOUR_API_TOKEN
 ```
 
-Generate a token on the dashboard at **Settings → API Tokens**. The raw token is shown once at creation; after that the dashboard only displays the first few characters for identification, so save the full token somewhere safe.
+Generate a token at **Settings → API Tokens**. The raw token is shown once at creation; save it somewhere safe.
 
 <Warning title="The Discord bot login key is not an API token">
-  The 32-character key on **Settings → Profile** is the login key the Discord bot uses for `/login`. It is **not** valid as a Bearer token for this API. Sending it on the `Authorization` header returns `401` with `code: "LOGIN_KEY_AS_BEARER"` and a pointer to **Settings → API Tokens**. Generate a proper API token there instead.
+  The 32-character key on **Settings → Profile** is the login key the Discord bot uses for `/login`. It is **not** valid as a Bearer token. Sending it returns `401` with `code: "LOGIN_KEY_AS_BEARER"`. Generate a proper API token at **Settings → API Tokens**.
 </Warning>
 
 ## Token scopes
 
-When you create a token, you choose one or more **scopes**. A request is allowed if at least one of the token's scopes covers the method and path.
+Each token holds one or more scopes. A request is allowed if at least one scope covers the method and path.
 
 | Scope | What it allows |
 |---|---|
-| `admin` | Every method on every path. The wildcard. |
-| `read_only` | `GET` and `HEAD` only, on any path. No side effects. |
+| `admin` | Every method on every path. |
+| `read_only` | `GET` and `HEAD` only, on any path. |
 | `delete` | `DELETE` only, on any path. |
 | `update_script` | `PUT` and `PATCH` on `/api/v3/projects/:project_uuid/scripts/...` only. |
 
-A token whose scopes do not cover the request returns `403` with `code: "SCOPE_DENIED"` and a message naming the missing combination.
+A token whose scopes don't cover the request returns `403` with `code: "SCOPE_DENIED"`.
 
-Pick the narrowest set that covers your use case. A CI runner that only pushes script updates should hold a token with `update_script` and nothing else; a tool that watches activity should hold `read_only`.
+Pick the narrowest set that covers your use case.
 
 ## Base URL
 
@@ -45,7 +45,7 @@ https://api.luaegis.net
 
 ## Response envelope
 
-Every JSON response uses the same wrapper. On success:
+On success:
 
 ```json
 {
@@ -66,11 +66,11 @@ On error:
 }
 ```
 
-Each endpoint page documents the shape of `data` on success. Common `code` values are `VALIDATION`, `NOT_FOUND`, `RATE_LIMIT`, `UNAUTHORIZED`, `LOGIN_KEY_AS_BEARER`, `SCOPE_DENIED`, `ALREADY_HAS_KEY`, `EXPIRED`, and `INTERNAL`.
+Each endpoint page documents the shape of `data` on success. Common `code` values: `VALIDATION`, `NOT_FOUND`, `RATE_LIMIT`, `UNAUTHORIZED`, `LOGIN_KEY_AS_BEARER`, `SCOPE_DENIED`, `ALREADY_HAS_KEY`, `EXPIRED`, `INTERNAL`.
 
 ## User identifiers
 
-Endpoints under `/projects/:project_uuid/users/:identifier` accept any of three identifier shapes, and the server resolves whichever one you send:
+Endpoints under `/projects/:project_uuid/users/:identifier` accept any of three shapes:
 
 | Kind | Format |
 |---|---|
@@ -78,11 +78,11 @@ Endpoints under `/projects/:project_uuid/users/:identifier` accept any of three 
 | Script key | 32 alphanumeric characters (the value stored as `script_key` / `user_key`) |
 | User UUID | Standard 36-character UUID with dashes |
 
-If no user on the project matches, the response is `404` with `code: "NOT_FOUND"` regardless of which shape you sent.
+If no user matches, the response is `404` with `code: "NOT_FOUND"`.
 
 ## Rate limits
 
-The default Bearer bucket is **60 requests per minute per IP**. Response headers report the current state:
+Default: **60 requests per minute per IP**. Response headers report the state:
 
 ```text
 X-RateLimit-Limit:     60
@@ -90,13 +90,13 @@ X-RateLimit-Remaining: 47
 X-RateLimit-Reset:     1748430000
 ```
 
-`X-RateLimit-Reset` is a Unix timestamp in seconds. When the bucket is empty, the response is `429` with `code: "RATE_LIMIT"`. Wait until the reset time before retrying.
+`X-RateLimit-Reset` is a Unix timestamp in seconds. When the bucket is empty, the response is `429` with `code: "RATE_LIMIT"`. Retry after the reset time.
 
-Token minting itself is rate-limited separately: a single account can create at most **10 tokens per 15 minutes** through the dashboard.
+Token creation is rate-limited separately: at most **10 tokens per 15 minutes** per account.
 
 ## Example
 
-Shut down every session for a Discord user, with a final in-game toast:
+Shut down every session for a user, with an in-game toast:
 
 ```bash
 curl -X POST "https://api.luaegis.net/api/v3/projects/<project_uuid>/users/<discord_id>/shutdown?message=Maintenance%20in%202%20minutes" \

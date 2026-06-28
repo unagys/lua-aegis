@@ -1,14 +1,14 @@
 ---
 title: "Blacklisting a user"
 icon : "lock"
-description: "Block a user from running your script, either temporarily for a set duration or permanently."
+description: "Block a user from running your script, temporarily or permanently."
 ---
 
 # Blacklist
 
-Blacklisting a user blocks them from running your script. The block takes effect on the user's next loader call. Sessions that are already running keep going until they next contact the server, which then disconnects them.
+Blacklisting blocks a user from running your script on their next loader call. Active sessions keep going until they next contact the server, which then disconnects them.
 
-Blacklists are scoped to one user on one project. To blacklist a customer across several projects, repeat the steps on each one.
+Blacklists are scoped to one project. To block a user across multiple projects, repeat the steps on each one.
 
 ## From the dashboard
 
@@ -35,7 +35,7 @@ Blacklists are scoped to one user on one project. To blacklist a customer across
     image   ="/assets/docs/_usermanual/blacklistingakey/3.png"
     imageAlt="Manage tab showing the Blacklist user row with its toggle highlighted"
   >
-    In the **Moderation** section, find the **Blacklist user** row and turn the toggle on. The subtitle "Block script resolution" confirms that the loader will reject this user on the next call.
+    In the **Moderation** section, turn the **Blacklist user** toggle on. The "Block script resolution" subtitle confirms the loader will reject them on the next call.
   </Step>
 
   <Step
@@ -43,21 +43,21 @@ Blacklists are scoped to one user on one project. To blacklist a customer across
     image   ="/assets/docs/_usermanual/blacklistingakey/4.png"
     imageAlt="Blacklist fields revealed: reason input, expire date picker, and Permanent toggle"
   >
-    With the toggle on, two more fields appear. Fill in a **Reason** for the blacklist; the field is optional, but if you leave it blank the user sees a generic notice instead. The reason you type here is shown to the user on their loader when they try to run the script, so write it the way you want them to read it. Pick an **Expire date** for the blacklist to lift on its own, or click **Permanent** to keep it on indefinitely. While Permanent is on, the date picker is greyed out.
+    Two more fields appear. The **Reason** field is optional, but if you leave it blank the user sees a generic notice. What you write here is shown to the user at the loader, so phrase it accordingly. Pick an **Expire date** for the ban to lift automatically, or enable **Permanent** to keep it on indefinitely (the date picker is then greyed out).
 
-    Click **Save Changes** at the bottom. The blacklist takes effect immediately and the user's row in the Users list flips to a **Banned** badge.
+    Click **Save Changes**. The ban takes effect immediately and the user's row flips to a **Banned** badge.
   </Step>
 
 </Steps>
 
 ## Lifting a blacklist
 
-Open the user's detail modal, switch to the Manage tab, and turn the **Blacklist user** toggle off. Save the modal. The user can run your script again on their next loader call.
+Open the user's detail modal, switch to the Manage tab, turn the **Blacklist user** toggle off, and save. The user can run your script again on their next loader call.
 
-Temporary blacklists also lift themselves once the expire date passes. No manual action is needed; the loader starts accepting the user again on the next call after the date elapses.
+Temporary bans also lift automatically once the expire date passes.
 
 ## Auto-bans from tamper detection
 
-Lua Aegis writes its own blacklist entries when the loader catches tampering or forged credentials during the authentication handshake. These bans are decided by the server, not by you, and they show up the same way as a manual blacklist: the user's row flips to **Banned** with a server-supplied reason such as `Tampering detected — anti-tamper hook`.
+The loader writes its own blacklist entries when it catches tampering or forged credentials. These bans show up the same way as manual ones: the user's row flips to **Banned** with a server-supplied reason like `Tampering detected — anti-tamper hook`.
 
-Some categories ban for a fixed window and lift themselves; others stay until you remove them. Open the user's Manage tab to review the entry. If you believe the ban was a false positive (for example, an executor update that tripped the integrity check), turn the toggle off there and the user is unbanned immediately.
+Some auto-bans lift after a fixed window; others stay until you remove them. Open the user's Manage tab to review. If the ban is a false positive, for example an executor update that tripped the integrity check, turn the toggle off to unban immediately.

@@ -1,82 +1,78 @@
 ---
 title: "Luaegis Macros"
 icon : "shield"
-description: "Globals and helpers the Lua Aegis loader injects into your script at runtime: user identity, key info, and an end-to-end encrypted request helper."
+description: "The LGS_ globals and helpers Lua Aegis gives your script."
 ---
 
 # Luaegis Macros
 
-When the loader runs your script, it injects a set of `LGS_` globals and three helper functions. They describe the current session: who is running the script, the state of their key, and helpers to make a request through the server or keep your script running across a teleport. They are available as soon as your script starts, in every script delivered through Lua Aegis, with no `require` or import.
+`LGS_` globals tell you about the user running your script: their identity, key status, and a few helpers. Read any of them anywhere in your script. Every value has a safe default.
 
-Every value has a safe default, so a check like `if LGS_PREMIUM then ... end` works even when the server has not set a field yet.
+[`LGS_INIT`](#lgs_init) is different and has its own section below.
 
-<Info title="They belong to your script">
-  These globals live in your script's own environment. Read them by name, like `LGS_PREMIUM` or `LGS_DiscordID`. They are scoped to your script: another script running in the same executor cannot see them, and they do not appear on `getgenv()`. Each script also gets its own copy, so two Lua Aegis scripts in one session never read each other's values.
+<Info title="Read-only and per-script">
+  These values are a snapshot from when your script starts, so setting one (like `LGS_PREMIUM = true`) does nothing. They're scoped to your script, so another script in the same executor can't read them.
 </Info>
-
-<Info title="The value globals are read-only">
-  Each `LGS_` value is a snapshot taken when your script starts. Assigning to one (for example `LGS_PREMIUM = true`) only creates a local copy in your script. It does not change anything on the server and does not grant access. Read these values; do not assign to them.
-</Info>
-
-## Reading a global
-
-### Correct usage
-
-```lua
-print("Welcome back, " .. LGS_DiscordUsername)
-
-if LGS_PREMIUM then
-    enable_extra_features()
-end
-
--- LGS_TimeLeft is in seconds; math.huge means the key never expires
-if LGS_TimeLeft ~= math.huge and LGS_TimeLeft < 3600 then
-    notify("Your key expires in under an hour.")
-end
-```
-
-### Wrong usage
-
-```lua
--- Wrong: read-only. This only shadows the global locally; the server is unchanged.
-LGS_PREMIUM = true
-
--- Wrong: it's a boolean value, not a function — don't call it.
-if LGS_PREMIUM() then end
-```
-
----
 
 ## Identity
 
-- **`LGS_ScriptName`** *(string)* — the script's name. Default `""`.
-- **`LGS_ScriptVersion`** *(string)* — the script's version, e.g. `"1.4.2.0"`. Default `"0.0.0.0"`.
-- **`LGS_DiscordID`** *(string)* — the Discord account linked to the running user's key, or `""` if the key isn't Discord-linked.
-- **`LGS_DiscordUsername`** *(string)* — that user's Discord username. Default `"Unknown"`.
+- `LGS_ScriptName` *(string)* — the script's name.
+- `LGS_ScriptVersion` *(string)* — the script's version, e.g. `"1.4.2.0"`.
+- `LGS_DiscordID` *(string)* — the Discord ID linked to the user's key, or `""` if it isn't linked.
+- `LGS_DiscordUsername` *(string)* — the user's Discord username.
 
 ## Key and status
 
-- **`LGS_PREMIUM`** *(boolean)* — `true` when the user is whitelisted. Default `false`.
-- **`LGS_Keynote`** *(string)* — the note attached to the user's key. Default `"Not specified"`.
-- **`LGS_TimeLeft`** *(number)* — seconds until the key expires. `math.huge` for a perpetual (no-expiry) key.
-- **`LGS_CurrentHWID`** *(string)* — the device fingerprint (HWID) bound to this session.
-- **`LGS_SessionID`** *(string)* — the current session's ID.
+- `LGS_PREMIUM` *(boolean)* — `true` if the user is whitelisted.
+- `LGS_Keynote` *(string)* — the note on the user's key.
+- `LGS_TimeLeft` *(number)* — seconds until the key expires. `math.huge` if it never expires.
+- `LGS_CurrentHWID` *(string)* — the HWID bound to this session.
+- `LGS_SessionID` *(string)* — the session ID.
 
 ## Counters
 
-- **`LGS_Executions`** *(number)* — how many times this user has run your scripts in total. Default `0`.
-- **`LGS_ScriptExecutions`** *(number)* — how many times **this** script has been run. Default `0`.
-- **`LGS_TotalSessions`** *(number)* — how many sessions this user has opened. Default `0`.
+- `LGS_Executions` *(number)* — total times the user has run your scripts.
+- `LGS_ScriptExecutions` *(number)* — times this script has run.
+- `LGS_TotalSessions` *(number)* — sessions the user has opened.
 
-## Aliases
+---
 
-Older scripts use longer names. Each alias holds the same value as its canonical macro. They are direct references, not separate fields:
+## LGS_INIT
 
-- `LGS_LinkedDiscordID` → `LGS_DiscordID`
-- `LGS_TotalExecutions` → `LGS_Executions`
-- `LGS_UserNote` → `LGS_Keynote`
-- `LGS_SecondsLeft` → `LGS_TimeLeft`
-- `LGS_IsUserPremium` → `LGS_PREMIUM`
+Run your own code before the loader starts, before the key check and everything else. Use it for setup that has to come first, like an anti-cheat bypass that needs to be in place before the loader touches the game.
+
+```lua
+LGS_INIT(function()
+    -- block the game's detection remote before the loader makes any calls
+    local detection = game:GetService("ReplicatedStorage"):WaitForChild("Detection")
+
+    local old_namecall
+    old_namecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+        if self == detection and getnamecallmethod() == "FireServer" then
+            return
+        end
+        return old_namecall(self, ...)
+    end))
+end)
+```
+
+Rules:
+
+- One per script, at the top level (not inside an `if`, function, or loop).
+- The block is not obfuscated, so don't put secrets in it.
+- It runs in its own scope and can't read variables from the rest of your script. Pass things out through a global like `getgenv()`.
+- It blocks the loader, so if you wait on something, loop with `task.wait()`.
+
+Limitations:
+
+- The other `LGS_` macros aren't ready yet, so `LGS_PREMIUM`, `LGS_DiscordID`, `LGS_SecureRequest`, and the rest are `nil` inside the block.
+- Runs on the first execution only, not after a rejoin from [`LGS_ExecOnRejoin`](#lgs_execonrejoin).
+- Max 8 KB. Keep it to setup and leave the heavy logic in your main script.
+- No safety timeout. A block that never returns hangs the loader, so don't leave a loop without a `task.wait`.
+
+<Info title="Testing locally">
+  The name only works after you upload. To try it before then, add a no-op at the top: `function LGS_INIT(fn) fn() end`.
+</Info>
 
 ---
 
@@ -86,33 +82,20 @@ Older scripts use longer names. Each alias holds the same value as its canonical
 LGS_BLACKLIST(reason)
 ```
 
-Blocks the current user and removes them from the game. It does not return: execution stops at the call, so any code after it never runs. Use it to revoke access when a user breaks a rule you define.
+Blocks the current user and kicks them. It never returns, so nothing after the call runs. Use it to revoke access when someone breaks a rule you set.
 
-- **`reason`** *(string, optional)* — a short label recorded with the block. Anything that isn't a string is replaced with `"Blacklisted by script"`.
-
-### Correct usage
+- `reason` *(string, optional)* — a short label saved with the block. Anything that isn't a string becomes `"Blacklisted by script"`.
 
 ```lua
--- you decide what counts as a rule break; pass any reason string you like
 if shared_key_detected then
     LGS_BLACKLIST("key sharing")
 end
 ```
 
-### Wrong usage
+Limitations:
 
-```lua
--- Wrong: LGS_BLACKLIST never returns, so this line is unreachable
-LGS_BLACKLIST("key sharing")
-print("blocked the user")          -- never runs
-
--- Wrong: don't rely on a return value — there isn't one
-local ok = LGS_BLACKLIST("key sharing")   -- `ok` is never assigned; the script already stopped
-```
-
-<Warning title="It's a hard stop">
-  `LGS_BLACKLIST` removes the player, flags the user on the server, and ends the script. Only call it on a condition you trust, because a false positive locks out a real customer. The `reason` is optional and defaults to `"Blacklisted by script"`.
-</Warning>
+- It's a hard stop. The player is kicked, the user is flagged on the server, and the script ends. There's no undo and no return value.
+- A false positive locks out a real customer, so only call it on a condition you trust.
 
 ---
 
@@ -122,65 +105,42 @@ local ok = LGS_BLACKLIST("key sharing")   -- `ok` is never assigned; the script 
 local response = LGS_SecureRequest(data)
 ```
 
-Sends an HTTP request through the Lua Aegis proxy instead of calling your executor's `request()` directly. The request to the proxy is encrypted, which makes it harder for a hooked `request` or a network capture to read the target URL, headers, and body.
+Sends an HTTP request through the Lua Aegis proxy instead of your executor's `request()`. The call to the proxy is encrypted, so a hooked `request` or a network capture has a harder time reading the URL, headers, and body.
 
-This raises the effort needed to inspect the call. It does not make your script secure on its own. The request still reaches your URL, so anyone who controls or watches that endpoint can still see and act on the traffic there. Treat it as one layer, not a guarantee.
+`data` is a table:
 
-**`data`** is a table:
+- `Url` *(string)* — the target URL. Required.
+- `Method` *(string)* — `"GET"`, `"POST"`, and so on.
+- `Headers` *(table, optional)* — `{ [name] = value }`.
+- `Body` *(string, optional)* — the request body.
 
-- **`Url`** *(string)* — the target URL. Required; without it the proxy has nothing to fetch.
-- **`Method`** *(string)* — `"GET"`, `"POST"`, and so on.
-- **`Headers`** *(table, optional)* — request headers, as a `{ [name] = value }` table.
-- **`Body`** *(string, optional)* — the request body.
+It always returns a table, even on failure:
 
-It always returns a table, even on failure, so reading `.Body` and `.Headers` never errors:
-
-- **`Success`** *(boolean)* — `true` only when the server got a `2xx` response.
-- **`StatusCode`** *(number)* — the HTTP status, or `0` if the request never completed.
-- **`Body`** *(string)* — the response body on success; on failure, a short error string (e.g. `"request_failed"`).
-- **`Headers`** *(table)* — the response headers, or `{}`.
-
-### Correct usage
+- `Success` *(boolean)* — `true` only on a `2xx` response.
+- `StatusCode` *(number)* — the HTTP status, or `0` if it never completed.
+- `Body` *(string)* — the response body, or a short error string on failure.
+- `Headers` *(table)* — the response headers, or `{}`.
 
 ```lua
 local HttpService = game:GetService("HttpService")
 
 local response = LGS_SecureRequest({
-    Url     = "https://your-api.example/verify",
-    Method  = "POST",
-    Headers = { ["Content-Type"] = "application/json" },
-    Body    = HttpService:JSONEncode({ discord_id = LGS_DiscordID }),
+    Url    = "https://your-api.example/verify",
+    Method = "POST",
+    Body   = HttpService:JSONEncode({ discord_id = LGS_DiscordID }),
 })
 
-if response.Success and response.StatusCode == 200 then
+if response.Success then
     local data = HttpService:JSONDecode(response.Body)
-    -- use data ...
-else
-    -- on failure, response.Body holds the error string
-    warn("verify failed: " .. response.Body)
+    -- use data
 end
 ```
 
-### Wrong usage
+Limitations:
 
-```lua
--- Wrong: it never returns nil. It returns a table even on failure, so check .Success.
-local response = LGS_SecureRequest({ Url = "https://your-api.example" })
-if response == nil then
-    return
-end
-
--- Wrong: no Url, so the proxy can't fetch anything
-local response = LGS_SecureRequest({ Method = "GET" })
-
--- Wrong: passing a string instead of a table. Anything that isn't a table
--- becomes an empty request, which then fails.
-local response = LGS_SecureRequest("https://your-api.example")
-```
-
-<Info title="Always a table">
-  `LGS_SecureRequest` never throws and never returns `nil`. On any failure you still get `{ Success = false, StatusCode = 0, Body = "<error>", Headers = {} }`, so reading `response.Body` is safe. Branch on `response.Success`.
-</Info>
+- It hides the call, it doesn't secure the endpoint. Anyone who controls or watches your URL still sees the traffic there. Treat it as one layer, not a guarantee.
+- It never returns `nil` and never throws. On failure you still get a table, so branch on `response.Success`, not `response == nil`.
+- No `Url` means there's nothing to fetch, and a non-table `data` becomes an empty request that fails.
 
 ---
 
@@ -190,47 +150,24 @@ local response = LGS_SecureRequest("https://your-api.example")
 local armed = LGS_ExecOnRejoin()
 ```
 
-Arms your script to run again after the next teleport. Call it before you send the player somewhere (another place, or a fresh server), and when they land the loader re-runs and your script starts over on the **same session**. The re-run is not counted as a new execution, and the session you already had stays open instead of being replaced.
-
-It is one-shot. A single call covers one teleport, so call it again after a rejoin if you want to survive the one after that.
-
-The return value tells you whether the rejoin was set up:
-
-- **`true`** — the rejoin is armed. Your script will come back after the teleport.
-- **`false`** — it could not be armed, usually because the executor has no `queue_on_teleport` or the server did not hand back a token. There is nothing to undo: the teleport still works, the script just will not return on its own.
-
-### Correct usage
+Arms your script to run again after the next teleport. Call it before you send the player somewhere; when they land, the loader re-runs and your script starts over on the same session. Returns `true` if it's armed, `false` if it couldn't be (usually no `queue_on_teleport`, or the server didn't return a token).
 
 ```lua
 -- arm first, then teleport
 if LGS_ExecOnRejoin() then
     game:GetService("TeleportService"):Teleport(game.PlaceId)
 end
-
--- you can gate it however you like
-if should_follow_player then
-    LGS_ExecOnRejoin()
-end
 ```
 
-### Wrong usage
+Limitations:
 
-```lua
--- Wrong: one call covers one teleport. Arm it again after each rejoin.
-LGS_ExecOnRejoin()
--- first teleport brings the script back; the second one does not
-
--- Wrong: it returns a boolean, not session data
-local session = LGS_ExecOnRejoin()
-print(session.id)          -- session is true or false, so this errors
-```
-
-<Info title="Same session, not a new one">
-  A rejoin re-attaches to the session you already had, so counters like `LGS_ScriptExecutions` do not move and the old session is kept alive. If the rejoin cannot be honored (the token expired because the teleport took too long, or the session already ended), the loader falls back to a normal fresh start, so your script still runs.
-</Info>
+- One-shot. One call covers one teleport, so call it again after each rejoin.
+- The re-run isn't a new execution, so counters like `LGS_ScriptExecutions` don't move.
+- If the token expires (the teleport took too long) or the session already ended, the loader falls back to a normal fresh start.
+- Returns a boolean, not session data.
 
 ---
 
 ## See also
 
-- [Luraph Macros](/docs/macros/luraph) — the `LPH_` compile-time directives Luraph applies when it obfuscates your upload.
+- [Luraph Macros](/docs/macros/luraph) — the `LPH_` directives Luraph applies when it obfuscates your script.

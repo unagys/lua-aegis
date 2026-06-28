@@ -35,19 +35,29 @@ function __wave(i: number, base: number, amp: number, phase = 0): number {
 // - fixed uuids so the script-chart series keys (`sc_<uuid-no-dashes>`) stay consistent with the    - \\
 // - projects passed to the view — that's how DashboardOverview maps lines to script names + colors.  - \\
 interface preview_script {
-  uuid: string
-  name: string
-  base: number
-  amp : number
+  uuid     : string
+  name     : string
+  base     : number
+  amp      : number
+  // - raw numeric version (the real schema stores it this way; fmt_version → "v1.2.4.0"). - \\
+  version  : string
+  // - hours since the script was last edited; drives the "Last Updated" column off `now`. - \\
+  edited_h : number
+  // - script_enabled → single status badge: Active (true) / Disabled (false). - \\
+  enabled  : boolean
 }
 
+// - script names are Korean person-name style (Hangul), per design. - \\
 const __scripts: preview_script[] = [
-  { uuid: '11111111-1111-4111-8111-111111111111', name: 'Blox Fruits',      base: 320, amp: 90 },
-  { uuid: '22222222-2222-4222-8222-222222222222', name: 'Brookhaven',       base: 240, amp: 70 },
-  { uuid: '33333333-3333-4333-8333-333333333333', name: 'Universal',        base: 180, amp: 55 },
-  { uuid: '44444444-4444-4444-8444-444444444444', name: 'Pet Simulator',    base: 130, amp: 48 },
-  { uuid: '55555555-5555-4555-8555-555555555555', name: 'Anime Adventures', base: 95,  amp: 36 },
+  { uuid: '11111111-1111-4111-8111-111111111111', name: '김소현', base: 320, amp: 90, version: '1240', edited_h: 5,   enabled: true  },
+  { uuid: '22222222-2222-4222-8222-222222222222', name: '박지훈', base: 240, amp: 70, version: '1130', edited_h: 28,  enabled: true  },
+  { uuid: '33333333-3333-4333-8333-333333333333', name: '이서연', base: 180, amp: 55, version: '1080', edited_h: 52,  enabled: true  },
+  { uuid: '44444444-4444-4444-8444-444444444444', name: '정민준', base: 130, amp: 48, version: '970',  edited_h: 96,  enabled: false },
+  { uuid: '55555555-5555-4555-8555-555555555555', name: '최예린', base: 95,  amp: 36, version: '860',  edited_h: 140, enabled: true  },
 ]
+
+// - fixed "recent" anchor for project/script timestamps (avoids Date.now at module load). ~Jun 2026. - \\
+const __recent_unx = 1_782_600_000
 
 const __sc_key = (uuid: string) => `sc_${uuid.replace(/-/g, '')}`
 
@@ -77,16 +87,16 @@ function __mk_script(s: preview_script, sessions: number): account_project_scrip
   return {
     uuid                : s.uuid,
     name                : s.name,
-    version             : '1.0.0',
+    version             : s.version,
     freeforall          : false,
     devconsoles         : false,
     heartbeat           : true,
     fastmode            : true,
-    script_enabled      : true,
-    hardened            : true,
+    script_enabled      : s.enabled,
+    hardened            : false,
     needs_update        : false,
-    last_edit_un        : 0,
-    created_at_unx      : 0,
+    last_edit_un        : __recent_unx - s.edited_h * __hour_s,
+    created_at_unx      : __recent_unx - 30 * __day_s,
     auto_security_update: true,
     active_sessions     : sessions,
   }
@@ -99,7 +109,7 @@ export const PREVIEW_PROJECTS: account_project[] = [
     uuid          : 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
     name          : 'Aegis Hub',
     desc          : 'Flagship multi-game hub',
-    created_at_unx : 0,
+    created_at_unx : __recent_unx - 60 * __day_s,
     settings      : __settings,
     active_sessions: 612,
     scripts       : [
@@ -112,7 +122,7 @@ export const PREVIEW_PROJECTS: account_project[] = [
     uuid          : 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
     name          : 'Premium Suite',
     desc          : 'Subscriber-only scripts',
-    created_at_unx : 0,
+    created_at_unx : __recent_unx - 60 * __day_s,
     settings      : __settings,
     active_sessions: 287,
     scripts       : [

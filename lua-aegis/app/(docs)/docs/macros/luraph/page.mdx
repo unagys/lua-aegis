@@ -1,24 +1,24 @@
 ---
 title: "Luraph Macros"
 icon : "code"
-description: "Compile-time directives you write into your script source. Lua Aegis obfuscates every upload with Luraph, which reads these LPH_ macros and acts on them before your code ships."
+description: "Compile-time directives Luraph reads when it obfuscates your script."
 ---
 
 # Luraph Macros
 
-Every script you upload is obfuscated with **Luraph** before Lua Aegis delivers it. Luraph recognises a set of identifiers that begin with `LPH_`, called macros, and acts on them at obfuscation time. The macros do not appear in the delivered output. They are instructions to the obfuscator, not runtime functions.
+Every script you upload is obfuscated with Luraph before Lua Aegis delivers it. Luraph reads identifiers that begin with `LPH_` and acts on them at obfuscation time. They don't appear in the delivered output — they're instructions to the obfuscator, not runtime functions.
 
-You write them directly in your Lua source. Lua Aegis runs Luraph for you (Luau target, configured for executors), so there is nothing to set up. Use the macros below.
+Lua Aegis runs Luraph for you (Luau target, configured for executors), so there's nothing to set up.
 
 <Warning title="Macros take constants, not variables">
-  Most `LPH_` macros take a **constant**: a function, string, or number written inline at the call site, not a variable that holds one. If you pass a variable, Luraph rejects the build with a message such as *"LPH_NO_VIRTUALIZE only accepts a single constant function as an argument."* The rule for each macro is listed below.
+  Most `LPH_` macros take a constant: a function, string, or number written inline at the call site, not a variable that holds one. If you pass a variable, Luraph rejects the build with a message like *"LPH_NO_VIRTUALIZE only accepts a single constant function as an argument."*
 </Warning>
 
 ## Testing locally
 
-In your raw source the `LPH_` names do not exist yet; they only mean something to Luraph, so running the un-obfuscated script throws `attempt to call a nil value`. Luraph publishes an open-source shim, the [macro SDK](https://github.com/Luraph/macrosdk), which defines no-op versions of every macro so the script runs while you develop. Luraph ignores the shim on the real build.
+The `LPH_` names don't exist in your raw source, so running the un-obfuscated script throws `attempt to call a nil value`. Luraph publishes an open-source [macro SDK](https://github.com/Luraph/macrosdk) that defines no-op versions of every macro so the script runs while you develop. Luraph ignores the shim on the real build.
 
-A minimal stand-in for a single macro looks like this:
+A minimal stand-in for a single macro:
 
 ```lua
 -- - dev-only: lets the raw script run before obfuscation. - \\
@@ -31,19 +31,17 @@ end
 
 ## LPH_NO_VIRTUALIZE
 
-Luraph is a VM-based obfuscator: it turns your code into instructions for its own interpreter. That protection is strong, but each operation costs many interpreter cycles, so code that runs many times per second becomes expensive. `LPH_NO_VIRTUALIZE` excludes a function from virtualization and compiles it to ordinary Lua instead. The result is faster but far less protected.
+Luraph is a VM-based obfuscator: it turns your code into instructions for its own interpreter. That's strong protection, but each operation costs many interpreter cycles, so code that runs many times per second becomes expensive. `LPH_NO_VIRTUALIZE` excludes a function from virtualization and compiles it to ordinary Lua instead. The result is faster but far less protected.
 
-It takes **one constant function** and returns a function, so you call or assign the result inline.
+Takes **one constant function** and returns a function.
 
-**Use it for:**
+Use it for:
 
 - `RenderStepped` / `Heartbeat` / `Stepped` connections
 - `__index` and `__namecall` metamethod hooks
 - tight `while` loops with no `wait`
 - garbage-collector scan loops (`getgc`)
 - any function called by one of the above
-
-### Correct usage
 
 ```lua
 -- per-frame connection
@@ -71,14 +69,14 @@ LPH_NO_VIRTUALIZE(function()
 end)()
 ```
 
-### Wrong usage
+Wrong usage:
 
 ```lua
 -- Wrong: the argument is a variable, not a constant function
 local function do_something() end
 LPH_NO_VIRTUALIZE(do_something)
 
--- Wrong: not a single function expression — this is a syntax error
+-- Wrong: not a single function expression
 LPH_NO_VIRTUALIZE(
     local old; old = hookmetamethod(game, "__namecall", function(...) end)
 )
@@ -90,7 +88,7 @@ end)
 ```
 
 <Warning title="Don't wrap your whole script">
-  Wrapping your whole script in `LPH_NO_VIRTUALIZE` defeats the point of obfuscation, because it ships your logic almost in the clear. Use it only on functions that run roughly 30 or more times a second.
+  Wrapping your whole script in `LPH_NO_VIRTUALIZE` ships your logic almost in the clear. Use it only on functions that run roughly 30 or more times a second.
 </Warning>
 
 ---
@@ -101,8 +99,6 @@ A middle ground between full virtualization and `LPH_NO_VIRTUALIZE`. Luraph appl
 
 Each takes **one constant function** and returns it.
 
-### Correct usage
-
 ```lua
 local step = LPH_JIT(function(x) return x * x + 1 end)
 
@@ -111,7 +107,7 @@ local heavy = LPH_JIT_MAX(function(grid)
 end)
 ```
 
-### Wrong usage
+Wrong usage:
 
 ```lua
 -- Wrong: variable, not a constant function
@@ -123,13 +119,11 @@ local step = LPH_JIT(f)   -- "LPH_JIT only accepts a single constant function as
 
 ## LPH_NO_UPVALUES
 
-Compiles a function so it captures **no upvalues** (no access to locals from the enclosing scope). Takes **one constant function** and returns it.
+Compiles a function so it captures no upvalues (no access to locals from the enclosing scope). Takes **one constant function** and returns it.
 
 <Info title="Environment requirement">
-  `LPH_NO_UPVALUES` can only be used on Lua versions that expose `getfenv` &amp; `setfenv`. Roblox / Luau executors provide them, so it works in scripts you ship through Lua Aegis.
+  `LPH_NO_UPVALUES` requires `getfenv` and `setfenv`. Roblox / Luau executors provide them.
 </Info>
-
-### Correct usage
 
 ```lua
 local pure = LPH_NO_UPVALUES(function(a, b)
@@ -137,7 +131,7 @@ local pure = LPH_NO_UPVALUES(function(a, b)
 end)
 ```
 
-### Wrong usage
+Wrong usage:
 
 ```lua
 -- Wrong: variable, not a constant function
@@ -155,13 +149,11 @@ local f = LPH_NO_UPVALUES(function() return secret end)   -- `secret` is gone
 
 Encrypts a **constant string** at obfuscation time and decrypts it at runtime only when it's read. Keeps webhook URLs, keys, and other sensitive literals out of a plain string dump. Alias: `LPH_STRENC`.
 
-### Correct usage
-
 ```lua
 local webhook = LPH_ENCSTR("https://example.com/api/notify")
 ```
 
-### Wrong usage
+Wrong usage:
 
 ```lua
 -- Wrong: a variable is not a constant string
@@ -178,14 +170,12 @@ local webhook = LPH_ENCSTR("https://" .. host .. "/notify")
 
 The number counterpart to `LPH_ENCSTR` — encrypts a **single constant** double or integer. Alias: `LPH_NUMENC`.
 
-### Correct usage
-
 ```lua
 local place_id = LPH_ENCNUM(1818)
 local mask     = LPH_ENCNUM(0xDEADBEEF)
 ```
 
-### Wrong usage
+Wrong usage:
 
 ```lua
 -- Wrong: variable, not a constant number
@@ -197,11 +187,9 @@ local key = LPH_ENCNUM(n)              -- "LPH_ENCNUM only accepts a single cons
 
 ## LPH_ENCFUNC
 
-Encrypts a whole function; it's decrypted lazily the first time it runs, and only if the decryption key matches. Advanced — most scripts won't need it. Alias: `LPH_FUNCENC`.
+Encrypts a whole function. It's decrypted lazily the first time it runs, and only if the decryption key matches. Most scripts won't need this. Alias: `LPH_FUNCENC`.
 
-It takes three arguments: a **constant function**, a **constant string** encryption key, and a **string variable** decryption key (resolved at runtime).
-
-### Correct usage
+Takes three arguments: a **constant function**, a **constant string** encryption key, and a **string variable** decryption key (resolved at runtime).
 
 ```lua
 local dec_key = get_runtime_key()      -- a string variable, resolved at runtime
@@ -214,7 +202,7 @@ local protected = LPH_ENCFUNC(
 )
 ```
 
-### Wrong usage
+Wrong usage:
 
 ```lua
 -- Wrong: the function must be a constant, and the enc key must be a constant string
@@ -226,9 +214,7 @@ LPH_ENCFUNC(f, some_key, dec_key)      -- "LPH_ENCFUNC accepts a constant functi
 
 ## LPH_OBFUSCATED
 
-A boolean that Luraph replaces with the constant `true` during obfuscation. In your raw, un-obfuscated source it's `nil`. Use it to refuse to run when the script wasn't actually processed, or to gate dev-only code.
-
-### Correct usage
+A boolean that Luraph replaces with `true` during obfuscation. In your raw source it's `nil`. Use it to refuse to run when the script wasn't processed, or to gate dev-only code.
 
 ```lua
 -- bail out if someone runs the unprotected source
@@ -238,23 +224,21 @@ end
 ```
 
 ```lua
--- the inverse: dev-only helpers that vanish in the real build
+-- dev-only helpers that vanish in the real build
 if not LPH_OBFUSCATED then
     print("debug build")
 end
 ```
 
 <Info title="It's a value, not a call">
-  `LPH_OBFUSCATED` is a boolean, so don't call it — `LPH_OBFUSCATED()` is wrong. Read it like any other variable.
+  `LPH_OBFUSCATED` is a boolean. Don't call it — `LPH_OBFUSCATED()` is wrong.
 </Info>
 
 ---
 
 ## LPH_CRASH
 
-Crashes and corrupts the VM context, with no clean recovery. Call it from your own integrity checks when you detect tampering. It takes **no arguments**.
-
-### Correct usage
+Crashes and corrupts the VM context with no clean recovery. Call it from your own integrity checks when you detect tampering. Takes **no arguments**.
 
 ```lua
 if detected_hook or being_debugged then
@@ -262,7 +246,7 @@ if detected_hook or being_debugged then
 end
 ```
 
-### Wrong usage
+Wrong usage:
 
 ```lua
 -- Wrong: it takes no arguments

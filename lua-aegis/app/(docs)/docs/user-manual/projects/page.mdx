@@ -1,14 +1,12 @@
 ---
 title: "Projects & Scripts"
 icon : "key"
-description: "Create a project, add a script, and download the loader you'll hand to your customers."
+description: "Create a project, add a script, and get the loader URL to share with customers."
 ---
 
 # Projects & Scripts
 
 A **project** is a container for one or more scripts. A **script** is the Lua code you deliver. Most setups use one project per product.
-
-Seven steps to get from an empty dashboard to a loader you can share.
 
 <Steps>
 
@@ -35,9 +33,9 @@ Seven steps to get from an empty dashboard to a loader you can share.
   >
     Give the project a name. The description is optional.
 
-    The sidebar holds tabs for **Script Configuration**, **Webhooks**, and **Halo Functions**. Those are advanced settings you can revisit any time.
+    The sidebar holds tabs for **Script Configuration**, **Webhooks**, and **Halo Functions** — advanced settings you can revisit any time.
 
-    Click **Create Project** when you're done.
+    Click **Create Project** when done.
   </Step>
 
   <Step
@@ -45,7 +43,7 @@ Seven steps to get from an empty dashboard to a loader you can share.
     image   ="/assets/docs/_usermanual/scriptnproject/4.png"
     imageAlt="Projects page showing the newly created project as a card"
   >
-    The new project shows up as a card on the Projects list, and the Total Projects counter goes up by one.
+    The new project shows up as a card, and the Total Projects counter increments.
   </Step>
 
   <Step
@@ -64,8 +62,8 @@ Seven steps to get from an empty dashboard to a loader you can share.
     Name the script, upload your `.lua` file, and pick the modes you want.
 
     - **FFA Mode** — anyone can run the script without a key. Use for free or public scripts.
-    - **Silent Mode** — hides console output on the client. Not recommended; it makes debugging much harder.
-    - **Heartbeat Connection** — required if you want to monitor or kick sessions in real time from the dashboard.
+    - **Silent Mode** — hides console output on the client. Not recommended; it makes debugging harder.
+    - **Heartbeat Connection** — required to monitor or kick sessions in real time from the dashboard.
     - **Fast Mode** — faster load at the cost of some checks. Leave it off until you've confirmed everything works with full protection.
 
     Click **Create Script** when ready.
@@ -87,11 +85,11 @@ Seven steps to get from an empty dashboard to a loader you can share.
 
 ## After your first script
 
-To update a script, open its `⋯` menu and pick **Edit Script**. New sessions pick up the new code on their next load. Sessions already running keep their cached copy until they're shut down. If you need them on the latest version right away, use [Sessions → Shutdown](/docs/user-manual/sessions) to restart them.
+To update a script, open its `⋯` menu and pick **Edit Script**. New sessions pick up the new code on their next load. Sessions already running keep their cached copy until shutdown. To force them onto the latest version immediately, use [Sessions → Shutdown](/docs/user-manual/sessions).
 
 ## Lua Aegis macros
 
-Lua Aegis exposes a handful of `LGS_*` globals you can read directly from your script:
+Lua Aegis exposes `LGS_*` globals you can read directly from your script:
 
 ```lua
 print("You have run " .. LGS_ScriptName)
@@ -116,14 +114,14 @@ print("There are " .. LGS_TotalSessions .. " people using the script")
 | `LGS_Executions` | number | How many times this user has run the script. |
 | `LGS_ScriptExecutions` | number | Total executions across all users. |
 | `LGS_Keynote` | string | The note attached to the user's whitelist entry. |
-| `LGS_TimeLeft` | number | Seconds left on the user's key. `0` means permanent. |
+| `LGS_TimeLeft` | number | Seconds left on the user's key. `math.huge` if it never expires. |
 | `LGS_CurrentHWID` | string | The user's hardware fingerprint. |
 | `LGS_SessionID` | string | The current session's unique ID. |
 | `LGS_TotalSessions` | number | How many sessions are running the script right now. |
 
 ### Local development
 
-The macros only exist when your script runs through Lua Aegis. While you're testing locally every `LGS_*` is `nil`, and reading them throws.
+The macros only exist when your script runs through Lua Aegis. Locally every `LGS_*` is `nil`, and reading them throws.
 
 Paste this block at the top of your source file:
 
@@ -144,17 +142,17 @@ if not LPH_OBFUSCATED then
 end
 ```
 
-`LPH_OBFUSCATED` is only set when your script is running through Lua Aegis. In production the block is skipped and the real values take over. Edit the placeholder values to test whatever scenario you want: an expired key, a fresh account, a banned user.
+`LPH_OBFUSCATED` is only set when running through Lua Aegis, so in production the block is skipped and the real values take over. Edit the placeholder values to test any scenario: an expired key, a fresh account, a banned user.
 
 ## Per-project settings
 
-Inside a project you'll see tabs for Scripts, Users, Sessions, Analytics, and Settings. Settings is where you control:
+Inside a project you'll see tabs for Scripts, Users, Sessions, Analytics, and Settings. Settings controls:
 
 - **Instance limit** — concurrent sessions per user. Unlimited by default.
 - **Account limit** — linked Roblox accounts per user.
-- **Webhook** — a Discord webhook URL. Lua Aegis posts to it on script events like new executions, HWID resets, and tampering attempts.
+- **Webhook** — a Discord webhook URL. Lua Aegis posts to it on events like new executions, HWID resets, and tampering attempts.
 
-You can change these any time. Changes apply to new loader calls, not retroactively.
+Changes apply to new loader calls, not retroactively.
 
 ## Next
 

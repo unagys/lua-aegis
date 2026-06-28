@@ -216,7 +216,7 @@ export function MarketingPricingSection() {
                       )}
                     >
                       <span className="text-nowrap">{tier.cta_label}</span>
-                      <ArrowRight size={13} color="currentColor" weight="Bold" className="transition-transform group-hover:translate-x-0.5" />
+                      <ArrowRight size={13} color="currentColor" weight="Linear" className="transition-transform group-hover:translate-x-0.5" />
                     </Link>
                   </div>
 

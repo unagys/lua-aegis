@@ -5,7 +5,7 @@
 // - real dashboard container (live data, app/(dashboard)/dashboard/page.tsx) AND the marketing hero  - \\
 // - preview (mock data, components/marketing/dashboard_preview.tsx) — single source of truth, zero    - \\
 // - drift. charts rendered with the bklit chart engine (visx + motion) ported into components/charts/*. - \\
-import { useState, useMemo, useCallback } from 'react'
+import { useState, useMemo, useCallback, useEffect } from 'react'
 import Image                            from 'next/image'
 import { AreaChart, Area }              from '@/components/charts/area-chart'
 import { AreaChartLoading }             from '@/components/charts/area-chart-loading'
@@ -67,6 +67,9 @@ export interface DashboardOverviewProps {
   // -  so the marketing hero can scale a true desktop layout down to any screen. default off = the    - \\
   // -  real dashboard stays fully responsive.                                                          - \\
   force_desktop?: boolean
+  // - preview-only: auto-cycle the chart period + script-execution tabs on a timer, so the marketing - \\
+  // -  hero shows the dashboard "playing" itself. default off = the real dashboard never self-drives.  - \\
+  demo?         : boolean
 }
 
 // !!! TYPES !!! \\
@@ -231,11 +234,28 @@ export function DashboardOverview({
   game_icons,
   loading,
   force_desktop = false,
+  demo = false,
 }: DashboardOverviewProps) {
 
   const [chart_inner,  set_chart_inner]  = useState<'chart' | 'scripts'>('chart')
   const [period,       set_period]       = useState<'24h' | '7d' | '30d'>('30d')
   const [daily_period, set_daily_period] = useState<'24h' | '7d'>('7d')
+
+  // - demo mode (marketing hero only): self-cycle the execution-chart period + the chart/scripts tab - \\
+  // -  so the preview animates through "period execution day" and "script execution" on its own. the   - \\
+  // -  two intervals run at different cadences so the switches don't move in lockstep.                  - \\
+  useEffect(() => {
+
+    if (!demo) return
+
+    const __periods: Array<'24h' | '7d' | '30d'> = ['30d', '7d', '24h']
+    let __pi = 0
+    const __p_id = setInterval(() => { __pi = (__pi + 1) % __periods.length; set_period(__periods[__pi]) }, 4_000)
+    const __c_id = setInterval(() => set_chart_inner(c => c === 'chart' ? 'scripts' : 'chart'), 6_500)
+
+    return () => { clearInterval(__p_id); clearInterval(__c_id) }
+
+  }, [demo])
 
   // - responsive grid classes, or the fixed desktop grid when force_desktop (hero preview). - \\
   const __cards_grid = force_desktop ? 'grid grid-cols-4 gap-3' : 'grid grid-cols-2 xl:grid-cols-4 gap-3'

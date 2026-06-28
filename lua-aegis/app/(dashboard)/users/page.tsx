@@ -22,6 +22,7 @@ import { cn,
          csrf_fetch }           from '@/lib/utils'
 import { normalise_discord_avatar } from '@/lib/discord_avatar'
 import { request_discord_avatar_refresh } from '@/components/discord_avatar'
+import { usePreviewSeed }           from '@/components/marketing/preview_seed'
 
 import { AppModal,
          useOverlayState }       from '@hui-component/modal'
@@ -516,6 +517,8 @@ const UserRow = memo(function UserRow({
  */
 export default function UsersPage() {
   const router = useRouter()
+  // - marketing hero preview: when seeded, hydrate from sample data + skip the fetch (null in app). - \\
+  const __preview_seed = usePreviewSeed()
 
   // - api data - \\
   const [projects,  set_projects]  = useState<project_view[]>([])
@@ -765,6 +768,29 @@ export default function UsersPage() {
   // - project's `total` in the response is the un-sliced count, so is_server_side(uuid) (= total > - \\
   // - 70) and the pagination footer compute correctly even though prod_usrs is already sliced.       - \\
   useEffect(() => {
+    // - preview: hydrate from the sample payload + skip the network (and the discord-avatar sweep, - \\
+    // -  since seeded rows carry no discord_id). identical mapping \u2192 identical UI.                   - \\
+    if (__preview_seed?.users) {
+      const __proj = __preview_seed.users.proj
+      set_projects(__proj.map(map_project))
+      set_users(__proj.flatMap(p => p.prod_usrs.map(u => map_user(u, p.uuid))))
+      const __totals: Record<string, number> = {}
+      for (const p of __proj) __totals[p.uuid] = p.total ?? p.prod_usrs.length
+      set_total_count(__totals)
+      // - seed discord profiles directly (name + pfp) so the Member column renders without any   - \\
+      // -  network, and the avatar-resolve sweep skips every seeded id (already "resolved").       - \\
+      const __profiles: Record<string, discord_profile> = {}
+      for (const p of __proj) for (const u of p.prod_usrs) {
+        if (!u.user_discord_id) continue
+        __profiles[u.user_discord_id] = {
+          id: u.user_discord_id, username: u.user_dc_username, display_name: u.user_dc_username,
+          avatar_url: u.user_dc_av ?? '', banner_url: null, accent_color: null, banner_color: null, badges: [],
+        }
+      }
+      set_dc_profiles(__profiles)
+      set_loading(false)
+      return
+    }
     const load = async () => {
       try {
         const res  = await fetch(`/api/v3/projects/users?from=1-${__page_size_default}`)
@@ -784,7 +810,8 @@ export default function UsersPage() {
       }
     }
     load()
-  }, [])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [__preview_seed])
 
   // - keep refs in sync with latest state so the sweep interval (created once on mount) always reads - \\
   // - the freshest values without restarting itself on every render.                                  - \\
@@ -813,6 +840,8 @@ export default function UsersPage() {
   // - would queue in-flight ids and rely on the fetcher's internal dedup, which still spent CPU + leaked - \\
   // - log lines. now the sweep produces ONLY ids that will actually result in a network call.            - \\
   useEffect(() => {
+    // - preview seeds profiles directly → no avatars to resolve, so skip the network sweep entirely. - \\
+    if (__preview_seed?.users) return
     const __iv = setInterval(() => {
       const __now      = Date.now()
       const __to_retry: string[] = []

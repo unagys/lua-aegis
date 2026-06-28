@@ -12,6 +12,7 @@ import { cn }                              from '@/lib/utils'
 import { csrf_fetch }                      from '@/lib/utils'
 import { PLAN_LIMITS }                     from '@/lib/plan_limits'
 import { useSession }                      from '@/components/layout/layout_components'
+import { usePreviewSeed }                  from '@/components/marketing/preview_seed'
 import { EditScriptModal }                 from '@/components/features/edit_script_modal'
 import { AddScriptModal }                  from '@/components/features/add_script_modal'
 import { ScriptDetailModal }               from './elements/script_detail_modal'
@@ -102,7 +103,7 @@ function fmt_version(v: string): string {
 function ScriptStatusChip({ status }: { status: project_script_item['status'] }) {
   const map: Record<project_script_item['status'], { label: string; color: 'success' | 'default' | 'warning' }> = {
     active  : { label: 'Active',   color: 'success' },
-    inactive: { label: 'Inactive', color: 'default' },
+    inactive: { label: 'Disabled', color: 'default' },
     draft   : { label: 'Draft',    color: 'warning' },
   }
   const { label, color } = map[status]
@@ -253,6 +254,8 @@ export default function ScriptsPage() {
   const detail_modal_state   = useOverlayState()
   const project_detail_state = useOverlayState()
   const { user }             = useSession()
+  // - marketing hero preview: when seeded, hydrate from sample data + skip the fetch (null in app). - \\
+  const __preview_seed       = usePreviewSeed()
 
   // - refetch /accounts/details and re-hydrate ALL counter state. called on initial mount AND after - \\
   // - any action that mutates obf_count / scripts_count / projects_count / active_keys_count (script   - \\
@@ -280,13 +283,26 @@ export default function ScriptsPage() {
 
   // - AbortController dedupes /details when StrictMode reruns the effect in dev - \\
   useEffect(() => {
+    // - preview: seed real page state from sample account details, then skip the network entirely. - \\
+    if (__preview_seed?.scripts) {
+      const d = __preview_seed.scripts
+      set_projects(d.projects.map(map_to_project))
+      set_plan(d.account?.plan ?? 'free')
+      set_obf_count(d.account?.obf_count  ?? 0)
+      set_obf_period(d.account?.obf_period ?? null)
+      set_active_keys_used(d.account?.active_keys_count ?? 0)
+      set_scripts_used    (d.account?.scripts_count     ?? 0)
+      set_projects_used   (d.account?.projects_count    ?? 0)
+      set_loading(false)
+      return
+    }
     if (!user?.sub) return
     const controller = new AbortController()
     refresh_account_details(controller.signal).finally(() => {
       if (!controller.signal.aborted) set_loading(false)
     })
     return () => controller.abort()
-  }, [user?.sub, refresh_account_details])
+  }, [user?.sub, refresh_account_details, __preview_seed])
 
   // - toggle script active / inactive (optimistic) - \\
   const handle_toggle = async (project_uuid: string, script: project_script_item) => {
@@ -497,7 +513,7 @@ export default function ScriptsPage() {
 
       {/* - stat cards — click any card → popover with remaining + cap copy. ProgressCircle on the - */}
       {/* - right of the value shows usage %; hidden on unlimited plans (Infinity cap).             - */}
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+      <div className={cn('grid gap-3', __preview_seed ? 'grid-cols-4' : 'grid-cols-2 xl:grid-cols-4')}>
         {([
           { id: 'scripts',     label: 'Scripts',           unit: 'scripts',           used: scripts_used,     cap: __scripts_cap,     accent: false },
           { id: 'active_keys', label: 'Active Keys',       unit: 'active keys',       used: active_keys_used, cap: __active_keys_cap, accent: true  },

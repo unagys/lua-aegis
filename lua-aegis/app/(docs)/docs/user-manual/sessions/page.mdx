@@ -1,18 +1,18 @@
 ---
 title: "Sessions"
 icon : "bolt"
-description: "Open a user's active sessions from the dashboard, shut one down, or push an in-game message to it."
+description: "View active sessions, shut one down, or push an in-game message to it."
 ---
 
 # Sessions
 
 A session is one running instance of your script. It starts when a whitelisted user runs your loader and ends when the user closes the game, the script disconnects, or you shut it down manually.
 
-Sessions are scoped to a user. To act on them, you open the user's detail modal from the dashboard, or you use one of the session slash commands on the Discord bot.
+Sessions are scoped to a user. Act on them from the user's detail modal in the dashboard, or with session slash commands on the Discord bot.
 
 <Warning title="Before you start">
   - Sessions only appear here when **Heartbeat Connection** is enabled on the script. Toggle it on from the script's settings, otherwise the Active Sessions tab stays empty even while users are running your script.
-  - With Heartbeat on, Lua Aegis records each session's Roblox user ID, Roblox username, place, executor, and device fingerprint so the row reflects who is running your script. See the [Privacy Policy](https://luaegis.net/privacy-policy) for the full list and how long we retain it.
+  - With Heartbeat on, Lua Aegis records each session's Roblox user ID, Roblox username, place, executor, and device fingerprint. See the [Privacy Policy](https://luaegis.net/privacy-policy) for the full list and retention period.
 </Warning>
 
 ## From the dashboard
@@ -24,7 +24,7 @@ Sessions are scoped to a user. To act on them, you open the user's detail modal 
     image   ="/assets/docs/_usermanual/sessions/hb/1.png"
     imageAlt="Users list with the eye icon highlighted on a user row"
   >
-    Open the Users page, either at the top level or from inside a project, and click the eye icon on the user's row.
+    Open the Users page (top level or inside a project) and click the eye icon on the user's row.
   </Step>
 
   <Step
@@ -32,7 +32,7 @@ Sessions are scoped to a user. To act on them, you open the user's detail modal 
     image   ="/assets/docs/_usermanual/sessions/hb/2.png"
     imageAlt="User detail modal with the Active Sessions tab highlighted"
   >
-    Inside the modal, click the **Active Sessions** tab. The badge next to the label shows how many sessions are live for this user. If there are none, the tab content reads "No active sessions".
+    Click the **Active Sessions** tab. The badge next to the label shows how many sessions are live. If there are none, the tab reads "No active sessions".
   </Step>
 
   <Step
@@ -40,9 +40,9 @@ Sessions are scoped to a user. To act on them, you open the user's detail modal 
     image   ="/assets/docs/_usermanual/sessions/hb/3.png"
     imageAlt="Active sessions list with message and shutdown buttons highlighted"
   >
-    Each session is one row. The columns show the player, when the session started, the executor in use, the script bound to the session, and the Roblox place the player is in.
+    Each row shows the player, when the session started, the executor, the script, and the Roblox place.
 
-    Two action buttons sit on the right of each row. The blue message icon pushes an in-game toast to the session. The red shutdown icon force-expires the session and kicks the user.
+    Two action buttons sit on the right. The blue message icon pushes an in-game toast to the session. The red shutdown icon force-expires the session and kicks the user.
   </Step>
 
   <Step
@@ -50,7 +50,7 @@ Sessions are scoped to a user. To act on them, you open the user's detail modal 
     image   ="/assets/docs/_usermanual/sessions/hb/4.png"
     imageAlt="Send Message modal alongside the rendered toast on the loader"
   >
-    Click the blue message icon. A modal asks for a Title and a Description. The user sees both as a dismiss-able toast on their loader, and the session stays active after the message lands.
+    Click the blue message icon. Enter a Title and a Description. The user sees both as a dismissible toast, and the session stays active after the message lands.
   </Step>
 
   <Step
@@ -58,32 +58,30 @@ Sessions are scoped to a user. To act on them, you open the user's detail modal 
     image   ="/assets/docs/_usermanual/sessions/hb/5.png"
     imageAlt="Shutdown Session confirmation modal alongside the rendered kick screen"
   >
-    Click the red shutdown icon. A confirmation modal asks for a Title and a Description, both prefilled with a generic "Session Expired" message. The text you enter is the kick reason the loader shows the user. Once you confirm, the row is removed from the table and the client is disconnected.
+    Click the red shutdown icon. A confirmation modal asks for a Title and a Description, prefilled with a generic "Session Expired" message. The text you enter is the kick reason shown to the user. Once you confirm, the row is removed and the client is disconnected.
   </Step>
 
 </Steps>
 
-In both flows the request waits for the client to confirm before the dashboard reports success. If the client is briefly offline, the dashboard reports that the action will land on the next heartbeat instead.
+Both actions wait for the client to confirm before the dashboard reports success. If the client is briefly offline, the dashboard reports that the action will land on the next heartbeat.
 
 ## From the Discord bot
 
-The user bot exposes session controls as slash commands. Every command is scoped to one project; if your account manages multiple projects, the bot opens a project picker after you submit.
+Every command is scoped to one project. If your account manages multiple projects, the bot opens a project picker after you submit.
 
 ### View and act on one session
-
-`/view_session` is the command you will use most. Pass a Discord user and the bot replies with a list of that user's active sessions on the project.
 
 ```text
 /view_session user:@someone
 ```
 
-The reply contains a dropdown with one option per session, up to 25. Pick a session and the bot opens a detail panel for that session with two buttons. The blue **Message** button opens a modal where you enter a title and text, then delivers both to the session as an in-game toast. The red **Shutdown** button asks for confirmation, then force-expires the session and kicks the user.
+The bot replies with a list of that user's active sessions, up to 25. Pick one from the dropdown; the bot opens a detail panel with two buttons. The blue **Message** button opens a modal to enter a title and text, then delivers both as an in-game toast. The red **Shutdown** button asks for confirmation, then force-expires the session and kicks the user.
 
-After either action, the bot refreshes the list so you can drill into another session without re-running the command. If a user has more than 25 active sessions, the bot lists the first 25 and points you to `/kill_session` for the rest.
+After either action the bot refreshes the list so you can act on another session without re-running the command. If a user has more than 25 active sessions, the bot lists the first 25 and points you to `/kill_session` for the rest.
 
 ### Direct commands
 
-The same actions are also exposed as one-shot commands. Use these when you want to skip the dropdown, script the bot from another tool, or hit a session that did not fit in the 25-option dropdown.
+Use these to skip the dropdown, script the bot from another tool, or target a session not in the 25-option list.
 
 | Command | What it does |
 |---|---|
@@ -96,4 +94,4 @@ Toast messages are limited to 256 characters.
 
 ### Bulk command behaviour
 
-`/shutdown_session` and `/message_session` wait up to 25 seconds for each session to confirm. The reply summarises how many sessions terminated or received the toast, how many are still pending an acknowledgement, and how long the operation took. Sessions that did not confirm in time still take effect on their next heartbeat.
+`/shutdown_session` and `/message_session` wait up to 25 seconds for each session to confirm. The reply summarises how many sessions terminated or received the toast, how many are pending acknowledgement, and how long the operation took. Sessions that did not confirm in time still take effect on their next heartbeat.

@@ -1,16 +1,16 @@
 'use client'
 
-// - marketing hero dashboard preview — renders the REAL dashboard shell + overview view with curated - \\
-// - mock data, then AUTO-SCROLLS the page top→bottom on a smooth loop (like the old preview clip) so   - \\
-// - the whole dashboard is shown without any interaction. fully non-interactive (`inert` +             - \\
-// - pointer-events-none): no click / hover / tab / zoom / keyboard. client-only (next/dynamic ssr:false - \\
-// - from hero.tsx) so the chart engine + globe.json stay out of the initial landing bundle.            - \\
+// - marketing hero dashboard preview — renders the REAL dashboard shell, then AUTO-PLAYS a guided  - \\
+// - demo: it cycles through Overview → Projects → Users → Rewards on a loop, crossfading each view   - \\
+// - in with a premium fade + rise + blur, while the sidebar's active item follows along. inside      - \\
+// - Overview the chart period + script-execution tabs auto-switch (`demo` prop) and Total Executions  - \\
+// - ticks up live. fully non-interactive (`inert` + pointer-events-none): no click / hover / tab.      - \\
 // -                                                                                                      - \\
 // - DESKTOP-ON-ANY-SCREEN: the dashboard is rendered at a FIXED desktop width (1280) with force_desktop - \\
 // - (4-col grid + visible sidebar), then CSS-scaled to fit the frame. so even on mobile the preview is  - \\
 // - the true desktop layout shrunk down — not a collapsed responsive view. "Operator" section hidden.   - \\
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { motion, useReducedMotion }    from 'motion/react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { AltArrowDown }                 from '@solar-icons/react'
 import { DashboardOverview }            from '@/components/dashboard/dashboard_overview'
 import { SidebarView }                  from '@/components/layout/sidebar'
@@ -20,6 +20,12 @@ import { __nav_items }                  from '@/lib/nav_items'
 import { AegisLogo }                    from '@/components/icons/aegis_logo'
 import { cn }                           from '@/lib/utils'
 import { build_preview_data }           from '@/components/marketing/dashboard_preview_data'
+import { PreviewSeedProvider }          from '@/components/marketing/preview_seed'
+import { build_preview_users, build_preview_rewards } from '@/components/marketing/dashboard_preview_seeds'
+import ScriptsPage                      from '@/app/(dashboard)/scripts/page'
+import UsersPage                        from '@/app/(dashboard)/users/page'
+import RewardsPage                      from '@/app/(dashboard)/rewards/page'
+import type { account_details_response } from '@/models'
 
 // - identity for the sidebar profile hero + topbar pill: real Discord account (1118453649727823974). - \\
 // - avatar hash is static (no `a_` prefix) → .png. cdn.discordapp.com is allowlisted in next.config.   - \\
@@ -41,8 +47,27 @@ const __strip_links = ['Dashboard', 'Pricing', 'Docs']
 // - fixed desktop render width; the whole preview is scaled by (frame width / this) to fit any screen. - \\
 const __desktop_w = 1280
 
-// - seconds for one top→bottom pass; reverse-repeat ping-pongs smoothly back up for a seamless loop. - \\
-const __scroll_dur = 22
+// - apple-style ease-out — shared by the view crossfade + overview scroll. - \\
+const __ease : [number, number, number, number] = [0.22, 1, 0.36, 1]
+
+// - the guided demo loop: which views, in order, and how long each one dwells before the next. - \\
+// -  Overview dwells longest because it scrolls top→bottom through its full report during its turn.  - \\
+const __views = ['overview', 'projects', 'users', 'rewards'] as const
+type PreviewView = typeof __views[number]
+
+const __view_href: Record<PreviewView, string> = {
+  overview: '/dashboard',
+  projects: '/scripts',
+  users   : '/users',
+  rewards : '/rewards',
+}
+
+const __dwell_ms: Record<PreviewView, number> = {
+  overview: 13_000,
+  projects: 10_000,
+  users   : 10_000,
+  rewards : 10_000,
+}
 
 /**
  * @description static top-strip standing in for the real (fixed, route-aware) Topbar, which bails on
@@ -99,55 +124,128 @@ function PreviewTopStrip() {
 }
 
 /**
- * @description full dashboard preview for the marketing hero. renders the shell + overview at a fixed
- *   desktop width and scales it to the frame, so the desktop layout shows on every screen size. the
- *   topbar + sidebar stay pinned while the main column auto-scrolls top→bottom on a loop. non-interactive.
+ * @description full dashboard preview for the marketing hero. renders the shell at a fixed desktop
+ *   width (scaled to the frame) and auto-plays a guided demo cycling through Overview / Projects /
+ *   Users / Rewards with premium crossfades; the topbar + sidebar stay pinned. fully non-interactive.
  * @returns {JSX.Element}
  */
 export default function DashboardPreview() {
 
-  const { overview, projects, game_icons } = useMemo(() => build_preview_data(), [])
+  const base     = useMemo(() => build_preview_data(), [])
   const __reduce = useReducedMotion()
 
-  // - __scale fits the 1280-wide render into the frame; __max_scroll is the crawl distance (main - \\
-  // - content height − its window). a ResizeObserver re-measures both as charts finish sizing.     - \\
-  const __outer_ref   = useRef<HTMLDivElement>(null)
-  const __win_ref     = useRef<HTMLDivElement>(null)
-  const __content_ref = useRef<HTMLDivElement>(null)
+  // - which demo view is on screen. advances on a per-view timer (reduced-motion → stays on Overview). - \\
+  const [__view, __set_view] = useState<PreviewView>('overview')
+
+  // - Total Executions ticks up live while the demo plays, so the headline stat reads as real traffic. - \\
+  const [__exc, __set_exc] = useState(base.overview.stats.t_exc)
+
+  // - __scale fits the 1280-wide render into the frame; __max_scroll is the Overview crawl distance. - \\
+  const __outer_ref = useRef<HTMLDivElement>(null)
+  const __win_ref   = useRef<HTMLDivElement>(null)
   const [__scale,      __set_scale]      = useState(0)
   const [__max_scroll, __set_max_scroll] = useState(0)
 
+  // - feed the (only) changing field back into the shared view without breaking its chart memos: - \\
+  // -  reuse every inner array ref, swap just stats.t_exc → only the stat card re-renders, not charts. - \\
+  const overview = useMemo(
+    () => ({ ...base.overview, stats: { ...base.overview.stats, t_exc: __exc } }),
+    [base.overview, __exc],
+  )
+
+  // - seed the REAL Projects (/scripts) page with the same curated projects + a mock max-plan account, - \\
+  // -  so its actual UI renders in the preview without any network. plan/counter caps drive the cards.  - \\
+  const __scripts_seed = useMemo<account_details_response>(() => ({
+    account: {
+      uuid            : 'preview',
+      email           : 'preview@luaegis.net',
+      reg_discord_id  : __preview_user.discord_id,
+      plan            : 'max',
+      reg_date_unix   : 0,
+      expiry_date_unix: 0,
+      server_region   : 'auto',
+      account_id      : 'preview',
+      obf_count       : 0,
+      obf_period      : null,
+      active_keys_count: 899,
+      scripts_count    : 5,
+      projects_count   : 2,
+    },
+    projects : base.projects,
+    analytics: base.overview,
+  }), [base.projects, base.overview])
+
+  // - sample payloads for the REAL Users (/users) + Rewards (/rewards) pages. - \\
+  const __users_seed   = useMemo(() => build_preview_users(), [])
+  const __rewards_seed = useMemo(() => build_preview_rewards(), [])
+
+  // - STABLE provider value: a fresh object here would change identity on every preview re-render - \\
+  // -  (the counter tick), re-running each page's seed effect → Rewards would flash skeleton on loop. - \\
+  const __seed_value = useMemo(
+    () => ({ scripts: __scripts_seed, users: __users_seed, rewards: __rewards_seed }),
+    [__scripts_seed, __users_seed, __rewards_seed],
+  )
+
+  // - scale: measure the frame width and divide by the fixed desktop width. ResizeObserver re-fits. - \\
   useEffect(() => {
 
-    const __measure = () => {
-      const __ow      = __outer_ref.current?.clientWidth     ?? __desktop_w
-      __set_scale(__ow / __desktop_w)
-      const __win     = __win_ref.current?.clientHeight      ?? 0
-      const __content = __content_ref.current?.scrollHeight   ?? 0
-      __set_max_scroll(Math.max(0, __content - __win))
-    }
+    const __measure = () => __set_scale((__outer_ref.current?.clientWidth ?? __desktop_w) / __desktop_w)
 
     __measure()
     if (typeof ResizeObserver === 'undefined') return
 
     const __ro = new ResizeObserver(__measure)
-    if (__outer_ref.current)   __ro.observe(__outer_ref.current)
-    if (__win_ref.current)     __ro.observe(__win_ref.current)
-    if (__content_ref.current) __ro.observe(__content_ref.current)
-
+    if (__outer_ref.current) __ro.observe(__outer_ref.current)
     return () => __ro.disconnect()
 
   }, [])
 
-  const __animate = (!__reduce && __max_scroll > 0)
-    ? { y: -__max_scroll }
-    : { y: 0 }
+  // - advance the demo: after the current view's dwell, step to the next. clears on view change. - \\
+  useEffect(() => {
+
+    if (__reduce) return
+
+    const __id = setTimeout(
+      () => __set_view(v => __views[(__views.indexOf(v) + 1) % __views.length]),
+      __dwell_ms[__view],
+    )
+    return () => clearTimeout(__id)
+
+  }, [__view, __reduce])
+
+  // - live counter: nudge Total Executions up while Overview is on screen. gated to the overview view - \\
+  // -  so it doesn't re-render (and re-animate) the Projects / Users / Rewards pages every tick.       - \\
+  useEffect(() => {
+
+    if (__reduce || __view !== 'overview') return
+
+    const __id = setInterval(() => __set_exc(v => v + 4 + Math.floor(Math.random() * 22)), 2_200)
+    return () => clearInterval(__id)
+
+  }, [__reduce, __view])
+
+  // - Overview content callback ref: (re)measure the crawl distance each time Overview mounts. the - \\
+  // -  parent holds __max_scroll, so it survives the remount → no flash before the scroll re-targets. - \\
+  const __scroll_ro = useRef<ResizeObserver | null>(null)
+  const __content_cb = useCallback((node: HTMLDivElement | null) => {
+
+    __scroll_ro.current?.disconnect()
+    if (!node) return
+
+    const __measure = () => __set_max_scroll(Math.max(0, node.scrollHeight - (__win_ref.current?.clientHeight ?? 0)))
+    __measure()
+    if (typeof ResizeObserver === 'undefined') return
+
+    __scroll_ro.current = new ResizeObserver(__measure)
+    __scroll_ro.current.observe(node)
+
+  }, [])
 
   return (
     // - decorative showcase: `inert` + pointer-events-none make the whole dashboard non-interactive  - \\
-    // -  (no click / hover / tab / zoom / keyboard) and drop it from the a11y + tab order. it comes    - \\
-    // -  alive via the auto-scroll crawl + hero.tsx's entrance rise + mouse tilt (section-level, so     - \\
-    // -  they work through this pointer-events-none layer). aspect matches the parent glass frame.       - \\
+    // -  (no click / hover / tab / zoom / keyboard) and drop it from the a11y + tab order. the guided   - \\
+    // -  demo loop drives all motion; hero.tsx's entrance rise + mouse tilt are section-level so they    - \\
+    // -  work through this pointer-events-none layer. aspect matches the parent glass frame.             - \\
     <div
       ref       ={__outer_ref}
       className ="dark pointer-events-none relative aspect-[1920/1174] w-full select-none overflow-hidden bg-background text-foreground"
@@ -170,31 +268,51 @@ export default function DashboardPreview() {
               force_visible
               user        ={__preview_user}
               items       ={__nav_items.filter(i => !i.operator_only)}
-              isActive    ={(item) => item.href === '/dashboard'}
+              isActive    ={(item) => item.href === __view_href[__view]}
               subItemsFor ={() => null}
             />
 
-            {/* - scroll window: clips the overview; only its inner wrapper translates (topbar + sidebar stay). - */}
+            {/* - demo stage: each view crossfades in (fade + rise + blur) over the previous, absolute - */}
+            {/* -  so they overlap for a clean dissolve. every view then slow-scrolls top→bottom through - */}
+            {/* -  its full content over its dwell, so nothing stays clipped.                              - */}
             <main ref={__win_ref} className="relative flex-1 min-w-0 h-full overflow-hidden">
-              <motion.div
-                ref        ={__content_ref}
-                animate    ={__animate}
-                transition ={{
-                  duration  : __scroll_dur,
-                  ease      : 'easeInOut',
-                  repeat    : Infinity,
-                  repeatType: 'reverse',
-                }}
-              >
-                <DashboardOverview
-                  force_desktop
-                  overview      ={overview}
-                  projects      ={projects}
-                  announcements ={[]}
-                  game_icons    ={game_icons}
-                  loading       ={false}
-                />
-              </motion.div>
+              <AnimatePresence>
+                <motion.div
+                  key        ={__view}
+                  className  ="absolute inset-0 overflow-hidden"
+                  initial    ={{ opacity: 0, y: 22, filter: 'blur(10px)' }}
+                  animate    ={{ opacity: 1, y: 0,  filter: 'blur(0px)'  }}
+                  exit       ={{ opacity: 0, y: -16, filter: 'blur(10px)' }}
+                  transition ={{ duration: 0.7, ease: __ease }}
+                >
+                  <motion.div
+                    ref        ={__content_cb}
+                    className  ="pr-1"
+                    initial    ={{ y: 0 }}
+                    animate    ={{ y: __reduce ? 0 : -__max_scroll }}
+                    transition ={{ duration: __dwell_ms[__view] / 1000, ease: 'easeInOut' }}
+                  >
+                    {__view === 'overview' ? (
+                      <DashboardOverview
+                        demo
+                        force_desktop
+                        overview      ={overview}
+                        projects      ={base.projects}
+                        announcements ={[]}
+                        game_icons    ={base.game_icons}
+                        loading       ={false}
+                      />
+                    ) : (
+                      // - the REAL dashboard pages, seeded with sample data → identical UI, no network. - \\
+                      <PreviewSeedProvider value={__seed_value}>
+                        {__view === 'projects' && <ScriptsPage />}
+                        {__view === 'users'    && <UsersPage />}
+                        {__view === 'rewards'  && <RewardsPage />}
+                      </PreviewSeedProvider>
+                    )}
+                  </motion.div>
+                </motion.div>
+              </AnimatePresence>
             </main>
 
           </div>

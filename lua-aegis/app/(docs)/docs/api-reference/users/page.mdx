@@ -6,7 +6,7 @@ description: "List, whitelist, fetch, update, and delete users on a project."
 
 # Users
 
-The user collection lives under `/api/v3/projects/:project_uuid/users`. Four methods are available on the collection itself, and one `GET` on the single-user path.
+All user endpoints live under `/api/v3/projects/:project_uuid/users`.
 
 ## List users
 
@@ -75,7 +75,7 @@ Generates one or more keys and binds them to Discord IDs. The body shape selects
 }
 ```
 
-Up to 5000 Discord IDs per call. Larger imports must be split client-side. The plan's active-key cap is enforced on top — only the **new** ids (after deduping against existing claimed users) consume slots, so re-uploading an old list mostly skips.
+Up to 5000 Discord IDs per call. Split larger imports client-side. The plan's active-key cap applies only to new IDs after deduping existing claimed users, so re-uploading an old list mostly skips.
 
 ### Response
 

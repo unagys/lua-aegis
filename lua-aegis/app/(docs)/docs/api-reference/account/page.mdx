@@ -11,7 +11,7 @@ description: "Resolve the account that owns the Bearer key on the request."
   path  ="https://api.luaegis.net/api/v3/me/account"
 />
 
-Returns the account row for the API token on the request. Use this to confirm a token is valid and to display the linked account in your tool.
+Returns the account row for the API token on the request.
 
 ## Request
 
@@ -44,9 +44,9 @@ curl https://api.luaegis.net/api/v3/me/account \
 
 | Field | Type | Meaning |
 |---|---|---|
-| `id` | string | The account's internal UUID. |
-| `discord_id` | string | Discord snowflake the account is linked to. |
-| `username` | string | Username shown on the dashboard. |
-| `plan` | string | Current plan tier such as `free`, `starter`, or `max`. |
-| `server_region` | string | The region the account's data is hosted in. |
-| `reg_date_unix` | number | Unix timestamp (seconds) of when the account was created. |
+| `id` | string | Internal account UUID. |
+| `discord_id` | string | Discord snowflake linked to the account. |
+| `username` | string | Dashboard username. |
+| `plan` | string | Plan tier: `free`, `starter`, or `max`. |
+| `server_region` | string | Region where the account's data is hosted. |
+| `reg_date_unix` | number | Unix timestamp (seconds) of account creation. |

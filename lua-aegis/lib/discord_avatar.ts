@@ -58,6 +58,8 @@ export function normalise_discord_avatar(
 
   if (!value)                  return null
   if (value.startsWith('http')) return value
+  // - already a root-relative asset path (e.g. marketing preview pfp) → use as-is. - \\
+  if (value.startsWith('/'))    return value
   if (!id)                     return null
   return discord_avatar_url(id, value)
 

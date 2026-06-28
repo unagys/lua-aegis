@@ -11,9 +11,9 @@ description: "Claim an unused key for a Discord user, or bind a Discord ID onto 
   path  ="https://api.luaegis.net/api/v3/projects/:project_uuid/users/redeem"
 />
 
-Atomically claims a key on behalf of a Discord user. If the key is still in the project's unused pool, it is moved into the user list and bound to the Discord ID. If the key is already a claimed row with no Discord ID, the Discord ID is attached to that existing row.
+Atomically claims a key on behalf of a Discord user. If the key is in the project's unused pool, it moves to the user list and binds to the Discord ID. If the key is already claimed but has no Discord ID, the Discord ID is attached to that existing row.
 
-The endpoint enforces **one key per Discord ID per project**. A Discord ID that already has a key returns `409` with `code: "ALREADY_HAS_KEY"`.
+One key per Discord ID per project is enforced. A Discord ID that already has a key returns `409` with `code: "ALREADY_HAS_KEY"`.
 
 ## Request
 

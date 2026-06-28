@@ -36,6 +36,7 @@ import { Dropdown, Label }      from '@hui-component/dropdown'
 import { Input }               from '@hui-component/input'
 import { ProgressCircle }      from '@hui-component/progress'
 import { useSession }           from '@/components/layout/layout_components'
+import { usePreviewSeed }       from '@/components/marketing/preview_seed'
 import { EditRewardModal }      from '@/app/(dashboard)/rewards/elements/edit_reward_modal'
 import { CreateCheckpointModal,
          EditCheckpointModal }  from '@/app/(dashboard)/rewards/elements/edit_checkpoint_modal'
@@ -530,6 +531,8 @@ function RewardsSkeleton() {
  * @returns {JSX.Element}
  */
 export default function RewardsPage() {
+  // - marketing hero preview seed (null in the real app); drives the no-flicker initial loading below. - \\
+  const __preview_seed = usePreviewSeed()
   const [bar_period,      set_bar_period]      = useState<'7d' | '14d' | '30d'>('14d')
   const [active_bar_idx,  set_active_bar_idx]  = useState<number | null>(null)
   const [checkpoints,     set_checkpoints]     = useState<checkpoint_item[]>([])
@@ -537,7 +540,7 @@ export default function RewardsPage() {
   const [projects,        set_projects]        = useState<{ uuid: string; name: string }[]>([])
   const [postback_token,  set_postback_token]  = useState<string | null>(null)
   const [plan,            set_plan]            = useState<account_plan>('free')
-  const [loading,         set_loading]         = useState(true)
+  const [loading,         set_loading]         = useState(!__preview_seed?.rewards)
   const [charts,          set_charts]          = useState<chart_state>({
     bar_data   : [],
     pie_result : [],
@@ -553,13 +556,20 @@ export default function RewardsPage() {
   // - load (or reload) full rewards_response from the backend. used by useEffect on mount  - \\
   // - and by every mutation onPress to reconcile authoritative state after a write.        - \\
   const refetch = useCallback(async () => {
-    if (!user?.sub) return
-    try {
-      const res = await fetch(`/api/v3/rewards/${user.sub}`)
-      const env = await res.json() as { success: boolean; data: rewards_response }
-      if (!env.success || !env.data) return
-      const d = env.data
+    let d: rewards_response
+    if (__preview_seed?.rewards) {
+      d = __preview_seed.rewards
+    } else {
+      if (!user?.sub) return
+      try {
+        const res = await fetch(`/api/v3/rewards/${user.sub}`)
+        const env = await res.json() as { success: boolean; data: rewards_response }
+        if (!env.success || !env.data) return
+        d = env.data
+      } catch { return }
+    }
 
+    {
       // - map rewards - \\
       set_rewards(d.rewards.map(rw => ({
         id            : rw.uuid,
@@ -618,14 +628,16 @@ export default function RewardsPage() {
           blacklisted: a.blacklisted,
         },
       })
-    } catch { /* swallow — keep old state on error */ }
-  }, [user?.sub])
+    }
+  }, [user?.sub, __preview_seed])
 
   useEffect(() => {
+    // - preview: seed maps synchronously → no skeleton toggle (avoids the loaded→skeleton flicker). - \\
+    if (__preview_seed?.rewards) { refetch(); set_loading(false); return }
     if (!user?.sub) return
     set_loading(true)
     refetch().finally(() => set_loading(false))
-  }, [user?.sub, refetch])
+  }, [user?.sub, refetch, __preview_seed])
 
   const [del_cp,                set_del_cp]               = useState<checkpoint_item | null>(null)
   const [del_rw,                set_del_rw]               = useState<reward_item | null>(null)
@@ -705,8 +717,9 @@ export default function RewardsPage() {
         </span>
       </div>
 
-      {/* - one-time beta-info modal · auto-opens on first visit, dismissal persisted in localStorage - */}
-      <RewardsBetaInfoModal state={beta_info_state} />
+      {/* - one-time beta-info modal · auto-opens on first visit, dismissal persisted in localStorage. - */}
+      {/* -  suppressed in the marketing preview (it would cover the inert demo with no way to dismiss).  - */}
+      {!__preview_seed?.rewards && <RewardsBetaInfoModal state={beta_info_state} />}
 
       {/* - loading skeleton - */}
       {loading && <RewardsSkeleton />}
@@ -739,7 +752,7 @@ export default function RewardsPage() {
         ]
 
         return (
-          <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+          <div className={cn('grid gap-3', __preview_seed ? 'grid-cols-4' : 'grid-cols-2 xl:grid-cols-4')}>
             {__cards.map(card => (
               <Card key={card.label} className={cn('relative overflow-hidden', card.accent && 'border-violet-500/20')}>
                 {card.accent && (
@@ -785,10 +798,10 @@ export default function RewardsPage() {
       })()}
 
       {/* - row 1: bar chart interactive + pie finished/canceled - */}
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+      <div className={cn('grid gap-4', __preview_seed ? 'grid-cols-3' : 'grid-cols-1 xl:grid-cols-3')}>
 
         {/* - bar chart (2/3 width) - */}
-        <Card className="xl:col-span-2">
+        <Card className={cn(__preview_seed ? 'col-span-2' : 'xl:col-span-2')}>
           <Card.Header>
             <div className="flex items-start justify-between w-full gap-3">
               <div>
@@ -917,13 +930,13 @@ export default function RewardsPage() {
       </div>
 
       {/* - row 2: top region (choropleth world map) + browser tab type - */}
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+      <div className={cn('grid gap-4', __preview_seed ? 'grid-cols-3' : 'grid-cols-1 xl:grid-cols-3')}>
 
         {/* - top region world map (2/3) — react-simple-maps choropleth keyed on country code.   - */}
         {/* - RegionMap renders its own Card.Header (so its title aligns vertically with the Tab    - */}
         {/* - Type / Normal vs Incognito card next to it) + Card.Content. parent only supplies the  - */}
         {/* - <Card> shell.                                                                          - */}
-        <Card className="xl:col-span-2">
+        <Card className={cn(__preview_seed ? 'col-span-2' : 'xl:col-span-2')}>
           <RegionMap data={charts.top_region} />
         </Card>
 
@@ -963,7 +976,7 @@ export default function RewardsPage() {
       </div>
 
       {/* - row 3: vpn status + top browser - */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div className={cn('grid gap-4', __preview_seed ? 'grid-cols-2' : 'grid-cols-1 sm:grid-cols-2')}>
 
         {/* - vpn status pie - */}
         <Card>

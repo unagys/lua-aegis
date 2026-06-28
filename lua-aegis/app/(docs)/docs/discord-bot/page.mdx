@@ -1,12 +1,12 @@
 ---
 title: "Discord Bot"
 icon : "discord"
-description: "Link the Lua Aegis Discord bot to your account and manage users, scripts, and sessions from Discord."
+description: "Link the Lua Aegis Discord bot to your server and manage users, scripts, and sessions from Discord."
 ---
 
 # Connect the Discord Bot
 
-If you also run the Lua Aegis Discord bot in your server, you can link it to your account in about two minutes. Once linked, you can manage your users, scripts, and sessions from Discord without opening the dashboard.
+Link the bot to your account in about two minutes. After that, you can manage users, scripts, and sessions from Discord without opening the dashboard.
 
 <Warning title="The login key is not your Bearer token">
   The Discord bot uses a **separate key** from the API token you generated on the [Get Started](/docs/get-started) page. The login key lives on your **Profile** page; the Bearer token lives on the **API Tokens** page. They are not interchangeable — the login key cannot be used for HTTP requests to `/api/v3`, and the Bearer token cannot be used with `/login`.
@@ -31,33 +31,31 @@ In the dashboard, go to **Integrations → Discord Bot** and click **Add to Disc
 
 ## Run the login command
 
-Open any channel where the bot can see messages. Type:
+In any channel the bot can see, run:
 
 ```text
 /login api_key:<paste your key here>
 ```
 
-The bot replies with a confirmation that the guild is now linked. From this point on, every command you run in this server acts against your account.
+The bot replies with a confirmation that the server is now linked. Every command you run in this server acts against your account.
 
 ## What the bot can do
 
-Once linked, you get a set of slash commands tailored to running a Lua product on Discord:
+- `"/whitelist"` — add or remove Discord users from a script's allowlist.
+- `"/sessions"` — list active executor sessions for your scripts.
+- `"/shutdown"` — kill a specific session remotely.
+- `"/message"` — push a message to a running session. Renders in-game via the executor's UI.
+- `"/redeem"` — let a user redeem an invite or reward code without leaving Discord.
+- Panel buttons — self-serve buttons (Whitelist, Reset HWID, Check Status) in any channel.
 
-- **`/whitelist`** — add or remove Discord users from a script's allowlist. Pairs nicely with role-gated channels and onboarding flows.
-- **`/sessions`** — list active executor sessions tied to your scripts. See who's running what right now.
-- **`/shutdown`** — kill a specific session remotely. Useful for revoking a leaked key without rebooting your game.
-- **`/message`** — push a one-off message to a running session. Renders in-game via the executor's UI.
-- **`/redeem`** — let a user redeem an invite or reward code without leaving Discord.
-- **Panel buttons** — set up self-serve buttons (Whitelist, Reset HWID, Check Status) in any channel, so your customers can manage themselves.
-
-Every command works under the same permissions as the account you logged in with. Admins on your Discord server only see commands they're allowed to run.
+Commands run under the permissions of the account you logged in with.
 
 ## Troubleshooting
 
-**Bot ignores your command.** The bot needs **Send Messages** + **Use Application Commands** in the channel you're testing from. Check the channel permissions in Discord, or move to a channel where the bot has full access.
+**Bot ignores your command.** The bot needs **Send Messages** and **Use Application Commands** in that channel. Check channel permissions or switch to a channel with full access.
 
-**Slash commands don't appear.** Discord sometimes loses the slash-command registration after a long downtime or a permissions change. Kick the bot, re-add it via **Add to Discord**, and the commands re-register on first join.
+**Slash commands don't appear.** Kick the bot, re-add it via **Add to Discord**, and the commands re-register on first join.
 
-**`/login` says "invalid key".** Double-check you copied the key from **Profile**, not from **API Tokens**. The two pages look similar but the keys are different. If you're sure it's the right key and it still fails, generate a new one from Profile and try again.
+**`/login` says "invalid key".** Make sure you copied the key from **Profile**, not from **API Tokens**. The pages look similar but the keys are different. If it still fails, generate a new one from Profile.
 
-**Still stuck?** Ping us in [Discord](https://redirect.luaegis.net/discord). Include the exact error message the bot replied with — we can usually narrow it down in one back-and-forth.
+**Still stuck?** Ping us in [Discord](https://redirect.luaegis.net/discord) with the exact error message the bot replied with.
