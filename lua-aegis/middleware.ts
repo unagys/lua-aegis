@@ -97,8 +97,13 @@ const __is_redirect_path = (p: string): boolean => __redirect_paths.has(p)
 
 // - main subdomain (luaegis.net) gets everything not claimed by the others, plus a few system    - \\
 // - paths (cron, init_, health, schedule). dashboard + marketing pages live here.                - \\
+// - EXCEPTION: /api/v3/keys/check. the SDK home_base = app_url = luaegis.net is the FALLBACK for   - \\
+// - the geo-routed key pre-flight. without this, a /server/sync miss or a single-node hiccup falls  - \\
+// - back to home_base and 404s here → SDK reports REQUEST_FAILED. it's already public + signed +    - \\
+// - rate-limited + read-only (in __public_paths + __is_auth_path), so serving it on main is safe.    - \\
 const __is_main_path = (p: string): boolean =>
-  !__is_api_path(p) && !__is_ads_path(p) && !__is_loader_path(p) && !__is_docs_path(p) && !__is_sdk_path(p) && !__is_redirect_path(p)
+  p === '/api/v3/keys/check' ||
+  (!__is_api_path(p) && !__is_ads_path(p) && !__is_loader_path(p) && !__is_docs_path(p) && !__is_sdk_path(p) && !__is_redirect_path(p))
 
 // - is the request's Host one of the recognised subdomains? unknown hosts (e.g. preview deploys, - \\
 // - direct-IP probes) are passed through without filtering so we don't 404 on legitimate test traffic. - \\
