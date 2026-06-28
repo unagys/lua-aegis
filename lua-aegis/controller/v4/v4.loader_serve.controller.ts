@@ -111,6 +111,7 @@ export async function handle_loader_serve(
     version           : script_row.version,
     heartbeat_interval: script_row.heartbeat ? 20 : 0,
     script_name       : script_row.name,
+    preinit_code      : script_row.preinit_code,
     flags_src         : {
       ffa_mode       : script_row.ffa_mode,
       dev_consoles   : script_row.dev_consoles,

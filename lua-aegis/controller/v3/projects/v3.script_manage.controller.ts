@@ -22,6 +22,7 @@ import { wrap_script_static }        from '@core/loader/wrap_script'
 import { weave_source, make_sentinel } from '@core/loader/weave'
 import { weave_enabled, weave_local_uw_enabled } from '@core/loader/weave_flag'
 import { derive_weave_key }          from '@core/crypto/derive_key'
+import { extract_preinit }           from '@core/loader/preinit_extract'
 import { randomBytes }               from 'node:crypto'
 import { obfuscate_and_store,
          obfuscate_error_response }   from '@core/loader/luraph'
@@ -246,11 +247,15 @@ export async function handle_patch_script(
     return NextResponse.json(models.err_response('Invalid settings JSON', 'BAD_REQUEST'), { status: 400, headers: hdrs })
   }
 
-  const patch: Partial<Pick<Awaited<ReturnType<typeof projects.script_update>>, 'ffa_mode' | 'dev_consoles' | 'heartbeat' | 'fast_mode'>> = {}
+  const patch: Partial<Pick<Awaited<ReturnType<typeof projects.script_update>>, 'ffa_mode' | 'dev_consoles' | 'heartbeat' | 'fast_mode' | 'preinit_code'>> = {}
   if (typeof settings.ffa_mode     === 'boolean') patch.ffa_mode     = settings.ffa_mode
   if (typeof settings.dev_consoles === 'boolean') patch.dev_consoles = settings.dev_consoles
   if (typeof settings.heartbeat    === 'boolean') patch.heartbeat    = settings.heartbeat
   if (typeof settings.fast_mode    === 'boolean') patch.fast_mode    = settings.fast_mode
+
+  // - LGS_INIT pre-init: set only when a NEW file is uploaded (below). null = no file → leave the stored - \\
+  // - preinit untouched. a file with no LGS_INIT correctly clears it to '' (the new source is the truth). - \\
+  let __preinit_code: string | null = null
 
   // - FFA mode is gated by plan (Pro and above). reject true-writes for ineligible plans; allow      - \\
   // - false-writes on any plan so downgraded users can clear the flag.                                 - \\
@@ -306,6 +311,18 @@ export async function handle_patch_script(
         return NextResponse.json(models.err_response('Empty script cannot be uploaded.', 'BAD_REQUEST'), { status: 400, headers: hdrs })
       }
 
+      // - LGS_INIT: pull the pre-init block off the TOP before weave/wrap. invalid macro → 400. set here - \\
+      // - (file upload), so a settings-only PATCH never clobbers the stored preinit.                      - \\
+      {
+        const __pi = await extract_preinit(raw_text)
+        if ('error' in __pi) {
+          return NextResponse.json(models.err_response(__pi.error, 'BAD_REQUEST'), { status: 400, headers: hdrs })
+        }
+        __preinit_code = __pi.preinit_code
+        raw_text       = __pi.stripped_source
+        raw_buf        = Buffer.from(raw_text, 'utf-8')
+      }
+
       // - constant-weave (C1.a): weave the source's string literals + bake a sentinel before wrapping - \\
       // - when LUA_AEGIS_WEAVE is on. un-parseable (Luau) → left un-woven (obf_weave=false → badge).    - \\
       let __src_to_wrap = raw_text
@@ -358,6 +375,9 @@ export async function handle_patch_script(
       __did_reobf = true
     }
   }
+
+  // - persist the extracted pre-init only when a file was uploaded (null = untouched). - \\
+  if (__preinit_code !== null) patch.preinit_code = __preinit_code
 
   let row: Awaited<ReturnType<typeof projects.script_update>>
   try {

@@ -15,6 +15,7 @@ import { wrap_script_static }            from '@core/loader/wrap_script'
 import { weave_source, make_sentinel }   from '@core/loader/weave'
 import { weave_enabled, weave_local_uw_enabled } from '@core/loader/weave_flag'
 import { derive_weave_key }              from '@core/crypto/derive_key'
+import { extract_preinit }               from '@core/loader/preinit_extract'
 import { obfuscate_and_store,
          obfuscate_error_response }      from '@core/loader/luraph'
 import { account_details_cache_invalidate } from '@core/cache/account_details_cache'
@@ -140,6 +141,10 @@ export async function handle_create_script(
     weave_local_uw: boolean
   } | null = null
 
+  // - LGS_INIT pre-init block extracted from the top of the source ('' when absent). stored on the row - \\
+  // - + delivered to the loader as a bsdata slot (Fase 2). dormant until LUA_AEGIS_PREINIT is on.        - \\
+  let __preinit_code = ''
+
   if (file_entry && file_entry.size > 0) {
     let raw_buf = Buffer.from(await file_entry.arrayBuffer())
 
@@ -162,6 +167,18 @@ export async function handle_create_script(
 
     if (raw_text.trim().length === 0) {
       return NextResponse.json(models.err_response('Empty script cannot be uploaded.', 'BAD_REQUEST'), { status: 400, headers: hdrs })
+    }
+
+    // - LGS_INIT: pull the developer's pre-init block off the TOP of the source BEFORE weave/wrap so the - \\
+    // - woven body excludes it (preinit runs in its own chunk pre-auth). invalid macro → 400.            - \\
+    {
+      const __pi = await extract_preinit(raw_text)
+      if ('error' in __pi) {
+        return NextResponse.json(models.err_response(__pi.error, 'BAD_REQUEST'), { status: 400, headers: hdrs })
+      }
+      __preinit_code = __pi.preinit_code
+      raw_text       = __pi.stripped_source
+      raw_buf        = Buffer.from(raw_text, 'utf-8')
     }
 
     // - constant-weave (C1.a): when LUA_AEGIS_WEAVE is on, transform the source's string literals    - \\
@@ -235,6 +252,7 @@ export async function handle_create_script(
       injection_id         : null,
       obf_weave            : false,
       weave_id             : null,
+      preinit_code         : __preinit_code,
       scheduled_restart_at : null,
       scheduled_restart_key: null,
       total_executions     : 0,

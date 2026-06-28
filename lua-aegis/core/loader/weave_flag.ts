@@ -70,3 +70,18 @@ export function bootstrap_v2_enabled(): boolean {
   return process.env.LUA_AEGIS_BOOTSTRAP_V2 === '1'
 
 }
+
+/**
+ * @description rollout flag for the LGS_INIT pre-init delivery (bsdata slot 23 + keyed HMAC sig slot 24).
+ *   when 1 AND a script has non-empty preinit_code AND the v2 bootstrap is active, build_bootstrap appends
+ *   the AK1-encrypted pre-init block + its HMAC sig, which the loader VERIFIES then loadstring's at run()
+ *   start (before auth). OFF by default → slots 23/24 never appended → bootstrap byte-identical to today.
+ *   the pre-init runs in its own chunk (no loader-local access) so it cannot weaken the loader. mirrors
+ *   bootstrap_v2_enabled() — SAFE to flip ON only after a loader that reads slot 23/24 is LIVE + canaried.
+ * @returns {boolean} true when LGS_INIT pre-init slot emission is enabled
+ */
+export function preinit_enabled(): boolean {
+
+  return process.env.LUA_AEGIS_PREINIT === '1'
+
+}

@@ -3,12 +3,14 @@
 
 // - component type constants - \\
 const __type = {
-  container  : 17,
-  text       : 10,
-  divider    : 14,
-  action_row :  1,
-  button     :  2,
-  section    :  9,
+  container    : 17,
+  text         : 10,
+  divider      : 14,
+  action_row   :  1,
+  button       :  2,
+  string_select:  3,
+  user_select  :  5,
+  section      :  9,
 }
 
 // - button style constants - \\
@@ -39,9 +41,35 @@ export interface button_component {
   url      ?: string
 }
 
+export interface select_option {
+  label       : string
+  value       : string
+  description?: string
+}
+
+export interface string_select_component {
+  type        : number
+  custom_id   : string
+  placeholder?: string
+  min_values  : number
+  max_values  : number
+  options     : select_option[]
+}
+
+export interface user_select_component {
+  type        : number
+  custom_id   : string
+  placeholder?: string
+  min_values  : number
+  max_values  : number
+}
+
+// - a select menu must be the only child of its action row; buttons may share a row (max 5). - \\
+export type row_child = button_component | string_select_component | user_select_component
+
 export interface action_row_component {
   type      : number
-  components: button_component[]
+  components: row_child[]
 }
 
 export type container_child = text_component | divider_component | action_row_component
@@ -143,13 +171,62 @@ export function link_button(label: string, url: string): button_component {
 }
 
 /**
- * @description build an action row containing buttons
- * @param {...button_component} buttons
+ * @description build an action row containing buttons or a single select menu
+ * @param {...row_child} children
  * @returns {action_row_component}
  */
-export function action_row(...buttons: button_component[]): action_row_component {
+export function action_row(...children: row_child[]): action_row_component {
 
-  return { type: __type.action_row, components: buttons }
+  return { type: __type.action_row, components: children }
+
+}
+
+/**
+ * @description build a string select menu (type 3) — must sit alone in its action row
+ * @param {string} custom_id
+ * @param {string} placeholder
+ * @param {select_option[]} options
+ * @param {{ min?: number, max?: number }} [opts]
+ * @returns {string_select_component}
+ */
+export function string_select(
+  custom_id  : string,
+  placeholder: string,
+  options    : select_option[],
+  opts?      : { min?: number; max?: number },
+): string_select_component {
+
+  return {
+    type       : __type.string_select,
+    custom_id,
+    placeholder,
+    min_values : opts?.min ?? 1,
+    max_values : opts?.max ?? 1,
+    options,
+  }
+
+}
+
+/**
+ * @description build a user select menu (type 5) — must sit alone in its action row
+ * @param {string} custom_id
+ * @param {string} placeholder
+ * @param {{ min?: number, max?: number }} [opts]
+ * @returns {user_select_component}
+ */
+export function user_select(
+  custom_id  : string,
+  placeholder: string,
+  opts?      : { min?: number; max?: number },
+): user_select_component {
+
+  return {
+    type       : __type.user_select,
+    custom_id,
+    placeholder,
+    min_values : opts?.min ?? 1,
+    max_values : opts?.max ?? 1,
+  }
 
 }
 

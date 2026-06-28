@@ -6,7 +6,7 @@ import { readFileSync }                        from 'node:fs'
 import { join }                                from 'node:path'
 import { req_secret }                          from '@/lib/env'
 import { ak1_encrypt }                         from '@core/crypto/ak1'
-import { bootstrap_v2_enabled }                from '@core/loader/weave_flag'
+import { bootstrap_v2_enabled, preinit_enabled } from '@core/loader/weave_flag'
 
 // - generate a short random variable name safe for Lua - \\
 function _rv(): string {
@@ -195,6 +195,7 @@ export function build_bootstrap(params: {
   version            : string
   heartbeat_interval : number
   script_name       ?: string
+  preinit_code      ?: string
   flags_src          : {
     ffa_mode       : boolean
     dev_consoles   : boolean
@@ -207,7 +208,8 @@ export function build_bootstrap(params: {
 }): string {
 
   const { script_uuid, project_id, app_url, version, heartbeat_interval, flags_src } = params
-  const script_name = params.script_name ?? ''
+  const script_name  = params.script_name ?? ''
+  const preinit_code = params.preinit_code ?? ''
 
   const secret      = req_secret('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
   // - v2 slot cipher key: 64-hex, derived from BOOTSTRAP_SECRET, baked into the loader via             - \\
@@ -353,12 +355,25 @@ export function build_bootstrap(params: {
   // - ciphertext string, NO `__script_name=` key) so a dumped _7sync exposes neither the field name    - \\
   // - nor the value — it looks like just another token. v1 → legacy named string field. either way    - \\
   // - positional slots (1..20) + HMAC slot 21 are unchanged so old loaders keep working.                - \\
+  // - slot 22 (script_name) + slot 23/24 (LGS_INIT pre-init) are positional trailers NOT covered by the - \\
+  // - 1..20 HMAC. v2 → AK1-encrypted anonymous strings (look like tokens); v1 → named fields. pre-init  - \\
+  // - is emitted ONLY when present + v2 + LUA_AEGIS_PREINIT=1, and carries its OWN keyed HMAC (slot 24)  - \\
+  // - so the loader verifies it before running — AK1's 16-bit checksum is too weak to gate executable    - \\
+  // - code. absent pre-init → trailer byte-identical to the script_name-only form; slot-21 HMAC untouched. - \\
+  let __trailer = __v2
+    ? `,"${ak1_encrypt(script_name, __cipher_key)}"`
+    : `,__script_name="${_lua_escape(script_name)}"`
+
+  if (preinit_code.length > 0 && __v2 && preinit_enabled()) {
+    const __pi_ct  = ak1_encrypt(preinit_code, __cipher_key)
+    const __pi_sig = createHmac('sha256', __master_key_buf).update(__pi_ct).digest('hex')
+    __trailer += `,"${__pi_ct}","${__pi_sig}"`        // - slot 23 = pre-init AK1 ct · slot 24 = keyed HMAC sig - \\
+  }
+
   const bsdata = [
     ...__bsdata_lua_repr,
     `"${__bsdata_hmac}"`,                              // - slot 21: bsdata HMAC; loader verifies in __validate_bsdata - \\
-  ].join(',') + (__v2
-    ? `,"${ak1_encrypt(script_name, __cipher_key)}"`
-    : `,__script_name="${_lua_escape(script_name)}"`)
+  ].join(',') + __trailer
 
   // - no key embed — user sets script_key global before loadstring; FFA generates key in luaegisinit - \\
   // - DEV: when a dev_token is passed (operator dev snippet via v4 ?dev=1&t=), the bootstrap fetches  - \\

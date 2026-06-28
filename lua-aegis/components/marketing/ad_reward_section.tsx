@@ -73,12 +73,22 @@ export function MarketingAdRewardSection() {
 
           {/* !!! LIVE CYCLING DECK — BEHIND the headline. NO mask / NO overflow clip on this wrapper —      !!! */}
           {/* !!! the headline stays readable via its own text drop-shadow, so NOTHING in the deck is clipped. !!! */}
-          <div
-            ref       ={__preview_ref}
-            className ="-mt-2 sm:-mt-4 lg:-mt-6"
+          {/* !!! scroll reveal: spring scale + blur lift, one-shot — matches the Users/Management sections.    !!! */}
+          <motion.div
+            ref         ={__preview_ref}
+            initial     ={{ opacity: 0, scale: 0.94, y: 60, filter: 'blur(14px)' }}
+            whileInView ={{ opacity: 1, scale: 1,    y: 0,  filter: 'blur(0px)' }}
+            viewport    ={__viewport}
+            transition  ={{
+              opacity : { duration: 0.7,  ease: __ease_out_expo },
+              scale   : { type: 'spring', stiffness: 90, damping: 18, mass: 0.9 },
+              y       : { type: 'spring', stiffness: 60, damping: 18, mass: 0.9 },
+              filter  : { duration: 0.85, ease: __ease_out_expo },
+            }}
+            className   ="-mt-2 will-change-transform sm:-mt-4 lg:-mt-6"
           >
             {__mount_preview ? <AdRewardPreview /> : <div className="w-full aspect-[1480/856]" />}
-          </div>
+          </motion.div>
 
           {/* !!! BACKDROP — dissolves the deck's top-right CORNER to black behind the headline (the same   !!! */}
           {/* !!! look Users/Management get from masking their image), but as an OVERLAY over the deck. z-10: !!! */}

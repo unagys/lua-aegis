@@ -2,7 +2,7 @@
 
 import { motion }              from 'motion/react'
 import { WindowsIcon, AppleIcon, MacosIcon, AndroidIcon } from '@/components/marketing/brand_icons'
-import { MARKETING_ANALYTICS } from '@/lib/marketing_content'
+import { MARKETING_ANALYTICS, type MarketingStatIcon, type MarketingAnalyticsStat } from '@/lib/marketing_content'
 import { cn }                  from '@/lib/utils'
 
 // - section 5 — "see what's running, from every angle" pitch. composition mirrors sections 3 + 4: - \\
@@ -85,6 +85,44 @@ const __chart_fill  = `${__chart_curve} L 1188 360 L 0 360 Z`
 // - radial mask anchored at (0%, 0%) — knocks out the chart's top-left corner so the headline reads - \\
 // -  on pure-black instead of dim grid lines.                                                          - \\
 const __chart_mask = 'radial-gradient(ellipse 70% 60% at 0% 0%, transparent 35%, rgba(0,0,0,0.4) 65%, black 90%)'
+
+/**
+ * @description compact icon row for a stat cell — game / executor logos as rounded app-icon tiles,
+ *   or country flags as circles. each mark sits over a blurred, scaled duplicate of itself so the
+ *   glow takes the logo's own color, mirroring the dashboard top-games row ("back glow").
+ * @param {MarketingStatIcon[]} icons - logos / flags to render, in order
+ * @param {'tile' | 'circle'} shape - 'tile' → rounded square (logos), 'circle' → flags
+ * @param {boolean} framed - true → subtle tile surface + ring; false → bare mark + glow only
+ * @returns {JSX.Element}
+ */
+function StatLogoRow({ icons, shape, framed }: { icons: MarketingStatIcon[]; shape: 'tile' | 'circle'; framed: boolean }) {
+
+  const radius = shape === 'circle' ? 'rounded-full' : 'rounded-md'
+
+  return (
+    <span
+      className ="mt-1 flex items-center gap-1.5 sm:gap-2"
+      aria-label={icons.map(icon => icon.alt).join(', ')}
+    >
+      {icons.map(icon => (
+        <span key={icon.src} className="relative size-[18px] shrink-0 sm:size-[22px]" title={icon.alt}>
+          {/* - blurred + scaled duplicate behind → colored back-glow, same trick as the dashboard. - */}
+          <img
+            src        ={icon.src}
+            alt        =""
+            aria-hidden ="true"
+            className  ={cn('absolute inset-0 size-full scale-110 object-cover opacity-60 blur-[5px]', radius)}
+          />
+          {/* - crisp mark. framed → subtle tile so mixed backgrounds read as one set; bare → icon only. - */}
+          <span className={cn('relative block size-full overflow-hidden', radius, framed && 'bg-white/[0.06] ring-1 ring-white/10')}>
+            <img src={icon.src} alt={icon.alt} loading="lazy" className="size-full object-cover" />
+          </span>
+        </span>
+      ))}
+    </span>
+  )
+
+}
 
 /**
  * @description landing-page section 5 — analytics chart with stats grid
@@ -268,7 +306,7 @@ export function MarketingAnalyticsSection() {
         {/* !!! 4-UP STATS GRID !!! */}
 
         <div className="mt-14 grid grid-cols-2 gap-x-6 gap-y-8 border-t border-white/6 pt-8 sm:mt-20 sm:grid-cols-4 sm:gap-x-8 lg:mt-24">
-          {stats.map((stat, idx) => (
+          {stats.map((stat: MarketingAnalyticsStat, idx: number) => (
             <motion.div
               key         ={stat.label}
               initial     ={{ opacity: 0, y: 14, filter: 'blur(3px)' }}
@@ -291,6 +329,10 @@ export function MarketingAnalyticsSection() {
                   <MacosIcon   className="size-[18px]" />
                   <AndroidIcon className="size-[19px]" />
                 </span>
+              ) : stat.kind === 'logos' && stat.icons ? (
+                <StatLogoRow icons={stat.icons} shape="tile" framed={stat.framed ?? true} />
+              ) : stat.kind === 'flags' && stat.icons ? (
+                <StatLogoRow icons={stat.icons} shape="circle" framed />
               ) : (
                 <span
                   className ={cn('text-xl sm:text-2xl', stat.color_class)}

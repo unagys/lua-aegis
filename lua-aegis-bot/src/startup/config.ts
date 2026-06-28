@@ -85,6 +85,8 @@ export const cfg = {
   // - optional Discord channel for error reports; unset → console-only logging - \\
   error_log_channel_id: optional_env('ERROR_LOG_CHANNEL_ID', ''),
 
+  // - ticket system settings live in src/shared/config/ticket.cfg (see ticket.config.ts), not env - \\
+
   // - dev mode - \\
   is_dev              : process.env.NODE_ENV === 'development',
 

@@ -76,12 +76,24 @@ export const MARKETING_AD_REWARD = {
 
 // !!! ANALYTICS (section 5) !!! \\
 
+// - one logo/flag entry inside an icon-row stat cell. `src` is a public-path asset. - \\
+export interface MarketingStatIcon {
+  src: string
+  alt: string
+}
+
 export interface MarketingAnalyticsStat {
   label      : string
-  value      : string
   color_class: string
-  // - 'platforms' → render OS icons (Windows / macOS / iOS / Android) instead of the value text. - \\
-  kind?      : 'platforms'
+  // - text value for the default cell. omitted on icon-row cells. - \\
+  value?     : string
+  // - cell render mode. default → text value. 'platforms' → OS glyphs.                  - \\
+  // -  'logos' → rounded app-icon tiles (games / executors). 'flags' → circular flags.   - \\
+  kind?      : 'platforms' | 'logos' | 'flags'
+  // - icon set for the 'logos' / 'flags' kinds, rendered with a dashboard-style back-glow. - \\
+  icons?     : MarketingStatIcon[]
+  // - 'logos' cells default to a framed tile. set false for bare marks (icon + glow only). - \\
+  framed?    : boolean
 }
 
 export const MARKETING_ANALYTICS = {
@@ -92,11 +104,30 @@ export const MARKETING_ANALYTICS = {
   axis: ['60 days ago', '30 days ago', 'Today'],
 
   // - 4 dimensions surfaced in the dashboard. labels stay product-honest about what's rendered. - \\
+  // -  cells 2-4 showcase real game / executor / region marks instead of placeholder text.       - \\
   stats: [
-    { label: 'Device Split',   value: 'Desktop / Mobile',   color_class: 'text-white', kind: 'platforms' },
-    { label: 'Top Games',      value: 'Top 10',        color_class: 'text-emerald-400'  },
-    { label: 'Top Executors',  value: 'Top 10',        color_class: 'text-violet-400'   },
-    { label: 'Top Regions',    value: 'Top 10',  color_class: 'text-amber-400'   },
+    { label: 'Device Split',   color_class: 'text-white',        value: 'Desktop / Mobile', kind: 'platforms' },
+    { label: 'Top Games',      color_class: 'text-emerald-400',  kind: 'logos', icons: [
+      { src: '/assets/marketing/games/bloxfruits.png',   alt: 'Blox Fruits'           },
+      { src: '/assets/marketing/games/fishit.png',       alt: 'Fish It'               },
+      { src: '/assets/marketing/games/growagarden.png',  alt: 'Grow a Garden'         },
+      { src: '/assets/marketing/games/sailorpiece.png',  alt: 'Sailor Piece'          },
+      { src: '/assets/marketing/games/cdid.png',         alt: 'Car Driving Indonesia' },
+    ] },
+    { label: 'Top Executors',  color_class: 'text-violet-400',   kind: 'logos', framed: false, icons: [
+      { src: '/assets/marketing/executors/potassium.png', alt: 'Potassium' },
+      { src: '/assets/marketing/executors/wave.png',      alt: 'Wave'      },
+      { src: '/assets/marketing/executors/delta.png',     alt: 'Delta'     },
+      { src: '/assets/marketing/executors/volt_icon.svg', alt: 'Volt'      },
+      { src: '/assets/marketing/executors/codex.png',     alt: 'Codex'     },
+    ] },
+    { label: 'Top Regions',    color_class: 'text-amber-400',    kind: 'flags', icons: [
+      { src: '/assets/marketing/flags/id.svg', alt: 'Indonesia'     },
+      { src: '/assets/marketing/flags/us.svg', alt: 'United States' },
+      { src: '/assets/marketing/flags/kr.svg', alt: 'South Korea'   },
+      { src: '/assets/marketing/flags/sg.svg', alt: 'Singapore'     },
+      { src: '/assets/marketing/flags/br.svg', alt: 'Brazil'        },
+    ] },
   ] satisfies MarketingAnalyticsStat[],
 }
 
@@ -149,8 +180,8 @@ export const MARKETING_PRICING = {
     {
       name         : 'Starter',
       description  : 'Solo creators putting their first script out.',
-      price_usd    : 7,
-      price_idr    : 'Rp 115K',
+      price_usd    : 5,
+      price_idr    : 'Rp 79K',
       highlighted  : false,
       inherits_from: null,
       cta_label    : 'Start with Starter',
@@ -168,8 +199,8 @@ export const MARKETING_PRICING = {
     {
       name         : 'Pro',
       description  : 'Developers running a growing catalog.',
-      price_usd    : 15,
-      price_idr    : 'Rp 245K',
+      price_usd    : 11,
+      price_idr    : 'Rp 179K',
       highlighted  : false,
       inherits_from: 'Everything in Starter, plus:',
       cta_label    : 'Upgrade to Pro',
@@ -188,8 +219,8 @@ export const MARKETING_PRICING = {
     {
       name         : 'Pro+',
       description  : 'Studios with paying customers and a real community.',
-      price_usd    : 29,
-      price_idr    : 'Rp 475K',
+      price_usd    : 22,
+      price_idr    : 'Rp 359K',
       highlighted  : true,
       inherits_from: 'Everything in Pro, plus:',
       cta_label    : 'Upgrade to Pro+',
@@ -206,8 +237,8 @@ export const MARKETING_PRICING = {
     {
       name         : 'Max',
       description  : 'Studios pushing serious traffic every day.',
-      price_usd    : 59,
-      price_idr    : 'Rp 965K',
+      price_usd    : 45,
+      price_idr    : 'Rp 735K',
       highlighted  : false,
       inherits_from: 'Everything in Pro+, plus:',
       cta_label    : 'Get Max',

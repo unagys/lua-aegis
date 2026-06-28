@@ -69,10 +69,11 @@ function _luau_wasm_path(): string {
 }
 
 /**
- * @description init web-tree-sitter + load the Luau grammar once, returning a ready parser.
+ * @description init web-tree-sitter + load the Luau grammar once, returning a ready parser. exported so
+ *   preinit_extract.ts reuses the SAME singleton (one WASM init per process — KISS/DRY).
  * @returns {Promise<Parser>} a Luau-configured tree-sitter parser (shared singleton)
  */
-async function _get_parser(): Promise<Parser> {
+export async function get_luau_parser(): Promise<Parser> {
 
   if (__luau_parser) return __luau_parser
   if (!__init_promise) {
@@ -264,7 +265,7 @@ function _decode_literal(raw: string): Buffer | null {
  */
 export async function weave_source(source: string, weave_key_hex: string): Promise<weave_result> {
 
-  const parser = await _get_parser()
+  const parser = await get_luau_parser()
   const tree   = parser.parse(source)
   if (!tree || tree.rootNode.hasError) {
     return { woven: source, did_weave: false, count: 0, total: 0, reason: 'luau_parse_error' }

@@ -307,7 +307,7 @@ export async function script_set_status(
 export async function script_update(
   script_id : string,
   project_id: string,
-  patch     : Partial<Pick<script_row, 'name' | 'ffa_mode' | 'dev_consoles' | 'heartbeat' | 'fast_mode'>>,
+  patch     : Partial<Pick<script_row, 'name' | 'ffa_mode' | 'dev_consoles' | 'heartbeat' | 'fast_mode' | 'preinit_code'>>,
 ): Promise<script_row> {
 
   // - fetch current version to increment - \\

@@ -7,7 +7,7 @@
     "node": ">=20.0.0"
   },
   "scripts": {
-    "build": "tsc && tsc-alias",
+    "build": "tsc && tsc-alias && mkdir -p dist/shared/config && cp src/shared/config/*.cfg dist/shared/config/",
     "start": "node -r module-alias/register dist/startup/index.js",
     "dev": "NODE_ENV=development nodemon --exec 'ts-node -r tsconfig-paths/register src/startup/index.ts' --ext ts"
   },

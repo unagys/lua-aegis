@@ -148,6 +148,12 @@ lua_aegis.config = {
     key_length         = 32,
     dev_mode           = false,  -- - true = skip anti_tamper / unhook / tracing. MUST be false in prod. - \\
 
+    -- - dev-zone advisory saklar. true (default) = hook ke fungsi biasa (bit32/tostring/type/setmetatable) - \\
+    -- - cuma DICATET ke telemetry, GAK banned (anti false-ban farming). real protection (loadstring/ak1/    - \\
+    -- - swap _G/end-to-end self-test) tetep hard-kick. set FALSE = balik perilaku lama (dev-zone hook =     - \\
+    -- - hard ban) buat emergency revert; butuh rebuild loader.                                               - \\
+    devzone_advisory   = true,
+
     -- - weave env-logger LEAK kill-switch. true (default) = publish woven decoder __uw to getgenv/_G  - \\
     -- - for LEGACY woven bodies. set FALSE at cutover — only after local-__uw wrapper canaried AND all - \\
     -- - woven scripts re-uploaded — to close the leak. flipping false too early bricks legacy woven.    - \\
@@ -162,6 +168,9 @@ lua_aegis.config = {
 
 -- !!! sealed dev_mode — captured once as upvalue, so a mid-session flip can't disable anti_tamper. !!! \
 local __sealed_dev_mode = (lua_aegis.config.dev_mode == true)
+
+-- !!! sealed dev-zone advisory saklar — upvalue so a runtime flip can't turn dev-zone hooks back into bans. !!! \
+local __sealed_devzone_advisory = (lua_aegis.config.devzone_advisory ~= false)
 
 -- !!! sealed weave-publish kill-switch — upvalue, same as dev_mode; runtime flip can't re-open leak. !!! \
 local __sealed_weave_publish = (lua_aegis.config.weave_publish_global ~= false)
@@ -2454,70 +2463,11 @@ lua_aegis.security.anti_tamper = function(__fast, __light)
         end
     end
 
-    -- - basic sanity probes removed: subsumed by the extended probes below (superset via stdlib       - \
-    -- - snapshot — swap:*_table guarantees live==snapshot) + the table.insert/concat round-trip later. - \
-
-    -- - extended math probes — catches function-level hooks that pass type check - \
-    if stdlib.math.abs(-42)        ~= 42    then return false, 'math_abs_hooked'   end
-    if stdlib.math.floor(7.999)    ~= 7     then return false, 'math_floor_hooked' end
-    if stdlib.math.ceil(7.001)     ~= 8     then return false, 'math_ceil_hooked'  end
-    if stdlib.math.min(5, 3, 7)    ~= 3     then return false, 'math_min_hooked'   end
-    if stdlib.math.max(5, 3, 7)    ~= 7     then return false, 'math_max_hooked'   end
-    if stdlib.math.huge            <= 1e300 then return false, 'math_huge_hooked'  end
-
-    -- - extended bit32 probes - \
-    if stdlib.bit32.band(0xff00, 0x00ff) ~= 0    then return false, 'bit32_band_hooked'   end
-    if stdlib.bit32.bor (0x0f0,  0x00f)  ~= 0xff then return false, 'bit32_bor_hooked'    end
-    if stdlib.bit32.bxor(0xa,    0xf)    ~= 5    then return false, 'bit32_bxor_hooked'   end
-    if stdlib.bit32.lshift(1, 8)         ~= 256  then return false, 'bit32_lshift_hooked' end
-    if stdlib.bit32.rshift(256, 4)       ~= 16   then return false, 'bit32_rshift_hooked' end
-
-    -- - extended string probes — round-trip + format. only the functions used by the AK1 cipher - \
-    -- - and base64/JSON path are probed; match/gmatch are skipped (cipher doesn't touch them).    - \
-    if stdlib.string.byte('A')              ~= 65       then return false, 'string_byte_hooked'    end
-    if stdlib.string.char(65, 66, 67)       ~= 'ABC'    then return false, 'string_char_hooked'    end
-    if stdlib.string.sub('aegis', 1, 3)     ~= 'aeg'    then return false, 'string_sub_hooked'     end
-    if stdlib.string.upper('aegis')         ~= 'AEGIS'  then return false, 'string_upper_hooked'   end
-    if stdlib.string.lower('AEGIS')         ~= 'aegis'  then return false, 'string_lower_hooked'   end
-    if stdlib.string.reverse('aegis')       ~= 'sigea'  then return false, 'string_reverse_hooked' end
-    if stdlib.string.rep('ab', 3)           ~= 'ababab' then return false, 'string_rep_hooked'     end
-    if stdlib.string.format('%d:%s', 7, 'x') ~= '7:x'    then return false, 'string_format_hooked'  end
-    if stdlib.string.format('%x', 255)      ~= 'ff'     then return false, 'string_format_hooked'  end
-    if stdlib.string.find('aegis', 'gi', 1, true) ~= 3 then return false, 'string_find_hooked' end
-
-    -- - tostring behavioral probes — catches transformation hooks - \
-    if stdlib.tostring(0)        ~= '0'      then return false, 'tostring_hooked' end
-    if stdlib.tostring(true)     ~= 'true'   then return false, 'tostring_hooked' end
-    if stdlib.tostring(false)    ~= 'false'  then return false, 'tostring_hooked' end
-    if stdlib.tostring(nil)      ~= 'nil'    then return false, 'tostring_hooked' end
-
-    -- - type behavioral probes — every primitive - \
-    if stdlib.type(1)        ~= 'number'   then return false, 'type_hooked' end
-    if stdlib.type(1.5)      ~= 'number'   then return false, 'type_hooked' end
-    if stdlib.type('s')      ~= 'string'   then return false, 'type_hooked' end
-    if stdlib.type(true)     ~= 'boolean'  then return false, 'type_hooked' end
-    if stdlib.type(nil)      ~= 'nil'      then return false, 'type_hooked' end
-    if stdlib.type({})       ~= 'table'    then return false, 'type_hooked' end
-    if stdlib.type(print)    ~= 'function' then return false, 'type_hooked' end
-
-    -- - iteration probes — count expected entries; hook libraries that wrap iterators leak here - \
-    do
-        local __probe_array = { 'a', 'b', 'c' }
-        local __ipairs_count = 0
-        for _ in stdlib.ipairs(__probe_array) do __ipairs_count = __ipairs_count + 1 end
-        if __ipairs_count ~= 3 then return false, 'ipairs_hooked' end
-
-        local __probe_dict = { x = 1, y = 2, z = 3 }
-        local __pairs_count = 0
-        for _ in stdlib.pairs(__probe_dict) do __pairs_count = __pairs_count + 1 end
-        if __pairs_count ~= 3 then return false, 'pairs_hooked' end
-    end
-
-    -- - setmetatable behavioral probe — verify __index actually fires - \
-    do
-        local __probe_t = stdlib.setmetatable({}, { __index = function() return 0xae915 end })
-        if __probe_t.anything ~= 0xae915 then return false, 'setmetatable_hooked' end
-    end
+    -- - DEV-ZONE behavioral probes (math/bit32/string/tostring/type/iteration/setmetatable) MOVED to        - \\
+    -- - lua_aegis.security.advisory_scan(). a transparent dev hook (logging wrapper, anti-cheat bypass) is   - \\
+    -- - NOT a dump threat — any hook that actually CORRUPTS these is still caught HARD by the AK1/base64/    - \\
+    -- - JSON/table/coroutine end-to-end self-tests below. running them here as instant bans false-banned     - \\
+    -- - legit devs mid-farm; advisory_scan reports them to telemetry instead (see devzone_advisory saklar).  - \\
 
     -- - loadstring behavioral probe — catches broken hooks and common dump-to-file wrappers - \
     local loadstring_probe_function, _ = loadstring('return 3 * 7')
@@ -2997,6 +2947,83 @@ lua_aegis.security.anti_tamper = function(__fast, __light)
         if stdlib.type(__test_ct) ~= 'string' or #__test_ct < 34 then return false, 'ak1_encrypt_broken' end
         local __test_back = lua_aegis.ak1.decrypt(__test_ct, __test_key)
         if __test_back ~= __test_pt then return false, 'ak1_roundtrip_corrupted' end
+    end
+
+    return true, nil
+
+end
+
+-- - advisory_scan — DEV-ZONE behavioral probes split out of anti_tamper. catches the PRESENCE of a hook  - \\
+-- - on general stdlib (bit32/string/math/tostring/type/iter/setmetatable), INCLUDING transparent legit    - \\
+-- - hooks (logging wrappers, anti-cheat bypass) that don't corrupt output. NOT a script-dump threat       - \\
+-- - (that's loadstring/ak1 — stays HARD in anti_tamper), so a finding here is routed to telemetry, never  - \\
+-- - an auto-ban (see the advisory routing at the pre-exec site + the devzone_advisory saklar). a hook      - \\
+-- - that ACTUALLY corrupts cipher/encode is still hard-killed by the AK1/base64/JSON self-tests in         - \\
+-- - anti_tamper. returns (true,nil) clean, (false,reason) on first dev-zone anomaly. cheap + deterministic - \\
+-- - → safe to call once at pre-exec (never per-frame, no getgc).                                           - \\
+lua_aegis.security.advisory_scan = function()
+
+    local stdlib = lua_aegis.stdlib
+
+    -- - extended math probes - \
+    if stdlib.math.abs(-42)        ~= 42    then return false, 'math_abs_hooked'   end
+    if stdlib.math.floor(7.999)    ~= 7     then return false, 'math_floor_hooked' end
+    if stdlib.math.ceil(7.001)     ~= 8     then return false, 'math_ceil_hooked'  end
+    if stdlib.math.min(5, 3, 7)    ~= 3     then return false, 'math_min_hooked'   end
+    if stdlib.math.max(5, 3, 7)    ~= 7     then return false, 'math_max_hooked'   end
+    if stdlib.math.huge            <= 1e300 then return false, 'math_huge_hooked'  end
+
+    -- - extended bit32 probes - \
+    if stdlib.bit32.band(0xff00, 0x00ff) ~= 0    then return false, 'bit32_band_hooked'   end
+    if stdlib.bit32.bor (0x0f0,  0x00f)  ~= 0xff then return false, 'bit32_bor_hooked'    end
+    if stdlib.bit32.bxor(0xa,    0xf)    ~= 5    then return false, 'bit32_bxor_hooked'   end
+    if stdlib.bit32.lshift(1, 8)         ~= 256  then return false, 'bit32_lshift_hooked' end
+    if stdlib.bit32.rshift(256, 4)       ~= 16   then return false, 'bit32_rshift_hooked' end
+
+    -- - extended string probes - \
+    if stdlib.string.byte('A')              ~= 65       then return false, 'string_byte_hooked'    end
+    if stdlib.string.char(65, 66, 67)       ~= 'ABC'    then return false, 'string_char_hooked'    end
+    if stdlib.string.sub('aegis', 1, 3)     ~= 'aeg'    then return false, 'string_sub_hooked'     end
+    if stdlib.string.upper('aegis')         ~= 'AEGIS'  then return false, 'string_upper_hooked'   end
+    if stdlib.string.lower('AEGIS')         ~= 'aegis'  then return false, 'string_lower_hooked'   end
+    if stdlib.string.reverse('aegis')       ~= 'sigea'  then return false, 'string_reverse_hooked' end
+    if stdlib.string.rep('ab', 3)           ~= 'ababab' then return false, 'string_rep_hooked'     end
+    if stdlib.string.format('%d:%s', 7, 'x') ~= '7:x'    then return false, 'string_format_hooked'  end
+    if stdlib.string.format('%x', 255)      ~= 'ff'     then return false, 'string_format_hooked'  end
+    if stdlib.string.find('aegis', 'gi', 1, true) ~= 3 then return false, 'string_find_hooked' end
+
+    -- - tostring behavioral probes - \
+    if stdlib.tostring(0)        ~= '0'      then return false, 'tostring_hooked' end
+    if stdlib.tostring(true)     ~= 'true'   then return false, 'tostring_hooked' end
+    if stdlib.tostring(false)    ~= 'false'  then return false, 'tostring_hooked' end
+    if stdlib.tostring(nil)      ~= 'nil'    then return false, 'tostring_hooked' end
+
+    -- - type behavioral probes - \
+    if stdlib.type(1)        ~= 'number'   then return false, 'type_hooked' end
+    if stdlib.type(1.5)      ~= 'number'   then return false, 'type_hooked' end
+    if stdlib.type('s')      ~= 'string'   then return false, 'type_hooked' end
+    if stdlib.type(true)     ~= 'boolean'  then return false, 'type_hooked' end
+    if stdlib.type(nil)      ~= 'nil'      then return false, 'type_hooked' end
+    if stdlib.type({})       ~= 'table'    then return false, 'type_hooked' end
+    if stdlib.type(print)    ~= 'function' then return false, 'type_hooked' end
+
+    -- - iteration probes - \
+    do
+        local __probe_array = { 'a', 'b', 'c' }
+        local __ipairs_count = 0
+        for _ in stdlib.ipairs(__probe_array) do __ipairs_count = __ipairs_count + 1 end
+        if __ipairs_count ~= 3 then return false, 'ipairs_hooked' end
+
+        local __probe_dict = { x = 1, y = 2, z = 3 }
+        local __pairs_count = 0
+        for _ in stdlib.pairs(__probe_dict) do __pairs_count = __pairs_count + 1 end
+        if __pairs_count ~= 3 then return false, 'pairs_hooked' end
+    end
+
+    -- - setmetatable behavioral probe — verify __index actually fires - \
+    do
+        local __probe_t = stdlib.setmetatable({}, { __index = function() return 0xae915 end })
+        if __probe_t.anything ~= 0xae915 then return false, 'setmetatable_hooked' end
     end
 
     return true, nil
@@ -5054,6 +5081,25 @@ lua_aegis.bootstrapper.steps = {
                 return false
             end
             lua_aegis.dev.log('security', 'pre-exec anti_tamper PASSED (or bypassed in dev_mode)')
+
+            -- - DEV-ZONE advisory scan: hook ke fungsi biasa (bit32/string/tostring/type/setmetatable) cuma  - \\
+            -- - DICATET ke telemetry (server log, GAK banned) — anti false-ban farming. saklar               - \\
+            -- - devzone_advisory=false → balik perilaku lama (hard kick + ban). runs once here (post-decrypt  - \\
+            -- - timing = dev/preinit hooks are live), never per-frame. dev_mode short-circuits.               - \\
+            if not __sealed_dev_mode then
+                local __adv_ok, __adv_reason = lua_aegis.security.advisory_scan()
+                if not __adv_ok then
+                    if __sealed_devzone_advisory then
+                        lua_aegis.bootstrapper.__send_kick_report('advisory_hook:' .. stdlib.tostring(__adv_reason), 'dev-zone hook noted', ctx.user_key)
+                    else
+                        lua_aegis.security.feed_troll_if_loadstring(__adv_reason)
+                        lua_aegis.bootstrapper.__send_tamper_report(5, ctx.user_key)
+                        lua_aegis.security.crash_after(1.5)
+                        __sealed_kick_by_key('anti_tamper')
+                        return false
+                    end
+                end
+            end
         end
 
         -- - step 3.5: decrypt cdn blob with cdn_key from /start (base64url output from server). the  - \\
@@ -5892,6 +5938,33 @@ lua_aegis.bootstrapper.run = function()
             __resume = { rt = __v.rt, k = __v.k }
         end
         ctx.stdlib.pcall(function() __lgs_tsk = nil end)
+    end
+
+    -- - LGS_INIT pre-init: developer block delivered as bsdata slot 23 (AK1 ct) + slot 24 (keyed HMAC). - \\
+    -- - runs in its OWN loadstring chunk (global env → CAN set script_key; CANNOT see loader locals)     - \\
+    -- - BEFORE auth, so anti-cheat-bypass / key-UI setup lands before __resolve_user_key (step 2) reads  - \\
+    -- - script_key + before any network. fresh-run ONLY (a resume already ran it on first exec). the sig - \\
+    -- - is VERIFIED before decrypt+run (slot 23 is outside the 1..20 HMAC, and AK1's 16-bit checksum is  - \\
+    -- - too weak to gate executable code) → tampered / absent / unverified slot = silently skipped, never - \\
+    -- - run. the whole attempt is pcall-sealed so a throwing/garbage pre-init never blocks the pipeline.  - \\
+    if not __resume then
+        ctx.stdlib.pcall(function()
+            local __pi_ct  = lua_aegis_bsdata_snapshot[23] or lua_aegis_bsdata_snapshot.__preinit
+            local __pi_sig = lua_aegis_bsdata_snapshot[24] or lua_aegis_bsdata_snapshot.__preinit_sig
+            if ctx.stdlib.type(__pi_ct) == 'string' and #__pi_ct > 0
+                and ctx.stdlib.type(__pi_sig) == 'string'
+                and ctx.stdlib.type(lua_aegis._bs_hmac_hex) == 'function'
+                and lua_aegis.hmac_sha256.eq_ct(lua_aegis._bs_hmac_hex(__pi_ct), __pi_sig) then
+                local __dec    = lua_aegis._bs_decrypt or __bs_dec
+                local __pi_src = __dec(__pi_ct)
+                if ctx.stdlib.type(__pi_src) == 'string' and #__pi_src > 0 then
+                    local __pi_fn = ctx.stdlib.loadstring(__pi_src)
+                    if ctx.stdlib.type(__pi_fn) == 'function' then
+                        ctx.stdlib.pcall(__pi_fn)
+                    end
+                end
+            end
+        end)
     end
 
     if not __sealed_validate_bsdata(ctx)   then return end

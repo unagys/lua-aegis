@@ -2,6 +2,8 @@ import { Client, Collection, GatewayIntentBits } from 'discord.js'
 import { cfg }                                   from '@startup/config'
 import { load_commands }                         from '@discord/handlers/command.handler'
 import { handle_interaction }                    from '@discord/router'
+import { rebuild_from_discord }                  from '@bot/features/tickets/state'
+import { ticket_settings }                       from '@bot/features/tickets/ticket.config'
 import { logger }                                from '@utils'
 import { Command }                               from '@type/command'
 
@@ -11,10 +13,15 @@ type extended_client = Client & {
   commands: Collection<string, Command>
 }
 
-// - intents intentionally minimal. Guilds covers slash-command interactionCreate; this bot has no   - \\
-// - message listeners, so GuildMessages is dropped to shrink the gateway event surface.              - \\
+// - intents: Guilds covers slash-command + button/select/modal interactionCreate. MessageContent is  - \\
+// - privileged and only added when TICKET_TRANSCRIPTS=1 — required to read message text for ticket    - \\
+// - transcripts. enabling it WITHOUT the matching Developer-Portal toggle makes the login fail, so it - \\
+// - stays opt-in.                                                                                      - \\
 const client = new Client({
-  intents: [GatewayIntentBits.Guilds],
+  intents: [
+    GatewayIntentBits.Guilds,
+    ...(ticket_settings.transcripts ? [GatewayIntentBits.MessageContent] : []),
+  ],
 }) as extended_client
 
 client.once('ready', async () => {
@@ -22,6 +29,11 @@ client.once('ready', async () => {
   logger.info('READY', `logged in as ${client.user?.tag}`)
 
   await load_commands(client)
+
+  // - restore open tickets from discord (stateless: threads are the source of truth) - \\
+  await rebuild_from_discord(client).catch(err => {
+    logger.error('TICKETS', `rebuild failed: ${(err as Error).message}`)
+  })
 
   client.user?.setActivity('Lua Aegis', { type: 4 /* Custom */ })
 

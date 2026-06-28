@@ -1,6 +1,10 @@
+'use client'
+
+import { motion } from 'motion/react'
+
 // - hero background: pure-black top → green halftone dot-glow that rises and ENDS at the wave-      - \\
 // - divider line (~80% down), not bleeding to the very bottom. dots fade out toward the top so the   - \\
-// - headline area stays black. fully decorative + static.                                             - \\
+// - headline area stays black. decorative; blooms in once on mount, then fully static.                - \\
 // - PERF: no backdrop-filter — that re-blurs every frame under Lenis smooth-scroll (heavy jank). the   - \\
 // - bottom "blur" is faked with a plain gradient bloom (zero compositor cost), and the whole stack is   - \\
 // - promoted to one GPU layer (translateZ(0)) so scrolling just composites it instead of re-painting.   - \\
@@ -36,6 +40,9 @@ const __bottom_bloom = [
 // - the black base) — fine, the marketing layout is black behind it, so the bottom stays black.        - \\
 const __envelope = 'linear-gradient(to bottom, #000 0%, #000 72%, transparent 86%)'
 
+// - one-shot entrance ease — the glow blooms in, the dot field rises, then everything stays static. - \\
+const __ease: [number, number, number, number] = [0.22, 1, 0.36, 1]
+
 /**
  * @description decorative hero background — green halftone dot-glow that rises and ends at the wave line
  * @returns {JSX.Element}
@@ -58,13 +65,20 @@ export function MarketingHeroBackground() {
       {/* - base - */}
       <div className="absolute inset-0 bg-black" />
 
-      {/* - ambient green bloom - */}
-      <div className="absolute inset-0" style={{ background: __glow, opacity: 0.55 }} />
+      {/* - ambient green bloom — scales + fades in on mount (transform/opacity only, no filter cost) - */}
+      <motion.div
+        className   ="absolute inset-0"
+        style       ={{ background: __glow }}
+        initial     ={{ opacity: 0, scale: 1.1 }}
+        animate     ={{ opacity: 0.55, scale: 1 }}
+        transition  ={{ duration: 1.6, ease: __ease, delay: 0.1 }}
+      />
 
-      {/* - halftone dots: the dot field shown only through the fine grid mask - */}
-      <div
-        className ="absolute inset-0"
-        style     ={{
+      {/* - halftone dots: the dot field shown only through the fine grid mask. rises + fades in on - */}
+      {/* -  mount; the y-translate moves the already-masked layer as a unit (mask never re-rasters). - */}
+      <motion.div
+        className   ="absolute inset-0"
+        style       ={{
           background        : __dot_field,
           WebkitMaskImage   : __dot_mask,
           maskImage         : __dot_mask,
@@ -73,10 +87,19 @@ export function MarketingHeroBackground() {
           WebkitMaskPosition: 'center',
           maskPosition      : 'center',
         }}
+        initial     ={{ opacity: 0, y: 28 }}
+        animate     ={{ opacity: 1, y: 0 }}
+        transition  ={{ duration: 1.7, ease: __ease, delay: 0.25 }}
       />
 
       {/* - faked bloom right at the cut line - */}
-      <div className="absolute inset-0" style={{ background: __bottom_bloom }} />
+      <motion.div
+        className   ="absolute inset-0"
+        style       ={{ background: __bottom_bloom }}
+        initial     ={{ opacity: 0 }}
+        animate     ={{ opacity: 1 }}
+        transition  ={{ duration: 1.6, ease: __ease, delay: 0.4 }}
+      />
 
     </div>
   )

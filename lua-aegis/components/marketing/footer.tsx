@@ -14,21 +14,23 @@ import { MARKETING_FOOTER }                  from '@/lib/marketing_content'
 // - this is the heavy "landing only" footer. other marketing pages (legal, pricing) use the lighter      - \\
 // -  MarketingFooterMini instead — see components/marketing/footer_mini.tsx.                              - \\
 // -                                                                                                        - \\
-// - the mesh is built from layered static radial gradients (cheap, no runtime cost) plus a couple of     - \\
-// -  blurred emerald blobs for organic depth. lower-center stays darker so the footer text reads.         - \\
+// - the mesh is built entirely from layered static radial gradients — cheap, no runtime cost, and no     - \\
+// -  blur filter, so nothing re-rasterizes while the card's reveal animation runs. lower-center stays     - \\
+// -  darker so the footer text reads.                                                                     - \\
 
 const __viewport = { once: true, amount: 0.25 } as const
 const __ease     : [number, number, number, number] = [0.22, 1, 0.36, 1]
 
-// - emerald gradient mesh. layered radial gradients only — soft by nature, no blur cost. the near-white - \\
-// -  highlight (top-right) + saturated emerald pool (left) echo the reference, recolored to brand. the   - \\
-// -  dark lower-center pool keeps the footer text legible.                                                - \\
+// - emerald gradient mesh. layered radial gradients only — soft by nature, no blur cost. each layer  - \\
+// -  carries an extra mid stop so the fades ramp smoothly (no banding), and the top-right highlight +  - \\
+// -  left emerald pool now bake in the glow the two blurred blobs used to add. dark lower-center pool   - \\
+// -  keeps the footer text legible.                                                                     - \\
 const __mesh_background =
-  'radial-gradient(48% 55% at 80% 16%, rgba(209,250,229,0.55) 0%, transparent 62%),' +
-  'radial-gradient(55% 60% at 16% 26%, rgba(16,185,129,0.50) 0%, transparent 66%),' +
-  'radial-gradient(50% 50% at 50% 30%, rgba(52,211,153,0.32) 0%, transparent 70%),' +
-  'radial-gradient(85% 75% at 50% 92%, rgba(2,12,9,0.92) 0%, transparent 72%),' +
-  'radial-gradient(120% 120% at 50% 38%, rgba(6,60,44,0.95) 0%, #03100b 100%)'
+  'radial-gradient(50% 56% at 82% 14%, rgba(209,250,229,0.55) 0%, rgba(209,250,229,0.20) 40%, transparent 68%),' +
+  'radial-gradient(56% 62% at 14% 24%, rgba(16,185,129,0.50) 0%, rgba(16,185,129,0.18) 42%, transparent 72%),' +
+  'radial-gradient(52% 52% at 50% 30%, rgba(52,211,153,0.30) 0%, rgba(52,211,153,0.11) 46%, transparent 74%),' +
+  'radial-gradient(88% 78% at 50% 92%, rgba(2,12,9,0.92) 0%, rgba(2,12,9,0.50) 50%, transparent 76%),' +
+  'radial-gradient(120% 120% at 50% 38%, rgba(6,60,44,0.95) 0%, rgba(4,40,29,0.97) 46%, #03100b 100%)'
 
 /**
  * @description landing-page closing card — merged final CTA + footer on an emerald gradient mesh
@@ -49,13 +51,6 @@ export function MarketingFooter() {
         className   ="relative isolate mx-auto max-w-6xl overflow-hidden rounded-[40px] border border-white/[0.08]"
         style       ={{ background: __mesh_background }}
       >
-
-        {/* - extra organic depth: two soft blurred emerald blobs over the base mesh. kept light on blur - */}
-        {/* -  radius so they're cheap to paint (the mesh already carries most of the glow).             - */}
-        <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10">
-          <div className="absolute -left-20 top-0 size-56 rounded-full bg-emerald-400/25 blur-[60px]" />
-          <div className="absolute right-8 top-[-48px] size-56 rounded-full bg-emerald-100/30 blur-[64px]" />
-        </div>
 
         <div className="px-7 py-9 sm:px-12 sm:py-11 lg:px-16">
 

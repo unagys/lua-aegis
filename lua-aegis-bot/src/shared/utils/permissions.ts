@@ -87,3 +87,19 @@ export async function require_admin(
   return false
 
 }
+
+/**
+ * @description true when the member is staff: Administrator always counts, otherwise they must hold
+ *   the configured staff role. pass a FRESHLY-fetched member (await guild.members.fetch(id)) so the
+ *   role set is current — `.roles.cache` is the only discord.js API to test a single role, and it is
+ *   authoritative right after a fetch.
+ * @param {GuildMember} member
+ * @param {string} staff_role_id - empty string disables the role path (admins still pass)
+ * @returns {boolean}
+ */
+export function is_staff(member: GuildMember, staff_role_id: string): boolean {
+
+  if (member.permissions.has(PermissionFlagsBits.Administrator)) return true
+  return staff_role_id ? member.roles.cache.has(staff_role_id) : false
+
+}

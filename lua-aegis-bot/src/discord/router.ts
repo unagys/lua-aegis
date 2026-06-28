@@ -1,6 +1,7 @@
 import { Client, Collection, Interaction, MessageFlags } from 'discord.js'
 import { Command }                                       from '@type/command'
 import { component, theme, log_error }                   from '@utils'
+import { handle_ticket_interaction }                     from '@bot/features/tickets/ticket.dispatch'
 
 // - interaction router, all commands dispatched from here - \\
 
@@ -21,6 +22,13 @@ export async function handle_interaction(
   interaction: Interaction,
   client     : extended_client,
 ): Promise<void> {
+
+  // - ticket buttons / selects / modals route to the ticket module (its own try/catch inside) - \\
+  if (interaction.isButton() || interaction.isStringSelectMenu()
+      || interaction.isUserSelectMenu() || interaction.isModalSubmit()) {
+    if (interaction.customId.startsWith('ticket:')) await handle_ticket_interaction(interaction, client)
+    return
+  }
 
   if (!interaction.isChatInputCommand()) return
 

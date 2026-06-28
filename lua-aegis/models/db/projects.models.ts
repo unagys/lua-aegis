@@ -72,6 +72,10 @@ export interface script_row {
   // - for it (leak closed). false = legacy getgenv-bridge blob → loader still publishes (no break)    - \\
   // - until re-upload. DB column DEFAULT false; set true by obfuscate_and_store when weaving w/ flag. - \\
   weave_local_uw       : boolean
+  // - LGS_INIT pre-init: developer-authored Luau extracted from the TOP of the uploaded source. runs   - \\
+  // - BEFORE loader auth (anti-cheat bypass / key UI), delivered as a bsdata slot + loadstring'd by the - \\
+  // - loader at run() start. NEVER woven/wrapped/obfuscated. '' = none. DB column NOT NULL DEFAULT ''.   - \\
+  preinit_code         : string
   // - script-wide scheduled restart (independent of session count). per-session metadata.kick_at - \\
   // - is still written for runtime enforcement; this is the dashboard's source of truth.          - \\
   scheduled_restart_at : number | null

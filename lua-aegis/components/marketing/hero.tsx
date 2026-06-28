@@ -149,7 +149,7 @@ export function MarketingHero() {
               visible : { opacity: 1, transition: { staggerChildren: 0.085, delayChildren: 0.05 } },
             }}
             className  ="mt-6 max-w-xl font-normal text-5xl text-white sm:mt-8 sm:text-6xl md:text-7xl lg:mt-16"
-            style      ={{ letterSpacing: '-2px', lineHeight: 1.05, perspective: 800 }}
+            style      ={{ letterSpacing: '-2px', lineHeight: 0.95, perspective: 800 }}
           >
             {__headline_words.map((word, i) => (
               <motion.span
@@ -214,7 +214,7 @@ export function MarketingHero() {
                 className ="group inline-flex h-9 items-center gap-1.5 rounded-full bg-white px-4 text-sm font-medium text-black transition-colors hover:bg-white/90"
               >
                 <span className="text-nowrap">{MARKETING_HERO.primary.label}</span>
-                <ArrowRight size={13} color="currentColor" weight="Bold" className="transition-transform group-hover:translate-x-0.5" />
+                <ArrowRight size={13} color="currentColor" weight="Linear" className="transition-transform group-hover:translate-x-0.5" />
               </Link>
             </motion.div>
 
