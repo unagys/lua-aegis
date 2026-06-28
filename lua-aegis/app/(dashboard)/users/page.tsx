@@ -1102,7 +1102,14 @@ export default function UsersPage() {
     return users.filter(u => {
       if (u.project_uuid !== project_uuid)                                                return false
       if (f !== 'all' && u.status !== f)                                                 return false
-      if (q && !u.display_name.toLowerCase().includes(q) && !u.discord_id.includes(q))  return false
+      // - match the same columns the server search hits (discord + key + note). without script_key   - \\
+      // - here, reward/unclaimed keys (empty discord fields) get dropped client-side even though the  - \\
+      // - server returned them — looked like "key exists but dashboard can't find it".                - \\
+      if (q &&
+          !u.display_name.toLowerCase().includes(q) &&
+          !u.discord_id.toLowerCase().includes(q) &&
+          !u.script_key.toLowerCase().includes(q) &&
+          !(u.note ?? '').toLowerCase().includes(q))                                      return false
       return true
     })
   }
