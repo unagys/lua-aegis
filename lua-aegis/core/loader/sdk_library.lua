@@ -28,10 +28,12 @@ local sync_constant = {
 local __the_script_id = ""
 
 -- - sync state: clock offset (server_time - os.time()) so signed timestamps survive a skewed -- \\
--- - executor clock. resolved once, lazily.                                                    -- \\
+-- - executor clock. resolved lazily; __clock_synced flips true only once we actually applied  -- \\
+-- - a server time, so a failed sync never poisons the offset for the rest of the run.          -- \\
 local __clock_offset = 0
 local __picked_node  = ""
 local __did_sync     = false
+local __clock_synced = false
 
 local sync_function = {}
 
@@ -160,16 +162,19 @@ end
 -- - never breaks because of sync.                                                                    -- \\
 sync_function.get_em_synced = function(__the_plug)
   if __did_sync then return end
-  __did_sync = true
   local __synced = sync_function.we_syncin_it(__the_plug)
+  -- - transport/parse failure: DON'T latch — leave __did_sync false so the next call retries. a    -- \\
+  -- - single failed sync must not lock the offset to 0 (skewed clock) for the whole execution.     -- \\
   if type(__synced) ~= "table" then return end
   if tonumber(__synced.st) then
     __clock_offset = tonumber(__synced.st) - os.time()
+    __clock_synced = true
   end
   if type(__synced.nodes) == "table" and #__synced.nodes > 0 then
     local __pick = sync_function.gate_node(__synced.nodes[math.random(1, #__synced.nodes)])
     if __pick then __picked_node = __pick end
   end
+  __did_sync = true
 end
 
 -- - base url for check_key: the validated regional node if we picked one, else home_base. -- \\
@@ -193,16 +198,10 @@ sync_function.we_checkin_the_key = sync_function.keep_it_lowkey(function(__key_t
 
   local __clean_key = tostring(__key_they_gave or "")
   local __clean_sid = tostring(__the_script_id)
-  local __right_now = tostring(os.time() + __clock_offset)
-  local __headers   = {
-    ["_clienttime"] = __right_now,
-    ["_7s"]         = sync_function.cook_the_hash(__clean_key .. "_cfver1.0_" .. __clean_sid .. "_time_" .. __right_now),
-    ["_z"]          = sync_function.cook_the_hash(__clean_sid .. "|" .. __clean_key .. "|" .. __right_now .. "|aegis"),
-  }
-  local __query = sync_constant.path_to_check .. sync_constant.script_id_query .. __clean_sid .. sync_constant.key_query .. __clean_key
+  local __query     = sync_constant.path_to_check .. sync_constant.script_id_query .. __clean_sid .. sync_constant.key_query .. __clean_key
 
   -- - one attempt vs a base url → the server's { code, ... } data table, or a REQUEST_FAILED table. -- \\
-  local function __attempt(__base)
+  local function __attempt(__base, __headers)
     local __it_worked, __the_response = pcall(__the_plug, {
       Url     = __base .. __query,
       Method  = sync_constant.get_method,
@@ -218,13 +217,34 @@ sync_function.we_checkin_the_key = sync_function.keep_it_lowkey(function(__key_t
     return __the_data.data
   end
 
-  -- - geo-nearest node first; on transport failure fall back to home_base so one bad/unreachable    -- \\
-  -- - node never hard-fails the check (the loader does the same).                                    -- \\
-  local __base   = sync_function.where_we_at()
-  local __result = __attempt(__base)
-  if type(__result) == "table" and __result.code == "REQUEST_FAILED" and __base ~= sync_constant.home_base then
-    __result = __attempt(sync_constant.home_base)
+  -- - sign with the CURRENT clock offset (re-derived each send so a fresh sync re-signs cleanly), -- \\
+  -- - then try the geo-nearest node first and fall back to home_base on transport failure.        -- \\
+  local function __sign_and_send()
+    local __right_now = tostring(os.time() + __clock_offset)
+    local __headers   = {
+      ["_clienttime"] = __right_now,
+      ["_7s"]         = sync_function.cook_the_hash(__clean_key .. "_cfver1.0_" .. __clean_sid .. "_time_" .. __right_now),
+      ["_z"]          = sync_function.cook_the_hash(__clean_sid .. "|" .. __clean_key .. "|" .. __right_now .. "|aegis"),
+    }
+    local __base   = sync_function.where_we_at()
+    local __result = __attempt(__base, __headers)
+    if type(__result) == "table" and __result.code == "REQUEST_FAILED" and __base ~= sync_constant.home_base then
+      __result = __attempt(sync_constant.home_base, __headers)
+    end
+    return __result
   end
+
+  local __result = __sign_and_send()
+
+  -- - clock never synced (sync transport failed) + server says INCORRECT → the signature may have    -- \\
+  -- - failed the ±time window on a skewed clock, NOT a wrong key. force one re-sync + retry before    -- \\
+  -- - we trust the verdict. only fires when unsynced, so a genuinely wrong key costs at most 1 retry. -- \\
+  if type(__result) == "table" and __result.code == "KEY_INCORRECT" and not __clock_synced then
+    __did_sync = false
+    sync_function.get_em_synced(__the_plug)
+    if __clock_synced then __result = __sign_and_send() end
+  end
+
   return __result
 end)
 

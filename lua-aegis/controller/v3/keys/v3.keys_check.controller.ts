@@ -22,7 +22,10 @@ import * as env                      from '@/lib/env'
 // -   KEY_VALID | KEY_INCORRECT | KEY_HWID_LOCKED | KEY_EXPIRED | KEY_BANNED                             - \\
 // - always HTTP 200 (except rate-limit/internal) so game:HttpGet doesn't throw on a non-2xx.            - \\
 
-type check_code = 'KEY_VALID' | 'KEY_INCORRECT' | 'KEY_HWID_LOCKED' | 'KEY_EXPIRED' | 'KEY_BANNED'
+// - REQUEST_FAILED is the transient/retryable signal — a lookup hiccup (supabase/PG blip), NOT a    - \\
+// - verdict about the key. the SDK consumer branches on KEY_VALID only, so a transient never reads as - \\
+// - a wrong/expired key. matches the SDK library's own REQUEST_FAILED vocabulary.                     - \\
+type check_code = 'KEY_VALID' | 'KEY_INCORRECT' | 'KEY_HWID_LOCKED' | 'KEY_EXPIRED' | 'KEY_BANNED' | 'REQUEST_FAILED'
 
 interface check_status {
   code    : check_code
@@ -75,7 +78,17 @@ export async function handle_keys_check(req: NextRequest): Promise<NextResponse>
   }
 
   const __floor   = new Promise<void>(r => setTimeout(r, __min_latency_ms))
-  const __status  = await resolve_status(req)
+
+  // - a thrown lookup = transient infra failure (supabase/PG hiccup), never a "key doesn't exist".    - \\
+  // - surface it as a retryable REQUEST_FAILED so a valid key is NEVER reported wrong/expired just     - \\
+  // - because a DB read blipped. still HTTP 200 so game:HttpGet doesn't throw.                          - \\
+  let __status: check_status
+  try {
+    __status = await resolve_status(req)
+  } catch (e) {
+    console.log(`[ - KEYS_CHECK - ] transient lookup failure: ${(e as Error).message}`)
+    __status = { code: 'REQUEST_FAILED', message: 'Auth check temporarily unavailable. Please try again.' }
+  }
   await __floor
 
   return NextResponse.json(models.ok_response(__status), { status: 200, headers: hdrs })
@@ -112,7 +125,9 @@ async function resolve_status(req: NextRequest): Promise<check_status> {
   })
   if (!__signed) return __incorrect
 
-  const script = await projects.script_by_id(script_id).catch(() => null)
+  // - no .catch here: a thrown error is a transient infra failure (bubbles up → REQUEST_FAILED). a    - \\
+  // - genuinely-unknown script returns null (maybeSingle, no error) → uniform KEY_INCORRECT below.    - \\
+  const script = await projects.script_by_id(script_id)
   if (!script) return __incorrect
 
   const __now   = Math.floor(Date.now() / 1000)
@@ -126,8 +141,9 @@ async function resolve_status(req: NextRequest): Promise<check_status> {
     ? await hash.hash_hwid(__exec_fp.fingerprint, env.session_secret()).catch(() => null)
     : null
 
-  // - 1. claimed key (users table). check ban → expiry → HWID lock. - \\
-  const u = await users_dal.user_by_key(script.project_id, key).catch(() => null)
+  // - 1. claimed key (users table). check ban → expiry → HWID lock. a thrown lookup propagates as a   - \\
+  // - transient REQUEST_FAILED — never silently swallowed into a false "incorrect" for a real key.    - \\
+  const u = await users_dal.user_by_key(script.project_id, key)
   if (u) {
 
     if (u.status === 'banned' || (u.ban_until != null && u.ban_until > __now)) {
@@ -155,8 +171,8 @@ async function resolve_status(req: NextRequest): Promise<check_status> {
     }
   }
 
-  // - 2. unclaimed key (unused_keys). valid until claimed; HWID not bound yet. - \\
-  const unclaimed = await unused_keys.unused_get(key, script.project_id).catch(() => null)
+  // - 2. unclaimed key (unused_keys). valid until claimed; HWID not bound yet. thrown = transient. - \\
+  const unclaimed = await unused_keys.unused_get(key, script.project_id)
   if (unclaimed) {
     if (unclaimed.key_expire != null && unclaimed.key_expire < __now) {
       return { code: 'KEY_EXPIRED', message: 'This key has expired.' }
