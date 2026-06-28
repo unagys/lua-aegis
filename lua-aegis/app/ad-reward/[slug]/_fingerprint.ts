@@ -544,12 +544,19 @@ async function __detect_extension_presence(): Promise<{ extensions_present: bool
     const has = (sel: string): boolean => { try { return !!document.querySelector(sel) } catch { return false } }
     const win = (key: string): boolean => key in w && w[key] !== undefined && w[key] !== null
 
-    // !!! 1. ADBLOCKER · bait div with classic ad-block-target classes !!! \\
+    // !!! 1. ADBLOCKER · two baits (div + real adsbygoogle <ins>), read via poll below !!! \\
     const bait = document.createElement('div')
     bait.className = 'adsbox ads ad-banner pub_300x250 textads adsbygoogle ad-placement adsense ad_unit ad-slot'
     bait.style.cssText = 'position:absolute;left:-9999px;top:-9999px;width:100px;height:100px;display:block;'
     bait.innerHTML = '&nbsp;'
     document.body.appendChild(bait)
+
+    // - second bait · the real AdSense <ins class="adsbygoogle"> that EasyList / uBlock cosmetic-hide - \\
+    // - hardest. catches blockers that skip our div's class soup. - \\
+    const bait_ins = document.createElement('ins')
+    bait_ins.className = 'adsbygoogle'
+    bait_ins.style.cssText = 'position:absolute;left:-9999px;top:-9999px;width:100px;height:100px;display:block;'
+    document.body.appendChild(bait_ins)
 
     // !!! 2. PASSWORD MANAGERS · DOM markers + global hooks !!! \\
     if (has('[data-lastpass-icon-root]'))                          tells.push('lastpass')
@@ -650,20 +657,27 @@ async function __detect_extension_presence(): Promise<{ extensions_present: bool
     if (win('uBlockOrigin'))                                        tells.push('ublock_origin_global')
     if (win('AdBlock'))                                             tells.push('adblock_global')
 
-    // - wait for filter rules to process the adblock bait (filter scripts run on DOM mutations) - \\
-    await new Promise<void>(r => setTimeout(r, 250))
+    // - adblocker verdict · POLL both baits up to ~540 ms, early-exit on first hide. the old fixed   - \\
+    // - 250 ms read raced cosmetic-filter timing (uBlock/AdGuard apply on DOM mutation, non-determi- - \\
+    // - nistic) so it often read before the bait was hidden → false negative ("kadang ga work").     - \\
+    const __bait_hidden = (el: HTMLElement): boolean => {
 
-    // - adblocker verdict via the bait div - \\
-    const cs = window.getComputedStyle(bait)
-    const bait_hidden =
-      bait.offsetHeight === 0 ||
-      bait.offsetParent === null ||
-      cs.display === 'none' ||
-      cs.visibility === 'hidden' ||
-      bait.parentNode === null
+      const cs = window.getComputedStyle(el)
+      return el.offsetHeight === 0
+          || el.offsetParent === null
+          || cs.display === 'none'
+          || cs.visibility === 'hidden'
+          || el.parentNode === null
+
+    }
+    let bait_hidden = false
+    for (let i = 0; i < 6 && !bait_hidden; i++) {
+      await new Promise<void>(r => setTimeout(r, 90))
+      bait_hidden = __bait_hidden(bait) || __bait_hidden(bait_ins)
+    }
     if (bait_hidden) tells.push('adblock')
 
-    try { bait.remove() } catch { /* swallow */ }
+    try { bait.remove(); bait_ins.remove() } catch { /* swallow */ }
 
     return {
       extensions_present: tells.length > 0,
@@ -1092,7 +1106,9 @@ export async function compute_fingerprint(): Promise<fingerprint_payload | null>
     }
 
     __cached_payload = payload
-    console.log('[fingerprint] payload', payload)
+    // - dev-only · the full payload exposes every detection tell (ext_diag / us_diag / lies / headless) - \\
+    // - so an attacker reading the prod console gets our whole evasion map. tree-shaken out of prod.    - \\
+    if (process.env.NODE_ENV !== 'production') console.log('[fingerprint] payload', payload)
     return payload
   } catch (e) {
     console.error('[fingerprint] compute failed', e)
