@@ -38,6 +38,24 @@ const __nav_links = [
   { label: 'Docs',      href: '/docs'      },
 ]
 
+/**
+ * @description active-state for a topbar nav link. the "Dashboard" link points at /dashboard but
+ *   represents the whole authenticated app, so it stays selected on every dashboard route (Projects,
+ *   Users, Settings, …) — not just the overview page. reuses __DASHBOARD_DRAWER_PREFIXES (the canonical
+ *   dashboard-route set, defined below) so the two never drift. other links keep plain prefix-match.
+ * @param {string} link_href  - the nav link's href
+ * @param {string} pathname   - current route pathname
+ * @returns {boolean}
+ */
+function is_topbar_link_active(link_href: string, pathname: string): boolean {
+
+  if (link_href === '/dashboard') {
+    return __DASHBOARD_DRAWER_PREFIXES.some((__p) => pathname === __p || pathname.startsWith(`${__p}/`))
+  }
+
+  return pathname.startsWith(link_href)
+}
+
 // - shared spring for the mobile push-drawer (page card + topbar move in lockstep). slightly        - \\
 // - over-damped so it glides to rest with no bounce — smooth + premium, not springy.                - \\
 const __drawer_spring = { type: 'spring' as const, stiffness: 280, damping: 38, mass: 1 }
@@ -177,7 +195,7 @@ export function Navbar() {
                 href={link.href}
                 className={cn(
                   'px-3 py-1.5 rounded-xl text-[13px] font-medium transition-all duration-150',
-                  pathname.startsWith(link.href)
+                  is_topbar_link_active(link.href, pathname)
                     ? 'text-white/85 bg-white/[0.08]'
                     : 'text-white/40 hover:text-white/70 hover:bg-white/[0.04]',
                 )}
@@ -808,7 +826,7 @@ export function Topbar({
                 href={link.href}
                 className={cn(
                   'px-3.5 py-1.5 rounded-full text-[13px] font-medium transition-all duration-150',
-                  pathname.startsWith(link.href)
+                  is_topbar_link_active(link.href, pathname)
                     ? 'text-foreground/90 bg-foreground/[0.1]'
                     : 'text-foreground/45 hover:text-foreground/75 hover:bg-foreground/[0.05]',
                 )}
@@ -884,7 +902,7 @@ export function Topbar({
                           onClick={mobile_nav_state.close}
                           className={cn(
                             'flex items-center gap-3 w-full px-3 py-2.5 rounded-xl text-[14px] transition-colors',
-                            pathname.startsWith(link.href)
+                            is_topbar_link_active(link.href, pathname)
                               ? 'bg-white/[0.07] text-foreground/85'
                               : 'text-foreground/45 hover:bg-white/[0.04] hover:text-foreground/70',
                           )}
