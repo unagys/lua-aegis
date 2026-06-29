@@ -5,7 +5,7 @@ import * as rate_limit                      from '@core/security/rateLimit'
 import * as middleware                      from '@core/security/requestGuard'
 import * as models                          from '@/models'
 import * as account_registry               from '@core/database/dal/account_registry'
-import { account_by_email, account_update } from '@core/database/dal/accounts'
+import { account_by_email }                 from '@core/database/dal/accounts'
 import { issue_auth_token }                 from '@core/database/dal/auth_tokens'
 import { hash_password, password_too_common,
          __password_min_len,
@@ -119,41 +119,31 @@ export async function handle_auth_sign_up(req: NextRequest): Promise<NextRespons
 
   // - duplicate-email handling. the email is OWNED — reject the signup — when either a VERIFIED account - \\
   // - holds it, OR it's linked to a Discord (OAuth) account. Discord rows store email_verified=false,   - \\
-  // - but the OAuth login already proved ownership of that email, so they are NOT reclaimable squatters. - \\
-  // - only a pure unverified email-signup row (no Discord link) never proved ownership, so a fresh       - \\
-  // - signup may re-issue over it (lets the real owner reclaim an email a squatter parked).              - \\
-  // - SECURITY: without the discord_id guard, anyone could sign up with a Discord user's email, write a  - \\
-  // - password onto their account, verify, and take it over — the reclaim branch overwrites credentials. - \\
+  // - but the OAuth login already proved ownership of that email, so they are NOT reclaimable.           - \\
   const existing = await account_by_email(email)
   if (existing && (existing.email_verified || existing.discord_id)) {
     return NextResponse.json(models.err_response('That email is already registered — sign in instead', 'EMAIL_TAKEN'), { status: 409, headers: hdrs })
   }
 
-  let account_uuid: string
-
-  if (existing && !existing.email_verified) {
-    // - reclaim a parked, unverified, non-Discord email-signup row (guarded above). - \\
-    await account_update(existing.id, {
-      password_hash,
-      username,
-      email_verified: false,
-      ...(discord ? { discord_id: discord.discord_id, handle: discord.handle, avatar: discord.avatar } : {}),
-    })
-    account_uuid = existing.id
-  } else {
-    const record = await account_registry.registry_create({
-      discord_id   : discord?.discord_id ?? null,
-      email,
-      username,
-      handle       : discord?.handle ?? null,
-      avatar       : discord?.avatar ?? null,
-      server_region: resolve_region(req),
-      password_hash,
-      email_verified: false,
-      // - no plan param → defaults to 'free'; no pending_invite_code (no license key on sign-up). - \\
-    })
-    account_uuid = record.uuid
-  }
+  // - otherwise always create a FRESH unverified row — never overwrite an existing unverified one. the   - \\
+  // - unique index is scoped to VERIFIED emails (migration 108), so unverified rows may coexist and      - \\
+  // - verification is the sole authority: whoever verifies first claims the email, later verifiers hit   - \\
+  // - the index (23505 → email_conflict). SECURITY: overwriting a pending unverified row let an attacker - \\
+  // - rewrite its password, which the real owner's own verification click would then activate — a        - \\
+  // - pre-verification account takeover. a new row keeps each signup's credentials bound to whoever      - \\
+  // - proves the email.                                                                                   - \\
+  const record = await account_registry.registry_create({
+    discord_id   : discord?.discord_id ?? null,
+    email,
+    username,
+    handle       : discord?.handle ?? null,
+    avatar       : discord?.avatar ?? null,
+    server_region: resolve_region(req),
+    password_hash,
+    email_verified: false,
+    // - no plan param → defaults to 'free'; no pending_invite_code (no license key on sign-up). - \\
+  })
+  const account_uuid = record.uuid
 
   // - mint a single-use verification token + email it. send failure is non-fatal — the account exists - \\
   // - and the user can hit "resend". - \\

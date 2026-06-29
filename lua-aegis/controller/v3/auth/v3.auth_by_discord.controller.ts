@@ -43,6 +43,11 @@ interface discord_user {
   id          : string
   username    : string
   email       : string | null
+  // - Discord's own "is this email verified" flag (present when the `email` scope is granted). an     - \\
+  // - unverified email is an UNPROVEN ownership claim — a user can change their Discord email to any   - \\
+  // - address and OAuth returns it with verified=false. we must NOT store such an email as the         - \\
+  // - account's login identity, so it's gated on this flag everywhere below.                            - \\
+  verified   ?: boolean | null
   avatar      : string | null
   global_name : string | null
 }
@@ -407,6 +412,12 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
     return NextResponse.redirect(err_url)
   }
 
+  // - SECURITY: only TRUST the Discord email when Discord says it's verified. an unverified email is an - \\
+  // - unproven claim (a user can set their Discord email to a victim's address) — treating it as the    - \\
+  // - account's login identity would let an attacker squat / lock out that email. fail closed: missing  - \\
+  // - flag → null. used for every place the Discord email becomes (or backfills) account.email.         - \\
+  const dc_email = discord_user.verified === true ? (discord_user.email ?? null) : null
+
   // - connect mode: link this Discord identity + token to the CURRENT signed-in account (NOT a login - \\
   // - by discord_id). handled before the link/login branches so an already-authenticated user never   - \\
   // - gets switched into a different Discord-keyed account.                                            - \\
@@ -443,7 +454,7 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
       discord_id: discord_user.id,
       username  : discord_user.global_name ?? discord_user.username,
       handle    : discord_user.username,
-      email     : discord_user.email,
+      email     : dc_email,
       avatar    : discord_user.avatar,
       purpose   : 'signup',
     })
@@ -493,7 +504,7 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
       discord_id: discord_user.id,
       username  : discord_user.global_name ?? discord_user.username,
       handle    : discord_user.username,
-      email     : discord_user.email ?? null,
+      email     : dc_email,
       avatar    : discord_user.avatar ?? null,
       at_enc    : encrypt_discord_token(dc_access_token),
       rt_enc    : encrypt_discord_token(dc_refresh_token),
@@ -528,16 +539,16 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
     return banned_res
   }
 
-  // - sync latest discord identity fields to db on every login. SECURITY (migration 108): once an    - \\
-  // - account has a VERIFIED login email, that email is a user-owned credential — do NOT overwrite it - \\
-  // - with the Discord email (which may differ and would silently change the login identity / collide - \\
-  // - with the verified-email unique index). only backfill email from Discord for accounts that       - \\
-  // - haven't verified one yet.                                                                         - \\
+  // - sync latest discord identity fields to db on every login. SECURITY (migration 108): the email is - \\
+  // - a user-owned login credential, so only fill it from Discord when (a) the account has NO email at  - \\
+  // - all yet and (b) Discord vouches the email is verified (dc_email). this never overwrites a user's  - \\
+  // - own (verified OR pending-unverified) email, and never writes an unproven Discord email as the     - \\
+  // - login identity.                                                                                    - \\
   await account_update(existing.uuid, {
     username: discord_user.global_name ?? discord_user.username,
     handle  : discord_user.username,
     avatar  : discord_user.avatar,
-    ...(existing.email_verified ? {} : { email: discord_user.email }),
+    ...(!existing.email && dc_email ? { email: dc_email } : {}),
   }).catch(() => {})
 
   // - persist Discord OAuth tokens (encrypted) for later guild enumeration. failure here ga blocking - \\
@@ -563,7 +574,7 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
     discord_id       : discord_user.id,
     username         : discord_user.global_name ?? discord_user.username,
     handle           : discord_user.username,
-    email            : discord_user.email,
+    email            : existing.email ?? dc_email,
     avatar           : discord_user.avatar,
     custom_avatar_url: existing.custom_avatar_url ?? null,
     role             : existing.plan,
