@@ -11,5 +11,6 @@ if [ ! -d "$TARGET" ]; then
 fi
 
 COUNT=$(find "$TARGET" -type f -name '*.js' ! -name '*.map' | wc -l)
-find "$TARGET" -type f -name '*.js' ! -name '*.map' -exec sed -i 's|/_next/|/_s/|g' {} +
+find "$TARGET" -type f -name '*.js' ! -name '*.map' -exec sed -i.bak 's|/_next/|/_s/|g' {} +
+find "$TARGET" -type f -name '*.bak' -delete
 echo "[ - STEALTH - ] patched /_next/ → /_s/ in $COUNT dist files"

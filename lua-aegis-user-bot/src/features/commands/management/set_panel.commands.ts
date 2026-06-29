@@ -8,7 +8,7 @@ import {
   Attachment,
 }                                                            from 'discord.js'
 import { Command }                                            from '@type/command'
-import { component, error }                                   from '@utils'
+import { component, error, log_error }                        from '@utils'
 import { has_administrator, resolve_account }                  from '@utils/permissions'
 import { stash_panel_setup }                                  from '@utils/panel_setup_pending'
 import * as aegis                                             from '@integrations/api/lua_aegis.api'
@@ -140,6 +140,10 @@ export const command: Command = {
     } catch (err) {
       const msg = error.extract_err_msg(err)
       error.debug_err('SET_PANEL_LOADER', err)
+      log_error(interaction.client, err as Error, 'SET_PANEL_LOADER', {
+        user_id : interaction.user.id,
+        guild_id: interaction.guildId,
+      }).catch(() => {})
       await interaction.editReply({
         ...component.build_message({
           components: [
@@ -165,6 +169,10 @@ export const command: Command = {
     } catch (err) {
       const msg = error.extract_err_msg(err)
       error.debug_err('SET_PANEL_ME_PROJECTS', err)
+      log_error(interaction.client, err as Error, 'SET_PANEL_ME_PROJECTS', {
+        user_id : interaction.user.id,
+        guild_id: interaction.guildId,
+      }).catch(() => {})
       await interaction.editReply({
         ...component.build_message({
           components: [
@@ -203,14 +211,38 @@ export const command: Command = {
 
     // - stash everything keyed by nonce. setup_project picker reads the nonce from custom_id, then    -\\
     // -  the panel_customize modal pops the same nonce on submit and writes the bot_guild_panels row. -\\
-    const __nonce = stash_panel_setup({
-      invoker_id         : interaction.user.id,
-      guild_id           : acct.guild_id,
-      channel_id         : __channel.id,
-      manager_role_id    : __manager_role.id,
-      buyer_role_id      : __buyer_role.id,
-      loader_script_text : __loader_text,
-    })
+    let __nonce: string
+    try {
+      __nonce = await stash_panel_setup({
+        invoker_id         : interaction.user.id,
+        guild_id           : acct.guild_id,
+        channel_id         : __channel.id,
+        manager_role_id    : __manager_role.id,
+        buyer_role_id      : __buyer_role.id,
+        loader_script_text : __loader_text,
+      })
+    } catch (err) {
+      error.debug_err('SET_PANEL_PENDING_STASH', err)
+      log_error(interaction.client, err as Error, 'SET_PANEL_PENDING_STASH', {
+        user_id : interaction.user.id,
+        guild_id: interaction.guildId,
+      }).catch(() => {})
+      await interaction.editReply({
+        ...component.build_message({
+          components: [
+            component.container({
+              accent_color: component.accent.danger,
+              components  : [
+                component.text('## Panel Setup Failed'),
+                component.divider(),
+                component.text('Could not save this setup session. Try again in a minute or contact support.'),
+              ],
+            }),
+          ],
+        }),
+      })
+      return
+    }
 
     // - render the Setup Project picker inline. project_picker_render hard-codes the `project_pick:`  -\\
     // -  custom_id prefix used by the slash-command flow; the /set_panel flow uses its own              -\\

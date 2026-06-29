@@ -26,6 +26,9 @@
     "tsconfig-paths": "^4.2.0",
     "typescript": "^5.5.0"
   },
+  "overrides": {
+    "undici": "6.27.0"
+  },
   "_moduleAliases": {
     "@startup"     : "dist/startup",
     "@bot"         : "dist",

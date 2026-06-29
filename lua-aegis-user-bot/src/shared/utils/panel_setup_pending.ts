@@ -1,48 +1,68 @@
 import { randomBytes } from 'node:crypto'
+import { get_supabase } from '@integrations/db/supabase'
 
-// - in-memory pending-cache for the /set_panel three-step flow:                                     - \\
-// -    1. /set_panel slash    → stash slash inputs (channel, roles, loader text), render Setup       - \\
-// -                              Project picker keyed by nonce.                                       - \\
-// -    2. project_pick select → patch pending with project_uuid + project_name, open the customize   - \\
-// -                              modal keyed by the same nonce.                                       - \\
-// -    3. customize modal     → pop pending, INSERT bot_guild_panels, post panel message.             - \\
-// - loader_script_text is too large to fit in a Discord custom_id (100-char limit), so we keep the   - \\
-// -  whole record server-side keyed by an 8-char base64url nonce. records auto-expire after 10 min.   - \\
-// - process-local cache: bot restart drops every pending record; user re-runs /set_panel.              - \\
+// - DB-backed pending cache for the /set_panel three-step flow. -\\
+// - The loader text is too large for a Discord custom_id, so handlers pass a short nonce. -\\
 
 export interface panel_setup_pending {
-  invoker_id         : string                   // - clicker check on the picker + modal: only the original /set_panel invoker can finish -\\
+  invoker_id         : string                   // - only the original /set_panel invoker can finish -\\
   guild_id           : string
   channel_id         : string
   manager_role_id    : string
   buyer_role_id      : string
-  loader_script_text : string                   // - already-validated UTF-8 source from the uploaded attachment -\\
-  project_uuid     ? : string                   // - filled in by the project_pick handler -\\
-  project_name     ? : string                   // - filled at the same time, used as the modal's title default -\\
+  loader_script_text : string                   // - validated UTF-8 source from the uploaded attachment -\\
+  project_uuid     ? : string                   // - filled by the project picker -\\
+  project_name     ? : string                   // - used as the modal's title default -\\
 }
 
 interface __record extends panel_setup_pending {
-  expires_at: number
+  nonce     : string
+  expires_at: string
 }
 
-const __cache  = new Map<string, __record>()
-const __ttl_ms = 10 * 60 * 1000  // - 10 minutes — long enough for human deliberation, short enough to bound RAM. -\\
+const __collection  = 'bot_panel_setup_pending'
+const __select_cols = 'nonce, invoker_id, guild_id, channel_id, manager_role_id, buyer_role_id, loader_script_text, project_uuid, project_name, expires_at'
+const __ttl_ms      = 30 * 60 * 1000  // - 30 minutes, refreshed after project pick. -\\
 
 /**
- * @description sweep expired entries on every access. keeps the map bounded without a periodic timer.
- * @returns {void}
+ * @description return the next expiry timestamp for a pending setup record.
+ * @returns {string}
  */
-function __sweep(): void {
+function __expires_at(): string {
 
-  const __now = Date.now()
-  for (const [k, v] of __cache.entries()) {
-    if (v.expires_at < __now) __cache.delete(k)
-  }
+  return new Date(Date.now() + __ttl_ms).toISOString()
 
 }
 
 /**
- * @description short URL-safe random nonce — 8 base64url chars from 6 bytes (48 bits of entropy).
+ * @description strip DB-only fields before returning the pending setup payload to handlers.
+ * @param {__record} record
+ * @returns {panel_setup_pending}
+ */
+function __payload(record: __record): panel_setup_pending {
+
+  const { nonce, expires_at, ...payload } = record
+  return payload
+
+}
+
+/**
+ * @description delete expired setup rows. called on access so no timer is needed.
+ * @returns {Promise<void>}
+ */
+async function __sweep(): Promise<void> {
+
+  const { error } = await get_supabase()
+    .from(__collection)
+    .delete()
+    .lt('expires_at', new Date().toISOString())
+
+  if (error) throw error
+
+}
+
+/**
+ * @description short URL-safe random nonce: 8 base64url chars from 6 bytes (48 bits of entropy).
  * @returns {string}
  */
 function __nonce(): string {
@@ -56,63 +76,108 @@ function __nonce(): string {
  *   the picker select-menu's custom_id (`setup_project:<nonce>`) and the modal's custom_id
  *   (`panel_customize:<nonce>`).
  * @param {panel_setup_pending} record
- * @returns {string}
+ * @returns {Promise<string>}
  */
-export function stash_panel_setup(record: panel_setup_pending): string {
+export async function stash_panel_setup(record: panel_setup_pending): Promise<string> {
 
-  __sweep()
+  await __sweep()
   const __id = __nonce()
-  __cache.set(__id, { ...record, expires_at: Date.now() + __ttl_ms })
+
+  const { error } = await get_supabase()
+    .from(__collection)
+    .insert({
+      nonce              : __id,
+      invoker_id         : record.invoker_id,
+      guild_id           : record.guild_id,
+      channel_id         : record.channel_id,
+      manager_role_id    : record.manager_role_id,
+      buyer_role_id      : record.buyer_role_id,
+      loader_script_text : record.loader_script_text,
+      project_uuid       : record.project_uuid ?? null,
+      project_name       : record.project_name ?? null,
+      expires_at         : __expires_at(),
+    })
+
+  if (error) throw error
   return __id
 
 }
 
 /**
- * @description peek at a pending record by nonce WITHOUT removing it. used by the picker to fill
+ * @description peek at a pending record by nonce without removing it. used by the picker to fill
  *   the modal's pre-fill values; the modal handler later pops the same record on submit.
  * @param {string} nonce
- * @returns {panel_setup_pending | null}
+ * @returns {Promise<panel_setup_pending | null>}
  */
-export function peek_panel_setup(nonce: string): panel_setup_pending | null {
+export async function peek_panel_setup(nonce: string): Promise<panel_setup_pending | null> {
 
-  __sweep()
-  const __r = __cache.get(nonce)
-  if (!__r) return null
-  const { expires_at, ...record } = __r
-  return record
+  await __sweep()
+  const { data, error } = await get_supabase()
+    .from(__collection)
+    .select(__select_cols)
+    .eq('nonce', nonce)
+    .gt('expires_at', new Date().toISOString())
+    .maybeSingle()
+
+  if (error) throw error
+  if (!data) return null
+
+  return __payload(data as __record)
 
 }
 
 /**
- * @description patch fields on an existing pending record (e.g., project_uuid + project_name after
- *   the picker resolves). returns false when the nonce is unknown / expired.
+ * @description patch fields on an existing pending record. returns false when the nonce is unknown
+ *   or expired.
  * @param {string} nonce
  * @param {Partial<panel_setup_pending>} patch
- * @returns {boolean}
+ * @param {string} invoker_id
+ * @returns {Promise<boolean>}
  */
-export function patch_panel_setup(nonce: string, patch: Partial<panel_setup_pending>): boolean {
+export async function patch_panel_setup(nonce: string, patch: Partial<panel_setup_pending>, invoker_id?: string): Promise<boolean> {
 
-  __sweep()
-  const __r = __cache.get(nonce)
-  if (!__r) return false
-  Object.assign(__r, patch)
-  return true
+  await __sweep()
+  let __query = get_supabase()
+    .from(__collection)
+    .update({ ...patch, expires_at: __expires_at() })
+    .eq('nonce', nonce)
+    .gt('expires_at', new Date().toISOString())
+
+  if (invoker_id) __query = __query.eq('invoker_id', invoker_id)
+
+  const { data, error } = await __query
+    .select('nonce')
+    .maybeSingle()
+
+  if (error) throw error
+  return !!data
 
 }
 
 /**
- * @description retrieve and delete a pending record by nonce. returns null if missing or expired —
- *   callers should reply with "this picker has expired, re-run /set_panel".
+ * @description retrieve and delete a pending record by nonce. returns null when missing or expired.
  * @param {string} nonce
- * @returns {panel_setup_pending | null}
+ * @param {string} invoker_id
+ * @returns {Promise<panel_setup_pending | null>}
  */
-export function pop_panel_setup(nonce: string): panel_setup_pending | null {
+export async function pop_panel_setup(nonce: string, invoker_id?: string): Promise<panel_setup_pending | null> {
 
-  __sweep()
-  const __r = __cache.get(nonce)
-  if (!__r) return null
-  __cache.delete(nonce)
-  const { expires_at, ...record } = __r
-  return record
+  await __sweep()
+  let __query = get_supabase()
+    .from(__collection)
+    .delete()
+    .eq('nonce', nonce)
+    .gt('expires_at', new Date().toISOString())
+
+  if (invoker_id) __query = __query.eq('invoker_id', invoker_id)
+
+  const { data, error } = await __query
+    .select(__select_cols)
+    .maybeSingle()
+
+  if (error) throw error
+  if (!data) return null
+
+  return __payload(data as __record)
 
 }

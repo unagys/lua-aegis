@@ -6,9 +6,13 @@ import {
   TextInputStyle,
 }                                                            from 'discord.js'
 import { register_select }                                   from '@discord/registry'
-import { component, error }                                  from '@utils'
+import { component, error, log_error }                       from '@utils'
 import { get_api_key }                                       from '@managers/guild_config.manager'
-import { peek_panel_setup, patch_panel_setup }               from '@utils/panel_setup_pending'
+import {
+  peek_panel_setup,
+  patch_panel_setup,
+  type panel_setup_pending,
+}                                                            from '@utils/panel_setup_pending'
 import { default_panel_title, default_panel_description }    from '@utils/panel_message_render'
 import * as aegis                                            from '@integrations/api/lua_aegis.api'
 
@@ -38,7 +42,33 @@ register_select('setup_project:', async (interaction: StringSelectMenuInteractio
     return
   }
 
-  const __pending = peek_panel_setup(__nonce)
+  let __pending: panel_setup_pending | null
+  try {
+    __pending = await peek_panel_setup(__nonce)
+  } catch (err) {
+    error.debug_err('SETUP_PROJECT_PICK_PENDING', err)
+    log_error(interaction.client, err as Error, 'SETUP_PROJECT_PICK_PENDING', {
+      user_id : interaction.user.id,
+      guild_id: interaction.guildId,
+    }).catch(() => {})
+    await interaction.reply({
+      ...component.build_message({
+        components: [
+          component.container({
+            accent_color: component.accent.danger,
+            components  : [
+              component.text('## Setup Session Unavailable'),
+              component.divider(),
+              component.text('Could not load this setup session. Try again in a minute or contact support.'),
+            ],
+          }),
+        ],
+      }),
+      ephemeral: true,
+    })
+    return
+  }
+
   if (!__pending) {
     await interaction.reply({
       ...component.build_message({
@@ -81,9 +111,53 @@ register_select('setup_project:', async (interaction: StringSelectMenuInteractio
     }
   } catch (err) {
     error.debug_err('SETUP_PROJECT_PICK_NAME', err)
+    log_error(interaction.client, err as Error, 'SETUP_PROJECT_PICK_NAME', {
+      user_id : interaction.user.id,
+      guild_id: interaction.guildId,
+    }).catch(() => {})
   }
 
-  patch_panel_setup(__nonce, { project_uuid: __project_uuid, project_name: __project_name })
+  let __patched = false
+  try {
+    __patched = await patch_panel_setup(__nonce, { project_uuid: __project_uuid, project_name: __project_name }, interaction.user.id)
+  } catch (err) {
+    error.debug_err('SETUP_PROJECT_PICK_PATCH', err)
+    log_error(interaction.client, err as Error, 'SETUP_PROJECT_PICK_PATCH', {
+      user_id : interaction.user.id,
+      guild_id: interaction.guildId,
+    }).catch(() => {})
+    await interaction.reply({
+      ...component.build_message({
+        components: [
+          component.container({
+            accent_color: component.accent.danger,
+            components  : [
+              component.text('## Setup Session Unavailable'),
+              component.divider(),
+              component.text('Could not save this project pick. Try again in a minute or contact support.'),
+            ],
+          }),
+        ],
+      }),
+      ephemeral: true,
+    })
+    return
+  }
+
+  if (!__patched) {
+    await interaction.reply({
+      ...component.build_message({
+        components: [
+          component.container({
+            accent_color: component.accent.warning,
+            components  : [component.text('This picker has expired. Re-run `/set_panel`.')],
+          }),
+        ],
+      }),
+      ephemeral: true,
+    })
+    return
+  }
 
   // - open the customize modal. defaults match the design mockup; max lengths fit Discord's limits.  -\\
   const __modal = new ModalBuilder()

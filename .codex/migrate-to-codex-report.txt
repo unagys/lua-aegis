@@ -1,30 +1,68 @@
 Migration inventory:
-  active: instruction files - 2 found
+  active: instruction files - 1 found
     - CLAUDE.md
-    - AGENTS.md
-  active: skills - 5 found
+  active: skills - 18 found
+    - agent-browser
+    - agents-sdk
+    - cloudflare
+    - cloudflare-email-service
+    - durable-objects
     - humanizer
+    - humanizer-zh
+    - impeccable
     - lua-aegis-api
+    - next-cache-components-adoption
     - optimize
     - potassium
+    - sandbox-sdk
+    - security-review
     - web-design-guidelines
+    - web-perf
+    - workers-best-practices
+    - wrangler
   inactive: command sources - none found
   inactive: subagents - none found
 Migration surfaces:
   active: AGENTS.md - 1 instruction file(s) found.
-  active: skills - 5 skill(s) converted.
+  active: skills - 18 skill(s) converted.
   active: MCP config - 1 MCP server(s) converted into config.toml.
-  inactive: subagents - No subagents found.
+  inactive: subagents - Not selected by CLI flags.
 Migration report:
-  symlinked: AGENTS.md - Linked to /private/tmp/codex-migrate-project.lsQlNO/CLAUDE.md.
+  symlinked: AGENTS.md - Linked to /tmp/codex-migrate-lua-aegis-stack/CLAUDE.md.
+  rewritten: .agents/skills/agent-browser/SKILL.md - Converted Claude skill.
+  rewritten: .agents/skills/agents-sdk/SKILL.md - Converted Claude skill.
+  manual_fix_required: .agents/skills/cloudflare/SKILL.md - Manual review required for Claude skill fields: `references`.
+  rewritten: .agents/skills/cloudflare-email-service/SKILL.md - Converted Claude skill.
+  rewritten: .agents/skills/durable-objects/SKILL.md - Converted Claude skill.
   manual_fix_required: .agents/skills/humanizer/SKILL.md - Manual review required for Claude skill fields: `allowed-tools`, `argument-hint`, `user-invocable`.
+  manual_fix_required: .agents/skills/humanizer-zh/SKILL.md - Manual review required for Claude skill fields: `allowed-tools`, `metadata`, `source`, `trigger`.
+  manual_fix_required: .agents/skills/impeccable/SKILL.md - Manual review required for Claude skill fields: `allowed-tools`, `argument-hint`, `license`, `user-invocable`, `version`.
   manual_fix_required: .agents/skills/lua-aegis-api/SKILL.md - Manual review required for Claude skill fields: `allowed-tools`.
+  rewritten: .agents/skills/next-cache-components-adoption/SKILL.md - Converted Claude skill.
   manual_fix_required: .agents/skills/optimize/SKILL.md - Manual review required for Claude skill fields: `argument-hint`, `user-invocable`.
   manual_fix_required: .agents/skills/potassium/SKILL.md - Manual review required for Claude skill fields: `metadata`, `source`, `version`.
+  rewritten: .agents/skills/sandbox-sdk/SKILL.md - Converted Claude skill.
+  manual_fix_required: .agents/skills/security-review/SKILL.md - Manual review required for Claude skill fields: `allowed-tools`, `license`.
   manual_fix_required: .agents/skills/web-design-guidelines/SKILL.md - Manual review required for Claude skill fields: `argument-hint`, `author`, `metadata`, `version`.
+  rewritten: .agents/skills/web-perf/SKILL.md - Converted Claude skill.
+  rewritten: .agents/skills/workers-best-practices/SKILL.md - Converted Claude skill.
+  rewritten: .agents/skills/wrangler/SKILL.md - Converted Claude skill.
   rewritten: .codex/config.toml - Converted 1 MCP server entries.
-  overwritten: .agents/skills/lua-aegis-api - Existing Codex skill will be replaced.
-  overwritten: .agents/skills/optimize - Existing Codex skill will be replaced.
+  overwritten: .agents/skills/next-cache-components-adoption - Existing Codex skill will be replaced.
   overwritten: .agents/skills/humanizer - Existing Codex skill will be replaced.
-  overwritten: .agents/skills/potassium - Existing Codex skill will be replaced.
+  overwritten: .agents/skills/impeccable - Existing Codex skill will be replaced.
+  overwritten: .agents/skills/durable-objects - Existing Codex skill will be replaced.
+  overwritten: .agents/skills/optimize - Existing Codex skill will be replaced.
+  overwritten: .agents/skills/security-review - Existing Codex skill will be replaced.
+  overwritten: .agents/skills/web-perf - Existing Codex skill will be replaced.
+  overwritten: .agents/skills/workers-best-practices - Existing Codex skill will be replaced.
+  overwritten: .agents/skills/cloudflare - Existing Codex skill will be replaced.
+  overwritten: .agents/skills/agents-sdk - Existing Codex skill will be replaced.
+  overwritten: .agents/skills/wrangler - Existing Codex skill will be replaced.
+  overwritten: .agents/skills/cloudflare-email-service - Existing Codex skill will be replaced.
+  overwritten: .agents/skills/sandbox-sdk - Existing Codex skill will be replaced.
+  overwritten: .agents/skills/humanizer-zh - Existing Codex skill will be replaced.
   overwritten: .agents/skills/web-design-guidelines - Existing Codex skill will be replaced.
+  overwritten: .agents/skills/lua-aegis-api - Existing Codex skill will be replaced.
+  overwritten: .agents/skills/agent-browser - Existing Codex skill will be replaced.
+  overwritten: .agents/skills/potassium - Existing Codex skill will be replaced.

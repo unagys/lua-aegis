@@ -4,8 +4,8 @@ import {
   MessageFlags,
 }                                                            from 'discord.js'
 import { register_modal }                                    from '@discord/registry'
-import { component, error }                                  from '@utils'
-import { pop_panel_setup }                                   from '@utils/panel_setup_pending'
+import { component, error, log_error }                       from '@utils'
+import { pop_panel_setup, type panel_setup_pending }         from '@utils/panel_setup_pending'
 import { render_panel_message }                              from '@utils/panel_message_render'
 import {
   panel_create,
@@ -38,7 +38,32 @@ register_modal('panel_customize:', async (interaction: ModalSubmitInteraction) =
     return
   }
 
-  const __pending = pop_panel_setup(__nonce)
+  let __pending: panel_setup_pending | null
+  try {
+    __pending = await pop_panel_setup(__nonce, interaction.user.id)
+  } catch (err) {
+    error.debug_err('PANEL_CUSTOMIZE_PENDING_POP', err)
+    log_error(interaction.client, err as Error, 'PANEL_CUSTOMIZE_PENDING_POP', {
+      user_id : interaction.user.id,
+      guild_id: interaction.guildId,
+    }).catch(() => {})
+    await interaction.editReply({
+      ...component.build_message({
+        components: [
+          component.container({
+            accent_color: component.accent.danger,
+            components  : [
+              component.text('## Setup Session Unavailable'),
+              component.divider(),
+              component.text('Could not load this setup session. Try again in a minute or contact support.'),
+            ],
+          }),
+        ],
+      }),
+    })
+    return
+  }
+
   if (!__pending) {
     await interaction.editReply({
       ...component.build_message({
@@ -99,8 +124,11 @@ register_modal('panel_customize:', async (interaction: ModalSubmitInteraction) =
       loader_script_text : __pending.loader_script_text,
     })
   } catch (err) {
-    const msg = error.extract_err_msg(err)
     error.debug_err('PANEL_CUSTOMIZE_INSERT', err)
+    log_error(interaction.client, err as Error, 'PANEL_CUSTOMIZE_INSERT', {
+      user_id : interaction.user.id,
+      guild_id: interaction.guildId,
+    }).catch(() => {})
     await interaction.editReply({
       ...component.build_message({
         components: [
@@ -109,7 +137,7 @@ register_modal('panel_customize:', async (interaction: ModalSubmitInteraction) =
             components  : [
               component.text('## Panel Setup Failed'),
               component.divider(),
-              component.text(`- Error: \`${msg}\``),
+              component.text('Could not save this panel. Try again in a minute or contact support.'),
             ],
           }),
         ],
@@ -132,11 +160,20 @@ register_modal('panel_customize:', async (interaction: ModalSubmitInteraction) =
     __message_id = __msg.id
   } catch (err) {
     error.debug_err('PANEL_CUSTOMIZE_POST', err)
+    log_error(interaction.client, err as Error, 'PANEL_CUSTOMIZE_POST', {
+      user_id : interaction.user.id,
+      guild_id: interaction.guildId,
+      channel_id: __pending.channel_id,
+    }).catch(() => {})
     // - rollback: drop the row we just inserted so the failed setup leaves no orphan. swallow the     -\\
     // -  delete error — if it somehow fails the next /set_panel will surface a unique-constraint hit   -\\
     // -  and the operator can clean up manually with /delete_panel.                                    -\\
     await panel_delete(__row.id, __pending.guild_id).catch(e => {
       error.debug_err('PANEL_CUSTOMIZE_ROLLBACK', e)
+      log_error(interaction.client, e as Error, 'PANEL_CUSTOMIZE_ROLLBACK', {
+        user_id : interaction.user.id,
+        guild_id: interaction.guildId,
+      }).catch(() => {})
     })
     await interaction.editReply({
       ...component.build_message({
@@ -159,6 +196,11 @@ register_modal('panel_customize:', async (interaction: ModalSubmitInteraction) =
     await panel_set_message_id(__row.id, __message_id)
   } catch (err) {
     error.debug_err('PANEL_CUSTOMIZE_SET_MESSAGE_ID', err)
+    log_error(interaction.client, err as Error, 'PANEL_CUSTOMIZE_SET_MESSAGE_ID', {
+      user_id : interaction.user.id,
+      guild_id: interaction.guildId,
+      panel_id: __row.id,
+    }).catch(() => {})
     // - non-fatal: the message is up, the row exists. message_id stays null until next setup. -\\
   }
 
