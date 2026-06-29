@@ -47,6 +47,139 @@ interface discord_user {
   global_name : string | null
 }
 
+interface discord_connect_args {
+  discord_user        : discord_user
+  dc_access_token     : string
+  dc_refresh_token    : string
+  dc_expires_in       : number
+  dc_scope            : string
+  state_payload       : string
+  allowed_return_paths: ReadonlySet<string>
+  base_url            : string
+}
+
+/**
+ * @description finalise a "connect Discord to the CURRENT account" OAuth round-trip. unlike the login
+ *   branch — which resolves the account BY discord_id and may switch into / create a different account —
+ *   connect links the Discord identity + OAuth token to the already-signed-in session account. this is
+ *   what lets an email/password account (discord_id=null, no token row) grant guild access on
+ *   /integrations/discord instead of being bounced into a separate Discord-keyed account (which left the
+ *   original account permanently stuck on the "Sign in again" regrant banner).
+ * @param {NextRequest}          req
+ * @param {discord_connect_args} args
+ * @returns {Promise<NextResponse>} redirect to the validated return path (?connected=discord on success,
+ *   ?connect_error=<code> on a recoverable failure).
+ */
+async function __finalise_discord_connect(req: NextRequest, args: discord_connect_args): Promise<NextResponse> {
+
+  // - return path from the state payload (connect:<encoded_path>), validated against the same allowlist - \\
+  // - as initiate. defaults to /integrations/discord — the only connect entry point today.              - \\
+  let return_path = '/integrations/discord'
+  const __encoded = args.state_payload.slice('connect:'.length)
+  if (__encoded.length > 0) {
+    try {
+      const __decoded = decodeURIComponent(__encoded)
+      if (args.allowed_return_paths.has(__decoded)) return_path = __decoded
+    } catch { /* malformed → keep default */ }
+  }
+
+  const __fail = (code: string): NextResponse => {
+    const u = new URL(return_path, args.base_url)
+    u.searchParams.set('connect_error', code)
+    const r = NextResponse.redirect(u)
+    r.cookies.delete('__atmc__oauth_state__')
+    return r
+  }
+
+  // - require an active session — connect links to the CURRENT account, so we must know who that is. - \\
+  const sess = req.cookies.get('__atmc__sess__')?.value
+  if (!sess) return __fail('no_session')
+
+  let account_id  : string
+  let orig_provider = 'email'
+  try {
+    const secret      = new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
+    const { payload } = await jose.jwtVerify(sess, secret, { algorithms: ['HS256'] })
+    if (typeof payload.sub !== 'string') throw new Error('no sub')
+    account_id    = payload.sub
+    orig_provider = typeof payload.provider === 'string' ? payload.provider : 'email'
+  } catch {
+    return __fail('no_session')
+  }
+
+  const account = await account_registry.registry_by_uuid(account_id).catch(() => undefined)
+  if (!account) return __fail('no_session')
+
+  // - conflict guard 1: this Discord identity is already linked to a DIFFERENT account. accounts. - \\
+  // - discord_id is UNIQUE, so a link would 500 on the constraint — reject cleanly instead.       - \\
+  const owner = await account_registry.registry_by_discord(args.discord_user.id).catch(() => undefined)
+  if (owner && owner.uuid !== account_id) return __fail('discord_taken')
+
+  // - conflict guard 2: the current account already wears a DIFFERENT Discord. don't silently swap - \\
+  // - the linked identity — the user disconnects first.                                            - \\
+  if (account.discord_id && account.discord_id !== args.discord_user.id) return __fail('already_linked')
+
+  // - link: set discord_id (+ backfill handle/avatar) on the CURRENT account when not yet linked.   - \\
+  // - username stays as the user picked it; only fill from Discord when the account has none.        - \\
+  if (!account.discord_id) {
+    await account_update(account_id, {
+      discord_id: args.discord_user.id,
+      handle    : args.discord_user.username,
+      avatar    : args.discord_user.avatar,
+      ...(account.username ? {} : { username: args.discord_user.global_name ?? args.discord_user.username }),
+    }).catch((e) => { console.log('[ - DISCORD_CONNECT - ] link account_update failed:', (e as Error).message) })
+  }
+
+  // - persist the encrypted OAuth tokens under the CURRENT account so the bots page can enumerate    - \\
+  // - guilds. this is the row whose absence was driving the permanent regrant banner.                - \\
+  try {
+    await user_discord_token_upsert(account_id, {
+      access_token_enc : encrypt_discord_token(args.dc_access_token),
+      refresh_token_enc: encrypt_discord_token(args.dc_refresh_token),
+      expires_at       : new Date(Date.now() + args.dc_expires_in * 1000).toISOString(),
+      scope            : args.dc_scope,
+    })
+  } catch (e) {
+    console.log('[ - DISCORD_CONNECT - ] token persist failed:', (e as Error).message)
+    return __fail('token_failed')
+  }
+
+  // - re-mint the session so the JWT carries the freshly-linked discord_id (avatar + `secured`). the  - \\
+  // - bots endpoint keys off account_id (not the JWT discord_id), so this isn't load-bearing for the  - \\
+  // - guild list — it just keeps /auth/me + the avatar consistent on the next request. provider is    - \\
+  // - preserved (an email account that links Discord still signed in via email).                       - \\
+  const jwt_payload = build_session_claims({
+    sub              : account.uuid,
+    discord_id       : args.discord_user.id,
+    username         : account.username || (args.discord_user.global_name ?? args.discord_user.username),
+    handle           : args.discord_user.username,
+    email            : account.email,
+    avatar           : args.discord_user.avatar,
+    custom_avatar_url: account.custom_avatar_url ?? null,
+    role             : account.plan,
+    exp_unix         : account.expiry_date_unix,
+    provider         : orig_provider,
+    has_password     : !!account.password_set,
+    email_verified   : account.email_verified === true,
+    cred_epoch       : account.cred_epoch ?? 0,
+  })
+
+  const [jwt_access, jwt_refresh] = await Promise.all([
+    cookies.mint_access_token(jwt_payload),
+    cookies.mint_refresh_token({ ...jwt_payload, token_type: 'refresh' }),
+  ])
+  const device_id = cookies.resolve_device_id(req)
+
+  const ok_url = new URL(return_path, args.base_url)
+  ok_url.searchParams.set('connected', 'discord')
+  const res = NextResponse.redirect(ok_url)
+  res.cookies.delete('__atmc__oauth_state__')
+  cookies.set_auth_cookies(res, { access_token: jwt_access, refresh_token: jwt_refresh, device_id })
+  res.headers.set('X-CSRF-Token', await csrf_token_mint.mint_csrf(account.uuid))
+  return res
+
+}
+
 /**
  * @description GET /api/v3/auth/by-discord
  * - without ?code → redirect to Discord OAuth consent (with CSRF-proof random state cookie)
@@ -103,7 +236,7 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
           const __second  = __payload.indexOf(':')
           if (__second > 0) {
             const __m = __payload.slice(0, __second)
-            if (__m === 'link' || __m === 'login') __retry_mode = __m
+            if (__m === 'link' || __m === 'login' || __m === 'connect') __retry_mode = __m
             try {
               const __decoded = decodeURIComponent(__payload.slice(__second + 1))
               if (__allowed_return_paths.has(__decoded)) __retry_return = __decoded
@@ -138,6 +271,7 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
     if (force_consent_hint) {
       __prompt_value = 'consent'
     } else {
+      let __has_guilds_token = false
       const __sess = req.cookies.get('__atmc__sess__')?.value
       if (__sess) {
         try {
@@ -146,22 +280,25 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
           const __account_id = typeof payload.sub === 'string' ? payload.sub : null
           if (__account_id) {
             const __row = await user_discord_token_get(__account_id).catch(() => null)
-            if (__row) {
-              __prompt_value = /\bguilds\b/.test(__row.scope) ? 'none' : 'consent'
-            }
+            if (__row && /\bguilds\b/.test(__row.scope)) __has_guilds_token = true
+            else if (__row)                              __prompt_value = 'consent'  // - row exists, old scope → force re-grant - \\
           }
         } catch { /* invalid JWT — leave __prompt_value at the default 'none' */ }
       }
+      // - connect mode with no guilds-scoped token yet → force consent so Discord returns the full     - \\
+      // - requested scope (incl. guilds) on the first authorize, instead of a prompt=none →             - \\
+      // - consent_required escalation hop on a brand-new link.                                          - \\
+      if (mode === 'connect' && !__has_guilds_token) __prompt_value = 'consent'
     }
 
     // - generate cryptographically random state nonce (CSRF protection) - \\
     const state_nonce = crypto.randomUUID()
     // - encode mode+return_path as the state payload, prefixed with nonce. login mode now ALSO  - \\
     // - encodes return_path (previously hardcoded `/dashboard`) so the regrant flow lands back  - \\
-    // - on /integrations/discord.                                                                - \\
-    const state_value = mode === 'link'
-      ? `${state_nonce}:link:${encodeURIComponent(safe_return_path)}`
-      : `${state_nonce}:login:${encodeURIComponent(safe_return_path)}`
+    // - on /integrations/discord. connect mode links Discord to the CURRENT account (see          - \\
+    // - __finalise_discord_connect) rather than logging in by discord_id.                          - \\
+    const __mode_tag  = mode === 'link' ? 'link' : mode === 'connect' ? 'connect' : 'login'
+    const state_value = `${state_nonce}:${__mode_tag}:${encodeURIComponent(safe_return_path)}`
 
     const params = new URLSearchParams({
       client_id    : __discord_client_id,
@@ -268,6 +405,22 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
     const err_url = new URL('/login', __base_url)
     err_url.searchParams.set('error', 'discord_error')
     return NextResponse.redirect(err_url)
+  }
+
+  // - connect mode: link this Discord identity + token to the CURRENT signed-in account (NOT a login - \\
+  // - by discord_id). handled before the link/login branches so an already-authenticated user never   - \\
+  // - gets switched into a different Discord-keyed account.                                            - \\
+  if (state_payload.startsWith('connect:')) {
+    return await __finalise_discord_connect(req, {
+      discord_user,
+      dc_access_token,
+      dc_refresh_token,
+      dc_expires_in,
+      dc_scope,
+      state_payload,
+      allowed_return_paths: __allowed_return_paths,
+      base_url            : __base_url,
+    })
   }
 
   // - link mode: generate a short-lived signup_token for the sign-up form - \\

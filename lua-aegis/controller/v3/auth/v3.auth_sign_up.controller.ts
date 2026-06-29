@@ -117,17 +117,22 @@ export async function handle_auth_sign_up(req: NextRequest): Promise<NextRespons
   // - optional Discord link from the OAuth `mode=link` flow. - \\
   const discord = await read_discord_link(req)
 
-  // - duplicate-email handling. a VERIFIED account owns the email → reject. an UNVERIFIED row never  - \\
-  // - proved ownership, so a new signup re-issues over it (lets the real owner reclaim an email a     - \\
-  // - squatter parked, since the squatter never set a password the owner knows).                     - \\
+  // - duplicate-email handling. the email is OWNED — reject the signup — when either a VERIFIED account - \\
+  // - holds it, OR it's linked to a Discord (OAuth) account. Discord rows store email_verified=false,   - \\
+  // - but the OAuth login already proved ownership of that email, so they are NOT reclaimable squatters. - \\
+  // - only a pure unverified email-signup row (no Discord link) never proved ownership, so a fresh       - \\
+  // - signup may re-issue over it (lets the real owner reclaim an email a squatter parked).              - \\
+  // - SECURITY: without the discord_id guard, anyone could sign up with a Discord user's email, write a  - \\
+  // - password onto their account, verify, and take it over — the reclaim branch overwrites credentials. - \\
   const existing = await account_by_email(email)
-  if (existing && existing.email_verified) {
+  if (existing && (existing.email_verified || existing.discord_id)) {
     return NextResponse.json(models.err_response('That email is already registered — sign in instead', 'EMAIL_TAKEN'), { status: 409, headers: hdrs })
   }
 
   let account_uuid: string
 
   if (existing && !existing.email_verified) {
+    // - reclaim a parked, unverified, non-Discord email-signup row (guarded above). - \\
     await account_update(existing.id, {
       password_hash,
       username,

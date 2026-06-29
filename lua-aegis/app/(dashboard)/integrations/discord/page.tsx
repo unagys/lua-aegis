@@ -185,6 +185,31 @@ export default function DiscordBotPage() {
     fetch_bots()
   }, [fetch_bots])
 
+  // - surface the connect round-trip outcome (?connected=discord / ?connect_error=<code>) set by the - \\
+  // - by-discord callback, then strip the params so a refresh doesn't re-toast.                        - \\
+  useEffect(() => {
+
+    const params = new URLSearchParams(window.location.search)
+    const ok     = params.get('connected')
+    const err    = params.get('connect_error')
+    if (!ok && !err) return
+
+    if (ok === 'discord') {
+      toast.success('Discord connected.')
+    } else if (err) {
+      const __messages: Record<string, string> = {
+        discord_taken : 'That Discord account is already linked to another account.',
+        already_linked: 'This account already has a different Discord linked. Disconnect it first.',
+        no_session    : 'Your session expired. Please sign in and try again.',
+        token_failed  : "Couldn't save your Discord connection. Try again.",
+      }
+      toast.danger(__messages[err] ?? "Couldn't connect Discord. Try again.")
+    }
+
+    router.replace('/integrations/discord')
+
+  }, [router])
+
   const open_manage = useCallback((g: guild_entry) => {
     if (g.status === 'conflict') {
       toast.danger(`${g.guild_name} is owned by another account. Ask support to release it.`)
@@ -196,14 +221,14 @@ export default function DiscordBotPage() {
   }, [router])
 
   const start_regrant = useCallback(() => {
-    // - server-side auth_by_discord initiate now reads the stored token's scope and picks prompt=none - \\
-    // - automatically when the user already has 'guilds'. only the legacy old-scope upgrade flow gets - \\
-    // - prompt=consent, so we don't need to pass force_consent=1 from the client anymore — keeping   - \\
-    // - the URL clean and avoiding an unnecessary consent screen on every re-click.                    - \\
-    // - api_url() prepends NEXT_PUBLIC_API_URL so top-level navigation (which bypasses the fetch       - \\
-    // - interceptor) lands on api.luaegis.net in prod — without it the relative path 404s on          - \\
-    // - luaegis.net under 4-subdomain routing.                                                         - \\
-    window.location.href = api_url('/api/v3/auth/by-discord?return=/integrations/discord')
+    // - mode=connect LINKS Discord to the CURRENT account (sets discord_id + stores the OAuth token)    - \\
+    // - instead of logging in by discord_id. without it an email/password account (discord_id=null)     - \\
+    // - never gets a token row, so this banner would persist forever even after granting access.        - \\
+    // - server picks prompt=none/consent from the current account's stored scope.                       - \\
+    // - api_url() prepends NEXT_PUBLIC_API_URL so top-level navigation (which bypasses the fetch         - \\
+    // - interceptor) lands on api.luaegis.net in prod — without it the relative path 404s on            - \\
+    // - luaegis.net under 4-subdomain routing.                                                          - \\
+    window.location.href = api_url('/api/v3/auth/by-discord?mode=connect&return=/integrations/discord')
   }, [])
 
   return (
