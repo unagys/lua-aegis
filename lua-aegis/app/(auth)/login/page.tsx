@@ -536,7 +536,6 @@ function Pill({ label, loading, type = 'button', disabled, withArrow, onClick, v
   return (
     <button
       type={type} onClick={onClick} disabled={disabled || loading}
-      style={__squircle}
       className={`group relative flex h-12 w-full items-center justify-center rounded-full text-[14px] font-medium transition-[transform,background-color,color,opacity] duration-150 ${__ease_cls} active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50 ${variant === 'soft' ? __pill_soft : __pill}`}
     >
       <AnimatePresence mode="wait" initial={false}>
@@ -558,7 +557,7 @@ function Pill({ label, loading, type = 'button', disabled, withArrow, onClick, v
 
 function DiscordButton({ onClick, label }: { onClick: () => void; label: string }) {
   return (
-    <button type="button" onClick={onClick} style={__squircle} className={`flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[#5865F2] text-[13.5px] font-medium text-white transition-[transform,background-color] duration-150 ${__ease_cls} hover:bg-[#4752c4] active:scale-[0.97]`}>
+    <button type="button" onClick={onClick} className={`flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[#5865F2] text-[13.5px] font-medium text-white transition-[transform,background-color] duration-150 ${__ease_cls} hover:bg-[#4752c4] active:scale-[0.97]`}>
       <DiscordIcon />{label}
     </button>
   )
