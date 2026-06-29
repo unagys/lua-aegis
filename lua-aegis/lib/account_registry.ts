@@ -8,7 +8,8 @@ import type { account_plan } from '@/types'
 
 export interface account_record {
   uuid            : string
-  discord_id      : string
+  // - migration 108: Discord optional (mirrors core/database/dal/account_registry.ts). - \\
+  discord_id      : string | null
   email           : string | null
   username        : string
   plan            : account_plan

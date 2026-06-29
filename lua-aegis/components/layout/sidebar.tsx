@@ -5,7 +5,7 @@
 import Link                           from 'next/link'
 import { usePathname }                from 'next/navigation'
 import { Suspense }                   from 'react'
-import { HamburgerMenu }              from '@solar-icons/react'
+import { HamburgerMenu, Camera }      from '@solar-icons/react'
 import { cn }                         from '@/lib/utils'
 import { __nav_items,
          type nav_item }              from '@/lib/nav_items'
@@ -15,6 +15,7 @@ import { useResolvedNav,
 import { useSession,
          get_plan }                   from '@/components/layout/layout_components'
 import type { session_user }          from '@/components/layout/layout_components'
+import { useAvatarEditor }            from '@/components/avatar/avatar_editor'
 import { on_glow_move,
          CursorGlowLayers }           from '@/components/layout/cursor_glow'
 
@@ -96,17 +97,20 @@ function ProfileHero({ user }: { user: session_user | null }) {
     )
   }
 
-  const avatar_url = user.avatar
-    ? `https://cdn.discordapp.com/avatars/${user.discord_id}/${user.avatar}.png?size=128`
-    : null
+  // - pre-resolved by /auth/me: custom upload → discord avatar → default template. - \\
+  const avatar_url                = user.avatar_url ?? null
+  const { open: open_avatar_edit } = useAvatarEditor()
 
   return (
-    <Link
-      href     ="/settings/profile"
-      className="flex items-center gap-4 pb-5 mb-1 group"
-      aria-label="Settings"
-    >
-      <div className="relative w-16 h-16 shrink-0">
+    <div className="flex items-center gap-4 pb-5 mb-1">
+
+      {/* - avatar opens the editor; the rest of the hero still links to settings. - */}
+      <button
+        type      ="button"
+        onClick   ={open_avatar_edit}
+        aria-label="Edit avatar"
+        className ="relative w-16 h-16 shrink-0 rounded-2xl group/avatar"
+      >
         {avatar_url && (
           <img
             src       ={avatar_url}
@@ -115,7 +119,7 @@ function ProfileHero({ user }: { user: session_user | null }) {
             className ="absolute inset-0 w-full h-full rounded-2xl object-cover scale-125 opacity-35 blur-[10px]"
           />
         )}
-        <div className="relative w-16 h-16 rounded-2xl overflow-hidden bg-foreground/[0.06] flex items-center justify-center transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.04]">
+        <div className="relative w-16 h-16 rounded-2xl overflow-hidden bg-foreground/[0.06] flex items-center justify-center transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover/avatar:scale-[1.04]">
           {avatar_url ? (
             <img
               src      ={avatar_url}
@@ -129,9 +133,14 @@ function ProfileHero({ user }: { user: session_user | null }) {
               {user.username[0]?.toUpperCase() ?? '?'}
             </span>
           )}
+          {/* - hover scrim + camera affordance signals the avatar is editable. - */}
+          <div className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 group-hover/avatar:opacity-100 transition-opacity duration-200">
+            <Camera size={18} color="white" weight="Bold" />
+          </div>
         </div>
-      </div>
-      <div className="min-w-0">
+      </button>
+
+      <Link href="/settings/profile" className="min-w-0 group" aria-label="Settings">
         <p className="text-[20px] font-medium text-foreground/90 truncate group-hover:text-foreground transition-colors" style={{ letterSpacing: '-0.25px' }}>
           {user.username}
         </p>
@@ -141,8 +150,8 @@ function ProfileHero({ user }: { user: session_user | null }) {
           )}
           <Chip variant="soft" size="sm" className="shrink-0">{get_plan(user)}</Chip>
         </div>
-      </div>
-    </Link>
+      </Link>
+    </div>
   )
 }
 

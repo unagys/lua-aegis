@@ -9,18 +9,81 @@ import * as models                          from '@/models'
 import * as audit                           from '@core/logger/audit'
 import * as hash                            from '@core/crypto/hash'
 import * as accounts                        from '@core/database/dal/accounts'
+import { verify_password, dummy_verify,
+         __password_max_len }               from '@core/crypto/password'
+import { build_session_claims }             from '@core/auth/session_claims'
 import { is_account_banned }                from '@core/security/account_access'
+import type { account_record }              from '@/models/db'
 import * as env                             from '@/lib/env'
 import { __rl_api_public }                  from '@/lib/constants'
 
-const __schema = z.object({
-  api_key: z.string().min(1).max(128),
+// - sign-in accepts EITHER an email+password pair (the primary flow) OR a 32-hex login key (kept for - \\
+// - CLI login + the user-bot register flow). the controller branches on which fields are present.     - \\
+const __key_schema   = z.object({ api_key: z.string().min(1).max(128) })
+const __email_schema = z.object({
+  email   : z.string().min(3).max(254).email().transform(s => s.trim().toLowerCase()),
+  password: z.string().min(1).max(__password_max_len),
 })
 
 /**
- * @description POST /api/v3/auth/sign-in — authenticate a user via api_key, returns session cookie
- * @param {NextRequest} req - incoming request with { api_key } body + headers
- * @returns {NextResponse} 200 ok with Set-Cookie | 4xx error
+ * @description build the session claim object shared by both sign-in paths. secured = has a password
+ *   AND a verified email — drives the middleware read-only softener. cred_epoch rides along so a later
+ *   password reset can invalidate this session (checked at /auth/me).
+ * @param {account_record} account
+ * @param {string}         provider - 'password' | 'api_key'
+ * @returns {Record<string, unknown>}
+ */
+function __claims_for(account: account_record, provider: string): Record<string, unknown> {
+
+  return build_session_claims({
+    sub              : account.id,
+    discord_id       : account.discord_id,
+    username         : account.username,
+    handle           : account.handle,
+    email            : account.email,
+    avatar           : account.avatar,
+    custom_avatar_url: account.custom_avatar_url ?? null,
+    role             : account.plan,
+    exp_unix         : account.expiry_date_unix,
+    provider,
+    has_password     : !!account.password_hash,
+    email_verified   : account.email_verified === true,
+    cred_epoch       : account.cred_epoch ?? 0,
+  })
+
+}
+
+/**
+ * @description mint the session cookies + CSRF header for an authenticated account and return the
+ *   success response. shared tail of both sign-in paths.
+ * @param {NextRequest}     req
+ * @param {account_record}  account
+ * @param {string}          provider
+ * @param {Record<string,string>} hdrs - rate-limit headers to echo
+ * @returns {Promise<NextResponse>}
+ */
+async function __issue_session(req: NextRequest, account: account_record, provider: string, hdrs: Record<string, string>): Promise<NextResponse> {
+
+  const claims                        = __claims_for(account, provider)
+  const [access_token, refresh_token] = await Promise.all([
+    cookies.mint_access_token(claims),
+    cookies.mint_refresh_token({ ...claims, token_type: 'refresh' }),
+  ])
+  const device_id = cookies.resolve_device_id(req)
+
+  const res = NextResponse.json(models.ok_response({ redirect: '/dashboard' }), { status: 200, headers: hdrs })
+  cookies.set_auth_cookies(res, { access_token, refresh_token, device_id })
+  res.headers.set('X-CSRF-Token', await csrf_token_mint.mint_csrf(account.id))
+  return res
+
+}
+
+/**
+ * @description POST /api/v3/auth/sign-in — authenticate via email+password (primary) or 32-hex login
+ *   key, returning a session cookie. wrong credentials get a uniform 'Invalid credentials' (no
+ *   enumeration); an unverified email is only revealed AFTER the password checks out.
+ * @param {NextRequest} req
+ * @returns {NextResponse} 200 | 4xx
  */
 export async function handle_auth_sign_in(req: NextRequest): Promise<NextResponse> {
 
@@ -41,17 +104,104 @@ export async function handle_auth_sign_in(req: NextRequest): Promise<NextRespons
   try { body = await req.json() }
   catch { return NextResponse.json(models.err_response('Invalid JSON', 'BAD_REQUEST'), { status: 400, headers: hdrs }) }
 
-  const parsed = __schema.safeParse(body)
-  if (!parsed.success) {
-    return NextResponse.json(models.err_response('Invalid payload', 'VALIDATION'), { status: 422, headers: hdrs })
+  const __invalid = NextResponse.json(models.err_response('Invalid credentials', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
+
+  // !!! EMAIL + PASSWORD PATH !!! \\
+  const email_parse = __email_schema.safeParse(body)
+  if (email_parse.success) {
+    return handle_email_sign_in(req, email_parse.data, ip, hdrs, __invalid)
   }
 
-  const { api_key } = parsed.data
+  // !!! LOGIN KEY PATH !!! \\
+  const key_parse = __key_schema.safeParse(body)
+  if (!key_parse.success) {
+    return NextResponse.json(models.err_response('Invalid payload', 'VALIDATION'), { status: 422, headers: hdrs })
+  }
+  return handle_key_sign_in(req, key_parse.data.api_key, ip, hdrs, __invalid)
 
-  // - credential-type guard: 64-hex strings are developer_api_tokens (Bearer-only). reject early - \\
-  // - with a clear pointer instead of silently failing the accounts.api_key lookup as "Invalid     - \\
-  // - credentials" (which would leave the user confused about why a token from /settings/api_tokens - \\
-  // - doesn't work for sign-in). login_key is always 32 hex; tokens are always 64 hex.              - \\
+}
+
+/**
+ * @description email + password sign-in. always burns a scrypt verify (real or dummy) so the response
+ *   time can't reveal whether the email is registered. an unverified email is reported (with a clear
+ *   code) only once the password is correct.
+ * @param {NextRequest} req
+ * @param {{ email: string; password: string }} creds
+ * @param {string} ip
+ * @param {Record<string,string>} hdrs
+ * @param {NextResponse} invalid - shared uniform 401
+ * @returns {Promise<NextResponse>}
+ */
+async function handle_email_sign_in(
+  req    : NextRequest,
+  creds  : { email: string; password: string },
+  ip     : string,
+  hdrs   : Record<string, string>,
+  invalid: NextResponse,
+): Promise<NextResponse> {
+
+  const ip_hash = await hash.hash_ip(ip, env.session_secret())
+  const account = await accounts.account_by_email(creds.email)
+
+  // - no account / no password set → burn equivalent CPU then fail uniform (timing-oracle defense). - \\
+  if (!account || !account.password_hash) {
+    await dummy_verify()
+    audit.audit_log({ event: 'auth.failure', ip_hash, metadata: { reason: 'email_no_match' } })
+    return invalid
+  }
+
+  // - per-account brute-force brake (independent of source IP). shares the 'sign-in' bucket with the - \\
+  // - login-key path so an attacker can't get a fresh 20-attempt budget by switching paths.           - \\
+  const acct_rl = rate_limit.check_rate_limit(rate_limit.rl_key_credential('sign-in', account.id), 5 * 60 * 1000, 20)
+  if (!acct_rl.allowed) {
+    audit.audit_log({ event: 'auth.failure', ip_hash, metadata: { reason: 'sign_in_per_account_rate_limit', account_id: account.id } })
+    return invalid
+  }
+
+  const ok = await verify_password(creds.password, account.password_hash)
+  if (!ok) {
+    audit.audit_log({ event: 'auth.failure', ip_hash, metadata: { reason: 'bad_password', account_id: account.id } })
+    return invalid
+  }
+
+  if (is_account_banned(account.status)) {
+    audit.audit_log({ event: 'auth.failure', ip_hash, metadata: { reason: 'account_banned', account_id: account.id } })
+    return invalid
+  }
+
+  // - password is correct: only NOW is it safe to disclose the unverified state (no enumeration). - \\
+  if (!account.email_verified) {
+    return NextResponse.json(
+      models.err_response('Verify your email before signing in', 'VERIFY_REQUIRED'),
+      { status: 403, headers: hdrs },
+    )
+  }
+
+  audit.audit_log({ event: 'auth.login', ip_hash, metadata: { account_id: account.id, provider: 'password' } })
+  return __issue_session(req, account, 'password', hdrs)
+
+}
+
+/**
+ * @description 32-hex login-key sign-in (CLI + user-bot register). re-verifies the resolved key with
+ *   timingSafeEqual and reuses the uniform-error + per-account brake from the original flow.
+ * @param {NextRequest} req
+ * @param {string} api_key
+ * @param {string} ip
+ * @param {Record<string,string>} hdrs
+ * @param {NextResponse} invalid - shared uniform 401
+ * @returns {Promise<NextResponse>}
+ */
+async function handle_key_sign_in(
+  req    : NextRequest,
+  api_key: string,
+  ip     : string,
+  hdrs   : Record<string, string>,
+  invalid: NextResponse,
+): Promise<NextResponse> {
+
+  // - 64-hex strings are developer_api_tokens (Bearer-only). reject early with a clear pointer instead - \\
+  // - of a confusing 'Invalid credentials'. login_key is always 32 hex; tokens are always 64 hex.      - \\
   if (/^[0-9a-f]{64}$/i.test(api_key)) {
     return NextResponse.json(
       models.err_response('API tokens cannot be used for sign-in — use your login key from /settings/profile', 'API_TOKEN_AS_LOGIN_KEY'),
@@ -59,80 +209,27 @@ export async function handle_auth_sign_in(req: NextRequest): Promise<NextRespons
     )
   }
 
-  const user_agent  = req.headers.get('user-agent') ?? 'unknown'
-  const cookie      = req.headers.get('cookie')      ?? ''
-  const ip_hash     = await hash.hash_ip(ip, env.session_secret())
+  const ip_hash = await hash.hash_ip(ip, env.session_secret())
+  audit.audit_log({ event: 'auth.login', ip_hash, metadata: { key_prefix: api_key.slice(0, 6) } })
 
-  audit.audit_log({
-    event   : 'auth.login',
-    ip_hash,
-    metadata: { key_prefix: api_key.slice(0, 6), has_cookie: cookie.length > 0, user_agent },
-  })
+  const account = await accounts.account_by_api_key(api_key)
+  if (!account || !account.api_key) return invalid
 
-  // - look up account by API key. SECURITY: re-verify with timingSafeEqual on the resolved key   - \\
-  // - so that a found-but-mismatching record (shouldn't happen with the SQL .eq, but defense-in- - \\
-  // - depth against future ORM behavior change) doesn't pass on partial match. uniform error      - \\
-  // - copy ('Invalid credentials') so the response shape doesn't distinguish between "no such     - \\
-  // - account" and "account exists but suspended" — bruteforce can't enumerate keys-that-exist.    - \\
-  const __invalid = NextResponse.json(models.err_response('Invalid credentials', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
-  const account   = await accounts.account_by_api_key(api_key)
-  if (!account || !account.api_key) return __invalid
-  const __probe   = Buffer.from(api_key)
-  const __stored  = Buffer.from(account.api_key)
-  if (__probe.length !== __stored.length || !timingSafeEqual(__probe, __stored)) return __invalid
+  const __probe  = Buffer.from(api_key)
+  const __stored = Buffer.from(account.api_key)
+  if (__probe.length !== __stored.length || !timingSafeEqual(__probe, __stored)) return invalid
 
-  // - banned accounts can't sign in. uniform 'Invalid credentials' (see comment above) so the - \\
-  // - response shape can't distinguish suspended from non-existent.                            - \\
   if (is_account_banned(account.status)) {
     audit.audit_log({ event: 'auth.failure', ip_hash, metadata: { reason: 'account_banned', account_id: account.id } })
-    return __invalid
+    return invalid
   }
 
-  // - per-account brute-force gate. each account has its own bucket so a successful login on the - \\
-  // - real key resets the counter; many failed attempts against the same key prefix lock that key - \\
-  // - independently of the source IP. closes the rotated-IP brute-force vector that per-IP alone   - \\
-  // - couldn't catch.                                                                               - \\
-  const __per_acct_rl = rate_limit.check_rate_limit(
-    rate_limit.rl_key_credential('sign-in', account.id),
-    5 * 60 * 1000,
-    20,
-  )
+  const __per_acct_rl = rate_limit.check_rate_limit(rate_limit.rl_key_credential('sign-in', account.id), 5 * 60 * 1000, 20)
   if (!__per_acct_rl.allowed) {
-    audit.audit_log({
-      event   : 'auth.failure',
-      ip_hash,
-      metadata: { reason: 'sign_in_per_account_rate_limit', account_id: account.id },
-    })
-    return __invalid
+    audit.audit_log({ event: 'auth.failure', ip_hash, metadata: { reason: 'sign_in_per_account_rate_limit', account_id: account.id } })
+    return invalid
   }
 
-  // - mirror the by-discord flow so the topbar/avatar render with the user's discord identity, not just initials - \\
-  const jwt_payload                   = {
-    sub       : account.id,
-    discord_id: account.discord_id,
-    username  : account.username,
-    handle    : account.handle,
-    email     : account.email,
-    avatar    : account.avatar,
-    role      : account.plan,
-    // - account plan-expiry timestamp (unix s, 0 = never). middleware reads this to enforce the   - \\
-    // - read-only gate on cookie writes without a DB hit. carried across silent refresh.            - \\
-    exp_unix  : account.expiry_date_unix,
-    provider  : 'api_key',
-  }
-  const [access_token, refresh_token] = await Promise.all([
-    cookies.mint_access_token(jwt_payload),
-    cookies.mint_refresh_token({ ...jwt_payload, token_type: 'refresh' }),
-  ])
-
-  const device_id  = cookies.resolve_device_id(req)
-
-  const res = NextResponse.json(models.ok_response({ redirect: '/dashboard' }), { status: 200, headers: hdrs })
-  cookies.set_auth_cookies(res, { access_token, refresh_token, device_id })
-  // - mint a fresh CSRF token bound to this user_id and return it via X-CSRF-Token header. - \\
-  // - dashboard JS stores it in memory and echoes via x-csrf-token request header on mutating - \\
-  // - calls. token rotates on every sign-in / refresh / /auth/me, with a 15min TTL.            - \\
-  res.headers.set('X-CSRF-Token', await csrf_token_mint.mint_csrf(account.id))
-  return res
+  return __issue_session(req, account, 'api_key', hdrs)
 
 }

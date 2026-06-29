@@ -76,6 +76,36 @@ export async function account_owner_by_api_key(api_key: string): Promise<string 
 }
 
 /**
+ * @description find an account by email, case-insensitively. emails are normalized to lowercase on
+ *   every write (sign-up / set-credentials / email change), so an exact `.eq` on the lowercased input
+ *   is both correct and safe — `.ilike` was avoided because the user-supplied value would be
+ *   interpreted as a LIKE pattern (a bare `%` would match every account). when more than one row
+ *   shares an email (a legacy unverified row + a freshly verified one) the verified row is preferred.
+ * @param {string} email
+ * @returns {Promise<account_record | null>}
+ */
+export async function account_by_email(email: string): Promise<account_record | null> {
+
+  const __normalized = email.trim().toLowerCase()
+  const { data, error } = await get_supabase()
+    .from('accounts')
+    .select('*')
+    .eq('email', __normalized)
+    .order('email_verified', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+
+  // - return null for a genuine "no row", but LOG a real DB error first so an outage on this auth-hot - \\
+  // - path is visible (callers fail closed on null, so we keep that contract — we just stop hiding it). - \\
+  if (error) {
+    console.log('[ - ACCOUNTS - ] account_by_email lookup failed:', error.message)
+    return null
+  }
+  return (data as account_record | null) ?? null
+
+}
+
+/**
  * @description create a new account record, returns the created row
  * @param {Omit<account_record, 'id' | 'created_at' | 'updated_at'>} params
  * @returns {Promise<account_record>}

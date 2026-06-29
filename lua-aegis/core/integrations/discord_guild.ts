@@ -52,6 +52,63 @@ export async function check_guild_member(guild_id: string, user_id: string): Pro
 
 }
 
+// !!! AUTO-JOIN (OAuth guilds.join) !!! \\
+
+const __invite_guild_cache = new Map<string, { id: string | null; expires: number }>()
+
+/**
+ * @description resolve a Discord invite code → its guild id (GET /invites/{code}). tolerates a full
+ *   discord.gg/<code> url. cached 1h (the mapping is stable); returns null when the invite is invalid
+ *   or Discord is unreachable.
+ * @param {string} invite_code
+ * @returns {Promise<string | null>}
+ */
+export async function resolve_invite_guild_id(invite_code: string): Promise<string | null> {
+
+  const __code = invite_code.trim().replace(/^.*\//, '')
+  if (!__code) return null
+
+  const now    = Date.now()
+  const cached = __invite_guild_cache.get(__code)
+  if (cached && cached.expires > now) return cached.id
+
+  const res  = await fetch(`https://discord.com/api/v10/invites/${encodeURIComponent(__code)}`, { cache: 'no-store', signal: AbortSignal.timeout(4000) }).catch(() => null)
+  const json = res && res.ok ? await res.json().catch(() => null) as { guild?: { id?: string } } | null : null
+  const id   = typeof json?.guild?.id === 'string' ? json.guild.id : null
+
+  __invite_guild_cache.set(__code, { id, expires: now + (id ? 60 * 60 * 1000 : 60 * 1000) })
+  return id
+
+}
+
+/**
+ * @description add a user to a guild via OAuth (PUT /guilds/{guild}/members/{user}) using the bot token
+ *   + the user's access_token (which MUST carry the `guilds.join` scope). best-effort: returns true on
+ *   success / already-a-member, false otherwise — callers never block sign-in on a join failure. the bot
+ *   must be in the guild with the Create Invite permission for Discord to accept the add.
+ * @param {string} guild_id
+ * @param {string} user_id
+ * @param {string} access_token - the user's OAuth access token (guilds.join scope)
+ * @returns {Promise<boolean>}
+ */
+export async function add_guild_member(guild_id: string, user_id: string, access_token: string): Promise<boolean> {
+
+  const token = __pick_bot_token()
+  if (!token || !guild_id || !user_id || !access_token) return false
+
+  const res = await fetch(`https://discord.com/api/v10/guilds/${guild_id}/members/${encodeURIComponent(user_id)}`, {
+    method : 'PUT',
+    headers: { authorization: `Bot ${token}`, 'content-type': 'application/json' },
+    body   : JSON.stringify({ access_token }),
+    cache  : 'no-store',
+    signal : AbortSignal.timeout(4000),
+  }).catch(() => null)
+
+  // - 201 = added, 204 = already a member. 403 (bot lacks perms / not in guild) / other = failed. - \\
+  return res?.status === 201 || res?.status === 204
+
+}
+
 // !!! SERVER TAG (primary_guild identity) !!! \\
 
 export type discord_tag_state = 'wearing' | 'not_wearing' | 'unavailable'

@@ -137,6 +137,123 @@ export async function upload_obfuscated_file(
 }
 
 
+// !!! account avatars !!! \\
+// - custom avatars live in the SAME private bucket as scripts under a flat per-account key. they are   - \\
+// - NEVER public-read — the browser fetches them through GET /avatars/[id], which streams the object    - \\
+// - back, so the bucket stays private (scripts must not leak). the key carries no extension; the stored - \\
+// - ContentType is the source of truth, echoed by the serve route. deterministic key → a re-upload      - \\
+// - overwrites in place, so a user never accumulates orphan avatar objects.                              - \\
+
+/**
+ * @description deterministic R2 object key for an account's avatar. account_id is a server-validated
+ *   UUID so the key can never carry user-controlled path traversal.
+ * @param {string} account_id - account UUID
+ * @returns {string} the object key
+ */
+function __avatar_key(account_id: string): string {
+
+  return `avatars/${account_id}`
+
+}
+
+/**
+ * @description which bucket avatars live in. the PUBLIC bucket (env.r2_public_bucket) when configured —
+ *   so the cdn custom domain serves them directly with no app involvement — else the private scripts
+ *   bucket as a dev fallback (paired with the app /avatars/[id] proxy). scripts NEVER move here.
+ * @returns {string} bucket name
+ */
+function __avatar_bucket(): string {
+
+  return env.r2_public_bucket || env.s3_bucket
+
+}
+
+/**
+ * @description upload (or overwrite) an account's custom avatar. body is the already-cropped square the
+ *   client produced; the controller has validated mime + byte size before calling. content is treated
+ *   as immutable for a year — the stored `/avatars/{id}?v={ts}` url busts cache on every re-upload.
+ * @param {string} account_id - account UUID (deterministic key segment)
+ * @param {Buffer} body       - image bytes
+ * @param {string} mime       - content type (image/webp | image/png | image/jpeg)
+ * @returns {Promise<string>} the stored object key
+ */
+export async function upload_avatar(account_id: string, body: Buffer, mime: string): Promise<string> {
+
+  const key = __avatar_key(account_id)
+
+  await get_r2().send(new PutObjectCommand({
+    Bucket      : __avatar_bucket(),
+    Key         : key,
+    Body        : body,
+    ContentType : mime,
+    CacheControl: 'public, max-age=31536000, immutable',
+  }))
+
+  return key
+
+}
+
+/**
+ * @description upload a static public asset (the default avatar templates) to the PUBLIC avatar bucket
+ *   at an explicit key. one-time use from scripts/upload-avatar-templates.ts so the cdn custom domain
+ *   serves the templates too. immutable cache → the cdn edge-caches it, so reads stay free.
+ * @param {string} key  - object key (e.g. assets/avatar/template/1.png)
+ * @param {Buffer} body - file bytes
+ * @param {string} mime - content type
+ * @returns {Promise<string>} the stored key
+ */
+export async function upload_public_asset(key: string, body: Buffer, mime: string): Promise<string> {
+
+  await get_r2().send(new PutObjectCommand({
+    Bucket      : __avatar_bucket(),
+    Key         : key,
+    Body        : body,
+    ContentType : mime,
+    CacheControl: 'public, max-age=31536000, immutable',
+  }))
+
+  return key
+
+}
+
+/**
+ * @description fetch an account's avatar bytes + content type for the public serve route. returns null
+ *   when the object is missing (deleted / never uploaded) so the route can fall through to a redirect.
+ * @param {string} account_id - account UUID
+ * @returns {Promise<{ body: Buffer; mime: string } | null>}
+ */
+export async function get_avatar(account_id: string): Promise<{ body: Buffer; mime: string } | null> {
+
+  try {
+    const res = await get_r2().send(new GetObjectCommand({
+      Bucket: __avatar_bucket(),
+      Key   : __avatar_key(account_id),
+    }))
+    if (!res.Body) return null
+
+    const chunks: Uint8Array[] = []
+    for await (const chunk of res.Body as AsyncIterable<Uint8Array>) chunks.push(chunk)
+    return { body: Buffer.concat(chunks), mime: res.ContentType ?? 'image/webp' }
+  } catch {
+    return null
+  }
+
+}
+
+/**
+ * @description delete an account's avatar object (best-effort) when the user reverts to the default.
+ * @param {string} account_id - account UUID
+ * @returns {Promise<void>}
+ */
+export async function delete_avatar(account_id: string): Promise<void> {
+
+  await get_r2().send(new DeleteObjectCommand({
+    Bucket: __avatar_bucket(),
+    Key   : __avatar_key(account_id),
+  }))
+
+}
+
 /**
  * @description build the deterministic R2 key for a stored version-snapshot blob. all segments are
  *   server-validated UUIDs so the key can never carry user-controlled path traversal.

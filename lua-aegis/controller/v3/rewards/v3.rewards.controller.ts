@@ -124,7 +124,7 @@ export async function handle_rewards(req: NextRequest, params: { uuid: string })
       account_no_secret: {
         uuid            : account.uuid,
         email           : account.email ?? '',
-        reg_discord_id  : account.discord_id,
+        reg_discord_id  : account.discord_id ?? '',
         plan            : account.plan,
         reg_date_unix   : account.reg_date_unix,
         expiry_date_unix: account.expiry_date_unix,

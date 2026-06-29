@@ -16,17 +16,20 @@ export interface plan_limit_row {
 }
 
 export const PLAN_LIMITS: Record<account_plan, plan_limit_row> = {
+  // - free is now the ENTRY tier (replaces the old paid "Starter"): same allowances, but obfuscation - \\
+  // - is metered at 20/month instead of unlimited (unlimited obfuscation is the paid upgrade). new    - \\
+  // - sign-ups land here with no license key. - \\
   free: {
-    active_keys        : 0,
-    obfuscations_mo    : 0,
-    scripts            : 0,
-    projects           : 0,
-    checkpoints        : 0,
+    active_keys        : 500,
+    obfuscations_mo    : 20,
+    scripts            : 4,
+    projects           : 1,
+    checkpoints        : 15,
     ffa_mode           : false,
-    registered_visitors: 0,
+    registered_visitors: 125_000,
     api_access         : false,
     api_rate_per_window: 0,
-    max_script_versions: 0,
+    max_script_versions: 3,
   },
   starter: {
     active_keys        : 500,

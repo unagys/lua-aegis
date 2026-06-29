@@ -299,7 +299,13 @@ export const env = {
   s3_access_key_id      : optional_env('R2_ACCESS_KEY_ID',      ''),
   s3_secret_access_key  : optional_env('R2_SECRET_ACCESS_KEY',  ''),
   s3_endpoint           : optional_env('R2_ENDPOINT',           ''),
+  // - cdn for user-facing assets (avatars). r2_public_url = the custom-domain origin               - \\
+  // - (e.g. https://cdn.luaegis.net); r2_public_bucket = a SEPARATE public R2 bucket that domain    - \\
+  // - fronts. kept apart from s3_bucket so the private scripts bucket is NEVER exposed. both empty   - \\
+  // - in dev → avatar ops fall back to the private bucket + the app /avatars/[id] proxy (relative    - \\
+  // - urls), so local work needs no public bucket. set BOTH together in prod.                         - \\
   r2_public_url         : optional_env('R2_PUBLIC_URL',         ''),
+  r2_public_bucket      : optional_env('R2_PUBLIC_BUCKET',      ''),
 
   // - rate limiting - \\
   rate_limit_window_ms  : parseInt(optional_env('RATE_LIMIT_WINDOW_MS',   '60000'), 10),
@@ -336,6 +342,11 @@ export const env = {
   auth_nodes_drained: parse_nodes_optional('AUTH_NODES_DRAINED'),
   is_production    : process.env.NODE_ENV === 'production',
 
+  // - Discord auto-join: invite code (or full discord.gg/<code> url) that NEW Discord sign-ups are     - \\
+  // - added to after accepting the Terms. empty = no auto-join. the bot (DISCORD_USER_BOT_TOKEN /       - \\
+  // - DISCORD_BOT_TOKEN) MUST be in that guild with the Create Invite permission for Discord to allow it. - \\
+  discord_autojoin_invite: optional_env('DISCORD_AUTOJOIN_INVITE', 'Mj8KVzgbg'),
+
   // - loader hardening flag (opt-in). when true, /pl preload refuses to serve the un-obfuscated     - \\
   // - wrapped fallback if the obfuscated artifact is missing. it's a 0/1 toggle, NOT a secret — read - \\
   // - via optional_env so an unset var defaults to off instead of throwing in production.             - \\
@@ -349,4 +360,11 @@ export const env = {
   debug_dm_fallback_channel_id: optional_env('DEBUG_DM_FALLBACK_CHANNEL_ID', ''),
   debug_dm_dedup_s            : parseInt(optional_env('DEBUG_DM_DEDUP_S',         '600'),  10),
   debug_dm_min_interval_ms    : parseInt(optional_env('DEBUG_DM_MIN_INTERVAL_MS', '1500'), 10),
+
+  // - transactional email (Resend) for verify + password-reset links. OPTIONAL: when RESEND_API_KEY is - \\
+  // - unset the resend.ts helper logs + returns false so callers degrade instead of throwing (dev work  - \\
+  // - + the forgot-password path stay response-neutral). EMAIL_FROM must be a Resend-verified sender on  - \\
+  // - luaegis.net once SPF/DKIM DNS is wired in Cloudflare.                                               - \\
+  resend_api_key   : optional_env('RESEND_API_KEY', ''),
+  email_from       : optional_env('EMAIL_FROM', 'LuaAegis <noreply@luaegis.net>'),
 } as const

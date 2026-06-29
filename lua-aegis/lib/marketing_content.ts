@@ -178,22 +178,22 @@ export const MARKETING_PRICING = {
 
   tiers: [
     {
-      name         : 'Starter',
-      description  : 'Solo creators putting their first script out.',
-      price_usd    : 5,
-      price_idr    : 'Rp 79K',
+      name         : 'Free',
+      description  : 'Solo creators getting started — free, no card needed.',
+      price_usd    : 0,
+      price_idr    : 'Free',
       highlighted  : false,
       inherits_from: null,
-      cta_label    : 'Start with Starter',
-      cta_href     : 'https://discord.gg/qeMAFDWrn6',
+      cta_label    : 'Start for free',
+      cta_href     : '/login?tab=signup',
       cta_variant  : 'ghost',
       features     : [
-        { icon: 'key',      label: '500 active keys'        },
-        { icon: 'infinity', label: 'Unlimited obfuscations' },
-        { icon: 'code',     label: '4 active scripts'       },
-        { icon: 'folder',   label: '1 project folder'       },
-        { icon: 'server',   label: 'Full developer access'  },
-        { icon: 'link',     label: 'Webhook integrations'   },
+        { icon: 'key',      label: '500 active keys'         },
+        { icon: 'infinity', label: '20 obfuscations / month' },
+        { icon: 'code',     label: '4 active scripts'        },
+        { icon: 'folder',   label: '1 project folder'        },
+        { icon: 'server',   label: 'Full developer access'   },
+        { icon: 'link',     label: 'Webhook integrations'    },
       ],
     },
     {
@@ -202,7 +202,7 @@ export const MARKETING_PRICING = {
       price_usd    : 11,
       price_idr    : 'Rp 179K',
       highlighted  : false,
-      inherits_from: 'Everything in Starter, plus:',
+      inherits_from: 'Everything in Free, plus:',
       cta_label    : 'Upgrade to Pro',
       cta_href     : 'https://discord.gg/qeMAFDWrn6',
       cta_variant  : 'ghost',
@@ -276,7 +276,7 @@ export const MARKETING_PRICING_COMPARISON = {
 
   rows: [
     { label: 'Active keys',             values: ['500', '2,000', '15,000', '150,000']                },
-    { label: 'Obfuscations / month',    values: ['Unlimited', 'Unlimited', 'Unlimited', 'Unlimited'] },
+    { label: 'Obfuscations / month',    values: ['20', 'Unlimited', 'Unlimited', 'Unlimited']       },
     { label: 'Active scripts',          values: ['4', '10', '25', 'Unlimited']                       },
     { label: 'Project folders',         values: ['1', '5', '15', 'Unlimited']                        },
     { label: 'Reward checkpoints',      values: ['15', '50', '70', 'Unlimited']                      },

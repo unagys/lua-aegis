@@ -63,9 +63,8 @@ function DashboardMobileDrawerInner({
 }: drawer_props) {
 
   const nav        = useResolvedNav()
-  const avatar_url = user?.avatar
-    ? `https://cdn.discordapp.com/avatars/${user.discord_id}/${user.avatar}.png?size=64`
-    : null
+  // - pre-resolved by /auth/me: custom upload → discord avatar → default template. - \\
+  const avatar_url = user?.avatar_url ?? null
 
   // - single sub-item row — indented with connector, brighter text when active. consumes the     - \\
   // - normalized shape from useResolvedNav so we don't reach into per-hook types.                  - \\

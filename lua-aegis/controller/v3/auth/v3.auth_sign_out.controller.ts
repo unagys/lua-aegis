@@ -16,14 +16,22 @@ import { env }                         from '@/lib/env'
  */
 export async function handle_auth_sign_out(req: NextRequest): Promise<NextResponse> {
 
-  // - CSRF: /api/v3/auth/* is in middleware __public_paths, so the double-submit CSRF gate doesn't  - \\
-  // - run here, and sign-out takes no JSON body (no content-type preflight to lean on like sign-in  - \\
-  // - does). a cross-site simple POST could otherwise silently log a victim out. reject any request - \\
-  // - whose Origin is set and not same-site. a missing Origin is allowed (non-browser callers; a    - \\
-  // - cross-site browser POST always sends one).                                                     - \\
+  // - CSRF: /api/v3/auth/* is in middleware __public_paths, so the double-submit CSRF gate doesn't run - \\
+  // - here, and sign-out takes no JSON body (no content-type preflight to lean on like sign-in does).  - \\
+  // - a cross-site simple POST could otherwise silently log a victim out. ALLOW when the Origin is      - \\
+  // - same-origin (the client always fetches /api/v3/auth/sign-out relatively, so Origin host == the    - \\
+  // - request Host — this covers localhost / LAN / www-vs-apex where the exact allowlist string differs) - \\
+  // - OR an allowlisted cross-subdomain origin (dashboard → api.*). a missing Origin is allowed          - \\
+  // - (non-browser callers); a true cross-SITE POST (evil.com) is neither → blocked.                     - \\
   const __origin = req.headers.get('origin')
-  if (__origin && !env.cors_allowed_origins.includes(__origin)) {
-    return NextResponse.json(models.err_response('Cross-site sign-out is not allowed', 'FORBIDDEN'), { status: 403 })
+  if (__origin) {
+    let __ok = false
+    try {
+      __ok = new URL(__origin).host === (req.headers.get('host') ?? '') || env.cors_allowed_origins.includes(__origin)
+    } catch { __ok = false }
+    if (!__ok) {
+      return NextResponse.json(models.err_response('Cross-site sign-out is not allowed', 'FORBIDDEN'), { status: 403 })
+    }
   }
 
   const res = NextResponse.json(models.msg_response('Signed out'), { status: 200 })

@@ -25,6 +25,9 @@ export async function get_session_user(): Promise<session_user | null> {
       handle    : (payload as any).handle       ?? null,
       email     : (payload as any).email        ?? null,
       avatar    : (payload as any).avatar       ?? null,
+      // - migration 109: resolved avatar url (custom upload → discord → default template) for the SSR - \\
+      // - topbar paint, so the hero avatar renders correct on first byte (no /auth/me flash).          - \\
+      avatar_url: (payload as any).avatar_url    ?? null,
       role      : (payload as any).role         ?? 'member',
       exp_unix  : typeof (payload as any).exp_unix === 'number' ? (payload as any).exp_unix : 0,
     }

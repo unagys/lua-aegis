@@ -14,17 +14,32 @@ export interface account_invite_history_entry {
 
 export interface account_record {
   id              : string
-  discord_id      : string
+  // - migration 108: Discord is now optional. null = email/password account with no linked Discord. - \\
+  discord_id      : string | null
   username        : string
   handle          : string | null
   email           : string | null
   avatar          : string | null
+  // - migration 109: user-uploaded custom avatar, stored as a relative app path                       - \\
+  // - `/avatars/{id}?v={ts}` (bytes live in private R2 at avatars/{id}, streamed by GET /avatars/[id]). - \\
+  // - SEPARATE from `avatar` (the Discord hash) so a Discord re-sync on login never clobbers an         - \\
+  // - uploaded avatar. null = no upload. resolved into the renderable url by lib/account_avatar.         - \\
+  custom_avatar_url?: string | null
   plan            : account_plan
   status          : account_status
   banned_at       : number | null
   ban_reason      : string | null
   api_key         : string | null
   api_key_rotated_at: number
+  // - migration 108: email/password auth. all optional so reads of pre-108 rows + the account_create  - \\
+  // - Omit insert don't require them (DB carries the DEFAULTs). password_hash null = not-yet-set.      - \\
+  // - email_verified gates login + the forced-migration read-only softener; cred_epoch bumps on every - \\
+  // - reset/change to invalidate older sessions (checked at /auth/me); pending_invite_code is the      - \\
+  // - license key entered at signup, consumed at verification.                                          - \\
+  password_hash      ?: string | null
+  email_verified     ?: boolean
+  cred_epoch         ?: number
+  pending_invite_code?: string | null
   server_region   : string
   reg_date_unix   : number
   expiry_date_unix: number

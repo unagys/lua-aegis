@@ -243,10 +243,6 @@ export default function ApiTokensPage() {
               <p className="text-[12.5px] text-foreground/35 mt-1.5 max-w-70 leading-relaxed">
                 Create one to start calling the API from scripts, CI, or external tools.
               </p>
-              <Button size="sm" className="mt-5" onPress={generate_modal.open}>
-                <AddSquare size={13} color="currentColor" />
-                New token
-              </Button>
             </div>
           </Card.Content>
         ) : (

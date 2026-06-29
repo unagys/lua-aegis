@@ -5,6 +5,8 @@ import { useState, useEffect }       from 'react'
 import { cn, csrf_fetch, api_url }   from '@/lib/utils'
 import { useSettingsContext }         from '../_context'
 import { fmt_date, get_plan_chip_color } from '../_shared'
+// - avatar card hidden (backup — uncomment this import + the <AvatarCard/> below to restore) - \\
+// import { AvatarCard }                  from './_avatar_card'
 
 import { Card }                      from '@hui-component/card'
 import { Skeleton }                  from '@hui-component/skeleton'
@@ -160,6 +162,9 @@ export default function ProfilePage() {
 
   return (
     <div className="space-y-5">
+      {/* - avatar card hidden (backup) — uncomment to restore - */}
+      {/* <AvatarCard /> */}
+
       <div className="flex items-center gap-2.5">
         <UserRounded size={16} color="currentColor" weight="Bold" className="text-foreground/45" />
         <span className="text-[15px] font-medium text-foreground/80" style={{ letterSpacing: '-0.3px' }}>
@@ -302,7 +307,7 @@ export default function ProfilePage() {
       </Card>
 
       <p className="text-[12px] text-foreground/20">
-        Profile data comes from your Discord account. The Login Key signs you in to the dashboard and the Discord bot (<code>/login</code>) — keep it secret, regenerating revokes the old one immediately. For HTTP API calls, use an <a href="/settings/api_tokens" className="underline hover:text-foreground/45">API Token</a> instead.
+        The Login Key signs you in to the dashboard and the Discord bot (<code>/login</code>) — keep it secret, regenerating revokes the old one immediately. For HTTP API calls, use an <a href="/settings/api_tokens" className="underline hover:text-foreground/45">API Token</a> instead.
       </p>
 
       {/* - regenerate api key confirm dialog - */}

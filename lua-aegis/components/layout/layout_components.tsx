@@ -95,15 +95,19 @@ if (typeof window !== 'undefined' && __user_cache === undefined) {
 interface session_context_value {
   user     : session_user | null
   sign_out : () => Promise<void>
+  // - re-fetch /auth/me and update the cached session user. called after a profile change (e.g. a    - \\
+  // - new avatar) so every hero + the topbar repaint with the fresh avatar_url without a reload.      - \\
+  refresh_user: () => Promise<void>
   // - true when the account's plan has lapsed (exp_unix in the past). dashboard goes read-only — - \\
   // - the server already rejects writes; this drives the UI (expired modal + button gating).      - \\
   read_only: boolean
 }
 
 const SessionContext = createContext<session_context_value>({
-  user     : null,
-  sign_out : async () => {},
-  read_only: false,
+  user       : null,
+  sign_out   : async () => {},
+  refresh_user: async () => {},
+  read_only  : false,
 })
 
 /**
@@ -123,6 +127,9 @@ export interface session_user {
   handle    : string | null
   email     : string | null
   avatar    : string | null
+  // - migration 109: resolved, ready-to-render avatar url from /auth/me (custom upload → discord →    - \\
+  // - default template). render sites read this directly instead of rebuilding a discord cdn url.     - \\
+  avatar_url: string | null
   role      : string
   // - account plan-expiry (unix s; 0 = never). drives the client read-only state. - \\
   exp_unix ?: number
@@ -167,9 +174,8 @@ export function Navbar() {
   const pathname           = usePathname()
   const { user, sign_out } = useSession()
 
-  const avatar_url = user?.avatar
-    ? `https://cdn.discordapp.com/avatars/${user.discord_id}/${user.avatar}.png?size=64`
-    : null
+  // - pre-resolved by /auth/me: custom upload → discord avatar → default template. - \\
+  const avatar_url = user?.avatar_url ?? null
 
   return (
     <header className="fixed top-0 left-0 right-0 z-50 py-3">
@@ -369,6 +375,18 @@ export function TopbarProvider({
     window.location.href = '/login'
   }, [])
 
+  // - re-pull the session from /auth/me and update the module cache + localStorage + state. used after - \\
+  // - a profile mutation (avatar change) so the topbar + sidebar heroes repaint immediately.           - \\
+  const refresh_user = useCallback(async () => {
+    try {
+      const r = await fetch('/api/v3/auth/me')
+      if (!r.ok) return
+      const data = await r.json()
+      const u = (data?.data ?? null) as session_user | null
+      if (u) { __user_cache = u; write_user_ls(u); set_user(u) }
+    } catch { /* keep the current user on a transient error */ }
+  }, [])
+
   const set_mobile_config = useCallback((
     items: topbar_mobile_item[] | undefined,
     title = 'Menu',
@@ -399,8 +417,8 @@ export function TopbarProvider({
   const expiring_soon  = __days_left >= 0 && __days_left <= 3 && !read_only && __on_dashboard
 
   const session_value = useMemo(
-    () => ({ user, sign_out, read_only }),
-    [user, sign_out, read_only],
+    () => ({ user, sign_out, refresh_user, read_only }),
+    [user, sign_out, refresh_user, read_only],
   )
 
   return (
@@ -624,9 +642,8 @@ const UserSection = memo(function UserSection({
   sign_out: () => Promise<void>
 }) {
 
-  const avatar_url = user?.avatar
-    ? `https://cdn.discordapp.com/avatars/${user.discord_id}/${user.avatar}.png?size=64`
-    : null
+  // - pre-resolved by /auth/me: custom upload → discord avatar → default template. - \\
+  const avatar_url = user?.avatar_url ?? null
 
   if (!user) {
     return (
@@ -706,7 +723,9 @@ const UserSection = memo(function UserSection({
 // - now ships its own <MarketingNavbar /> — and since the match is `=== p || startsWith(p + '/')`, - \\
 // - listing '/' bails ONLY on the exact root, not on every route. /terms, /privacy-policy, /cookies - \\
 // - live in the (marketing) group and inherit MarketingNavbar too, so they bail here as well.        - \\
-const __DEV_TOPBAR_HIDDEN_PREFIXES = ['/', '/rewards-flow', '/ad-reward', '/terms', '/privacy-policy', '/cookies', '/docs', '/pricing']
+// - /login, /reset-password, /onboarding are full-screen auth surfaces that own their whole viewport - \\
+// - (the ad-reward split + the secure/reset flows) — the dashboard topbar must not overlay them.       - \\
+const __DEV_TOPBAR_HIDDEN_PREFIXES = ['/', '/rewards-flow', '/ad-reward', '/terms', '/privacy-policy', '/cookies', '/docs', '/pricing', '/login', '/reset-password', '/verify-email', '/verified', '/onboarding']
 
 // - dashboard routes get the left full-height mobile drawer (DashboardMobileDrawer); everything    - \\
 // - else keeps the bottom-sheet. /project is intentionally excluded — those pages own their mobile - \\

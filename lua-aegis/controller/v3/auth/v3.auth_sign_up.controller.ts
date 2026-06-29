@@ -3,82 +3,67 @@ import * as jose                            from 'jose'
 import { z }                                from 'zod'
 import * as rate_limit                      from '@core/security/rateLimit'
 import * as middleware                      from '@core/security/requestGuard'
-import * as cookies                         from '@core/security/cookies'
-import * as csrf_token_mint                 from '@core/security/csrf_token'
 import * as models                          from '@/models'
 import * as account_registry               from '@core/database/dal/account_registry'
-import { invite_code_claim_atomic,
-         invite_code_set_used_by }         from '@core/database/dal/invite_codes'
-import { account_push_invite_history }     from '@core/database/dal/accounts'
-import { mint_api_key_for,
-         set_api_key_cookies }              from '@/controller/v3/developers/v3.developers_apikey.controller'
+import { account_by_email, account_update } from '@core/database/dal/accounts'
+import { issue_auth_token }                 from '@core/database/dal/auth_tokens'
+import { hash_password, password_too_common,
+         __password_min_len,
+         __password_max_len }               from '@core/crypto/password'
+import { send_verification_email }          from '@core/integrations/email/resend'
+import { verify_turnstile }                 from '@core/integrations/rewards/turnstile'
 import * as env                             from '@/lib/env'
+import { resolve_region }                   from '@core/auth/resolve_region'
 
-// !!! REGION MAP !!! \\
-// - ISO 3166-1 alpha-2 → nearest server region - \\
-const __country_to_region: Record<string, string> = {
-  ID: 'asia-id',  // - indonesia - \\
-  MY: 'asia-id',  // - malaysia → asia-id - \\
-  SG: 'asia-sg',  // - singapore - \\
-  TH: 'asia-sg',  // - thailand - \\
-  PH: 'asia-sg',  // - philippines - \\
-  VN: 'asia-sg',  // - vietnam - \\
-  JP: 'asia-jp',  // - japan - \\
-  KR: 'asia-jp',  // - south korea - \\
-  CN: 'asia-jp',  // - china - \\
-  TW: 'asia-jp',  // - taiwan - \\
-  HK: 'asia-jp',  // - hong kong - \\
-  AU: 'ap-aus',   // - australia - \\
-  NZ: 'ap-aus',   // - new zealand - \\
-  US: 'us-east',  // - united states - \\
-  CA: 'us-east',  // - canada - \\
-  MX: 'us-east',  // - mexico - \\
-  BR: 'us-east',  // - brazil - \\
-  GB: 'eu-west',  // - united kingdom - \\
-  DE: 'eu-west',  // - germany - \\
-  FR: 'eu-west',  // - france - \\
-  NL: 'eu-west',  // - netherlands - \\
-  RU: 'eu-east',  // - russia - \\
-  PL: 'eu-east',  // - poland - \\
-  TR: 'eu-east',  // - turkey - \\
-  IN: 'ap-ind',   // - india - \\
-  AE: 'me-uae',   // - UAE - \\
-  SA: 'me-uae',   // - saudi arabia - \\
-}
+// - email verification link TTL (24h) - \\
+const __verify_ttl_s = 24 * 60 * 60
 
-/**
- * @description resolve nearest region from request headers (Cloudflare / Vercel / fallback)
- * @param {NextRequest} req
- * @returns {string} region slug
- */
-function resolve_region(req: NextRequest): string {
-
-  const country =
-    req.headers.get('cf-ipcountry')          ??   // - cloudflare - \\
-    req.headers.get('x-vercel-ip-country')   ??   // - vercel - \\
-    req.headers.get('x-country-code')        ??   // - generic proxy - \\
-    null
-
-  if (country) {
-    const region = __country_to_region[country.toUpperCase()]
-    if (region) return region
-  }
-
-  return 'us-east'  // - default fallback - \\
-
-}
-
-// - invite code body schema - \\
+// - sign-up body: email + password + display username. NO license key — new accounts land on the     - \\
+// - free plan. accepted_tos must be true (the ToS gate); turnstile_token is the Cloudflare challenge   - \\
+// - solved in that gate, verified server-side below. - \\
 const __schema = z.object({
-  invite_code: z.string().min(1).max(32).transform(s => s.trim().toUpperCase()),
+  email          : z.string().min(3).max(254).email().transform(s => s.trim().toLowerCase()),
+  password       : z.string().min(__password_min_len).max(__password_max_len),
+  username       : z.string().min(3).max(32).regex(/^[A-Za-z0-9_]+$/),
+  accepted_tos   : z.boolean().optional(),
+  turnstile_token: z.string().max(4096).optional(),
 })
 
 /**
- * @description POST /api/v3/auth/sign-up — create account for Discord-authed user
- *   validates invite code, reads signup_ctx from httpOnly cookie (set by OAuth callback),
- *   detects region from IP, generates UUID v4, re-mints JWT with sub = account_uuid
+ * @description read the optional Discord link context set by the by-discord OAuth `mode=link` flow.
+ *   Discord is optional at sign-up — when the signup_ctx cookie is absent / invalid we just create an
+ *   account with no linked Discord. signed with a DEDICATED secret (isolated from JWT_SECRET).
  * @param {NextRequest} req
- * @returns {NextResponse} 201 { __uuid, __plan, ... } | 400 | 401 | 409 | 429
+ * @returns {Promise<{ discord_id: string; handle: string | null; avatar: string | null } | null>}
+ */
+async function read_discord_link(req: NextRequest): Promise<{ discord_id: string; handle: string | null; avatar: string | null } | null> {
+
+  const signup_token = req.cookies.get('__atmc__signup_ctx__')?.value?.trim() ?? ''
+  if (!signup_token) return null
+
+  try {
+    const secret      = new TextEncoder().encode(env.req_secret_strict('SIGNUP_TOKEN_SECRET', 'dev-signup-secret-change-me-in-production-0000000000000000'))
+    const { payload } = await jose.jwtVerify(signup_token, secret, { algorithms: ['HS256'] })
+    const p           = payload as Record<string, unknown>
+    if (p.purpose !== 'signup') return null
+    return {
+      discord_id: p.discord_id as string,
+      handle    : (p.handle as string | undefined) ?? null,
+      avatar    : (p.avatar as string | undefined) ?? null,
+    }
+  } catch {
+    return null
+  }
+
+}
+
+/**
+ * @description POST /api/v3/auth/sign-up — create a FREE email/password account. no license key: the
+ *   account starts on the free plan (paid tiers are reached later via /accounts/:id/redeem). gated by
+ *   ToS acceptance + a server-verified Cloudflare Turnstile (the widget alone is never trusted). the
+ *   account is left UNVERIFIED with no session — a verification email is sent and the user must click it.
+ * @param {NextRequest} req
+ * @returns {NextResponse} 201 | 400 | 409 | 422 | 429
  */
 export async function handle_auth_sign_up(req: NextRequest): Promise<NextResponse> {
 
@@ -87,132 +72,97 @@ export async function handle_auth_sign_up(req: NextRequest): Promise<NextRespons
   const hdrs = rate_limit.rate_limit_headers(5, rl.remaining, rl.reset_ms)
 
   if (!rl.allowed) {
-    return NextResponse.json(
-      models.err_response('Rate limit exceeded', 'RATE_LIMIT'),
-      { status: 429, headers: hdrs },
-    )
+    return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })
   }
 
-  // - validate body - \\
+  const guard = middleware.guard_request(req, { require_json: true })
+  if (!guard.ok) {
+    return NextResponse.json(models.err_response(guard.error, 'BAD_REQUEST'), { status: 400, headers: hdrs })
+  }
+
   let body: unknown
   try { body = await req.json() }
   catch { return NextResponse.json(models.err_response('Invalid JSON', 'BAD_REQUEST'), { status: 400, headers: hdrs }) }
 
   const parsed = __schema.safeParse(body)
   if (!parsed.success) {
-    return NextResponse.json(
-      models.err_response('Invalid payload', 'VALIDATION'),
-      { status: 422, headers: hdrs },
-    )
+    return NextResponse.json(models.err_response('Enter a valid email, an 8+ character password, and a username', 'VALIDATION'), { status: 422, headers: hdrs })
   }
-  const { invite_code } = parsed.data
+  const { email, password, username, accepted_tos, turnstile_token } = parsed.data
 
-  // - read signup context from httpOnly cookie (set by OAuth callback, never exposed in URL) - \\
-  const signup_token = req.cookies.get('__atmc__signup_ctx__')?.value?.trim() ?? ''
-
-  if (!signup_token) {
-    return NextResponse.json(
-      models.err_response('Missing signup context — connect Discord first', 'UNAUTHORIZED'),
-      { status: 401, headers: hdrs },
-    )
+  // - the user must accept the Terms of Service (the ToS gate sends this true). - \\
+  if (accepted_tos !== true) {
+    return NextResponse.json(models.err_response('You must accept the Terms of Service to continue', 'TOS_REQUIRED'), { status: 400, headers: hdrs })
   }
 
-  let discord_id : string
-  let username   : string
-  let handle     : string | null
-  let email      : string | null
-  let avatar     : string | null
-
-  try {
-    // - SECURITY: signup_ctx is signed with SIGNUP_TOKEN_SECRET, isolated from JWT_SECRET so a    - \\
-    // - leak of the access secret can't forge signup tokens (and vice versa).                     - \\
-    const secret      = new TextEncoder().encode(env.req_secret_strict('SIGNUP_TOKEN_SECRET', 'dev-signup-secret-change-me-in-production-0000000000000000'))
-    const { payload } = await jose.jwtVerify(signup_token, secret, { algorithms: ['HS256'] })
-    if ((payload as any).purpose !== 'signup') throw new Error('wrong purpose')
-    discord_id = (payload as any).discord_id as string
-    username   = (payload as any).username   as string
-    handle     = (payload as any).handle  ?? null
-    email      = (payload as any).email   ?? null
-    avatar     = (payload as any).avatar  ?? null
-  } catch {
-    return NextResponse.json(
-      models.err_response('Invalid or expired signup token — reconnect Discord', 'UNAUTHORIZED'),
-      { status: 401, headers: hdrs },
-    )
+  // - SECURITY: when Turnstile is configured (prod), verify the token SERVER-SIDE. the client widget   - \\
+  // - alone proves nothing — a scripted signup would just omit it. verify_turnstile siteverifies with  - \\
+  // - the secret key; false (invalid/expired/spoofed/missing) → reject. only skipped when the secret   - \\
+  // - is unset (local dev), where verify_turnstile returns null.                                        - \\
+  if (process.env.TURNSTILE_SECRET_KEY) {
+    const __tv = await verify_turnstile(turnstile_token ?? '', ip)
+    if (__tv !== true) {
+      return NextResponse.json(models.err_response('Captcha verification failed — please try again', 'CAPTCHA_FAILED'), { status: 400, headers: hdrs })
+    }
   }
 
-  // - reject duplicate registration BEFORE touching the invite code - \\
-  if (await account_registry.registry_by_discord(discord_id)) {
-    return NextResponse.json(
-      models.err_response('Account already registered', 'ALREADY_REGISTERED'),
-      { status: 409, headers: hdrs },
-    )
+  // - reject the laziest passwords on top of the length floor. - \\
+  if (password_too_common(password)) {
+    return NextResponse.json(models.err_response('Choose a less common password', 'WEAK_PASSWORD'), { status: 422, headers: hdrs })
   }
 
-  // - claim the invite code atomically up-front; race losers get null and abort.
-  //   doing the UPDATE before account creation closes the multi-redeem window. - \\
-  const code_info = invite_code ? await invite_code_claim_atomic(invite_code) : null
-  if (!code_info) {
-    return NextResponse.json(
-      models.err_response('Invalid or expired invite code', 'INVALID_INVITE'),
-      { status: 400, headers: hdrs },
-    )
+  // - hash the password once (scrypt). - \\
+  const password_hash = await hash_password(password)
+
+  // - optional Discord link from the OAuth `mode=link` flow. - \\
+  const discord = await read_discord_link(req)
+
+  // - duplicate-email handling. a VERIFIED account owns the email → reject. an UNVERIFIED row never  - \\
+  // - proved ownership, so a new signup re-issues over it (lets the real owner reclaim an email a     - \\
+  // - squatter parked, since the squatter never set a password the owner knows).                     - \\
+  const existing = await account_by_email(email)
+  if (existing && existing.email_verified) {
+    return NextResponse.json(models.err_response('That email is already registered — sign in instead', 'EMAIL_TAKEN'), { status: 409, headers: hdrs })
   }
 
-  const server_region = resolve_region(req)
-  const record        = await account_registry.registry_create({
-    discord_id,
-    email,
-    username,
-    handle,
-    avatar,
-    server_region,
-    plan            : code_info.plan,
-    expiry_date_unix: code_info.expiry_date_unix,
-  })
+  let account_uuid: string
 
-  // - back-fill used_by now that the account uuid exists - \\
-  await invite_code_set_used_by(code_info.row_uuid, record.uuid).catch(() => {})
+  if (existing && !existing.email_verified) {
+    await account_update(existing.id, {
+      password_hash,
+      username,
+      email_verified: false,
+      ...(discord ? { discord_id: discord.discord_id, handle: discord.handle, avatar: discord.avatar } : {}),
+    })
+    account_uuid = existing.id
+  } else {
+    const record = await account_registry.registry_create({
+      discord_id   : discord?.discord_id ?? null,
+      email,
+      username,
+      handle       : discord?.handle ?? null,
+      avatar       : discord?.avatar ?? null,
+      server_region: resolve_region(req),
+      password_hash,
+      email_verified: false,
+      // - no plan param → defaults to 'free'; no pending_invite_code (no license key on sign-up). - \\
+    })
+    account_uuid = record.uuid
+  }
 
-  // - auto-mint api key on registration — used for cli login + bot register at /settings - \\
-  const api_key_record = await mint_api_key_for(record.uuid)
-
-  await account_push_invite_history(record.uuid, {
-    invite_code: invite_code.trim().toUpperCase(),
-    plan       : code_info.plan,
-    invited_by : code_info.created_by,
-    redeemed_at: Math.floor(Date.now() / 1000),
-  }).catch(() => {})
-
-  // - re-mint JWT with sub = account UUID. exp_unix carries plan-expiry for the read-only gate. - \\
-  const jwt_payload                   = { sub: record.uuid, discord_id, username, handle, email, avatar, role: record.plan, exp_unix: record.expiry_date_unix, provider: 'discord' }
-  const [access_token, refresh_token] = await Promise.all([
-    cookies.mint_access_token(jwt_payload),
-    cookies.mint_refresh_token({ ...jwt_payload, token_type: 'refresh' }),
-  ])
-
-  // - csrf token now header-based (mint after response is built; see end of handler). - \\
-  const device_id  = cookies.resolve_device_id(req)
+  // - mint a single-use verification token + email it. send failure is non-fatal — the account exists - \\
+  // - and the user can hit "resend". - \\
+  const token      = await issue_auth_token(account_uuid, 'verify', __verify_ttl_s)
+  const email_sent = token ? await send_verification_email(email, username, token) : false
 
   const res = NextResponse.json(
-    models.ok_response({
-      __uuid            : record.uuid,
-      __plan            : record.plan,
-      __email           : record.email,
-      __reg_date_unix   : record.reg_date_unix,
-      __expiry_date_unix: record.expiry_date_unix,
-      __server_region   : record.server_region,
-    }),
+    models.ok_response({ email, pending_verification: true, email_sent }),
     { status: 201, headers: hdrs },
   )
 
-  cookies.set_auth_cookies(res, { access_token, refresh_token, device_id })
-  // - csrf token via response header (memory-stored on client, sent back via x-csrf-token req header). - \\
-  res.headers.set('X-CSRF-Token', await csrf_token_mint.mint_csrf(record.uuid))
-  // - api key cookies — frontend reads these directly, no GET roundtrip needed - \\
-  set_api_key_cookies(res, api_key_record)
-  // - clear signup context cookie after successful registration - \\
+  // - clear the Discord link cookies now that they've been folded into the account (or ignored). - \\
   res.cookies.delete('__atmc__signup_ctx__')
+  res.cookies.delete('__atmc__signup_ui__')
   return res
 
 }

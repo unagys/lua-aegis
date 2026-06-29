@@ -36,6 +36,7 @@ const __preview_user: session_user = {
   handle    : '@v32encrypt',
   email     : null,
   avatar    : 'dac85d9babedc968b00e1afb7625b910',
+  avatar_url: 'https://cdn.discordapp.com/avatars/1118453649727823974/dac85d9babedc968b00e1afb7625b910.png?size=64',
   role      : 'max',
 }
 

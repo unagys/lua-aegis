@@ -124,11 +124,13 @@ function __subdomain_for(host: string): 'api' | 'ads' | 'loader' | 'docs' | 'sdk
 }
 
 // - protected route patterns - \\
-const __protected_prefixes = ['/scripts', '/dashboard', '/keys', '/analytics', '/sync', '/api/v3']
+// - /onboarding holds the forced-migration "set your password" wizard. it's protected (cookie required) - \\
+// - but reachable while secured=false because the softener gate below only blocks mutating /api/v3.     - \\
+const __protected_prefixes = ['/scripts', '/dashboard', '/keys', '/analytics', '/sync', '/onboarding', '/api/v3']
 // - M-4 fix: /terms, /privacy-policy, /cookies added so middleware runs on them — earns the CSP +    - \\
 // - HSTS + X-Frame-Options headers (clickjacking shield) the rest of the site already has. matcher    - \\
 // - extended below in the same direction.                                                              - \\
-const __public_paths       = ['/login', '/terms', '/privacy-policy', '/cookies', '/docs', '/sdk/', '/discord', '/api/v3/auth', '/api/v3/execute', '/api/v3/keys/validate', '/api/v3/keys/check', '/scripts/v4/loaders', '/scripts/v4/req', '/ad-reward/', '/api/v3/r/', '/ads/callback/', '/ads/postback/', '/api/cron/']
+const __public_paths       = ['/login', '/reset-password', '/verify-email', '/verified', '/terms', '/privacy-policy', '/cookies', '/docs', '/sdk/', '/discord', '/api/v3/auth', '/api/v3/execute', '/api/v3/keys/validate', '/api/v3/keys/check', '/scripts/v4/loaders', '/scripts/v4/req', '/ad-reward/', '/api/v3/r/', '/ads/callback/', '/ads/postback/', '/api/cron/']
 
 // - bot-facing routes — auth via `Authorization: Bearer <api_key>` (apiKeyAuth middleware on the route).      - \\
 // - middleware lets these through (no cookie + no CSRF) ONLY when an Authorization header is present.        - \\
@@ -139,7 +141,10 @@ const __public_paths       = ['/login', '/terms', '/privacy-policy', '/cookies',
 // - the actual identifier shapes: UUID (whitelist users.id), Discord snowflake (17-20 digits), or the      - \\
 // - `key:<hex>`/`script:<hex>` resolver prefix the bot uses for keyed/scripted lookups.                     - \\
 const __bot_route_patterns: RegExp[] = [
-  /^\/api\/v3\/me(\/|$)/,
+  // - /me/* is bot-reachable EXCEPT /me/credentials + /me/avatar: those are cookie-only mutation        - \\
+  // - endpoints, and the Bearer bypass below skips CSRF — so they must fall through to the normal        - \\
+  // - cookie+CSRF gate (a bot api_key must not set another account's password or avatar).                - \\
+  /^\/api\/v3\/me(?!\/(?:credentials|avatar)(?:\/|$))(\/|$)/,
   // - panel-button + per-session ops (no v3-redesign equivalents — kept as canonical paths). -\\
   /^\/api\/v3\/projects\/[^/]+\/users\/redeem$/,
   /^\/api\/v3\/projects\/[^/]+\/sessions\/[^/]+\/(shutdown|message)$/,
@@ -200,19 +205,55 @@ function plan_expired_json(): NextResponse {
   )
 }
 
+// - forced-migration read-only softener (migration 108). a legacy account that hasn't set a password +  - \\
+// - verified email (secured=false) may READ the dashboard but cannot mutate anything until it does. the  - \\
+// - one exemption is the set-credentials endpoint itself — the escape hatch out of the gate. only an     - \\
+// - EXPLICIT secured===false blocks: a pre-108 session with no claim (undefined) passes and is re-minted - \\
+// - with a real claim by /auth/me, so a missed mint site can never hard-lock a legitimate user.          - \\
+const __secured_exempt_patterns: RegExp[] = [
+  /^\/api\/v3\/me\/credentials$/,
+]
+const __credentials_required_msg = 'Set a password to continue — your account is read-only until then.'
+
 /**
- * @description Edge-runtime ban gate. middleware can't import `is_account_banned_cached` directly
- *   (ioredis + supabase are node-only), so we delegate to the node-side internal endpoint via fetch.
- *   fail-open on network error / non-200 — a transient infra blip should not lock everyone out, and
- *   the next mutating call still goes through `accept_either_auth` which re-checks ban DB-side.
- *   banned:true is the only response that blocks the refresh.
- * @param {string} account_id
- * @returns {Promise<boolean>} true when the account is definitively banned
+ * @description whether a mutating v3 request must be blocked because the session hasn't secured yet
+ *   (no password + verified email). reads the `secured` JWT claim; blocks only on an explicit false.
+ * @param {string}  pathname
+ * @param {string}  method
+ * @param {unknown} secured - JWT claim
+ * @returns {boolean}
  */
-async function __is_banned_via_internal(account_id: string): Promise<boolean> {
+function credentials_required_blocked(pathname: string, method: string, secured: unknown): boolean {
+  if (!pathname.startsWith('/api/v3/'))            return false
+  if (!__mutating_methods.has(method))             return false
+  if (__secured_exempt_patterns.some(rx => rx.test(pathname))) return false
+  return secured === false
+}
+
+/**
+ * @description 403 CREDENTIALS_REQUIRED envelope. the dashboard branches on the code to route the user
+ *   to /onboarding/secure.
+ * @returns {NextResponse}
+ */
+function credentials_required_json(): NextResponse {
+  return NextResponse.json(
+    { success: false, error: __credentials_required_msg, code: 'CREDENTIALS_REQUIRED', requestid: crypto.randomUUID() },
+    { status: 403 },
+  )
+}
+
+/**
+ * @description Edge-runtime account-status gate. middleware can't import the node-only ban_cache /
+ *   supabase directly, so it delegates to the node-side internal endpoint via fetch. returns ban status
+ *   + the account's live cred_epoch (used to evict a stolen session after a password reset). fail-open
+ *   on network error / non-200 / missing key — a transient infra blip must not lock everyone out.
+ * @param {string} account_id
+ * @returns {Promise<{ banned: boolean; cred_epoch: number | null }>}
+ */
+async function __account_status_via_internal(account_id: string): Promise<{ banned: boolean; cred_epoch: number | null }> {
 
   const internal_key = process.env.INTERNAL_API_KEY ?? ''
-  if (!internal_key) return false   // - misconfig → fail-open, log once at boot via env.ts strong-secret check - \\
+  if (!internal_key) return { banned: false, cred_epoch: null }   // - misconfig → fail-open - \\
 
   const __ctl = new AbortController()
   const __timer = setTimeout(() => __ctl.abort(), 1500)
@@ -224,49 +265,52 @@ async function __is_banned_via_internal(account_id: string): Promise<boolean> {
       signal : __ctl.signal,
       cache  : 'no-store',
     })
-    if (!__res.ok) return false
-    const __body = await __res.json().catch(() => null) as { banned?: boolean } | null
-    return __body?.banned === true
+    if (!__res.ok) return { banned: false, cred_epoch: null }
+    const __body = await __res.json().catch(() => null) as { banned?: boolean; cred_epoch?: number | null } | null
+    return {
+      banned    : __body?.banned === true,
+      cred_epoch: typeof __body?.cred_epoch === 'number' ? __body.cred_epoch : null,
+    }
   } catch (e) {
-    console.log('[ - MW_BAN_CHECK - ] internal fetch failed:', (e as Error).message)
-    return false
+    console.log('[ - MW_ACCOUNT_STATUS - ] internal fetch failed:', (e as Error).message)
+    return { banned: false, cred_epoch: null }
   } finally {
     clearTimeout(__timer)
   }
 
 }
 
-// - hot-path ban cache: __is_banned_via_internal does a node-side fetch. calling it on every       - \\
-// - protected request would add a round-trip per request (slow). cache the verdict briefly          - \\
-// - (best-effort, per edge isolate) so a banned account is rejected within __ban_cache_ttl_ms        - \\
-// - while fetching at most once per account per window. memory bounded via FIFO evict.               - \\
-const __ban_cache         = new Map<string, { banned: boolean; exp_ms: number }>()
-const __ban_cache_ttl_ms  = 60_000
-const __ban_cache_cap     = 10_000
+// - hot-path account-status cache: __account_status_via_internal does a node-side fetch. calling it on - \\
+// - every protected request would add a round-trip (slow). cache the verdict briefly (best-effort, per - \\
+// - edge isolate) so a ban / password-reset propagates within __status_cache_ttl_ms while fetching at  - \\
+// - most once per account per window. memory bounded via FIFO evict.                                    - \\
+const __status_cache         = new Map<string, { banned: boolean; cred_epoch: number | null; exp_ms: number }>()
+const __status_cache_ttl_ms  = 60_000
+const __status_cache_cap     = 10_000
 
 /**
- * @description Cached wrapper over __is_banned_via_internal for the auth hot-path. Returns the
- *   cached verdict when fresh, otherwise fetches once and memoizes for __ban_cache_ttl_ms.
- *   Inherits fail-open semantics — any infra error resolves to false (not banned).
+ * @description Cached wrapper over __account_status_via_internal for the auth hot-path. Returns the
+ *   cached status when fresh, otherwise fetches once and memoizes for __status_cache_ttl_ms. Inherits
+ *   fail-open semantics — any infra error resolves to { banned:false, cred_epoch:null }.
  * @param {string} account_id
- * @returns {Promise<boolean>} true when the account is definitively banned
+ * @returns {Promise<{ banned: boolean; cred_epoch: number | null }>}
  */
-async function __is_banned_cached(account_id: string): Promise<boolean> {
+async function __account_status_cached(account_id: string): Promise<{ banned: boolean; cred_epoch: number | null }> {
 
   const __now = Date.now()
-  const __hit = __ban_cache.get(account_id)
-  if (__hit && __hit.exp_ms > __now) return __hit.banned
+  const __hit = __status_cache.get(account_id)
+  if (__hit && __hit.exp_ms > __now) return { banned: __hit.banned, cred_epoch: __hit.cred_epoch }
 
-  const __banned = await __is_banned_via_internal(account_id)
+  const __status = await __account_status_via_internal(account_id)
 
   // - FIFO evict to bound memory (same pattern as __ws_session_fails) - \\
-  if (__ban_cache.size >= __ban_cache_cap) {
-    const __oldest = __ban_cache.keys().next().value
-    if (__oldest !== undefined) __ban_cache.delete(__oldest)
+  if (__status_cache.size >= __status_cache_cap) {
+    const __oldest = __status_cache.keys().next().value
+    if (__oldest !== undefined) __status_cache.delete(__oldest)
   }
-  __ban_cache.set(account_id, { banned: __banned, exp_ms: __now + __ban_cache_ttl_ms })
+  __status_cache.set(account_id, { banned: __status.banned, cred_epoch: __status.cred_epoch, exp_ms: __now + __status_cache_ttl_ms })
 
-  return __banned
+  return __status
 
 }
 
@@ -294,12 +338,17 @@ async function try_silent_refresh(refresh_token: string, res: NextResponse): Pro
     // - refresh token must have token_type = 'refresh' - \\
     if ((payload as any).token_type !== 'refresh') return null
 
-    // - F1 fix: bail before re-minting if the account is banned. ban-status read goes through the    - \\
-    // - node-side internal endpoint (edge can't talk to ioredis/supabase directly). returning null    - \\
-    // - here drops into the caller's `clear_auth_cookies + 401/redirect` branch, ending the session   - \\
-    // - instead of silently keeping it alive for the full 30d refresh-token TTL.                       - \\
+    // - bail before re-minting if the account is banned OR the refresh token predates a password reset - \\
+    // - (cred_epoch bumped). status read goes through the node-side internal endpoint (edge can't talk  - \\
+    // - to ioredis/supabase). returning null drops into the caller's clear-cookies + 401/redirect       - \\
+    // - branch, so a reset evicts the session instead of it surviving the full 30d refresh TTL.         - \\
     const __sub = (payload as any).sub as string | undefined
-    if (__sub && await __is_banned_via_internal(__sub)) return null
+    if (__sub) {
+      const __st = await __account_status_via_internal(__sub)
+      if (__st.banned) return null
+      const __rt_epoch = typeof (payload as any).cred_epoch === 'number' ? (payload as any).cred_epoch : 0
+      if (typeof __st.cred_epoch === 'number' && __rt_epoch < __st.cred_epoch) return null
+    }
 
     const access_secret = new TextEncoder().encode(req_secret('JWT_SECRET', 'dev-secret-change-me'))
 
@@ -468,11 +517,14 @@ function apply_security_headers(res: NextResponse, nonce: string, pathname: stri
     .map(u => { try { return new URL(u).origin } catch { return '' } })
     .filter(Boolean)
     .join(' ')
+  // - avatars are served from the public cdn custom domain (env.r2_public_url, e.g. cdn.luaegis.net); - \\
+  // - allow it in img-src. empty in dev → contributes nothing (avatars are same-origin via the proxy). - \\
+  const __cdn_origin = (() => { try { return env.r2_public_url ? new URL(env.r2_public_url).origin : '' } catch { return '' } })()
   res.headers.set('Content-Security-Policy',
     "default-src 'self'; " +
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' ${__cf_ts}${__dev ? " 'unsafe-eval'" : ''}; ` +
     "style-src 'self' 'unsafe-inline'; " +
-    "img-src 'self' blob: data: cdn.discordapp.com; " +
+    `img-src 'self' blob: data: cdn.discordapp.com${__cdn_origin ? ' ' + __cdn_origin : ''}; ` +
     "font-src 'self'; " +
     `connect-src 'self' ${__subdomain_origins} ${__cf_ts}; ` +
     `frame-src ${__cf_ts}; ` +
@@ -712,20 +764,26 @@ export async function middleware(req: NextRequest) {
     const secret      = new TextEncoder().encode(req_secret('JWT_SECRET', 'dev-secret-change-me'))
     const { payload } = await jwtVerify(token, secret, { algorithms: ['HS256'] })
 
-    // - ban gate on the hot path: a banned account with a still-valid access token must NOT keep    - \\
-    // - using the app for the full token TTL. silent-refresh already checks ban (only fires on       - \\
-    // - expiry), so this closes the valid-token window. cached 60s → at most one fetch per account   - \\
-    // - per minute; fail-open inside __is_banned_cached on any infra error.                          - \\
+    // - hot-path account-status gate: a banned account OR a session whose JWT predates a password    - \\
+    // - reset (cred_epoch bump) must NOT keep using the app for the full token TTL. closes the valid- - \\
+    // - token window on EVERY endpoint (not just /auth/me). cached 60s → at most one fetch per account - \\
+    // - per minute; fail-open on infra error (null cred_epoch ⇒ don't evict).                          - \\
     const __sub = (payload as Record<string, unknown>).sub as string | undefined
-    if (__sub && await __is_banned_cached(__sub)) {
-      if (pathname.startsWith('/api/')) {
-        return __finalize(NextResponse.json({ success: false, error: 'Account banned', code: '403', requestid: crypto.randomUUID() }, { status: 403 }))
+    if (__sub) {
+      const __st        = await __account_status_cached(__sub)
+      const __jwt_epoch = typeof (payload as Record<string, unknown>).cred_epoch === 'number' ? (payload as Record<string, unknown>).cred_epoch as number : 0
+      const __stale     = typeof __st.cred_epoch === 'number' && __jwt_epoch < __st.cred_epoch
+      if (__st.banned || __stale) {
+        if (pathname.startsWith('/api/')) {
+          const __code = __st.banned ? 403 : 401
+          return __finalize(NextResponse.json({ success: false, error: __st.banned ? 'Account banned' : 'Session expired', code: String(__code), requestid: crypto.randomUUID() }, { status: __code }))
+        }
+        const url = req.nextUrl.clone()
+        url.pathname = '/login'
+        const res = NextResponse.redirect(url)
+        clear_auth_cookies(res)
+        return __finalize(res)
       }
-      const url = req.nextUrl.clone()
-      url.pathname = '/login'
-      const res = NextResponse.redirect(url)
-      clear_auth_cookies(res)
-      return __finalize(res)
     }
 
     // - csrf: HMAC-signed token in x-csrf-token request header, bound to the session's user_id.    - \\
@@ -746,6 +804,11 @@ export async function middleware(req: NextRequest) {
       return __finalize(plan_expired_json())
     }
 
+    // - forced-migration softener: block writes until the account has set a password + verified email. - \\
+    if (credentials_required_blocked(pathname, req.method, (payload as Record<string, unknown>).secured)) {
+      return __finalize(credentials_required_json())
+    }
+
     return __finalize(__next_with_nonce())
   } catch {
     // - access token invalid/expired — try silent refresh first - \\
@@ -758,6 +821,10 @@ export async function middleware(req: NextRequest) {
         // - same read-only gate on the just-refreshed session (exp_unix carried in the token). - \\
         if (read_only_blocked(pathname, req.method, refreshed.exp_unix)) {
           return __finalize(plan_expired_json())
+        }
+        // - and the secured softener on the refreshed claims. - \\
+        if (credentials_required_blocked(pathname, req.method, refreshed.secured)) {
+          return __finalize(credentials_required_json())
         }
         return __finalize(next)
       }
@@ -784,10 +851,12 @@ export const config = {
   matcher: [
     '/',                                  // - root — public marketing landing page (CSP nonce still applied) - \\
     '/login',
+    '/reset-password',                    // - public password-reset page (token in query) - \\
     '/terms',                             // - M-4 fix: marketing legal pages need CSP/HSTS/X-Frame-Options too - \\
     '/privacy-policy',
     '/cookies',
     '/discord',                           // - vanity short-link (redirect.luaegis.net/discord → discord invite). main subdomain 301s here too - \\
+    '/onboarding/:path*',                 // - forced-migration "set your password" wizard (cookie-auth) - \\
     '/dashboard/:path*',
     '/scripts/:path*',
     '/keys/:path*',

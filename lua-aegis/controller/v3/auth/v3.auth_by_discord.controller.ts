@@ -4,6 +4,7 @@ import * as cookies                    from '@core/security/cookies'
 import * as csrf_token_mint             from '@core/security/csrf_token'
 import * as account_registry          from '@core/database/dal/account_registry'
 import { account_update }             from '@core/database/dal/accounts'
+import { build_session_claims }       from '@core/auth/session_claims'
 import { is_account_banned }          from '@core/security/account_access'
 import { mint_api_key_for,
          set_api_key_cookies }         from '@/controller/v3/developers/v3.developers_apikey.controller'
@@ -22,7 +23,7 @@ const __oauth_state_ttl_s = 300  // - 5 min - \\
 // - scope `guilds` is required for the /integrations/discord page to enumerate the user's servers - \\
 // - via GET https://discord.com/api/users/@me/guilds. existing sessions without this scope will be   - \\
 // - prompted to re-sign-in (see regrant_required flag returned from /api/v3/integrations/discord/bots). - \\
-const __discord_scope    = 'identify email guilds'
+const __discord_scope    = 'identify email guilds guilds.join'
 const __discord_auth_url = 'https://discord.com/api/oauth2/authorize'
 const __discord_token_url = 'https://discord.com/api/oauth2/token'
 const __discord_user_url  = 'https://discord.com/api/users/@me'
@@ -323,56 +324,46 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
     return signup_res
   }
 
-  // - login mode: account must already exist — sub must always be a UUID, never a discord snowflake - \\
+  // - login mode: look up the account by Discord id. - \\
   const existing = await account_registry.registry_by_discord(discord_user.id)
 
   if (!existing) {
-    // - no account found — redirect to signup flow so user can register first - \\
-    const signup_url = new URL('/login', __base_url)
-    signup_url.searchParams.set('tab',              'signup')
-    signup_url.searchParams.set('discord_id',       discord_user.id)
-    signup_url.searchParams.set('discord_username', discord_user.global_name ?? discord_user.username)
-
-    const no_account_res = NextResponse.redirect(signup_url)
-    no_account_res.cookies.delete('__atmc__oauth_state__')
-
-    // - store signup context so the sign-up endpoint can verify identity - \\
-    // - SECURITY: signup_ctx uses a DEDICATED secret, not JWT_SECRET. previously a JWT_SECRET leak  - \\
-    // - (or a dev/staging share) let an attacker forge a signup_ctx for any victim's Discord id and - \\
-    // - register an attacker-controlled account bound to that id (with a fresh invite code). isolating - \\
-    // - the signing key contains the blast radius — a JWT_SECRET leak no longer mints signup tokens.   - \\
-    const signup_secret = new TextEncoder().encode(env.req_secret_strict('SIGNUP_TOKEN_SECRET', 'dev-signup-secret-change-me-in-production-0000000000000000'))
-    const signup_token  = await new jose.SignJWT({
-      purpose   : 'signup',
+    // - NEW Discord sign-up: do NOT create the account or mint a session yet — the user must accept the - \\
+    // - Terms first. stash the OAuth result in a short-lived signed cookie (access/refresh tokens       - \\
+    // - ENCRYPTED, so the readable JWT payload never carries a usable token) and bounce to the ToS gate. - \\
+    // - /by-discord/complete finalises (create account + auto-join guild + mint session) on "I agree".   - \\
+    // - no session here = the ToS gate can't be skipped. signed with the DEDICATED SIGNUP_TOKEN_SECRET   - \\
+    // - (isolated from JWT_SECRET) so a JWT_SECRET leak can't forge a pending signup.                     - \\
+    const pending_secret = new TextEncoder().encode(env.req_secret_strict('SIGNUP_TOKEN_SECRET', 'dev-signup-secret-change-me-in-production-0000000000000000'))
+    const pending_token  = await new jose.SignJWT({
+      purpose   : 'discord_signup',
       discord_id: discord_user.id,
       username  : discord_user.global_name ?? discord_user.username,
       handle    : discord_user.username,
       email     : discord_user.email ?? null,
       avatar    : discord_user.avatar ?? null,
+      at_enc    : encrypt_discord_token(dc_access_token),
+      rt_enc    : encrypt_discord_token(dc_refresh_token),
+      expires_in: dc_expires_in,
+      scope     : dc_scope,
     })
       .setProtectedHeader({ alg: 'HS256' })
       .setIssuedAt()
-      .setExpirationTime('5m')
-      .sign(signup_secret)
+      .setExpirationTime('10m')
+      .sign(pending_secret)
 
-    no_account_res.cookies.set('__atmc__signup_ctx__', signup_token, {
+    const tos_url = new URL('/login', __base_url)
+    tos_url.searchParams.set('discord_tos', '1')
+    const tos_res = NextResponse.redirect(tos_url)
+    tos_res.cookies.delete('__atmc__oauth_state__')
+    tos_res.cookies.set('__atmc__dc_signup__', pending_token, {
       httpOnly: true,
       secure  : __is_prod,
       sameSite: 'lax',
       path    : '/',
-      maxAge  : 300,
+      maxAge  : 600,  // - 10 min - \\
     })
-    no_account_res.cookies.set('__atmc__signup_ui__', JSON.stringify({
-      id      : discord_user.id,
-      username: discord_user.global_name ?? discord_user.username,
-    }), {
-      httpOnly: false,
-      secure  : __is_prod,
-      sameSite: 'lax',
-      path    : '/',
-      maxAge  : 300,
-    })
-    return no_account_res
+    return tos_res
   }
 
   // - banned accounts can't log in — bounce back to /login with a clear reason. - \\
@@ -384,12 +375,16 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
     return banned_res
   }
 
-  // - sync latest discord identity fields to db on every login - \\
+  // - sync latest discord identity fields to db on every login. SECURITY (migration 108): once an    - \\
+  // - account has a VERIFIED login email, that email is a user-owned credential — do NOT overwrite it - \\
+  // - with the Discord email (which may differ and would silently change the login identity / collide - \\
+  // - with the verified-email unique index). only backfill email from Discord for accounts that       - \\
+  // - haven't verified one yet.                                                                         - \\
   await account_update(existing.uuid, {
     username: discord_user.global_name ?? discord_user.username,
     handle  : discord_user.username,
     avatar  : discord_user.avatar,
-    email   : discord_user.email,
+    ...(existing.email_verified ? {} : { email: discord_user.email }),
   }).catch(() => {})
 
   // - persist Discord OAuth tokens (encrypted) for later guild enumeration. failure here ga blocking - \\
@@ -407,18 +402,24 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
     console.log('[ - DISCORD_OAUTH - ] token persist failed (non-blocking):', (e as Error).message)
   }
 
-  const jwt_payload = {
-    sub       : existing.uuid,
-    discord_id: discord_user.id,
-    username  : discord_user.global_name ?? discord_user.username,
-    handle    : discord_user.username,
-    email     : discord_user.email,
-    avatar    : discord_user.avatar,
-    role      : existing.plan,
-    // - plan-expiry timestamp for the middleware read-only gate (see sign-in controller). - \\
-    exp_unix  : existing.expiry_date_unix,
-    provider  : 'discord',
-  }
+  // - migration 108: secured = has password AND verified email (computed in build_session_claims). a   - \\
+  // - legacy Discord account is NOT secured, so the read-only softener routes it through               - \\
+  // - /onboarding/secure to set a password. cred_epoch rides along for the /auth/me invalidation check. - \\
+  const jwt_payload = build_session_claims({
+    sub              : existing.uuid,
+    discord_id       : discord_user.id,
+    username         : discord_user.global_name ?? discord_user.username,
+    handle           : discord_user.username,
+    email            : discord_user.email,
+    avatar           : discord_user.avatar,
+    custom_avatar_url: existing.custom_avatar_url ?? null,
+    role             : existing.plan,
+    exp_unix         : existing.expiry_date_unix,
+    provider         : 'discord',
+    has_password     : !!existing.password_set,
+    email_verified   : existing.email_verified === true,
+    cred_epoch       : existing.cred_epoch ?? 0,
+  })
 
   const [jwt_access, jwt_refresh] = await Promise.all([
     cookies.mint_access_token(jwt_payload),

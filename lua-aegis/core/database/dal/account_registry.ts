@@ -11,7 +11,7 @@ import { generate_hex_token }                  from '@core/integrations/rewards/
 
 export interface account_record {
   uuid            : string
-  discord_id      : string
+  discord_id      : string | null
   email           : string | null
   username        : string
   plan            : account_plan
@@ -19,6 +19,17 @@ export interface account_record {
   reg_date_unix   : number
   expiry_date_unix: number
   server_region   : string
+  // - migration 109: avatar resolution inputs. `avatar` = bare Discord hash; `custom_avatar_url` =     - \\
+  // - uploaded custom avatar (relative app path) or null. resolve_avatar_url() in lib/account_avatar    - \\
+  // - collapses these + the deterministic default into the single renderable url the client renders.    - \\
+  avatar          ?: string | null
+  custom_avatar_url?: string | null
+  // - migration 108: email/password auth surface. password_set is DERIVED from accounts.password_hash - \\
+  // - (boolean only — the hash itself never leaves the DAL). email_verified + cred_epoch power the     - \\
+  // - login gate, the read-only softener, and the /auth/me session-invalidation check.                 - \\
+  email_verified ?: boolean
+  cred_epoch     ?: number
+  password_set   ?: boolean
   // - migration 078: monthly obfuscation quota counter. obf_count = consumed this UTC month;       - \\
   // - obf_period = stored 'YYYY-MM' (null until first consume). dashboard /scripts page reads      - \\
   // - both to derive remaining quota; the period field lets the UI handle UTC-month rollover the   - \\
@@ -38,7 +49,10 @@ function _row_to_record(row: Awaited<ReturnType<typeof account_by_id>>): account
   if (!row) return undefined
   // - obf_count/obf_period defaulted at this layer so callers can treat them as always-present       - \\
   // - even on rows predating migration 078. dashboard /scripts page reads them via /accounts/details. - \\
-  const __r = row as typeof row & { obf_count?: number | null; obf_period?: string | null }
+  const __r = row as typeof row & {
+    obf_count?: number | null; obf_period?: string | null
+    email_verified?: boolean; cred_epoch?: number; password_hash?: string | null
+  }
   return {
     uuid            : row.id,
     discord_id      : row.discord_id,
@@ -49,6 +63,11 @@ function _row_to_record(row: Awaited<ReturnType<typeof account_by_id>>): account
     reg_date_unix   : row.reg_date_unix,
     expiry_date_unix: row.expiry_date_unix,
     server_region   : row.server_region,
+    avatar          : row.avatar ?? null,
+    custom_avatar_url: row.custom_avatar_url ?? null,
+    email_verified  : __r.email_verified ?? false,
+    cred_epoch      : __r.cred_epoch ?? 0,
+    password_set    : !!__r.password_hash,
     obf_count       : __r.obf_count  ?? 0,
     obf_period      : __r.obf_period ?? null,
   }
@@ -80,7 +99,7 @@ export async function registry_by_uuid(uuid: string): Promise<account_record | u
  * @returns {Promise<account_record>}
  */
 export async function registry_create(params: {
-  discord_id      : string
+  discord_id      : string | null
   email           : string | null
   username        : string
   handle         ?: string | null
@@ -88,6 +107,11 @@ export async function registry_create(params: {
   server_region   : string
   plan           ?: account_plan
   expiry_date_unix?: number
+  // - migration 108: optional credential fields for the email/password sign-up path. omitted on the   - \\
+  // - legacy Discord flow → DB DEFAULTs apply (password_hash null, email_verified false).              - \\
+  password_hash      ?: string | null
+  email_verified     ?: boolean
+  pending_invite_code?: string | null
 }): Promise<account_record> {
   const now = Math.floor(Date.now() / 1000)
 
@@ -100,6 +124,9 @@ export async function registry_create(params: {
     plan              : params.plan ?? 'free',
     api_key           : null,
     api_key_rotated_at: 0,
+    password_hash      : params.password_hash ?? null,
+    email_verified     : params.email_verified ?? false,
+    pending_invite_code: params.pending_invite_code ?? null,
     server_region     : params.server_region,
     reg_date_unix   : now,
     expiry_date_unix: params.expiry_date_unix ?? 0,
@@ -116,6 +143,9 @@ export async function registry_create(params: {
     reg_date_unix   : row.reg_date_unix,
     expiry_date_unix: row.expiry_date_unix,
     server_region   : row.server_region,
+    email_verified  : row.email_verified ?? false,
+    cred_epoch      : row.cred_epoch ?? 0,
+    password_set    : !!row.password_hash,
   }
 }
 

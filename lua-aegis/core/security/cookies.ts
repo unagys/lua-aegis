@@ -197,7 +197,7 @@ export function set_session_cookies(res: NextResponse, access_token: string, ref
  */
 export function clear_auth_cookies(res: NextResponse): void {
   const __domain = __cookie_domain()
-  const __names = ['__atmc__sess__', '__atmc__ref__', '__device_id__', '__flags__', '__csrf_token__']
+  const __names = ['__atmc__sess__', '__atmc__ref__', '__device_id__', '__flags__', '__csrf_token__', '__atmc__dc_signup__', '__atmc__signup_ctx__', '__atmc__signup_ui__', '__atmc__oauth_state__']
 
   const __mk = (name: string, with_domain: boolean): string => {
     const parts = [`${name}=`, 'Path=/', 'Max-Age=0', 'SameSite=Lax']

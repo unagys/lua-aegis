@@ -15,13 +15,14 @@ import type { account_detail }          from '@/models'
 import { SettingsContext }              from './_context'
 import { get_plan }                     from './_shared'
 import { AegisLogo }                    from '@/components/icons/aegis_logo'
+import { useAvatarEditor }              from '@/components/avatar/avatar_editor'
 
 import { Button }                       from '@hui-component/button'
 import { Chip }                         from '@hui-component/chip'
 import { AlertDialog, useOverlayState } from '@hui-component/alert-dialog'
 
 import { UserRounded, WalletMoney,
-         Key, Palette, Logout }         from '@solar-icons/react'
+         Key, Palette, Logout, Camera } from '@solar-icons/react'
 
 // - sidebar items — used ONLY for the mobile topbar drawer config now (desktop nav lives in the    - \\
 // - shared dashboard Sidebar, which expands Settings into these same sub-tabs via useResolvedNav).  - \\
@@ -94,9 +95,9 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
   // - no back_href: sidebar nav already handles navigation, so the mobile "< Dashboard" link is redundant - \\
   useTopbarConfig(mobile_items, 'Settings', [active_id])
 
-  const avatar_url = user?.avatar
-    ? `https://cdn.discordapp.com/avatars/${user.discord_id}/${user.avatar}.png?size=128`
-    : null
+  // - pre-resolved by /auth/me: custom upload → discord avatar → default template. - \\
+  const avatar_url                 = user?.avatar_url ?? null
+  const { open: open_avatar_edit } = useAvatarEditor()
 
   return (
     <SettingsContext.Provider value={{
@@ -112,7 +113,12 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
 
       {/* - mobile: user hero (desktop identity lives in the shared dashboard sidebar) - */}
       <div className="sm:hidden flex items-center gap-4 mb-6">
-        <div className="relative w-[56px] h-[56px] shrink-0">
+        <button
+          type      ="button"
+          onClick   ={open_avatar_edit}
+          aria-label="Edit avatar"
+          className ="relative w-[56px] h-[56px] shrink-0 rounded-2xl group/avatar"
+        >
           {avatar_url && (
             <img
               src={avatar_url}
@@ -135,8 +141,12 @@ export default function SettingsLayout({ children }: { children: React.ReactNode
                 {user?.username?.[0]?.toUpperCase() ?? '?'}
               </span>
             )}
+            {/* - hover scrim + camera affordance signals the avatar is editable. - */}
+            <div className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 group-hover/avatar:opacity-100 transition-opacity duration-200">
+              <Camera size={16} color="white" weight="Bold" />
+            </div>
           </div>
-        </div>
+        </button>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <p className="text-[16px] font-medium text-foreground/90 truncate" style={{ letterSpacing: '-0.25px' }}>
