@@ -227,7 +227,7 @@ export async function visitors_capacity(owner_id: string, adding: number = 1): P
   const plan    = (await account_registry.registry_by_uuid(owner_id))?.plan ?? 'free'
   const cap     = plan_registered_visitors_cap(plan)
   if (cap === Infinity) return { allowed: true, current: 0, cap }
-  if (cap === 0)        return { allowed: false, current: 0, cap }   // - free plan: reward funnel disabled entirely - \\
+  if (cap === 0)        return { allowed: false, current: 0, cap }   // - cap=0 means feature locked for this plan tier - \\
 
   const current = await clicks_count_this_month_by_owner(owner_id)
   return { allowed: current + adding <= cap, current, cap }

@@ -50,7 +50,6 @@ import type { rewards_response,
               reward_settings,
               account_plan }     from '@/models'
 import { plan_checkpoint_cap,
-         plan_label,
          plan_registered_visitors_cap } from '@/lib/plan_limits'
 
 // !!! LOCAL INTERFACES !!! \\
@@ -1268,13 +1267,12 @@ export default function RewardsPage() {
         })}
       </div>
 
-      {/* - create reward button — disabled when ad rewards are locked for the current plan - */}
+      {/* - create reward button - */}
       <div className="flex flex-col items-center gap-1.5 pt-2">
         <Button
-          variant   ="primary"
-          size      ="md"
-          isDisabled={plan === 'free'}
-          onPress   ={() => {
+          variant="primary"
+          size   ="md"
+          onPress={() => {
             set_create_rw_name('')
             set_create_rw_project_id(projects[0]?.uuid ?? null)
             create_rw_state.open()
@@ -1283,11 +1281,6 @@ export default function RewardsPage() {
           <AddCircle size={15} color="currentColor" />
           Create Reward
         </Button>
-        {plan === 'free' && (
-          <p className="text-[11px] text-foreground/35">
-            Ad rewards unlock with the {plan_label('starter')} plan.
-          </p>
-        )}
       </div>
 
       </>)}

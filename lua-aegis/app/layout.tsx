@@ -6,6 +6,7 @@ import { TopbarProvider }     from '@/components/layout/topbar'
 import { ToastProvider }      from '@hui-component/toast'
 import { SystemGuard }        from '@/components/layout/system_guard'
 import { ConsoleSilencer }    from '@/components/system/console_silencer'
+import { ChunkRecoveryListener } from '@/components/system/chunk_recovery_listener'
 import { ThemeProvider }      from '@/components/layout/theme'
 import { __THEME_COOKIE,
          parse_theme_pref }   from '@/lib/theme_cookie'
@@ -80,6 +81,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       <body className="font-sans antialiased bg-background text-foreground">
         <script dangerouslySetInnerHTML={{ __html: __theme_boot }} />
         <ConsoleSilencer />
+        <ChunkRecoveryListener />
         <SystemGuard>
           <ThemeProvider initial={__theme_pref}>
             <TopbarProvider initial_user={initial_user}>

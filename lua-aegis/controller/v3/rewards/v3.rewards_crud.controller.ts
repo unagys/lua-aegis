@@ -307,12 +307,11 @@ export async function handle_reward_create(req: NextRequest, params: { uuid: str
   const auth = await verify_owner(req, params.uuid)
   if (!auth.ok) return deny(auth)
 
-  // - free tier has zero-checkpoint cap → ad rewards are unusable. block at create so callers see  - \\
-  // - a clean upgrade prompt instead of "create succeeds but every checkpoint POST 402s".          - \\
+  // - plan-based checkpoint cap. cap=0 means reward feature is locked for the plan tier. - \\
   const acct = await account_registry.registry_by_uuid(auth.sub)
   if (plan_checkpoint_cap(acct?.plan ?? 'free') === 0) {
     return NextResponse.json(
-      models.err_response('Ad rewards require a Starter plan or higher', 'UPGRADE_REQUIRED'),
+      models.err_response('Your plan does not support ad rewards', 'UPGRADE_REQUIRED'),
       { status: 402 },
     )
   }
@@ -709,7 +708,7 @@ export async function handle_checkpoint_create(
   const cap  = plan_checkpoint_cap(acct?.plan ?? 'free')
   if (cap === 0) {
     return NextResponse.json(
-      models.err_response('Ad rewards require a Starter plan or higher', 'UPGRADE_REQUIRED'),
+      models.err_response('Your plan does not support ad rewards', 'UPGRADE_REQUIRED'),
       { status: 402 },
     )
   }
