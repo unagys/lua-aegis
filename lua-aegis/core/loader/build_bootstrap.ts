@@ -1,4 +1,4 @@
-®// - bootstrap generator — returns the _bsdata0 stub lua that the v4 loader endpoint serves - \\
+// - bootstrap generator — returns the _bsdata0 stub lua that the v4 loader endpoint serves - \\
 // - on cache miss the bootstrap fetches the full init loader from /api/v8/init/{uuid}.lua - \\
 
 import { randomBytes, createHash, createHmac } from 'node:crypto'

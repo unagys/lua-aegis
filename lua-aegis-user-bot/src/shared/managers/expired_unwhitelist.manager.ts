@@ -48,27 +48,51 @@ function __is_expired(row: __listed_user, now_s: number): boolean {
 
 }
 
-function __group_panels(panels: bot_guild_panel[]): __group[] {
+interface __guild_work {
+  guild_id     : string
+  groups       : __group[]
+  role_projects: Map<string, string[]>   // - buyer_role_id → project_uuids that grant it (this guild) - \\
+}
 
-  const __map = new Map<string, __group>()
+function __build_guild_work(panels: bot_guild_panel[]): __guild_work[] {
+
+  const __work   = new Map<string, __guild_work>()
+  const __groups = new Map<string, __group>()   // - keyed guild:project, shared into work.groups - \\
 
   for (const __panel of panels) {
     if (!__panel.project_uuid) continue
 
-    const __key = __group_key(__panel.guild_id, __panel.project_uuid)
-    const __hit = __map.get(__key) ?? {
-      guild_id    : __panel.guild_id,
-      project_uuid: __panel.project_uuid,
-      role_ids    : [],
+    const __hit = __work.get(__panel.guild_id) ?? {
+      guild_id     : __panel.guild_id,
+      groups       : [],
+      role_projects: new Map<string, string[]>(),
+    }
+    __work.set(__panel.guild_id, __hit)
+
+    // - per-project scan/delete unit, deduped across panels of the same project - \\
+    const __gkey  = __group_key(__panel.guild_id, __panel.project_uuid)
+    let   __group = __groups.get(__gkey)
+    if (!__group) {
+      __group = { guild_id: __panel.guild_id, project_uuid: __panel.project_uuid, role_ids: [] }
+      __groups.set(__gkey, __group)
+      __hit.groups.push(__group)
     }
 
-    if (__panel.buyer_role_id && !__hit.role_ids.includes(__panel.buyer_role_id)) {
-      __hit.role_ids.push(__panel.buyer_role_id)
+    if (__panel.buyer_role_id) {
+      if (!__group.role_ids.includes(__panel.buyer_role_id)) {
+        __group.role_ids.push(__panel.buyer_role_id)
+      }
+
+      // - which projects in this guild also grant this buyer role - \\
+      const __projects = __hit.role_projects.get(__panel.buyer_role_id) ?? []
+      if (!__projects.includes(__panel.project_uuid)) {
+        __projects.push(__panel.project_uuid)
+      }
+      __hit.role_projects.set(__panel.buyer_role_id, __projects)
     }
-    __map.set(__key, __hit)
   }
 
-  return Array.from(__map.values())
+  return Array.from(__work.values())
 
 }
 
@@ -117,18 +141,26 @@ async function __fetch_guild(client: Client, guild_id: string): Promise<Guild | 
 
 }
 
-async function __remove_roles(client: Client, group: __group, user_ids: string[]): Promise<void> {
+async function __remove_roles(
 
-  if (group.role_ids.length === 0 || user_ids.length === 0) return
+  client  : Client,
+  guild_id: string,
+  removals: Map<string, Set<string>>,
 
-  const __guild = await __fetch_guild(client, group.guild_id)
+): Promise<void> {
+
+  if (removals.size === 0) return
+
+  const __guild = await __fetch_guild(client, guild_id)
   if (!__guild) return
 
-  for (const __user_id of user_ids) {
+  for (const [__user_id, __role_ids] of removals) {
+    if (__role_ids.size === 0) continue
+
     const __member = await __guild.members.fetch(__user_id).then(m => m, () => null)
     if (!__member) continue
 
-    for (const __role_id of group.role_ids) {
+    for (const __role_id of __role_ids) {
       if (!__member.roles.cache.has(__role_id)) continue
 
       try {
@@ -136,10 +168,9 @@ async function __remove_roles(client: Client, group: __group, user_ids: string[]
       } catch (err) {
         error.debug_err('EXPIRED_UNWHITELIST_ROLE_REMOVE', err)
         log_error(client, err as Error, 'EXPIRED_UNWHITELIST_ROLE_REMOVE', {
-          guild_id : group.guild_id,
-          user_id  : __user_id,
-          role_id  : __role_id,
-          project_id: group.project_uuid,
+          guild_id,
+          user_id : __user_id,
+          role_id : __role_id,
         }).catch(() => {})
       }
     }
@@ -156,92 +187,124 @@ function __has_active_key(keys: __user_key[], now_s: number): boolean {
 
 }
 
-async function __should_remove_role(
+async function __has_active_key_in_projects(
 
-  client     : Client,
-  api_key    : string,
-  group      : __group,
-  discord_id : string,
+  client       : Client,
+  api_key      : string,
+  guild_id     : string,
+  project_uuids: string[],
+  discord_id   : string,
+  memo         : Map<string, boolean>,
 
 ): Promise<boolean> {
 
-  try {
-    const __keys = await aegis.user_keys(api_key, group.project_uuid, discord_id)
-    return !__has_active_key(__keys, Math.floor(Date.now() / 1000))
-  } catch (err) {
-    error.debug_err('EXPIRED_UNWHITELIST_KEYS_CHECK', err)
-    log_error(client, err as Error, 'EXPIRED_UNWHITELIST_KEYS_CHECK', {
-      guild_id  : group.guild_id,
-      project_id: group.project_uuid,
-      user_id   : discord_id,
-    }).catch(() => {})
-    return false
+  const __now_s = Math.floor(Date.now() / 1000)
+
+  for (const __project_uuid of project_uuids) {
+    const __memo_key = `${__project_uuid}:${discord_id}`
+    let   __active   = memo.get(__memo_key)
+
+    if (__active === undefined) {
+      try {
+        const __keys = await aegis.user_keys(api_key, __project_uuid, discord_id)
+        __active     = __has_active_key(__keys, __now_s)
+      } catch (err) {
+        error.debug_err('EXPIRED_UNWHITELIST_KEYS_CHECK', err)
+        log_error(client, err as Error, 'EXPIRED_UNWHITELIST_KEYS_CHECK', {
+          guild_id,
+          project_id: __project_uuid,
+          user_id   : discord_id,
+        }).catch(() => {})
+        // - on lookup failure assume active so we never strip a role on uncertain data - \\
+        __active = true
+      }
+      memo.set(__memo_key, __active)
+    }
+
+    if (__active) return true
   }
+
+  return false
 
 }
 
-async function __cleanup_group(client: Client, group: __group): Promise<void> {
+async function __cleanup_guild(client: Client, work: __guild_work): Promise<void> {
 
   let __api_key: string | null
   try {
-    __api_key = await get_api_key(group.guild_id)
+    __api_key = await get_api_key(work.guild_id)
   } catch (err) {
     error.debug_err('EXPIRED_UNWHITELIST_API_KEY', err)
     log_error(client, err as Error, 'EXPIRED_UNWHITELIST_API_KEY', {
-      guild_id : group.guild_id,
-      project_id: group.project_uuid,
+      guild_id: work.guild_id,
     }).catch(() => {})
     return
   }
   if (!__api_key) return
 
-  let __expired: __listed_user[]
-  try {
-    __expired = await __scan_expired(__api_key, group)
-  } catch (err) {
-    error.debug_err('EXPIRED_UNWHITELIST_SCAN', err)
-    log_error(client, err as Error, 'EXPIRED_UNWHITELIST_SCAN', {
-      guild_id : group.guild_id,
-      project_id: group.project_uuid,
-    }).catch(() => {})
-    return
-  }
+  // - discord_id → buyer roles whose project just lost an expired key (removal candidates) - \\
+  const __candidates = new Map<string, Set<string>>()
 
-  const __role_candidates = new Set<string>()
-  let __deleted           = 0
-
-  for (const __row of __expired) {
-    if (!__row.user_key) continue
-
+  for (const __group of work.groups) {
+    let __expired: __listed_user[]
     try {
-      await aegis.users_delete_v3(__api_key, group.project_uuid, { script_key: __row.user_key })
-      __deleted += 1
-      if (typeof __row.discord_id === 'string' && __row.discord_id.length > 0) {
-        __role_candidates.add(__row.discord_id)
-      }
+      __expired = await __scan_expired(__api_key, __group)
     } catch (err) {
-      error.debug_err('EXPIRED_UNWHITELIST_DELETE', err)
-      log_error(client, err as Error, 'EXPIRED_UNWHITELIST_DELETE', {
-        guild_id  : group.guild_id,
-        project_id: group.project_uuid,
-        user_id   : __row.id,
+      error.debug_err('EXPIRED_UNWHITELIST_SCAN', err)
+      log_error(client, err as Error, 'EXPIRED_UNWHITELIST_SCAN', {
+        guild_id  : __group.guild_id,
+        project_id: __group.project_uuid,
       }).catch(() => {})
+      continue
+    }
+
+    let __deleted = 0
+    for (const __row of __expired) {
+      if (!__row.user_key) continue
+
+      try {
+        await aegis.users_delete_v3(__api_key, __group.project_uuid, { script_key: __row.user_key })
+        __deleted += 1
+        if (typeof __row.discord_id === 'string' && __row.discord_id.length > 0) {
+          const __roles = __candidates.get(__row.discord_id) ?? new Set<string>()
+          for (const __role_id of __group.role_ids) __roles.add(__role_id)
+          __candidates.set(__row.discord_id, __roles)
+        }
+      } catch (err) {
+        error.debug_err('EXPIRED_UNWHITELIST_DELETE', err)
+        log_error(client, err as Error, 'EXPIRED_UNWHITELIST_DELETE', {
+          guild_id  : __group.guild_id,
+          project_id: __group.project_uuid,
+          user_id   : __row.id,
+        }).catch(() => {})
+      }
+    }
+
+    if (__deleted > 0) {
+      __scan_offsets.set(__group_key(__group.guild_id, __group.project_uuid), 0)
+      console.log(`[ - EXPIRED UNWHITELIST - ] removed ${__deleted} expired key(s) from ${__group.project_uuid}`)
     }
   }
 
-  if (__deleted > 0) {
-    __scan_offsets.set(__group_key(group.guild_id, group.project_uuid), 0)
-    console.log(`[ - EXPIRED UNWHITELIST - ] removed ${__deleted} expired key(s) from ${group.project_uuid}`)
-  }
+  if (__candidates.size === 0) return
 
-  const __discord_ids: string[] = []
-  for (const __candidate of __role_candidates) {
-    if (await __should_remove_role(client, __api_key, group, __candidate)) {
-      __discord_ids.push(__candidate)
+  // - strip a buyer role only when the user has no active key in ANY project that grants it - \\
+  const __memo     = new Map<string, boolean>()
+  const __removals = new Map<string, Set<string>>()
+
+  for (const [__discord_id, __role_ids] of __candidates) {
+    for (const __role_id of __role_ids) {
+      const __projects = work.role_projects.get(__role_id) ?? []
+      const __active   = await __has_active_key_in_projects(client, __api_key, work.guild_id, __projects, __discord_id, __memo)
+      if (__active) continue
+
+      const __set = __removals.get(__discord_id) ?? new Set<string>()
+      __set.add(__role_id)
+      __removals.set(__discord_id, __set)
     }
   }
 
-  await __remove_roles(client, group, __discord_ids)
+  await __remove_roles(client, work.guild_id, __removals)
 
 }
 
@@ -252,10 +315,10 @@ async function __run_cleanup(client: Client): Promise<void> {
 
   try {
     const __panels = await panels_with_auto_unwhitelist()
-    const __groups = __group_panels(__panels)
+    const __work   = __build_guild_work(__panels)
 
-    for (const __group of __groups) {
-      await __cleanup_group(client, __group)
+    for (const __guild_work of __work) {
+      await __cleanup_guild(client, __guild_work)
     }
   } catch (err) {
     error.debug_err('EXPIRED_UNWHITELIST_RUN', err)
