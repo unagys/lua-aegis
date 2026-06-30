@@ -4,6 +4,7 @@ import * as rate_limit                    from '@core/security/rateLimit'
 import * as middleware                    from '@core/security/requestGuard'
 import * as models                        from '@/models'
 import { __rl_api_public }               from '@/lib/constants'
+import { clamp_int4 }                     from '@/lib/int4'
 import * as env                           from '@/lib/env'
 import * as projects                      from '@core/database/dal/projects'
 import { weave_enabled }                  from '@core/loader/weave_flag'
@@ -228,8 +229,8 @@ export async function handle_patch_project(req: NextRequest, params: { project_u
 
   // - merge incoming settings fields with existing settings - \\
   const merged: project_settings = {
-    instance_limit        : typeof body.instance_limit         === 'number'  ? body.instance_limit         : cur.instance_limit,
-    rbx_account_limit     : typeof body.rbx_account_limit      === 'number'  ? body.rbx_account_limit      : cur.rbx_account_limit,
+    instance_limit        : typeof body.instance_limit         === 'number'  ? clamp_int4(body.instance_limit)    : cur.instance_limit,
+    rbx_account_limit     : typeof body.rbx_account_limit      === 'number'  ? clamp_int4(body.rbx_account_limit) : cur.rbx_account_limit,
     hwid_reset_cd_h       : typeof body.hwid_reset_cd_h        === 'number'  ? body.hwid_reset_cd_h        : cur.hwid_reset_cd_h,
     allow_hwid_reset      : typeof body.allow_hwid_reset       === 'boolean' ? body.allow_hwid_reset       : cur.allow_hwid_reset,
     allow_hwid_cloned_keys: typeof body.allow_hwid_cloned_keys === 'boolean' ? body.allow_hwid_cloned_keys : cur.allow_hwid_cloned_keys,

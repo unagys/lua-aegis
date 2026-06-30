@@ -11,6 +11,7 @@ import * as activity_dal              from '@core/database/dal/activity'
 import * as users_dal                 from '@core/database/dal/users'
 import * as projects_dal              from '@core/database/dal/projects'
 import { retry_read }                 from '@core/database/retry_read'
+import { clamp_int4 }                 from '@/lib/int4'
 import { send_ffa_exec_webhook,
          send_exec_log_webhook }      from '@core/webhooks/discord_exec_webhook'
 import { derive_cdn_key,
@@ -393,8 +394,10 @@ export async function handle_v9_auth_start(
       // - replaces the old read-then-write which let concurrent /start calls exceed the cap by N.      - \\
       // - registering here (pre session_start) is harmless — the registry is lifetime-distinct uids.   - \\
       const __settings_pf = await projects_dal.project_settings_by_id(session.project_id).catch(() => null)
-      const __limit       = __settings_pf?.rbx_account_limit ?? 0
-      const __new_count   = await users_dal.user_try_track_roblox_uid(session.user_id, __rbx_uid_pf, __limit > 0 ? __limit : 0)
+      // - clamp to int4: a misconfigured "unlimited" stored as a huge number (e.g. 1e15) would overflow - \\
+      // - user_try_track_roblox_uid's integer p_limit and spam PG "out of range" on every execution.     - \\
+      const __limit       = clamp_int4(__settings_pf?.rbx_account_limit ?? 0)
+      const __new_count   = await users_dal.user_try_track_roblox_uid(session.user_id, __rbx_uid_pf, __limit)
       if (__new_count < 0) {
         return v9.v9_user_kick('key_invalid', opts, ip_hash,
           `Roblox account limit reached (${__limit}). This key is already linked to the maximum number of Roblox accounts.`,

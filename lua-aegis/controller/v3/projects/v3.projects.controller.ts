@@ -4,6 +4,7 @@ import * as rate_limit                 from '@core/security/rateLimit'
 import * as middleware                 from '@core/security/requestGuard'
 import * as models                     from '@/models'
 import { __rl_api_public }            from '@/lib/constants'
+import { clamp_int4 }                  from '@/lib/int4'
 import * as env                        from '@/lib/env'
 import * as projects                   from '@core/database/dal/projects'
 import * as account_registry           from '@core/database/dal/account_registry'
@@ -206,8 +207,8 @@ export async function handle_create_project(req: NextRequest): Promise<NextRespo
     name,
     description,
     settings   : {
-      instance_limit        : typeof body.instance_limit         === 'number'  ? body.instance_limit         : undefined,
-      rbx_account_limit     : typeof body.rbx_account_limit      === 'number'  ? body.rbx_account_limit      : undefined,
+      instance_limit        : typeof body.instance_limit         === 'number'  ? clamp_int4(body.instance_limit)    : undefined,
+      rbx_account_limit     : typeof body.rbx_account_limit      === 'number'  ? clamp_int4(body.rbx_account_limit) : undefined,
       hwid_reset_cd_h       : typeof body.hwid_reset_cd_h        === 'number'  ? body.hwid_reset_cd_h        : undefined,
       allow_hwid_reset      : typeof body.allow_hwid_reset       === 'boolean' ? body.allow_hwid_reset       : undefined,
       allow_hwid_cloned_keys: typeof body.allow_hwid_cloned_keys === 'boolean' ? body.allow_hwid_cloned_keys : undefined,
