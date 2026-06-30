@@ -845,7 +845,12 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
       s.async = true
       s.defer = true
       s.onload = () => console.log('[turnstile] script onload fired')
-      s.onerror = (ev) => console.error('[turnstile] script LOAD FAILED — ad blocker / network / CSP blocking challenges.cloudflare.com', ev)
+      s.onerror = (ev) => {
+        console.error('[turnstile] script LOAD FAILED — ad blocker / network / CSP blocking challenges.cloudflare.com', ev)
+        // - blocked script = no widget ever loads. show the recoverable Ad Block panel instead of - \\
+        // - a dead verify gate (which renders as a blank page). Refresh re-runs clean once off.    - \\
+        set_adblock_detected(true)
+      }
       s.setAttribute('data-aegis-turnstile', 'true')
       document.head.appendChild(s)
       console.log('[turnstile] script tag injected')
@@ -916,6 +921,8 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
         clearInterval(handle)
         if (!turnstile_rendered_ref.current) {
           console.error('[turnstile] TIMEOUT — script never made window.turnstile available within 10s. likely cause: ad blocker, network block, or CSP blocking challenges.cloudflare.com')
+          // - silent block (script cancelled, no onerror) backstop: same recoverable panel. - \\
+          set_adblock_detected(true)
         }
       }, 10_000)
     }
