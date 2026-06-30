@@ -13,7 +13,16 @@ const __dev_origins      : string[] = __dev_origin_host ? [__dev_origin_host] : 
 const __action_origins   : string[] = ['localhost:3000']
 if (__dev_origin_host) __action_origins.push(`${__dev_origin_host}:3000`)
 
+// - assetPrefix: serve /_s/static/* (the stealth-renamed /_next/static/*) from a NEUTRAL host so ad/  - \\
+// - privacy blockers can't kill the JS/CSS/fonts by matching the `ads.` hostname. EMPTY env = assets  - \\
+// - stay same-origin (unchanged default). set NEXT_PUBLIC_STATIC_URL=https://static.luaegis.net once   - \\
+// - that host is live + serving /_s/static/* with CORS. BUILD-TIME: REBUILD after changing it.          - \\
+const __static_prefix = (process.env.NEXT_PUBLIC_STATIC_URL ?? '').trim().replace(/\/+$/, '')
+
 const config: NextConfig = {
+  // - cross-origin asset host (when set): emit absolute /_s/static URLs at static.luaegis.net.        - \\
+  // - crossOrigin keeps <script>/<link>/font CORS mode consistent so the cross-origin fetches resolve. - \\
+  ...(__static_prefix ? { assetPrefix: __static_prefix, crossOrigin: 'anonymous' as const } : {}),
   // - output: 'standalone' DELIBERATELY OMITTED. we run via custom server.ts (npm start:ws → tsx     - \\
   // - server.ts) which uses Next.js programmatic API; standalone mode produces a separate bundle     - \\
   // - at .next/standalone/server.js that nothing in this repo invokes. having it set ALSO triggered   - \\

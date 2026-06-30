@@ -521,13 +521,18 @@ function apply_security_headers(res: NextResponse, nonce: string, pathname: stri
   // - avatars are served from the public cdn custom domain (env.r2_public_url, e.g. cdn.luaegis.net); - \\
   // - allow it in img-src. empty in dev → contributes nothing (avatars are same-origin via the proxy). - \\
   const __cdn_origin = (() => { try { return env.r2_public_url ? new URL(env.r2_public_url).origin : '' } catch { return '' } })()
+  // - static asset host (assetPrefix). when NEXT_PUBLIC_STATIC_URL is set, /_s/static/* (JS/CSS/fonts) - \\
+  // - load cross-origin from static.luaegis.net, so it must be allowed in script/style/img/font/connect. - \\
+  // - empty in dev / when same-origin → contributes nothing (no behaviour change).                        - \\
+  const __static_origin = (() => { try { return env.static_url ? new URL(env.static_url).origin : '' } catch { return '' } })()
+  const __static_src    = __static_origin ? ' ' + __static_origin : ''
   res.headers.set('Content-Security-Policy',
     "default-src 'self'; " +
-    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' ${__cf_ts}${__dev ? " 'unsafe-eval'" : ''}; ` +
-    "style-src 'self' 'unsafe-inline'; " +
-    `img-src 'self' blob: data: cdn.discordapp.com${__cdn_origin ? ' ' + __cdn_origin : ''}; ` +
-    "font-src 'self'; " +
-    `connect-src 'self' ${__subdomain_origins} ${__cf_ts}; ` +
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' ${__cf_ts}${__static_src}${__dev ? " 'unsafe-eval'" : ''}; ` +
+    `style-src 'self' 'unsafe-inline'${__static_src}; ` +
+    `img-src 'self' blob: data: cdn.discordapp.com${__cdn_origin ? ' ' + __cdn_origin : ''}${__static_src}; ` +
+    `font-src 'self'${__static_src}; ` +
+    `connect-src 'self' ${__subdomain_origins} ${__cf_ts}${__static_src}; ` +
     `frame-src ${__cf_ts}; ` +
     "frame-ancestors 'none'; " +
     "object-src 'none'; " +

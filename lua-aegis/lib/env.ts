@@ -332,6 +332,11 @@ export const env = {
   // -                 to direct discord invite so footer links still work until redirect.luaegis.net   - \\
   // -                 has DNS + nginx wired up.                                                         - \\
   redirect_url     : optional_env('NEXT_PUBLIC_REDIRECT_URL', 'https://discord.gg/qeMAFDWrn6'),
+  // -   static_url  — neutral CDN host for /_s/static/* (Next assetPrefix). EMPTY = assets served    - \\
+  // -                 same-origin (current behaviour). set to https://static.luaegis.net once that    - \\
+  // -                 host is live so ad/privacy blockers can't nuke the JS/CSS/fonts by the `ads.`    - \\
+  // -                 hostname. assetPrefix + NEXT_PUBLIC are BUILD-TIME → REBUILD after changing.     - \\
+  static_url       : optional_env('NEXT_PUBLIC_STATIC_URL', ''),
   // - CORS allowlist for api subdomain. comma-separated origins (e.g. https://luaegis.net,https://www.luaegis.net). - \\
   // - falls back to [app_url] when unset.                                                                  - \\
   cors_allowed_origins: parse_origins('CORS_ALLOWED_ORIGINS', require_url_in_prod('NEXT_PUBLIC_APP_URL', 'http://192.168.1.5:3000')),
