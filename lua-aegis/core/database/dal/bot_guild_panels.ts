@@ -6,28 +6,30 @@ import { get_supabase } from '@core/database/supabase'
 // - and DELETE (removes the row + embed message). dashboard does NOT create panels — that's bot-only. - \\
 
 export interface bot_guild_panel_row {
-  id                 : string
-  guild_id           : string
-  channel_id         : string
-  message_id         : string | null
-  project_uuid       : string | null
-  manager_role_id    : string | null
-  buyer_role_id      : string | null
-  panel_title        : string | null
-  panel_description  : string | null
-  loader_script_text : string | null
-  auto_role_sync     : boolean        // - whitelist → grant buyer_role_id, unwhitelist → remove it (migration 105) - \\
-  created_at         : string
-  updated_at         : string
+  id                            : string
+  guild_id                      : string
+  channel_id                    : string
+  message_id                    : string | null
+  project_uuid                  : string | null
+  manager_role_id               : string | null
+  buyer_role_id                 : string | null
+  panel_title                   : string | null
+  panel_description             : string | null
+  loader_script_text            : string | null
+  auto_role_sync                 : boolean        // - whitelist → grant buyer_role_id, unwhitelist → remove it (migration 105) - \\
+  auto_unwhitelist_expired_keys : boolean
+  created_at                     : string
+  updated_at                     : string
 }
 
 export interface bot_guild_panel_patch {
-  manager_role_id   ?: string | null
-  buyer_role_id     ?: string | null
-  panel_title       ?: string | null
-  panel_description ?: string | null
-  loader_script_text?: string | null
-  auto_role_sync    ?: boolean
+  manager_role_id                ?: string | null
+  buyer_role_id                  ?: string | null
+  panel_title                    ?: string | null
+  panel_description              ?: string | null
+  loader_script_text             ?: string | null
+  auto_role_sync                 ?: boolean
+  auto_unwhitelist_expired_keys ?: boolean
 }
 
 /**

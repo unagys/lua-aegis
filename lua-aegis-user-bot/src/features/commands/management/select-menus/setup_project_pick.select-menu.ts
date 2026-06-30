@@ -7,14 +7,12 @@ import {
 }                                                            from 'discord.js'
 import { register_select }                                   from '@discord/registry'
 import { component, error, log_error }                       from '@utils'
-import { get_api_key }                                       from '@managers/guild_config.manager'
 import {
   peek_panel_setup,
   patch_panel_setup,
   type panel_setup_pending,
 }                                                            from '@utils/panel_setup_pending'
 import { default_panel_title, default_panel_description }    from '@utils/panel_message_render'
-import * as aegis                                            from '@integrations/api/lua_aegis.api'
 
 // - setup_project:<nonce> select handler — fired when the operator picks a project from the         - \\
 // -  /set_panel "Setup Project" dropdown. patches the pending record with project_uuid + name, then  - \\
@@ -99,23 +97,8 @@ register_select('setup_project:', async (interaction: StringSelectMenuInteractio
     return
   }
 
-  // - resolve a friendly project_name for the modal pre-fill. fall back to the uuid slice if the    -\\
-  // -  dashboard lookup fails — modal still opens, operator can edit freely.                         -\\
-  let __project_name = __project_uuid.slice(0, 8)
-  try {
-    const __api_key = await get_api_key(interaction.guildId!)
-    if (__api_key) {
-      const r        = await aegis.me_projects(__api_key)
-      const __match  = r.projects?.find(p => p.uuid === __project_uuid)
-      if (__match) __project_name = __match.name || __project_name
-    }
-  } catch (err) {
-    error.debug_err('SETUP_PROJECT_PICK_NAME', err)
-    log_error(interaction.client, err as Error, 'SETUP_PROJECT_PICK_NAME', {
-      user_id : interaction.user.id,
-      guild_id: interaction.guildId,
-    }).catch(() => {})
-  }
+  const __selected_option = interaction.component.options.find(o => o.value === __project_uuid)
+  const __project_name    = __selected_option?.label || __project_uuid.slice(0, 8)
 
   let __patched = false
   try {

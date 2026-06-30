@@ -22,7 +22,7 @@ interface __record extends panel_setup_pending {
 
 const __collection  = 'bot_panel_setup_pending'
 const __select_cols = 'nonce, invoker_id, guild_id, channel_id, manager_role_id, buyer_role_id, loader_script_text, project_uuid, project_name, expires_at'
-const __ttl_ms      = 30 * 60 * 1000  // - 30 minutes, refreshed after project pick. -\\
+const __ttl_ms      = 2 * 60 * 60 * 1000  // - 2 hours, refreshed after project pick. -\\
 
 /**
  * @description return the next expiry timestamp for a pending setup record.
@@ -111,7 +111,6 @@ export async function stash_panel_setup(record: panel_setup_pending): Promise<st
  */
 export async function peek_panel_setup(nonce: string): Promise<panel_setup_pending | null> {
 
-  await __sweep()
   const { data, error } = await get_supabase()
     .from(__collection)
     .select(__select_cols)
@@ -136,7 +135,6 @@ export async function peek_panel_setup(nonce: string): Promise<panel_setup_pendi
  */
 export async function patch_panel_setup(nonce: string, patch: Partial<panel_setup_pending>, invoker_id?: string): Promise<boolean> {
 
-  await __sweep()
   let __query = get_supabase()
     .from(__collection)
     .update({ ...patch, expires_at: __expires_at() })
@@ -162,7 +160,6 @@ export async function patch_panel_setup(nonce: string, patch: Partial<panel_setu
  */
 export async function pop_panel_setup(nonce: string, invoker_id?: string): Promise<panel_setup_pending | null> {
 
-  await __sweep()
   let __query = get_supabase()
     .from(__collection)
     .delete()

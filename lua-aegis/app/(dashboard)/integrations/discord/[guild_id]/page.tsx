@@ -43,17 +43,18 @@ const LoaderScriptEditor = dynamic(
 // !!! TYPES !!! \\
 
 interface panel_data {
-  id                 : string
-  channel_id         : string
-  message_id         : string | null
-  project_uuid       : string | null
-  manager_role_id    : string | null
-  buyer_role_id      : string | null
-  panel_title        : string | null
-  panel_description  : string | null
-  loader_script_text : string | null
-  auto_role_sync     : boolean
-  created_at         : string
+  id                            : string
+  channel_id                    : string
+  message_id                    : string | null
+  project_uuid                  : string | null
+  manager_role_id               : string | null
+  buyer_role_id                 : string | null
+  panel_title                   : string | null
+  panel_description             : string | null
+  loader_script_text            : string | null
+  auto_role_sync                : boolean
+  auto_unwhitelist_expired_keys : boolean
+  created_at                    : string
 }
 
 interface binding_data {
@@ -754,20 +755,37 @@ function PanelCard({
       </div>
 
       {/* auto role sync — whitelist grants the buyer role, unwhitelist removes it. off keeps the manual button flow. */}
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex flex-col gap-1 min-w-0">
-          <label className="text-[11px] text-foreground/50">Auto Add/Delete Role</label>
-          <span className="text-[11px] text-foreground/35 leading-snug">Whitelist grants the buyer role · Unwhitelist removes it.</span>
+      <div className="space-y-3">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex flex-col gap-1 min-w-0">
+            <label className="text-[11px] text-foreground/50">Auto Add/Delete Role</label>
+            <span className="text-[11px] text-foreground/35 leading-snug">Whitelist grants the buyer role · Unwhitelist removes it.</span>
+          </div>
+          <Switch
+            isSelected={!!eff('auto_role_sync')}
+            onChange  ={(v) => on_change({ auto_role_sync: v })}
+            size      ="sm"
+            className ="shrink-0"
+            aria-label="Auto add or delete buyer role on whitelist changes"
+          >
+            <Switch.Control><Switch.Thumb /></Switch.Control>
+          </Switch>
         </div>
-        <Switch
-          isSelected={!!eff('auto_role_sync')}
-          onChange  ={(v) => on_change({ auto_role_sync: v })}
-          size      ="sm"
-          className ="shrink-0"
-          aria-label="Auto add or delete buyer role on whitelist changes"
-        >
-          <Switch.Control><Switch.Thumb /></Switch.Control>
-        </Switch>
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex flex-col gap-1 min-w-0">
+            <label className="text-[11px] text-foreground/50">Auto Unwhitelist Expired Keys</label>
+            <span className="text-[11px] text-foreground/35 leading-snug">Expired whitelist rows are removed automatically · Buyer role is removed when configured.</span>
+          </div>
+          <Switch
+            isSelected={!!eff('auto_unwhitelist_expired_keys')}
+            onChange  ={(v) => on_change({ auto_unwhitelist_expired_keys: v })}
+            size      ="sm"
+            className ="shrink-0"
+            aria-label="Auto unwhitelist expired keys"
+          >
+            <Switch.Control><Switch.Thumb /></Switch.Control>
+          </Switch>
+        </div>
       </div>
 
       {/* title — flex-col so the Input stretches to full width via flex stretch */}

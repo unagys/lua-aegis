@@ -8,6 +8,8 @@ import {
 import { Command }                          from '@type/command'
 import { handle_interaction }               from '@discord/router'
 import { load_commands, register_commands } from '@discord/load_commands'
+import { start_expired_unwhitelist_manager,
+         stop_expired_unwhitelist_manager } from '@managers/expired_unwhitelist.manager'
 
 // - boot — connect gateway, load commands, register slash defs, wire interactionCreate. - \\
 
@@ -37,6 +39,8 @@ client.once('ready', async () => {
     console.log('[ - READY - ] command registration failed:', err)
   }
 
+  start_expired_unwhitelist_manager(client)
+
 })
 
 client.on('interactionCreate', interaction => {
@@ -57,6 +61,7 @@ client.login(__token).catch(err => {
 // - graceful shutdown - \\
 const __shutdown = (sig: string) => {
   console.log(`[ - SHUTDOWN - ] received ${sig}, destroying client`)
+  stop_expired_unwhitelist_manager()
   client.destroy().finally(() => process.exit(0))
 }
 process.on('SIGINT',  () => __shutdown('SIGINT'))

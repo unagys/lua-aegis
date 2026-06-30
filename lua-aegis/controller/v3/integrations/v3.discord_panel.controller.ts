@@ -64,12 +64,13 @@ async function __auth_owns_panel(
 // !!! PATCH — edit panel fields !!! \\
 
 interface __patch_body {
-  panel_title       ?: string | null
-  panel_description ?: string | null
-  manager_role_id   ?: string | null
-  buyer_role_id     ?: string | null
-  loader_script_text?: string | null
-  auto_role_sync    ?: boolean
+  panel_title                    ?: string | null
+  panel_description              ?: string | null
+  manager_role_id                ?: string | null
+  buyer_role_id                  ?: string | null
+  loader_script_text             ?: string | null
+  auto_role_sync                 ?: boolean
+  auto_unwhitelist_expired_keys ?: boolean
 }
 
 /**
@@ -142,6 +143,12 @@ export async function handle_panel_patch(req: NextRequest, guild_id: string, pan
     }
     patch.auto_role_sync = body.auto_role_sync
   }
+  if ('auto_unwhitelist_expired_keys' in body) {
+    if (typeof body.auto_unwhitelist_expired_keys !== 'boolean') {
+      return NextResponse.json(models.err_response('auto_unwhitelist_expired_keys must be a boolean', 'BAD_REQUEST'), { status: 400, headers: hdrs })
+    }
+    patch.auto_unwhitelist_expired_keys = body.auto_unwhitelist_expired_keys
+  }
 
   if (Object.keys(patch).length === 0) {
     return NextResponse.json(models.err_response('Nothing to update', 'BAD_REQUEST'), { status: 400, headers: hdrs })
@@ -152,17 +159,18 @@ export async function handle_panel_patch(req: NextRequest, guild_id: string, pan
   return NextResponse.json(
     models.ok_response({
       panel: {
-        id                : updated.id,
-        channel_id        : updated.channel_id,
-        message_id        : updated.message_id,
-        project_uuid      : updated.project_uuid,
-        manager_role_id   : updated.manager_role_id,
-        buyer_role_id     : updated.buyer_role_id,
-        panel_title       : updated.panel_title,
-        panel_description : updated.panel_description,
-        loader_script_text: updated.loader_script_text,
-        auto_role_sync    : updated.auto_role_sync,
-        updated_at        : updated.updated_at,
+        id                            : updated.id,
+        channel_id                    : updated.channel_id,
+        message_id                    : updated.message_id,
+        project_uuid                  : updated.project_uuid,
+        manager_role_id               : updated.manager_role_id,
+        buyer_role_id                 : updated.buyer_role_id,
+        panel_title                   : updated.panel_title,
+        panel_description             : updated.panel_description,
+        loader_script_text            : updated.loader_script_text,
+        auto_role_sync                : updated.auto_role_sync,
+        auto_unwhitelist_expired_keys : updated.auto_unwhitelist_expired_keys,
+        updated_at                    : updated.updated_at,
       },
     }),
     { status: 200, headers: hdrs },

@@ -15,19 +15,20 @@ import { get_supabase } from '@integrations/db/supabase'
 const __collection = 'bot_guild_panels'
 
 export interface bot_guild_panel {
-  id                 : string
-  guild_id           : string
-  channel_id         : string
-  message_id         : string | null
-  project_uuid       : string | null
-  manager_role_id    : string | null
-  buyer_role_id      : string | null
-  panel_title        : string | null
-  panel_description  : string | null
-  loader_script_text : string | null
-  auto_role_sync     : boolean        // - whitelist → grant buyer_role_id, unwhitelist → remove it (migration 105) - \\
-  created_at         : string
-  updated_at         : string
+  id                            : string
+  guild_id                      : string
+  channel_id                    : string
+  message_id                    : string | null
+  project_uuid                  : string | null
+  manager_role_id               : string | null
+  buyer_role_id                 : string | null
+  panel_title                   : string | null
+  panel_description             : string | null
+  loader_script_text            : string | null
+  auto_role_sync                : boolean        // - whitelist → grant buyer_role_id, unwhitelist → remove it (migration 105) - \\
+  auto_unwhitelist_expired_keys : boolean
+  created_at                    : string
+  updated_at                    : string
 }
 
 export interface panel_create_input {
@@ -41,7 +42,7 @@ export interface panel_create_input {
   loader_script_text : string
 }
 
-const __select_cols = 'id, guild_id, channel_id, message_id, project_uuid, manager_role_id, buyer_role_id, panel_title, panel_description, loader_script_text, auto_role_sync, created_at, updated_at'
+const __select_cols = 'id, guild_id, channel_id, message_id, project_uuid, manager_role_id, buyer_role_id, panel_title, panel_description, loader_script_text, auto_role_sync, auto_unwhitelist_expired_keys, created_at, updated_at'
 
 /**
  * @description fetch a single panel row by its uuid id. returns null when the panel doesn't exist
@@ -100,6 +101,23 @@ export async function panels_for_project(
     .select(__select_cols)
     .eq('guild_id', guild_id)
     .eq('project_uuid', project_uuid)
+
+  if (error) throw error
+  return (data as bot_guild_panel[] | null) ?? []
+
+}
+
+/**
+ * @description list panels that opted into automatic expired-key unwhitelist cleanup.
+ * @returns {Promise<bot_guild_panel[]>}
+ */
+export async function panels_with_auto_unwhitelist(): Promise<bot_guild_panel[]> {
+
+  const { data, error } = await get_supabase()
+    .from(__collection)
+    .select(__select_cols)
+    .eq('auto_unwhitelist_expired_keys', true)
+    .not('project_uuid', 'is', null)
 
   if (error) throw error
   return (data as bot_guild_panel[] | null) ?? []
