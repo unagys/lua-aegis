@@ -92,18 +92,21 @@ export async function postbacks_recent_by_owner(
 }
 
 /**
- * @description mark a postback consumed. caller is responsible for ordering this AFTER
- *   the key has been issued so a crash mid-flow doesn't burn the postback.
+ * @description atomically mark a postback consumed. compare-and-swap: only the caller that flips
+ *   consumed_at from null → now wins, so two concurrent verifiers can never both claim one postback.
  * @param {string} id
- * @returns {Promise<void>}
+ * @returns {Promise<boolean>} true = this caller won the consume; false = it was already consumed
  */
-export async function postback_consume(id: string): Promise<void> {
+export async function postback_consume(id: string): Promise<boolean> {
 
-  const { error } = await get_supabase()
+  const { data, error } = await get_supabase()
     .from('reward_postbacks')
     .update({ consumed_at: new Date().toISOString() })
     .eq('id', id)
+    .is('consumed_at', null)                    // - CAS guard: only an UNconsumed row flips - \\
+    .select('id')
 
   if (error) throw error
+  return (data?.length ?? 0) > 0
 
 }

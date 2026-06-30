@@ -142,7 +142,7 @@ const __default_settings: reward_settings = {
   allow_forget          : true,
   block_vpn             : true,
   block_incognito       : true,
-  block_adblock         : false,
+  block_adblock         : true,
   require_dc_oauth2     : false,
   require_discord_server: false,
   require_server_tag    : false,
@@ -448,7 +448,7 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
     { key: 'allow_forget',      icon: TrashBinTrash,    label: 'Allow forgetting',      desc: 'Visitors can unlink their browser. Can be abused, not recommended.', danger: true },
     { key: 'block_vpn',         icon: ShieldWarning,    label: 'Block VPNs',            desc: 'Blocks VPN, proxy, and datacenter traffic.' },
     { key: 'block_incognito',   icon: EyeClosed,        label: 'Block incognito',       desc: 'Blocks private / incognito browsing sessions.' },
-    { key: 'block_adblock',     icon: CloseCircle,      label: 'Block ad blockers',     desc: 'Blocks visitors with an ad blocker on. Strict — can also catch some privacy browsers.', danger: true },
+    { key: 'block_adblock',     icon: CloseCircle,      label: 'Block ad blockers',     desc: 'On by default. Blocks visitors with an ad blocker until they disable it. Strict — can also catch some privacy browsers; turn off per reward if it hurts conversion.', danger: true },
     { key: 'fingerprinting',    icon: ShieldCheck,      label: 'Fingerprinting',        desc: 'Identifies returning visitors even after they clear cookies.' },
   ]
 

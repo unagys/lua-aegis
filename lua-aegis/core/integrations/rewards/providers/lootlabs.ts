@@ -92,9 +92,17 @@ async function verify_via_postback(click_token: string, cfg: lootlabs_config): P
         return false
       }
 
-      await reward_postbacks.postback_consume(row.id).catch(e => {
+      // - consume ATOMICALLY and fail-closed: only the caller that flips consumed_at null→now may  - \\
+      // - claim this postback. losing the CAS race (or a DB error) must NOT grant — the genuine      - \\
+      // - winner already consumed it, and a failed update leaves the row for a clean retry.          - \\
+      const won = await reward_postbacks.postback_consume(row.id).catch(e => {
         console.log(`[ - REWARDS - ] lootlabs: postback_consume failed for id=${row.id}`, (e as Error).message)
+        return false
       })
+      if (!won) {
+        console.log(`[ - REWARDS - ] lootlabs: postback consume lost/failed (id=${row.id}) — not granting`)
+        return false
+      }
       return true
 
     }

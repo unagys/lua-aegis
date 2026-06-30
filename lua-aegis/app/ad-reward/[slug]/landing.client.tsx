@@ -409,6 +409,9 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
   const [blocked, set_blocked] = useState<{ kind: 'browser' | 'country'; name?: string } | null>(null)
   // - anti-bypass flag — set when the /ads callback bounces back with ?err=bypass (hard-probe block). terminal. - \\
   const [bypass_detected, set_bypass_detected] = useState(false)
+  // - adblock flag — set when /start returns ADBLOCK_BLOCKED. recoverable: the panel asks the visitor - \\
+  // - to disable their ad blocker + offers a Refresh that reloads clean. - \\
+  const [adblock_detected, set_adblock_detected] = useState(false)
 
   // - intermediate-checkpoint return. the /ads callback now bounces the visitor back here with   - \\
   // - ?cp=<position> instead of redirecting straight to the next step, so we can flash a          - \\
@@ -807,10 +810,11 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
     if (checkpoint_done)  return                  // - bouncing to the next step in 2s — skip /b   - \\
     if (flow_error)       return                  // - error panel up; "Start over" reloads clean  - \\
     if (bypass_detected)  return                  // - bypass panel up; terminal, no bootstrap      - \\
+    if (adblock_detected) return                  // - adblock panel up; Refresh reloads clean      - \\
     if (__sitekey !== '') return                  // - verify gate handles the fetch trigger      - \\
     fetch_bootstrap(null)                         // - no captcha required = direct fetch on mount - \\
 
-  }, [fetch_bootstrap, not_found, checkpoint_done, flow_error, bypass_detected])
+  }, [fetch_bootstrap, not_found, checkpoint_done, flow_error, bypass_detected, adblock_detected])
 
   // - countdown ticker - \\
   useEffect(() => {
@@ -1169,6 +1173,12 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
           set_starting(false)
           return
         }
+        if (json.code === 'ADBLOCK_BLOCKED') {
+          // - dedicated recoverable panel (mirrors Bypass Detected): disable adblock + Refresh. - \\
+          set_adblock_detected(true)
+          set_starting(false)
+          return
+        }
         set_err(json.error ?? 'Unable to start')
         set_starting(false)
         return
@@ -1357,7 +1367,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
         <section className="flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden">
           <AnimatePresence mode="wait">
           <motion.div
-            key={not_found ? 'notfound' : legal_view ? `legal-${legal_view}` : flow_error ? 'flowerr' : bypass_detected ? 'bypass' : checkpoint_done ? 'cpdone' : verify_open ? 'verify' : privacy_open ? 'privacy' : incognito_block_open ? 'incognito' : blocked ? 'block' : result_open ? 'result' : loading ? 'loading' : needs_discord ? 'signin' : show_server_step ? 'servergate' : 'main'}
+            key={not_found ? 'notfound' : legal_view ? `legal-${legal_view}` : flow_error ? 'flowerr' : bypass_detected ? 'bypass' : adblock_detected ? 'adblock' : checkpoint_done ? 'cpdone' : verify_open ? 'verify' : privacy_open ? 'privacy' : incognito_block_open ? 'incognito' : blocked ? 'block' : result_open ? 'result' : loading ? 'loading' : needs_discord ? 'signin' : show_server_step ? 'servergate' : 'main'}
             className="flex flex-1 min-h-0 flex-col"
             initial={reduce_motion ? { opacity: 0 } : { opacity: 0, x: 22, scale: 0.985 }}
             animate={reduce_motion ? { opacity: 1 } : { opacity: 1, x: 0, scale: 1 }}
@@ -1407,6 +1417,21 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
               <p className="mt-2 text-[15px] sm:text-[17px] text-[#8d8d8d] rdark:text-white/50 max-w-[420px]">
                 You got flagged for bypassing. If you think this is a mistake, let us know!
               </p>
+            </div>
+          ) : adblock_detected ? (
+            <div className="flex-1 flex flex-col justify-center px-9 sm:px-14">
+              <ConfoundedSquare size={50} color="currentColor" weight="Bold" className={__t_sub} aria-hidden />
+              <h1 className={`mt-4 text-[20px] sm:text-[24px] font-medium ${__t_head} tracking-[-1px]`}>Ad Block Detected!</h1>
+              <p className="mt-2 text-[15px] sm:text-[17px] text-[#8d8d8d] rdark:text-white/50 max-w-[420px]">
+                Turn off your ad blocker (or whitelist this page), then refresh to continue.
+              </p>
+              <motion.button
+                onClick={() => window.location.reload()}
+                {...press}
+                className={`mt-7 w-fit rounded-full ${__pill} px-9 py-3 text-[15px] font-medium transition-colors ${__ease}`}
+              >
+                Refresh
+              </motion.button>
             </div>
           ) : checkpoint_done ? (
             <div className="flex-1 flex flex-col justify-center px-9 sm:px-14">

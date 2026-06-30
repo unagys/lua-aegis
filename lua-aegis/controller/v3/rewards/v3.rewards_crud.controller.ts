@@ -353,7 +353,7 @@ export async function handle_reward_create(req: NextRequest, params: { uuid: str
     allow_forget           : true,
     block_vpn              : true,
     block_incognito        : true,
-    block_adblock          : false,                                  // - opt-in: default OFF so adblock never false-positives unless the owner enables it - \\
+    block_adblock          : true,                                   // - default ON: always-active adblock gate; owner can turn it OFF per reward if it hurts conversion - \\
     require_dc_oauth2      : false,
     require_discord_server : false,
     require_server_tag     : false,

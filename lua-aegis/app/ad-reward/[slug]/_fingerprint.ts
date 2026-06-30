@@ -653,9 +653,54 @@ async function __detect_extension_presence(): Promise<{ extensions_present: bool
     if (has('div[id^="immersive-translate-"]'))                     tells.push('immersive_translate')
     if (has('mate-translate-frame'))                                tells.push('mate_translate')
 
-    // !!! 13. AD-BLOCKER GLOBALS (some advertise themselves) !!! \\
-    if (win('uBlockOrigin'))                                        tells.push('ublock_origin_global')
-    if (win('AdBlock'))                                             tells.push('adblock_global')
+    // - NOTE: dropped the window.uBlockOrigin / window.AdBlock global sniff — `set-constant` scriptlets - \\
+    // - neutralize (and can INVERT) it, so it's ~zero-value and a false-signal risk. real detection is   - \\
+    // - the cosmetic + network + bait-js trio below, scored ≥2 server-side.                              - \\
+
+    // - network-level adblock bait · same-origin so the CSP connect-src 'self' permits it. network    - \\
+    // - blockers (uBlock / AdGuard / Brave Shields) drop requests by URL *pattern* — an ad-keyword     - \\
+    // - path — even first-party, and fire BEFORE the cosmetic anti-anti-adblock filters that un-hide   - \\
+    // - our bait divs. so this catches blockers the cosmetic probe misses + makes the detector much    - \\
+    // - harder to bypass (defeating it now means whitelisting us, which is the goal). DNS blockers      - \\
+    // - (Pi-hole / NextDNS) match ad domains only, never our origin → known structural gap.            - \\
+    // - returns {ms,ok}: ok=false = request DROPPED; ok=true = ANY response (404 / opaque redirect —    - \\
+    // - redirect:'manual' keeps a 3xx from rejecting under connect-src 'self'). ms = round-trip time.   - \\
+    // - timing matters: a prevent-fetch / no-fetch-if scriptlet fakes a SUCCESS but returns it in <5 ms - \\
+    // - vs a real same-origin round-trip (~20-30 ms), so an instant "ok" is itself a block tell.        - \\
+    const __net_probe = async (path: string): Promise<{ ms: number; ok: boolean }> => {
+
+      const t0 = performance.now()
+      let ok = false
+      try {
+        await fetch(`${location.origin}${path}?_=${Date.now()}`, { method: 'GET', cache: 'no-store', redirect: 'manual', signal: AbortSignal.timeout(800) })
+        ok = true
+      } catch { ok = false }
+      return { ms: performance.now() - t0, ok }
+
+    }
+
+    // - kicked off HERE so the round-trips overlap the ~540 ms cosmetic poll below → near-zero added   - \\
+    // - latency for the non-blocked majority. verdicts awaited after the poll. both probes hit the SAME - \\
+    // - real served ad-keyword file (public/pagead/adframe/show_ads_ad_banner.js): a non-blocked user   - \\
+    // - gets a clean 200 round-trip + the flag sets; a blocker drops it by URL pattern.                  - \\
+    const __bait_path  = '/pagead/adframe/show_ads_ad_banner.js'
+    const __net_bait_p = __net_probe(__bait_path)                                   // - ad-keyword path · filter-list bait - \\
+
+    // - bait JS *file* · stronger than the fetch probe: the served script sets window.__azk1 when it    - \\
+    // - runs; a network blocker drops the SCRIPT LOAD by pattern so the flag never sets — there's no    - \\
+    // - request to fake-success. injected via createElement so CSP strict-dynamic propagates trust from - \\
+    // - this nonce'd bundle. flag absent after a bounded wait = blocked → 'adblock_js' tell.            - \\
+    const __js_bait_p  = new Promise<void>(resolve => {
+      try {
+        const sc   = document.createElement('script')
+        sc.src     = `${location.origin}${__bait_path}?s=${Date.now()}`
+        sc.async   = true
+        sc.onload  = () => resolve()
+        sc.onerror = () => resolve()                  // - network-blocked → onerror, flag stays unset - \\
+        document.head.appendChild(sc)
+        setTimeout(resolve, 700)                       // - safety: resolve even if neither event fires - \\
+      } catch { resolve() }
+    })
 
     // - adblocker verdict · POLL both baits up to ~540 ms, early-exit on first hide. the old fixed   - \\
     // - 250 ms read raced cosmetic-filter timing (uBlock/AdGuard apply on DOM mutation, non-determi- - \\
@@ -676,6 +721,29 @@ async function __detect_extension_presence(): Promise<{ extensions_present: bool
       bait_hidden = __bait_hidden(bait) || __bait_hidden(bait_ins)
     }
     if (bait_hidden) tells.push('adblock')
+
+    // - resolve the bait JS file (it overlapped the poll): flag set = the script loaded (ads allowed), - \\
+    // - absent = the load was dropped / replaced by a noop stub. one of the ≥2 signals the server scores. - \\
+    await __js_bait_p
+    if (!w['__azk1']) tells.push('adblock_js')
+
+    // - resolve the network bait (it overlapped the poll). two block shapes, BOTH confirmed against a  - \\
+    // - same-origin control so a network blip / fast-cache / coarsened clock can't false-positive (the - \\
+    // - non-blocked majority never reaches the control fetch):                                          - \\
+    // -   (a) DROPPED      → bait.ok=false while control reachable = classic network-filter block.       - \\
+    // -   (b) FAKE success → bait.ok=true but settled <5 ms while the control took a real round-trip     - \\
+    // -       (≥8 ms) = a prevent-fetch scriptlet returned a synthetic instant response. if the clock    - \\
+    // -       is coarsened (Firefox RFP) BOTH read ~0 → control fails the ≥8 ms test → no false tell.    - \\
+    const net_bait = await __net_bait_p
+    let net_block  = false
+    if (!net_bait.ok) {
+      const ctrl = await __net_probe('/req/_rc_health_ping.js')
+      net_block  = ctrl.ok
+    } else if (net_bait.ms < 5) {
+      const ctrl = await __net_probe('/req/_rc_health_ping.js')
+      net_block  = ctrl.ok && ctrl.ms >= 8
+    }
+    if (net_block) tells.push('adblock_net')
 
     try { bait.remove(); bait_ins.remove() } catch { /* swallow */ }
 

@@ -139,20 +139,46 @@ function __is_verified_checkpoint(cp: reward_checkpoint_row): boolean {
  * @param {Record<string, unknown> | null} fp  raw payload as posted to /init
  * @returns {Record<string, unknown> | null}   slim payload (or null pass-through)
  */
+// - multi-signal adblock threshold · require ≥N INDEPENDENT detectors to agree before the gate blocks. - \\
+// - default 2 keeps false positives low (privacy browsers — Brave shields / Firefox ETP — usually trip - \\
+// - only ONE detector) now that block_adblock is default-on; a real ad blocker trips cosmetic + network - \\
+// - + bait-js together. tune via env REWARDS_ADBLOCK_MIN_SIGNALS (min 1).                               - \\
+const __adblock_min_signals = Math.max(1, parseInt(process.env.REWARDS_ADBLOCK_MIN_SIGNALS ?? '2', 10) || 2)
+
 /**
- * @description detect whether the visitor's fingerprint reported an ad blocker. the client's
- *   bait-div probe ships its verdict inside private_mode.signals as an `ext_diag:…+adblock+…`
- *   entry (always present, fired). we scan for the `adblock` tell. used ONLY when the reward
- *   opted into block_adblock — adblock detection false-positives on Brave / Firefox ETP / DNS
- *   blockers, so it must never gate a reward that didn't explicitly ask for it.
+ * @description count how many INDEPENDENT adblock detectors fired in the client fingerprint. the
+ *   client folds its verdicts into the single `ext_diag:<tells>` entry in private_mode.signals:
+ *   `adblock` (cosmetic bait hidden), `adblock_net` (ad-path request dropped / faked-instant timing),
+ *   `adblock_js` (served bait .js never set its flag). exact-token match on the `+`-split tells — NOT
+ *   substring — so each detector counts at most once.
+ * @param {Record<string, unknown> | null} fp - decrypted /init fingerprint payload
+ * @returns {number} 0-3
+ */
+function __fp_adblock_score(fp: Record<string, unknown> | null): number {
+
+  const priv = (fp?.private_mode ?? {}) as { signals?: unknown }
+  const sigs = Array.isArray(priv.signals) ? priv.signals : []
+  const ext  = sigs.find(s => typeof s === 'string' && s.startsWith('ext_diag:')) as string | undefined
+  if (!ext) return 0
+  const tells = new Set(ext.slice('ext_diag:'.length).split('+'))
+  let score = 0
+  if (tells.has('adblock'))     score++
+  if (tells.has('adblock_net')) score++
+  if (tells.has('adblock_js'))  score++
+  return score
+
+}
+
+/**
+ * @description whether the fingerprint shows an ad blocker with enough confidence to gate on. true
+ *   only when ≥ __adblock_min_signals independent detectors agree — a single-signal hit (the common
+ *   privacy-browser false positive) is NOT enough. used ONLY when the reward has block_adblock on.
  * @param {Record<string, unknown> | null} fp - decrypted /init fingerprint payload
  * @returns {boolean}
  */
 function __fp_has_adblock(fp: Record<string, unknown> | null): boolean {
 
-  const priv = (fp?.private_mode ?? {}) as { signals?: unknown }
-  const sigs = Array.isArray(priv.signals) ? priv.signals : []
-  return sigs.some(s => typeof s === 'string' && s.includes('adblock'))
+  return __fp_adblock_score(fp) >= __adblock_min_signals
 
 }
 
@@ -1099,6 +1125,11 @@ export async function handle_callback_opaque(
   const __enforce_defense = __defense_mode === 'off'
     ? false
     : (!__is_verified_checkpoint(cp) || __defense_mode === 'enforce')
+  // - footgun guard: =off disables probes EVERYWHERE, but on a trust-only checkpoint the probes are - \\
+  // - the ONLY completion evidence — so =off there means keys are mintable with no ad view at all.   - \\
+  if (__defense_mode === 'off' && !__is_verified_checkpoint(cp)) {
+    console.error(`[ - REWARDS - ] CRITICAL: REWARDS_USERSCRIPT_DEFENSE=off leaves trust-only checkpoint (cp=${cp.position} provider=${cp.provider}) with NO completion defense — keys mintable without watching ads`)
+  }
   const verdict = await evaluate_signals({
     req,
     reward                : r,

@@ -104,28 +104,6 @@ export async function stash_panel_setup(record: panel_setup_pending): Promise<st
 }
 
 /**
- * @description peek at a pending record by nonce without removing it. used by the picker to fill
- *   the modal's pre-fill values; the modal handler later pops the same record on submit.
- * @param {string} nonce
- * @returns {Promise<panel_setup_pending | null>}
- */
-export async function peek_panel_setup(nonce: string): Promise<panel_setup_pending | null> {
-
-  const { data, error } = await get_supabase()
-    .from(__collection)
-    .select(__select_cols)
-    .eq('nonce', nonce)
-    .gt('expires_at', new Date().toISOString())
-    .maybeSingle()
-
-  if (error) throw error
-  if (!data) return null
-
-  return __payload(data as __record)
-
-}
-
-/**
  * @description patch fields on an existing pending record. returns false when the nonce is unknown
  *   or expired.
  * @param {string} nonce

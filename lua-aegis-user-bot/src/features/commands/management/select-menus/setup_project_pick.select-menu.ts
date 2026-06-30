@@ -7,11 +7,7 @@ import {
 }                                                            from 'discord.js'
 import { register_select }                                   from '@discord/registry'
 import { component, error, log_error }                       from '@utils'
-import {
-  peek_panel_setup,
-  patch_panel_setup,
-  type panel_setup_pending,
-}                                                            from '@utils/panel_setup_pending'
+import { patch_panel_setup }                                 from '@utils/panel_setup_pending'
 import { default_panel_title, default_panel_description }    from '@utils/panel_message_render'
 
 // - setup_project:<nonce> select handler — fired when the operator picks a project from the         - \\
@@ -19,6 +15,9 @@ import { default_panel_title, default_panel_description }    from '@utils/panel_
 // -  opens the panel-customize modal pre-filled with `${project_name} Control Panel` + boilerplate.   - \\
 // - the modal cannot be opened from a deferred interaction in discord.js, so this handler MUST NOT   - \\
 // -  call deferUpdate — modal is shown directly via interaction.showModal().                          - \\
+// - keep the work before showModal to ONE light DB write: Discord voids the interaction token ~3s    - \\
+// -  after the click, so an extra read here (which used to pull the full pending row incl. the        - \\
+// -  up-to-64KB loader text) overran the budget and the modal silently never opened.                  - \\
 
 register_select('setup_project:', async (interaction: StringSelectMenuInteraction) => {
 
@@ -40,66 +39,13 @@ register_select('setup_project:', async (interaction: StringSelectMenuInteractio
     return
   }
 
-  let __pending: panel_setup_pending | null
-  try {
-    __pending = await peek_panel_setup(__nonce)
-  } catch (err) {
-    error.debug_err('SETUP_PROJECT_PICK_PENDING', err)
-    log_error(interaction.client, err as Error, 'SETUP_PROJECT_PICK_PENDING', {
-      user_id : interaction.user.id,
-      guild_id: interaction.guildId,
-    }).catch(() => {})
-    await interaction.reply({
-      ...component.build_message({
-        components: [
-          component.container({
-            accent_color: component.accent.danger,
-            components  : [
-              component.text('## Setup Session Unavailable'),
-              component.divider(),
-              component.text('Could not load this setup session. Try again in a minute or contact support.'),
-            ],
-          }),
-        ],
-      }),
-      ephemeral: true,
-    })
-    return
-  }
-
-  if (!__pending) {
-    await interaction.reply({
-      ...component.build_message({
-        components: [
-          component.container({
-            accent_color: component.accent.warning,
-            components  : [component.text('This picker has expired or was already used. Re-run `/set_panel`.')],
-          }),
-        ],
-      }),
-      ephemeral: true,
-    })
-    return
-  }
-
-  if (__pending.invoker_id !== interaction.user.id) {
-    await interaction.reply({
-      ...component.build_message({
-        components: [
-          component.container({
-            accent_color: component.accent.danger,
-            components  : [component.text('Only the user who ran `/set_panel` can pick a project here.')],
-          }),
-        ],
-      }),
-      ephemeral: true,
-    })
-    return
-  }
-
+  // - resolve the picked project's display name from the select menu itself — no DB read needed,    -\\
+  // -  which keeps the pre-showModal work to a single light write.                                   -\\
   const __selected_option = interaction.component.options.find(o => o.value === __project_uuid)
   const __project_name    = __selected_option?.label || __project_uuid.slice(0, 8)
 
+  // - one fast write: patch enforces nonce + freshness + invoker and refreshes the TTL. its return  -\\
+  // -  tells us whether the pending session still exists, so a separate read is unnecessary.          -\\
   let __patched = false
   try {
     __patched = await patch_panel_setup(__nonce, { project_uuid: __project_uuid, project_name: __project_name }, interaction.user.id)
@@ -133,7 +79,7 @@ register_select('setup_project:', async (interaction: StringSelectMenuInteractio
         components: [
           component.container({
             accent_color: component.accent.warning,
-            components  : [component.text('This picker has expired. Re-run `/set_panel`.')],
+            components  : [component.text('This picker has expired or was already used. Re-run `/set_panel`.')],
           }),
         ],
       }),
