@@ -9,6 +9,7 @@ import * as projects                    from '@core/database/dal/projects'
 import * as unused_keys                 from '@core/database/dal/unused_keys'
 import * as users_dal                   from '@core/database/dal/users'
 import * as plan_enforcement            from '@core/security/plan_enforcement'
+import { accept_either_auth }           from '@core/security/accept_either_auth'
 import type { user_row,
               unused_key_row }          from '@/models/db'
 import { __rl_api_public,
@@ -122,9 +123,17 @@ export async function handle_mass_generate(
   params: { project_uuid: string },
 ): Promise<NextResponse> {
 
-  const gate = await __gate(req, params.project_uuid, 'mass_gen')
-  if (!gate.ok) return gate.response
-  const { owner_id, project, hdrs } = gate
+  // - dual-auth: dashboard cookie OR Bearer api_key (the user bot's /bulk_key). other __gate handlers - \\
+  // - stay cookie-only. owner + project ownership are gated exactly as __gate does.                    - \\
+  const auth = await accept_either_auth(req, 'mass_gen')
+  if (!auth.ok) return auth.response
+  const owner_id = auth.account_id
+  const hdrs     = auth.hdrs
+
+  const project = await projects.project_by_id(params.project_uuid, owner_id).catch(() => null)
+  if (!project) {
+    return NextResponse.json(models.err_response('Project not found', 'NOT_FOUND'), { status: 404, headers: hdrs })
+  }
 
   const guard = middleware.guard_request(req, { require_json: true })
   if (!guard.ok) {

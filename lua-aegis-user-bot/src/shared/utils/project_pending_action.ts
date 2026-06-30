@@ -13,6 +13,7 @@ import { randomBytes } from 'node:crypto'
 export type pending_action_kind =
   | 'view' | 'shutdown' | 'message' | 'kill' | 'notify' | 'hwid'
   | 'whitelist' | 'mass_whitelist' | 'unwhitelist' | 'blacklist' | 'unblacklist'
+  | 'bulk_key'
 
 export interface pending_action {
   kind         : pending_action_kind
@@ -28,6 +29,7 @@ export interface pending_action {
   role_name   ?: string                   // - mass_whitelist (display label)                            -\\
   member_ids  ?: string[]                 // - mass_whitelist (snapshotted at slash time so the picker doesn't refetch the guild) -\\
   ban_reason  ?: string                   // - blacklist (operator-supplied reason; max 256 chars)        -\\
+  amount      ?: number                   // - bulk_key (how many keys to generate)                       -\\
 }
 
 interface __record extends pending_action {

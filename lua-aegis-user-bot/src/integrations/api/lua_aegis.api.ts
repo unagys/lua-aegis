@@ -29,6 +29,9 @@ export * from './users/user.redeem'
 export * from './users/user.ban'
 export * from './users/user.unban'
 
+// !!! /keys !!! \\
+export * from './keys/key.bulk_generate'
+
 // !!! /sessions !!! \\
 export * from './sessions/session.shutdown'
 export * from './sessions/session.message'

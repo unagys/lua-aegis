@@ -10,6 +10,7 @@ import * as sessions_dal              from '@core/database/dal/sessions'
 import * as activity_dal              from '@core/database/dal/activity'
 import * as users_dal                 from '@core/database/dal/users'
 import * as projects_dal              from '@core/database/dal/projects'
+import { retry_read }                 from '@core/database/retry_read'
 import { send_ffa_exec_webhook,
          send_exec_log_webhook }      from '@core/webhooks/discord_exec_webhook'
 import { derive_cdn_key,
@@ -428,15 +429,19 @@ export async function handle_v9_auth_start(
   // -      in-place so /start still returns 200.                                                          - \\
   // -   3. script row read (Redis-cached) — drives the format-2 guard + cdn key + re-key below; depends  - \\
   // -      only on updated.script_uuid, not on the two writes.                                            - \\
+  // - retry_read self-heals a transient blip on these two writes; both stay AWAITED inside the all so  - \\
+  // - the 2026-05-28 reset-race ordering holds, and both keep their in-place .catch so /start still     - \\
+  // - returns 200 on a sustained failure. SAFE to retry: both are idempotent here (same values; and     - \\
+  // - client_hwid is always non-null → set_fingerprint flips status to 'active', never the reset path).  - \\
   const [, , __script] = await Promise.all([
-    sessions_dal.session_set_binding(session_id, updated.project_id ?? '', {
+    retry_read('session_set_binding', () => sessions_dal.session_set_binding(session_id, updated.project_id ?? '', {
       ip_hash,
       hwid_hash: client_hwid,
       executor : __executor,
-    }).catch(e => console.log('[ - V9_START - ] session_set_binding failed:', (e as Error).message)),
+    })).catch(e => console.log('[ - V9_START - ] session_set_binding failed:', (e as Error).message)),
 
     updated.user_id
-      ? users_dal.user_set_fingerprint(updated.user_id, client_hwid)
+      ? retry_read('user_set_fingerprint', () => users_dal.user_set_fingerprint(updated.user_id!, client_hwid))
           .catch(e => console.log('[ - V9_START - ] user_set_fingerprint failed:', (e as Error).message))
       : Promise.resolve(undefined),
 

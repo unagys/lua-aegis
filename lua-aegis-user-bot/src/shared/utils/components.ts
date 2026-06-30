@@ -79,9 +79,15 @@ export interface divider_component {
   spacing?: number
 }
 
+export interface file_component {
+  type    : number
+  file    : { url: string }
+  spoiler?: boolean
+}
+
 export interface container_component {
   type         : number
-  components   : (section_component | text_component | divider_component | action_row_component)[]
+  components   : (section_component | text_component | divider_component | action_row_component | file_component)[]
   accent_color?: number | null
   spoiler     ?: boolean
 }
@@ -236,12 +242,22 @@ export function divider(spacing?: number): divider_component {
 }
 
 /**
- * @description container — wraps text/divider/action_row, optional accent_color stripe (left edge).
+ * @description file display component (V2). references an uploaded attachment by filename — pass the
+ *   matching AttachmentBuilder under `files:[]` on the send call (same name → attachment://<name>).
+ * @param {string} filename - attachment filename, e.g. "keys.txt"
+ * @returns {file_component}
+ */
+export function file(filename: string): file_component {
+  return { type: component_type.file, file: { url: `attachment://${filename}` } }
+}
+
+/**
+ * @description container — wraps text/divider/action_row/file, optional accent_color stripe (left edge).
  * @param {object} options
  * @returns {container_component}
  */
 export function container(options: {
-  components   : (section_component | text_component | divider_component | action_row_component)[]
+  components   : (section_component | text_component | divider_component | action_row_component | file_component)[]
   accent_color?: number | null
   spoiler     ?: boolean
 }): container_component {

@@ -6,6 +6,7 @@ import * as hash                     from '@core/crypto/hash'
 import * as users_dal                from '@core/database/dal/users'
 import * as unused_keys              from '@core/database/dal/unused_keys'
 import * as projects                 from '@core/database/dal/projects'
+import { retry_read }                from '@core/database/retry_read'
 import { sdk_verify }                from '@core/security/sdk_hash'
 import { __rl_execute,
          __rl_execute_script,
@@ -41,36 +42,9 @@ interface check_status {
 // - lookups can leak existence via latency; flatten every path to this floor (matches key_resolver). - \\
 const __min_latency_ms = 30
 
-// - a single transient PG blip should NOT surface as REQUEST_FAILED — under DB pressure these reads  - \\
-// - occasionally throw on a timeout, not because the key is bad. retry a throwing read a couple of    - \\
-// - times with a short backoff so a brief hiccup self-heals. a genuine miss returns null (no throw)   - \\
-// - so it never retries; only a persistent failure bubbles up → REQUEST_FAILED.                        - \\
-const __read_retries    = 2
-const __read_backoff_ms = 50
-
-/**
- * @description run a throwing DB read with bounded retries + linear backoff. returns the value on
- *   the first success; re-throws the last error only after every attempt has failed.
- * @param {string} label - log tag for the failing read
- * @param {() => Promise<T>} fn - the read to run (must return null on a genuine miss, never throw)
- * @returns {Promise<T>}
- */
-async function __retry_read<T>(label: string, fn: () => Promise<T>): Promise<T> {
-
-  let __last: unknown
-  for (let __i = 0; __i <= __read_retries; __i++) {
-    try {
-      return await fn()
-    } catch (e) {
-      __last = e
-      if (__i < __read_retries) await new Promise(r => setTimeout(r, __read_backoff_ms * (__i + 1)))
-    }
-  }
-
-  console.log(`[ - KEYS_CHECK - ] ${label} failed after ${__read_retries + 1} attempts: ${(__last as Error)?.message}`)
-  throw __last
-
-}
+// - transient-read retry now lives in @core/database/retry_read (shared with key_resolver). a genuine - \\
+// - miss returns null (no throw) so it never retries; only a persistent failure bubbles up → caught     - \\
+// - below and surfaced as the retryable REQUEST_FAILED.                                                  - \\
 
 /**
  * @description GET /api/v3/keys/check?script_id=<uuid>&key=<32>&hwid=<raw> — read-only key status
@@ -158,7 +132,7 @@ async function resolve_status(req: NextRequest): Promise<check_status> {
 
   // - no .catch here: a thrown error is a transient infra failure (bubbles up → REQUEST_FAILED). a    - \\
   // - genuinely-unknown script returns null (maybeSingle, no error) → uniform KEY_INCORRECT below.    - \\
-  const script = await __retry_read('script_by_id', () => projects.script_by_id(script_id))
+  const script = await retry_read('script_by_id', () => projects.script_by_id(script_id))
   if (!script) return __incorrect
 
   const __now   = Math.floor(Date.now() / 1000)
@@ -174,7 +148,7 @@ async function resolve_status(req: NextRequest): Promise<check_status> {
 
   // - 1. claimed key (users table). check ban → expiry → HWID lock. a thrown lookup propagates as a   - \\
   // - transient REQUEST_FAILED — never silently swallowed into a false "incorrect" for a real key.    - \\
-  const u = await __retry_read('user_by_key', () => users_dal.user_by_key(script.project_id, key))
+  const u = await retry_read('user_by_key', () => users_dal.user_by_key(script.project_id, key))
   if (u) {
 
     if (u.status === 'banned' || (u.ban_until != null && u.ban_until > __now)) {
@@ -203,7 +177,7 @@ async function resolve_status(req: NextRequest): Promise<check_status> {
   }
 
   // - 2. unclaimed key (unused_keys). valid until claimed; HWID not bound yet. thrown = transient. - \\
-  const unclaimed = await __retry_read('unused_get', () => unused_keys.unused_get(key, script.project_id))
+  const unclaimed = await retry_read('unused_get', () => unused_keys.unused_get(key, script.project_id))
   if (unclaimed) {
     if (unclaimed.key_expire != null && unclaimed.key_expire < __now) {
       return { code: 'KEY_EXPIRED', message: 'This key has expired.' }

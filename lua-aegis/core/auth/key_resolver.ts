@@ -5,6 +5,7 @@
 import * as users_dal     from '@core/database/dal/users'
 import * as unused_keys   from '@core/database/dal/unused_keys'
 import * as projects      from '@core/database/dal/projects'
+import { retry_read }     from '@core/database/retry_read'
 import type { key_lookup_result } from '@/models/db'
 import type { key_status }        from '@/models'
 import type { script_row }        from '@core/database/dal/projects'
@@ -67,11 +68,14 @@ async function __resolve_inner(
 
   // - need script_row for project_id + script meta (name/version/dev_consoles/...). reuse the row - \\
   // - the caller already fetched when it passes one (DRY) — only `undefined` triggers the lookup. - \\
-  const script = script_pre !== undefined ? script_pre : await projects.script_by_id(script_uuid).catch(() => null)
+  // - retry_read self-heals a transient DB blip; the trailing .catch(()=>null) keeps the SAME contract - \\
+  // - as before (a sustained failure still resolves to "not found"). genuine miss returns null without - \\
+  // - throwing, so it never retries.                                                                    - \\
+  const script = script_pre !== undefined ? script_pre : await retry_read('script_by_id', () => projects.script_by_id(script_uuid)).catch(() => null)
   if (!script) return null
 
   // - 1. existing user (already claimed) - \\
-  const u = await users_dal.user_by_key(script.project_id, key_value).catch(() => null)
+  const u = await retry_read('user_by_key', () => users_dal.user_by_key(script.project_id, key_value)).catch(() => null)
   if (u) {
     return {
       source : 'users',
@@ -81,7 +85,7 @@ async function __resolve_inner(
   }
 
   // - 2. unused_keys → claim and move to users - \\
-  const unclaimed = await unused_keys.unused_get(key_value, script.project_id).catch(() => null)
+  const unclaimed = await retry_read('unused_get', () => unused_keys.unused_get(key_value, script.project_id)).catch(() => null)
   if (unclaimed) {
 
     // - check key expiry before claiming - \\
@@ -106,6 +110,14 @@ async function __resolve_inner(
       })
     } catch (e) {
       console.log('[ - KEY_RESOLVER - ] claim failed:', (e as Error).message)
+      // - the INSERT may have COMMITTED before the error surfaced, or a concurrent request claimed it  - \\
+      // - first. re-read users by key once: if the row is there, the key IS claimed → return it instead - \\
+      // - of false-kicking a valid key. NOT a retry of the INSERT (unique idx would 23505 on success).   - \\
+      const __after = await retry_read('user_by_key:claim_recheck', () => users_dal.user_by_key(unclaimed.project_id, unclaimed.key)).catch(() => null)
+      if (__after) {
+        void unused_keys.unused_delete(unclaimed.key).catch(() => {})
+        return { source: 'users', user_id: __after.id, result: __from_user_row(__after, script) }
+      }
       return null
     }
 

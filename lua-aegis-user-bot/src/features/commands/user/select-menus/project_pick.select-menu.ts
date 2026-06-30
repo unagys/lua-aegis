@@ -15,6 +15,7 @@ import { action_mass_whitelist }  from '@commands/whitelist/mass_whitelist.comma
 import { action_unwhitelist }     from '@commands/whitelist/un_whitelist.commands'
 import { action_blacklist }       from '@commands/whitelist/blacklist.commands'
 import { action_unblacklist }     from '@commands/whitelist/unblacklist.commands'
+import { action_bulk_key }        from '@commands/whitelist/bulk_key.commands'
 
 // - project-picker dispatcher. custom_id: project_pick:<nonce>. when a session command lands on a      - \\
 // - multi-project guild without an explicit `panel:` arg, it stashes a pending_action keyed by nonce   - \\
@@ -227,6 +228,30 @@ register_select('project_pick:', async (interaction: StringSelectMenuInteraction
           user_tag: __user_tag,
         })
         return
+
+      case 'bulk_key': {
+        if (!__pending.amount) {
+          await interaction.editReply({
+            ...component.build_message({
+              components: [
+                component.container({
+                  accent_color: component.accent.danger,
+                  components  : [component.text('Pending action lost its amount. Re-run `/bulk_key`.')],
+                }),
+              ],
+            }),
+          })
+          return
+        }
+        await action_bulk_key(interaction, __dispatch_ctx, {
+          recipient_id: __pending.user_id,
+          amount      : __pending.amount,
+          expire_days : __pending.expire_days,
+          key_note    : __pending.user_note,
+          message     : __pending.message_text,
+        })
+        return
+      }
 
     }
 
