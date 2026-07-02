@@ -19,13 +19,13 @@ git reset --hard origin/main
 NEW_HEAD=$(git rev-parse HEAD)
 
 # - detect which packages have changes between old and new HEAD.                                    - \\
-# - deploy/ changes → rebuild everything (the script itself might affect build).                    - \\
+# - deploy/workflow changes → rebuild everything (deploy plumbing might affect runtime).            - \\
 CHANGED=$(git diff --name-only "$PREV_HEAD" "$NEW_HEAD")
 
 HAS_WEB=$(echo "$CHANGED" | grep -c '^lua-aegis/' || true)
 HAS_BOT=$(echo "$CHANGED" | grep -c '^lua-aegis-bot/' || true)
 HAS_UBOT=$(echo "$CHANGED" | grep -c '^lua-aegis-user-bot/' || true)
-HAS_DEPLOY=$(echo "$CHANGED" | grep -c '^deploy/' || true)
+HAS_DEPLOY=$(echo "$CHANGED" | grep -cE '^(deploy/|\.github/workflows/deploy\.yml$)' || true)
 HAS_ROOT=$(echo "$CHANGED" | grep -cE '^(package\.json|\.env|ecosystem\.config)' || true)
 
 # - granular loader-rebuild gate. luraph round-trip is slow + costs API quota — skip it when the   - \\
@@ -33,9 +33,9 @@ HAS_ROOT=$(echo "$CHANGED" | grep -cE '^(package\.json|\.env|ecosystem\.config)'
 # - FORCE_LOADER_REBUILD=1 (env) bypasses the check, e.g. after rotating BOOTSTRAP_SECRET / APP_URL. - \\
 HAS_LOADER_TPL=$(echo "$CHANGED" | grep -c '^lua-aegis/core/loader/loader\.template\.lua$' || true)
 
-# - deploy/ or root config changed → rebuild all to be safe.                                       - \\
+# - deploy/workflow or root config changed → rebuild all to be safe.                               - \\
 if [ "$HAS_DEPLOY" -gt 0 ] || [ "$HAS_ROOT" -gt 0 ]; then
-  echo "[ - DEPLOY - ] deploy/ or root config changed → rebuilding ALL packages"
+  echo "[ - DEPLOY - ] deploy/workflow or root config changed → rebuilding ALL packages"
   HAS_WEB=1; HAS_BOT=1; HAS_UBOT=1
   HAS_LOADER_TPL=1
 fi
