@@ -143,11 +143,18 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     })
   }
 
+  // - self-heal signing (2026-07-02): HMAC(bsdata_master, body) in x-lg-sig so the loader can verify - \\
+  // - this loadstring'd bootstrap wasn't tampered in transit. same master the loader bakes (from      - \\
+  // - BOOTSTRAP_SECRET), keyed as raw bytes to match the loader's hmac_sha256.hex. loader = optional.  - \\
+  const __bs_master = createHmac('sha256', req_secret('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')).update('bsdata-master-v1').digest('hex')
+  const __body_sig  = createHmac('sha256', Buffer.from(__bs_master, 'hex')).update(__src).digest('hex')
+
   const __total_ms = performance.now() - __t_total
   return new NextResponse(__src, {
     status : 200,
     headers: {
       'Content-Type'     : 'text/plain; charset=utf-8',
+      'x-lg-sig'         : __body_sig,
       // - Cache-Control: public lets CF + Roblox HttpGet cache the body. s-maxage scopes the 5-min     - \\
       // - edge TTL specifically to CDNs (browsers still respect max-age=60). must-revalidate forces    - \\
       // - a conditional GET (If-None-Match) at expiry instead of silently serving stale.                - \\

@@ -159,6 +159,25 @@ function __compute_sig(body_str: string, ts: number, nonce: string, key: string)
 }
 
 /**
+ * @description keyed HMAC-SHA256 → hex over an arbitrary message, with the SAME key handling as the v9
+ *   envelope + the loader's hmac_sha256.hex (a 64-char hex-shaped key is hex-decoded to 32 raw bytes;
+ *   otherwise raw utf8). used to authenticate side-channel blobs (the format-2 reblob + weave key)
+ *   whose integrity HMAC rides inside the already-authenticated /start envelope, since AK1's own
+ *   16-bit checksum is unkeyed and forgeable.
+ * @param {string} key - hex-shaped (64-char) or raw key
+ * @param {string} msg - message bytes to authenticate
+ * @returns {string} hex HMAC-SHA256, byte-identical to the loader's hmac_sha256.hex(key, msg)
+ */
+export function hmac_hex(key: string, msg: string): string {
+
+  const __key_buf = (key.length === 64 && /^[0-9a-fA-F]+$/.test(key))
+    ? Buffer.from(key, 'hex')
+    : Buffer.from(key, 'utf8')
+  return createHmac('sha256', __key_buf).update(msg).digest('hex')
+
+}
+
+/**
  * @description constant-time hex string comparison. timingSafeEqual throws on length mismatch so we
  *   length-check first (length leak on hex strings is not meaningful — both are SHA-256 output).
  * @returns {boolean}

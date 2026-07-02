@@ -12,6 +12,8 @@ import * as outbound           from '@core/database/dal/outbound_messages'
 import * as sessions_dal       from '@core/database/dal/sessions'
 import { ak1_encrypt }         from '@core/crypto/ak1'
 import { record_ws_event, record_ws_msg } from '@core/cache/exec_log'
+import { derive_envelope_key, hmac_hex } from '@core/crypto/envelope'
+import { req_secret }          from '@/lib/env'
 
 // - per-session WS plus the ak1 user_key so outgoing frames can be encrypted on the same wire - \\
 // - cipher the loader uses for /init and /start payloads. last_pong_at tracks the most recent  - \\
@@ -20,6 +22,7 @@ import { record_ws_event, record_ws_msg } from '@core/cache/exec_log'
 interface __live_socket {
   ws           : WebSocket
   key          : string
+  env_key      : string
   last_pong_at : number
 }
 
@@ -55,8 +58,13 @@ function __sockets(): Map<string, __live_socket> {
  * @param {string} inner_payload
  * @returns {string}
  */
-function __seal(key: string, type: 'message' | 'kick' | 'ping', inner_payload: string): string {
-  return ak1_encrypt(JSON.stringify({ type, payload: inner_payload }), key)
+function __seal(key: string, env_key: string, type: 'message' | 'kick' | 'ping', inner_payload: string): string {
+  const __frame: Record<string, string> = { type, payload: inner_payload }
+  // - per-frame HMAC (2026-07-02) so a relay/MITM without BOOTSTRAP_SECRET can't forge a kick/message - \\
+  // - frame (the ws_token only gates the CHANNEL). additive field → older loaders ignore `mac`, newer  - \\
+  // - ones verify it. omitted when env_key is unavailable → loader falls back to legacy (no mac).       - \\
+  if (env_key) __frame.mac = hmac_hex(env_key, `${type}|${inner_payload}`)
+  return ak1_encrypt(JSON.stringify(__frame), key)
 }
 
 /**
@@ -73,9 +81,14 @@ export function register_socket(session_id: string, ws: WebSocket, key: string):
   if (__prior && __prior.ws !== ws) {
     try { __prior.ws.close(4000, 'replaced_by_new_connection') } catch { /* drop */ }
   }
+  // - per-session envelope key for frame authentication (2026-07-02). derived exactly like the loader - \\
+  // - (BOOTSTRAP_SECRET + session_id → 'session' dir), so each outbound frame carries an HMAC the      - \\
+  // - loader verifies. guarded: any failure leaves env_key '' and __seal emits legacy (no-mac) frames. - \\
+  let __env_key = ''
+  try { __env_key = derive_envelope_key(req_secret('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap'), session_id, 'session') } catch { __env_key = '' }
   // - last_pong_at seeded with now: a freshly-connected session is considered alive immediately - \\
   // - so the first /actions call after upgrade doesn't have to wait for the first ping cycle.    - \\
-  __map.set(session_id, { ws, key, last_pong_at: Date.now() })
+  __map.set(session_id, { ws, key, env_key: __env_key, last_pong_at: Date.now() })
   console.log(`[ - WS_REGISTRY - ] register session=${session_id} (total live=${__map.size}) module=${__module_id}`)
 
 }
@@ -177,7 +190,7 @@ export async function pump_session(session_id: string): Promise<boolean> {
   const __msgs = await outbound.outbound_drain_for_session(session_id).catch(() => [] as string[])
   console.log(`[ - WS_REGISTRY - ] pump session=${session_id} drained=${__msgs.length} module=${__module_id}`)
   for (const __payload of __msgs) {
-    try { __live.ws.send(__seal(__live.key, 'message', __payload)) } catch { /* drop */ }
+    try { __live.ws.send(__seal(__live.key, __live.env_key, 'message', __payload)) } catch { /* drop */ }
     record_ws_msg({ direction: 'send', type: 'message', message: __payload, session_id })
   }
   return true
@@ -196,7 +209,7 @@ export function notify_ping(session_id: string): boolean {
 
   const __live = __sockets().get(session_id)
   if (!__live || __live.ws.readyState !== __live.ws.OPEN) return false
-  try { __live.ws.send(__seal(__live.key, 'ping', '')) } catch { return false }
+  try { __live.ws.send(__seal(__live.key, __live.env_key, 'ping', '')) } catch { return false }
   record_ws_msg({ direction: 'send', type: 'ping', message: '', session_id })
   return true
 
@@ -248,7 +261,7 @@ export async function notify_shutdown(
   console.log(`[ - WS_REGISTRY - ] kick session=${session_id} drained=${__msgs.length}`)
   record_ws_event({ event: 'kick', reason, session_id, detail: __kick_title(__chosen) })
   record_ws_msg({ direction: 'send', type: 'kick', message: __chosen, session_id })
-  try { __live.ws.send(__seal(__live.key, 'kick', __chosen)) } catch { /* drop */ }
+  try { __live.ws.send(__seal(__live.key, __live.env_key, 'kick', __chosen)) } catch { /* drop */ }
   try { __live.ws.close(4001, 'session_terminated') }         catch { /* drop */ }
 
   __map.delete(session_id)

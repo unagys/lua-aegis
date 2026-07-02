@@ -16,7 +16,7 @@ import { send_ffa_exec_webhook,
          send_exec_log_webhook }      from '@core/webhooks/discord_exec_webhook'
 import { derive_cdn_key,
          derive_ffa_cdn_key }         from '@core/crypto/derive_key'
-import { derive_envelope_key }        from '@core/crypto/envelope'
+import { derive_envelope_key, hmac_hex } from '@core/crypto/envelope'
 import { _derive_cdn_marker }         from '@core/loader/wrap_script'
 import { rekey_core, weave_field, is_cache_enabled, loader_delivery_block } from './_v9_rekey'
 import { __BODY_TRAILER_MIN_LOADER_VERSION }  from '@core/loader/loader_version'
@@ -340,6 +340,12 @@ export async function handle_v9_auth_start(
     // - g = per-session weave key W (woven scripts only). loader decrypts with the rk it recomputes. - \\
     const __g_weave_ffa = weave_field(__script_ffa, session_id, updated_ffa.hwid, __bs_secret)
     if (__g_weave_ffa) __body_ffa.g = __g_weave_ffa
+    // - blob-integrity HMAC (2026-07-02): authenticate the re-keyed body + weave key end-to-end so a - \\
+    // - relay/MITM can't tamper the AK1 ciphertext (its 16-bit checksum is unkeyed/forgeable). the     - \\
+    // - HMAC rides in the sealed envelope; the loader re-derives session_envelope_key + verifies       - \\
+    // - before decrypt. loader treats si/gi as optional → older loaders just ignore them.              - \\
+    if (__reblob_ffa)  __body_ffa.si = hmac_hex(envelope_key, __reblob_ffa)
+    if (__g_weave_ffa) __body_ffa.gi = hmac_hex(envelope_key, __g_weave_ffa)
     // - graceful leak gate (P0.2): tell the loader NOT to publish getgenv().__uw for a SECURE local-uw - \\
     // - woven script (decoder leak closed). legacy woven → omit wpl → loader keeps publishing (woven   - \\
     // - body still resolves __uw, no break). only set for woven scripts that are confirmed local-uw.   - \\
@@ -577,6 +583,10 @@ export async function handle_v9_auth_start(
   // - g = per-session weave key W (woven scripts only). loader decrypts with the rk it recomputes. - \\
   const __g_weave_wl = weave_field(__script, session_id, updated.hwid, __bs_secret)
   if (__g_weave_wl) __body_wl.g = __g_weave_wl
+  // - blob-integrity HMAC (2026-07-02): same as FFA path — authenticate reblob + weave key so a relay - \\
+  // - can't tamper the AK1 ciphertext (unkeyed checksum). loader verifies before decrypt (opt-in).    - \\
+  if (__reblob_wl)  __body_wl.si = hmac_hex(envelope_key, __reblob_wl)
+  if (__g_weave_wl) __body_wl.gi = hmac_hex(envelope_key, __g_weave_wl)
   // - graceful leak gate (P0.2): wpl=false → loader skips the getgenv().__uw publish for this local-uw - \\
   // - woven script (leak closed). legacy woven → omit → loader keeps publishing (no break). see loader. - \\
   if (__script?.obf_weave && __script?.weave_local_uw) __body_wl.wpl = false

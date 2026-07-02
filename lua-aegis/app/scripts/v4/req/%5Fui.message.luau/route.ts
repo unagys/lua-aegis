@@ -5,8 +5,10 @@
 // - auto-invalidates without CF purge. middleware sends no-store so CF passes through.            - \\
 
 import { NextRequest, NextResponse } from 'next/server'
+import { createHmac }                from 'node:crypto'
 import { join }                      from 'node:path'
 import { load_loader_src }           from '@core/cache/loader_src_cache'
+import { req_secret }                from '@/lib/env'
 
 const __module_path = join(process.cwd(), 'core', 'loader', 'cdn', '_msg.lg.luau')
 
@@ -61,11 +63,17 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     })
   }
 
+  // - self-heal signing (2026-07-02): x-lg-sig = HMAC(bsdata_master, body) so the loader verifies this - \\
+  // - loadstring'd UI module wasn't tampered. loader treats it as optional (absent → allowed).         - \\
+  const __bs_master = createHmac('sha256', req_secret('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')).update('bsdata-master-v1').digest('hex')
+  const __body_sig  = createHmac('sha256', Buffer.from(__bs_master, 'hex')).update(__src).digest('hex')
+
   const __total_ms = performance.now() - __t_total
   return new NextResponse(__src, {
     status : 200,
     headers: {
       'Content-Type'     : 'text/plain; charset=utf-8',
+      'x-lg-sig'         : __body_sig,
       'Cache-Control'    : `public, max-age=${__EDGE_MAX_AGE_S}, s-maxage=${__EDGE_CDN_MAX_AGE_S}, must-revalidate`,
       'CDN-Cache-Control': `public, s-maxage=${__EDGE_CDN_MAX_AGE_S}`,
       'ETag'             : __etag,

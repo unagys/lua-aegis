@@ -159,6 +159,17 @@ lua_aegis.config = {
     -- - woven scripts re-uploaded — to close the leak. flipping false too early bricks legacy woven.    - \\
     weave_publish_global = true,
 
+    -- - SECURITY 2026-07-02: pre-exec anti-tamper runs the FULL heavy hook battery when true. default - \
+    -- - false — the loadstring upvalue/nparams layers false-ban executors that ship loadstring as a - \
+    -- - Lua/newcclosure wrapper; flip true only after canarying on the target executors. - \
+    heavy_preexec_scan = false,
+
+    -- - SECURITY 2026-07-02: ENFORCE the served-file signature (x-lg-sig) on the self-heal luaegisinit + - \
+    -- - _ui.message fetches. default FALSE so those fetches behave EXACTLY as before — no risk a benign - \
+    -- - CF/transport body change breaks self-heal. flip true only after confirming servers sign AND the - \
+    -- - body arrives byte-intact. the server always sends the header; this only gates loader ENFORCEMENT. - \
+    require_bootstrap_sig = false,
+
     -- - heartbeat / keep-alive tunables (step 9 / __setup_heartbeat) - \\
     ws_silence_threshold_s = 60,   -- - kick if no server frame within N seconds - \\
     ws_watchdog_tick_s     = 5,    -- - watchdog poll interval - \\
@@ -174,6 +185,12 @@ local __sealed_devzone_advisory = (lua_aegis.config.devzone_advisory ~= false)
 
 -- !!! sealed weave-publish kill-switch — upvalue, same as dev_mode; runtime flip can't re-open leak. !!! \
 local __sealed_weave_publish = (lua_aegis.config.weave_publish_global ~= false)
+
+-- !!! sealed heavy-preexec flag — upvalue so a runtime flip can't downgrade the pre-exec scan. !!! \
+local __sealed_heavy_preexec = (lua_aegis.config.heavy_preexec_scan == true)
+
+-- !!! sealed self-heal signature enforcement — upvalue; runtime flip can't disable it. default off. !!! \
+local __sealed_require_bootstrap_sig = (lua_aegis.config.require_bootstrap_sig == true)
 
 -- !!! sealed base_url — upvalue trick closes in-process MITM. public field wiped right after. !!! \
 local __sealed_base_url = lua_aegis.config.base_url
@@ -1775,11 +1792,12 @@ end
 lua_aegis.envelope = {}
 
 do
-    -- - random 16-byte nonce → 32-hex. unique-within-window only (no secrecy); server consumes once. - \
+    -- - random 16-byte nonce → 32-hex. CSPRNG (crypto.random_byte GUID pool, NOT seeded math.random) so - \
+    -- - concurrent clients can't collide on a correlated os.time/tick seed → false 'nonce_replay'. - \
     local function gen_nonce()
         local out = {}
         for i = 1, 16 do
-            out[i] = string.format('%02x', lua_aegis.stdlib.math.random(0, 255))
+            out[i] = string.format('%02x', lua_aegis.crypto.random_byte())
         end
         return table.concat(out)
     end
@@ -1994,7 +2012,7 @@ lua_aegis.http.get_plain = function(url)
 
     if not request_success  then return false, tostring(request_response) end
     if not request_response then return false, 'no_response'              end
-    if not request_response.success or request_response.StatusCode < 200 or request_response.StatusCode >= 300 then
+    if not request_response.Success or request_response.StatusCode < 200 or request_response.StatusCode >= 300 then
         return false, request_response.Body or ('http_' .. tostring(request_response.StatusCode or 'unknown'))
     end
 
@@ -2015,8 +2033,31 @@ lua_aegis.http.get_raw = function(url, headers)
     if not response.Success or response.StatusCode < 200 or response.StatusCode >= 300 then
         return nil, response.Body or ('http_' .. tostring(response.StatusCode or 'unknown'))
     end
-    return response.Body, nil
+    return response.Body, nil, response.Headers
 
+end
+
+-- - SECURITY 2026-07-02: verify a served bootstrap/UI file's signature. the server sets header       - \\
+-- - `x-lg-sig` = HMAC(bsdata_master, body); the loader recomputes with its sealed master key and      - \\
+-- - REJECTS a mismatch (a MITM that tampers the loadstring'd body). ABSENT header (older server / CF  - \\
+-- - stripped it) → allowed, so this can never break self-heal — only a present-but-wrong sig fails.   - \\
+-- - used by the self-heal luaegisinit refetch + the _ui.message module fetch (both loadstring'd).     - \\
+lua_aegis._served_sig_ok = function(__body, __hdrs)
+    -- - enforcement OFF by default (require_bootstrap_sig=false) → behaves EXACTLY as before (allow) so - \\
+    -- - a benign transport/CF body change can't break self-heal. flip the config on to enforce. - \\
+    if not __sealed_require_bootstrap_sig then return true end
+    local __stdlib = lua_aegis.stdlib
+    if __stdlib.type(__body) ~= 'string' then return false end
+    local __sig
+    if __stdlib.type(__hdrs) == 'table' then
+        for __hk, __hv in __stdlib.pairs(__hdrs) do
+            if __stdlib.type(__hk) == 'string' and __hk:lower() == 'x-lg-sig' and __stdlib.type(__hv) == 'string' then __sig = __hv ; break end
+        end
+    end
+    if not __sig then return true end   -- - older server / stripped header → allow (backward-compat) - \\
+    local __ok, __expect = __stdlib.pcall(function() return lua_aegis._bs_hmac_hex(__body) end)
+    if not __ok or __stdlib.type(__expect) ~= 'string' then return false end
+    return lua_aegis.hmac_sha256.eq_ct(__expect, __sig)
 end
 
 lua_aegis.http.post = function(url, body_table)
@@ -3344,6 +3385,19 @@ do
     local __snap_json_encode         = lua_aegis.json.encode
     local __snap_json_decode         = lua_aegis.json.decode
     local __snap_base64_decode_url   = lua_aegis.base64.decode_url
+    -- - SECURITY FIX (2026-07-02): snapshot the v9 envelope / hmac / wire fns too. previously only ak1 /   - \
+    -- - http.get_raw / json / base64 were guarded, so envelope.open / hmac.eq_ct / get_v9 / _bs_* could be  - \
+    -- - swapped (getgc → table write) to capture cdn_key off the /start response with zero detection. all   - \
+    -- - are defined once at load → stable ref → cannot false-kick a legit session.                          - \
+    local __snap_envelope_open       = lua_aegis.envelope.open
+    local __snap_envelope_seal       = lua_aegis.envelope.seal
+    local __snap_hmac_hex            = lua_aegis.hmac_sha256.hex
+    local __snap_hmac_eq_ct          = lua_aegis.hmac_sha256.eq_ct
+    local __snap_http_get_v9         = lua_aegis.http.get_v9
+    local __snap_http_post_v9        = lua_aegis.http.post_v9
+    local __snap_bs_seal             = lua_aegis._bs_seal
+    local __snap_bs_open             = lua_aegis._bs_open
+    local __snap_bs_init_get         = lua_aegis._bs_init_get
     local __snap_orig_anti_tamper    = lua_aegis.security.anti_tamper
     local __snap_orig_gated          = lua_aegis.security.gated_anti_tamper
 
@@ -3367,8 +3421,26 @@ do
         if not stdlib.rawequal(lua_aegis.json.encode,                  __snap_json_encode)         then return false, 'identity:json.encode'         end
         if not stdlib.rawequal(lua_aegis.json.decode,                  __snap_json_decode)         then return false, 'identity:json.decode'         end
         if not stdlib.rawequal(lua_aegis.base64.decode_url,            __snap_base64_decode_url)   then return false, 'identity:base64.decode_url'   end
+        if not stdlib.rawequal(lua_aegis.envelope.open,               __snap_envelope_open)       then return false, 'identity:envelope.open'       end
+        if not stdlib.rawequal(lua_aegis.envelope.seal,               __snap_envelope_seal)       then return false, 'identity:envelope.seal'       end
+        if not stdlib.rawequal(lua_aegis.hmac_sha256.hex,             __snap_hmac_hex)            then return false, 'identity:hmac.hex'            end
+        if not stdlib.rawequal(lua_aegis.hmac_sha256.eq_ct,           __snap_hmac_eq_ct)          then return false, 'identity:hmac.eq_ct'          end
+        if not stdlib.rawequal(lua_aegis.http.get_v9,                 __snap_http_get_v9)         then return false, 'identity:http.get_v9'         end
+        if not stdlib.rawequal(lua_aegis.http.post_v9,                __snap_http_post_v9)        then return false, 'identity:http.post_v9'        end
+        if not stdlib.rawequal(lua_aegis._bs_seal,                    __snap_bs_seal)             then return false, 'identity:_bs_seal'            end
+        if not stdlib.rawequal(lua_aegis._bs_open,                    __snap_bs_open)             then return false, 'identity:_bs_open'            end
+        if not stdlib.rawequal(lua_aegis._bs_init_get,                __snap_bs_init_get)         then return false, 'identity:_bs_init_get'        end
         return __snap_orig_anti_tamper(__fast, __light)
     end
+
+    -- - SECURITY FIX (2026-07-02): re-wrap the identity-battery anti_tamper in newcclosure so its - \
+    -- - __snap_orig_* upvalues can't be read/overwritten via debug.setupvalue (the plain-closure - \
+    -- - bypass). skipped when newcclosure is absent → identical to prior behavior (no regression). - \
+    if stdlib.type(__sealed_newcclosure) == 'function' then
+        local __ok_at, __w_at = stdlib.pcall(__sealed_newcclosure, lua_aegis.security.anti_tamper)
+        if __ok_at and stdlib.type(__w_at) == 'function' then lua_aegis.security.anti_tamper = __w_at end
+    end
+    if stdlib.type(__sealed_setstackhidden) == 'function' then stdlib.pcall(__sealed_setstackhidden, lua_aegis.security.anti_tamper, true) end
 
     -- - re-snapshot the WRAPPED anti_tamper so gated_anti_tamper's identity check uses the new ref - \
     local __snap_wrapped_anti_tamper = lua_aegis.security.anti_tamper
@@ -3380,7 +3452,33 @@ do
         end
         return __snap_orig_gated(__fast, __light)
     end
+    -- - SECURITY FIX (2026-07-02): re-wrap gated_anti_tamper in newcclosure too (same setupvalue - \
+    -- - bypass — its __snap_orig_gated / __snap_wrapped_anti_tamper upvalues must stay hidden). - \
+    if stdlib.type(__sealed_newcclosure) == 'function' then
+        local __ok_g, __w_g = stdlib.pcall(__sealed_newcclosure, lua_aegis.security.gated_anti_tamper)
+        if __ok_g and stdlib.type(__w_g) == 'function' then lua_aegis.security.gated_anti_tamper = __w_g end
+    end
+    if stdlib.type(__sealed_setstackhidden) == 'function' then stdlib.pcall(__sealed_setstackhidden, lua_aegis.security.gated_anti_tamper, true) end
 
+end
+
+-- - SECURITY FIX (2026-07-02): shallow-freeze the pure-function subtables so an attacker can't swap - \
+-- - security.kick / envelope.open / hmac / ak1.* / stdlib.* (getgc → table write) to no-op the kick - \
+-- - or leak keys. every member is defined at load and never written at runtime (verified), so freeze - \
+-- - can't break a legit path. guarded: no-op without table.freeze; per-table pcall so one never       - \
+-- - cascades. top-level lua_aegis is NOT frozen (session/bootstrapper are mutated at runtime).        - \
+if type(table) == 'table' and type(table.freeze) == 'function' then
+    local function __freeze_tbl(__t) if type(__t) == 'table' then pcall(table.freeze, __t) end end
+    __freeze_tbl(lua_aegis.stdlib)
+    __freeze_tbl(lua_aegis.crypto)
+    __freeze_tbl(lua_aegis.ak1)
+    __freeze_tbl(lua_aegis.hmac_sha256)
+    __freeze_tbl(lua_aegis.envelope)
+    __freeze_tbl(lua_aegis.base64)
+    __freeze_tbl(lua_aegis.json)
+    __freeze_tbl(lua_aegis.http)
+    __freeze_tbl(lua_aegis.exec_api)
+    __freeze_tbl(lua_aegis.security)
 end
 
 --#endregion ═══════════════════════════════════════════════════════════════════════════════
@@ -4221,7 +4319,9 @@ lua_aegis.bootstrapper.steps = {
 
         -- - reject stale bootstrap (older than 3 hours) - \
         local bootstrap_timestamp = bsdata[5] or 0
-        local current_timestamp   = os.time()
+        -- - SECURITY 2026-07-02: server-corrected time (server_time = os.time + synced offset) so a - \
+        -- - skewed device clock can't age-out a fresh bootstrap, and it's consistent w/ the server stamp. - \
+        local current_timestamp   = lua_aegis.server_time()
         lua_aegis.dev.log('bsdata', string.format('bootstrap_ts=%d now=%d age=%d', bootstrap_timestamp, current_timestamp, current_timestamp - bootstrap_timestamp))
         if current_timestamp - bootstrap_timestamp > 10800 or bootstrap_timestamp > current_timestamp + 120 then
             lua_aegis.dev.log('bsdata', 'FATAL: bootstrap expired or skewed')
@@ -4558,7 +4658,11 @@ lua_aegis.bootstrapper.steps = {
                 -- - OUTDATED or fail. origin is the authoritative source of the freshly-promoted build,    - \\
                 -- - so the version refetch always resolves the mismatch in one shot.                       - \\
                 local __cb        = stdlib.tostring(os.time()) .. stdlib.tostring(math.random(100000, 999999))
-                local __fresh_src = lua_aegis.http.get_raw(__sealed_base_url .. '/scripts/v4/req/luaegisinit.luau?cb=' .. __cb)
+                local __fresh_src, __fresh_err, __fresh_hdrs = lua_aegis.http.get_raw(__sealed_base_url .. '/scripts/v4/req/luaegisinit.luau?cb=' .. __cb)
+                if __fresh_src and not lua_aegis._served_sig_ok(__fresh_src, __fresh_hdrs) then
+                    lua_aegis.dev.log('selfheal', 'luaegisinit signature verify FAILED — refusing fetched bootstrap')
+                    __fresh_src = nil
+                end
                 if __fresh_src then
                     local __fresh_fn = stdlib.loadstring(__fresh_src)
                     if type(__fresh_fn) == 'function' then
@@ -4795,7 +4899,11 @@ lua_aegis.bootstrapper.steps = {
                     return false
                 end
                 local __cb        = stdlib.tostring(os.time()) .. stdlib.tostring(math.random(100000, 999999))
-                local __fresh_src = lua_aegis.http.get_raw(__resolved_base_url .. '/scripts/v4/req/luaegisinit.luau?cb=' .. __cb)
+                local __fresh_src, __fresh_err, __fresh_hdrs = lua_aegis.http.get_raw(__resolved_base_url .. '/scripts/v4/req/luaegisinit.luau?cb=' .. __cb)
+                if __fresh_src and not lua_aegis._served_sig_ok(__fresh_src, __fresh_hdrs) then
+                    lua_aegis.dev.log('selfheal', 'luaegisinit signature verify FAILED — refusing fetched bootstrap')
+                    __fresh_src = nil
+                end
                 if __fresh_src then
                     local __fresh_fn = stdlib.loadstring(__fresh_src)
                     if type(__fresh_fn) == 'function' then
@@ -4847,7 +4955,9 @@ lua_aegis.bootstrapper.steps = {
         ctx.ws_token   = __ws_token
         ctx.cdn_marker = __cdn_marker
         ctx.reblob     = __reblob
+        ctx.reblob_sig = stdlib.type(start_response.si) == 'string' and start_response.si or nil
         ctx.weave_g    = __weave_g
+        ctx.weave_g_sig = stdlib.type(start_response.gi) == 'string' and start_response.gi or nil
         ctx.weave_publish_legacy = __weave_pub_legacy
 
         -- - stash onto session.info so wrap_script's stage E can verify it. lua_aegis.session.info     - \
@@ -4915,7 +5025,9 @@ lua_aegis.bootstrapper.steps = {
         ctx.ws_token             = stdlib.type(__resp.w) == 'string' and __resp.w or nil
         ctx.cdn_marker           = stdlib.type(__resp.m) == 'string' and __resp.m or nil
         ctx.reblob               = stdlib.type(__resp.s) == 'string' and __resp.s or nil
+        ctx.reblob_sig           = stdlib.type(__resp.si) == 'string' and __resp.si or nil
         ctx.weave_g              = stdlib.type(__resp.g) == 'string' and __resp.g or nil
+        ctx.weave_g_sig          = stdlib.type(__resp.gi) == 'string' and __resp.gi or nil
         ctx.weave_publish_legacy = (__resp.wpl ~= false)
         ctx.hwid_string          = ctx.local_hwid
         ctx.heartbeat_enabled    = true
@@ -5069,7 +5181,9 @@ lua_aegis.bootstrapper.steps = {
             -- - the [1..400] reflection slice were REMOVED — that was the device-freezing brutal scan for      - \\
             -- - marginal anti-dump (woven dumps are literal-inert; a loadstring hook is neutralized by         - \\
             -- - gated_unhook_loaders + the frame-gap check below, not by this scan).                           - \\
-            local __pre_exec_ok, __pre_exec_reason = __sealed_gated_anti_tamper(true, true)
+            -- - SECURITY 2026-07-02: heavy pre-exec pass when config.heavy_preexec_scan (sealed) is on — - \
+            -- - runs the full loadstring-hook battery here, the last pass before decrypt. default light. - \
+            local __pre_exec_ok, __pre_exec_reason = __sealed_gated_anti_tamper(true, not __sealed_heavy_preexec)
             __ts('anti_tamper_full')
             if not __pre_exec_ok then
                 lua_aegis.dev.log('security', 'FATAL pre-exec: ' .. stdlib.tostring(__pre_exec_reason))
@@ -5125,6 +5239,18 @@ lua_aegis.bootstrapper.steps = {
         else
             __decrypt_blob, __decrypt_key = ctx.cdn_blob, ctx.cdn_key
         end
+        -- - blob-integrity (2026-07-02): verify the re-keyed body HMAC (server 'si', keyed by         - \\
+        -- - session_envelope_key) BEFORE decrypt. AK1's own checksum is unkeyed → a relay/MITM could   - \\
+        -- - tamper the ciphertext; this HMAC rode in the authenticated /start envelope. verify-if-      - \\
+        -- - present so an older server (no 'si') still works. reblob (format-2) path only.             - \\
+        if ctx.reblob and ctx.reblob_sig and stdlib.type(ctx.session_envelope_key) == 'string' then
+            local __blob_mac = lua_aegis.hmac_sha256.hex(ctx.session_envelope_key, ctx.reblob)
+            if not lua_aegis.hmac_sha256.eq_ct(__blob_mac, ctx.reblob_sig) then
+                lua_aegis.dev.log('cdn', 'FATAL: reblob integrity HMAC mismatch (tampered body)')
+                __sealed_kick_by_key('script_load_failed')
+                return false
+            end
+        end
         local __script_source = lua_aegis.ak1.decrypt_b64(__decrypt_blob, __decrypt_key)
         __ts('blob_decrypt')
 
@@ -5167,6 +5293,16 @@ lua_aegis.bootstrapper.steps = {
         -- - weave (audit C1.a): decrypt the per-session weave key W (field g) with rk, build the __uw     - \\
         -- - decoder the wrapper takes as its 2nd vararg. absent g / failed decrypt → nil → loader hands   - \\
         -- - off the legacy 1-arg form (un-woven scripts unaffected; backward-compat).                     - \\
+        -- - blob-integrity (2026-07-02): verify weave-key W HMAC (server 'gi') before decrypt. same     - \\
+        -- - key (session_envelope_key), verify-if-present. tampered W → wrong decode → kick.            - \\
+        if ctx.weave_g and ctx.weave_g_sig and stdlib.type(ctx.session_envelope_key) == 'string' then
+            local __wg_mac = lua_aegis.hmac_sha256.hex(ctx.session_envelope_key, ctx.weave_g)
+            if not lua_aegis.hmac_sha256.eq_ct(__wg_mac, ctx.weave_g_sig) then
+                lua_aegis.dev.log('cdn', 'FATAL: weave-key integrity HMAC mismatch (tampered)')
+                __sealed_kick_by_key('script_load_failed')
+                return false
+            end
+        end
         local __uw_fn
         if ctx.weave_g and __rk then
             local __W = lua_aegis.ak1.decrypt_b64(ctx.weave_g, __rk)
@@ -5343,7 +5479,11 @@ lua_aegis.bootstrapper.steps = {
             if __msg_module        then return __msg_module end
             if __msg_module_failed then return nil          end
 
-            local __src, __err = lua_aegis.http.get_raw(__resolved_base_url .. '/scripts/v4/req/_ui.message.luau', nil)
+            local __src, __err, __src_hdrs = lua_aegis.http.get_raw(__resolved_base_url .. '/scripts/v4/req/_ui.message.luau', nil)
+            if __src and not lua_aegis._served_sig_ok(__src, __src_hdrs) then
+                lua_aegis.dev.log('ui', 'message module signature verify FAILED — ignoring')
+                __src = nil
+            end
             if stdlib.type(__src) ~= 'string' or #__src < 32 then
                 lua_aegis.dev.log('ui', 'message module fetch failed: ' .. stdlib.tostring(__err))
                 __msg_module_failed = true
@@ -5516,6 +5656,17 @@ lua_aegis.bootstrapper.steps = {
                             return
                         end
                         local __payload = stdlib.type(__envelope.payload) == 'string' and __envelope.payload or ''
+                        -- - frame-auth (2026-07-02): verify per-frame HMAC (server 'mac', keyed by        - \\
+                        -- - session_envelope_key). ws_token authenticates the CHANNEL; this authenticates   - \\
+                        -- - each FRAME so a relay lacking BOOTSTRAP_SECRET can't forge a kick/message.       - \\
+                        -- - verify-if-present → older servers (no 'mac') still work; forged frame → ignore.  - \\
+                        if stdlib.type(__envelope.mac) == 'string' and stdlib.type(__session_envelope_key) == 'string' then
+                            local __fm = lua_aegis.hmac_sha256.hex(__session_envelope_key, stdlib.tostring(__envelope.type) .. '|' .. __payload)
+                            if not lua_aegis.hmac_sha256.eq_ct(__fm, __envelope.mac) then
+                                lua_aegis.dev.log('ws', 'frame HMAC mismatch — ignoring (forged?)')
+                                return
+                            end
+                        end
                         if __envelope.type == 'message' then
                             __render_toast(__payload)
                         elseif __envelope.type == 'ping' then
@@ -5888,6 +6039,7 @@ if type(__sealed_newcclosure) == 'function' then
     __wrap_step('__auth_init')
     __wrap_step('__build_session_info')
     __wrap_step('__auth_start')
+    __wrap_step('__auth_resume')
     __wrap_step('__execute_script')
     __wrap_step('__setup_heartbeat')
 end
