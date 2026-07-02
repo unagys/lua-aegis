@@ -6,6 +6,9 @@ set -euo pipefail
 APP_DIR="${APP_DIR:-/srv/lua-aegis}"
 cd "$APP_DIR"
 
+# - prevent GitHub Actions cleanup from killing PM2 children after reload. - \\
+unset RUNNER_TRACKING_ID
+
 # - capture current HEAD before pulling so we can diff against it after reset.                      - \\
 PREV_HEAD=$(git rev-parse HEAD)
 
