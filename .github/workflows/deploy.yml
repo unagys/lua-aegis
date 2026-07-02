@@ -29,3 +29,13 @@ jobs:
         run: |
           unset RUNNER_TRACKING_ID
           bash /srv/lua-aegis/deploy/deploy.sh
+      - name: Verify local web health
+        run: |
+          if curl -fsS --max-time 10 http://127.0.0.1:3001/system/health; then
+            exit 0
+          fi
+          pm2 status --no-color
+          pm2 logs lua-aegis-web --lines 80 --nostream --raw
+          nginx -t
+          tail -n 80 /var/log/nginx/error.log || true
+          exit 1
