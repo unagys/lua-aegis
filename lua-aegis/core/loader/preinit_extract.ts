@@ -31,11 +31,16 @@ export type preinit_extract_result =
 export async function extract_preinit(source: string): Promise<preinit_extract_result> {
 
   const parser = await get_luau_parser()
-  const tree   = parser.parse(source)
 
   // - un-parseable Luau → leave untouched (never harden a valid-but-edge script out of upload; same     - \\
-  // - never-break stance weave_source takes). a script that can't parse can't hold a well-formed         - \\
-  // - top-level LGS_INIT anyway, so nothing is lost.                                                      - \\
+  // - never-break stance weave_source takes). parser.parse can also THROW ("table index is out of       - \\
+  // - bounds") on some inputs — catch it and treat as un-parseable, not a 500.                          - \\
+  let tree: ReturnType<typeof parser.parse>
+  try {
+    tree = parser.parse(source)
+  } catch {
+    return { preinit_code: '', stripped_source: source }
+  }
   if (!tree || tree.rootNode.hasError) {
     return { preinit_code: '', stripped_source: source }
   }
@@ -80,7 +85,12 @@ export async function extract_preinit(source: string): Promise<preinit_extract_r
   // - the extracted body must itself parse cleanly so the loader never loadstring's garbage. re-parse    - \\
   // - with tree-sitter (Luau-aware) — luaparse would false-reject valid Luau inside the body.             - \\
   if (preinit_code.trim().length > 0) {
-    const check = parser.parse(preinit_code)
+    let check: ReturnType<typeof parser.parse>
+    try {
+      check = parser.parse(preinit_code)
+    } catch {
+      return { error: 'LGS_INIT body has a syntax error.' }
+    }
     if (!check || check.rootNode.hasError) {
       return { error: 'LGS_INIT body has a syntax error.' }
     }

@@ -266,7 +266,15 @@ function _decode_literal(raw: string): Buffer | null {
 export async function weave_source(source: string, weave_key_hex: string): Promise<weave_result> {
 
   const parser = await get_luau_parser()
-  const tree   = parser.parse(source)
+
+  // - parser.parse can THROW ("table index is out of bounds") on some inputs, not just return an     - \\
+  // - error tree. treat a throw like an un-parseable script → leave it un-woven (never break).        - \\
+  let tree: ReturnType<typeof parser.parse>
+  try {
+    tree = parser.parse(source)
+  } catch {
+    return { woven: source, did_weave: false, count: 0, total: 0, reason: 'luau_parse_throw' }
+  }
   if (!tree || tree.rootNode.hasError) {
     return { woven: source, did_weave: false, count: 0, total: 0, reason: 'luau_parse_error' }
   }
@@ -277,6 +285,14 @@ export async function weave_source(source: string, weave_key_hex: string): Promi
     if (node.parent?.type === 'literal_type') continue                                  // - type context - \\
     if (node.text[0] === '`') continue                                                  // - backtick / interp - \\
     if (node.namedChildren.some(c => c?.type === 'interpolation')) continue             // - interp - \\
+    // - Luraph `LPH_*` macro arg (e.g. LPH_ENCSTR("x")) MUST stay a single constant literal. weaving  - \\
+    // - it into (__uw(..)) makes it a call expr → Luraph rejects the whole build. skip so scripts     - \\
+    // - using those macros still obfuscate.                                                            - \\
+    if (node.parent?.type === 'arguments') {
+      const call   = node.parent.parent
+      const callee = call?.type === 'function_call' ? call.namedChild(0) : null
+      if (callee?.type === 'identifier' && callee.text.startsWith('LPH_')) continue
+    }
     targets.push({ start: node.startIndex, end: node.endIndex, raw: node.text })
   }
   targets.sort((a, b) => a.start - b.start)
@@ -304,8 +320,13 @@ export async function weave_source(source: string, weave_key_hex: string): Promi
   if (cursor < source.length) parts.push(source.slice(cursor))
   const woven = parts.join('')
 
-  // - belt-and-suspenders: the woven output MUST still parse cleanly. if not, revert entirely. - \\
-  const recheck = parser.parse(woven)
+  // - belt-and-suspenders: the woven output MUST still parse cleanly. if not (or parse throws), revert. - \\
+  let recheck: ReturnType<typeof parser.parse>
+  try {
+    recheck = parser.parse(woven)
+  } catch {
+    return { woven: source, did_weave: false, count: 0, total, reason: 'woven_reparse_throw' }
+  }
   if (!recheck || recheck.rootNode.hasError) {
     return { woven: source, did_weave: false, count: 0, total, reason: 'woven_reparse_failed' }
   }
