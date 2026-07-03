@@ -19,6 +19,12 @@ if (__dev_origin_host) __action_origins.push(`${__dev_origin_host}:3000`)
 // - that host is live + serving /_s/static/* with CORS. BUILD-TIME: REBUILD after changing it.          - \\
 const __static_prefix = (process.env.NEXT_PUBLIC_STATIC_URL ?? '').trim().replace(/\/+$/, '')
 
+// - images.path: serve the next/image optimizer from a NEUTRAL host (assets.luaegis.net/_cdn/assets)  - \\
+// - so ad/privacy blockers can't kill images by matching `ads.`, AND so Cloudflare edge-caches the      - \\
+// - optimized bytes near the user. built-in optimizer stays alive (default loader) — only the emitted   - \\
+// - URL is prefixed. EMPTY env = images stay same-origin /_s/image (unchanged). BUILD-TIME: REBUILD.     - \\
+const __assets_prefix = (process.env.NEXT_PUBLIC_ASSETS_URL ?? '').trim().replace(/\/+$/, '')
+
 const config: NextConfig = {
   // - cross-origin asset host (when set): emit absolute /_s/static URLs at static.luaegis.net.        - \\
   // - crossOrigin keeps <script>/<link>/font CORS mode consistent so the cross-origin fetches resolve. - \\
@@ -112,6 +118,15 @@ const config: NextConfig = {
     }]
   },
   images: {
+    // - when NEXT_PUBLIC_ASSETS_URL is set, emit optimizer URLs at assets.luaegis.net/_cdn/assets?url=... - \\
+    // - (host netral + CDN-look path). nginx on that host rewrites /_cdn/assets → /_next/image → app.       - \\
+    // - empty = same-origin /_s/image (default). the literal has no /_next/ so the stealth sed skips it.     - \\
+    ...(__assets_prefix ? { path: `${__assets_prefix}/_cdn/assets` } : {}),
+    // - AVIF ~20-30% smaller than WebP → fewer bytes → faster load; falls back to WebP then original. - \\
+    formats        : ['image/avif', 'image/webp'],
+    // - floor cache 31 days: browser + CF edge hold the optimized image long, revalidations rare. remote - \\
+    // - avatars that change stay correct (their url param changes → new cache key). BUILD-TIME.            - \\
+    minimumCacheTTL: 2678400,
     remotePatterns: [
       { protocol: 'https', hostname: 'cdn.discordapp.com'    },
       // - Roblox thumbnail CDN is load-balanced across t0..t7.rbxcdn.com (and tr.rbxcdn.com); - \\

@@ -6,6 +6,7 @@ import * as models                     from '@/models'
 import { __rl_api_public }            from '@/lib/constants'
 import { clamp_int4 }                  from '@/lib/int4'
 import * as env                        from '@/lib/env'
+import { encrypt_webhook }             from '@core/crypto/webhook_cipher'
 import * as projects                   from '@core/database/dal/projects'
 import * as account_registry           from '@core/database/dal/account_registry'
 import * as plan_enforcement           from '@core/security/plan_enforcement'
@@ -213,9 +214,9 @@ export async function handle_create_project(req: NextRequest): Promise<NextRespo
       allow_hwid_reset      : typeof body.allow_hwid_reset       === 'boolean' ? body.allow_hwid_reset       : undefined,
       allow_hwid_cloned_keys: typeof body.allow_hwid_cloned_keys === 'boolean' ? body.allow_hwid_cloned_keys : undefined,
       hwidless              : typeof body.hwidless               === 'boolean' ? body.hwidless               : undefined,
-      exec_logs_wh          : typeof body.exec_logs_wh           === 'string'  ? body.exec_logs_wh  || null  : undefined,
-      alert_logs_wh         : typeof body.alert_logs_wh          === 'string'  ? body.alert_logs_wh  || null : undefined,
-      deploy_logs_wh        : typeof body.deploy_logs_wh         === 'string'  ? body.deploy_logs_wh || null : undefined,
+      exec_logs_wh          : typeof body.exec_logs_wh           === 'string'  ? (body.exec_logs_wh   ? encrypt_webhook(body.exec_logs_wh)   : null) : undefined,
+      alert_logs_wh         : typeof body.alert_logs_wh          === 'string'  ? (body.alert_logs_wh  ? encrypt_webhook(body.alert_logs_wh)  : null) : undefined,
+      deploy_logs_wh        : typeof body.deploy_logs_wh         === 'string'  ? (body.deploy_logs_wh ? encrypt_webhook(body.deploy_logs_wh) : null) : undefined,
     },
   })
 

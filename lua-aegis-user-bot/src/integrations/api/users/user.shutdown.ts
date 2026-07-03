@@ -5,7 +5,6 @@ import { http_client, auth_header, api_envelope } from '@integrations/api/_http'
 // -  so this call can take a while; we bump the per-call axios timeout to 30s.                        - \\
 
 export interface user_shutdown_payload {
-  success      : boolean
   message      : string
   terminated   : number
   pending      : number

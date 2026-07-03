@@ -5,7 +5,6 @@ import { http_client, auth_header, api_envelope } from '@integrations/api/_http'
 // -  acks; we bump the per-call timeout to 30s to cover that.                                          - \\
 
 export interface user_message_payload {
-  success      : boolean
   message      : string
   delivered    : number
   pending      : number

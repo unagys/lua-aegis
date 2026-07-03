@@ -526,11 +526,15 @@ function apply_security_headers(res: NextResponse, nonce: string, pathname: stri
   // - empty in dev / when same-origin → contributes nothing (no behaviour change).                        - \\
   const __static_origin = (() => { try { return env.static_url ? new URL(env.static_url).origin : '' } catch { return '' } })()
   const __static_src    = __static_origin ? ' ' + __static_origin : ''
+  // - image host (images.path). when NEXT_PUBLIC_ASSETS_URL is set, next/image loads cross-origin from  - \\
+  // - assets.luaegis.net/_cdn/assets, so its origin must be allowed in img-src. empty → contributes none. - \\
+  const __assets_origin = (() => { try { return env.assets_url ? new URL(env.assets_url).origin : '' } catch { return '' } })()
+  const __assets_src    = __assets_origin ? ' ' + __assets_origin : ''
   res.headers.set('Content-Security-Policy',
     "default-src 'self'; " +
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' ${__cf_ts}${__static_src}${__dev ? " 'unsafe-eval'" : ''}; ` +
     `style-src 'self' 'unsafe-inline'${__static_src}; ` +
-    `img-src 'self' blob: data: cdn.discordapp.com${__cdn_origin ? ' ' + __cdn_origin : ''}${__static_src}; ` +
+    `img-src 'self' blob: data: cdn.discordapp.com${__cdn_origin ? ' ' + __cdn_origin : ''}${__static_src}${__assets_src}; ` +
     `font-src 'self'${__static_src}; ` +
     `connect-src 'self' ${__subdomain_origins} ${__cf_ts}${__static_src}; ` +
     `frame-src ${__cf_ts}; ` +
@@ -685,7 +689,6 @@ export async function middleware(req: NextRequest) {
     __res.headers.set('Deprecation', 'true')
     __res.headers.set('Sunset',      __v8_sunset_iso)
     __res.headers.set('Link',        '</api/v9/auth/init>; rel="successor-version"')
-    __res.headers.set('x-aegis-deprecation', `v8 sunset ${__v8_sunset_iso}; migrate to v9`)
     return __finalize(__res)
   }
 

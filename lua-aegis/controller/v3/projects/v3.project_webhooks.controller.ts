@@ -7,6 +7,7 @@ import * as plan_enforcement              from '@core/security/plan_enforcement'
 import { is_at_least }                    from '@/lib/plan_limits'
 import * as models                        from '@/models'
 import { __default_settings }             from '@/models/db'
+import { encrypt_webhook, decrypt_webhook } from '@core/crypto/webhook_cipher'
 
 // - GET / PATCH /api/v3/projects/{uuid}/webhooks                                                    - \\
 // - carves the three webhook URL fields out of project.settings and exposes them as a dedicated      - \\
@@ -23,6 +24,16 @@ const __patch_schema = z.object({
   deploy_logs_wh : __url_or_empty.optional(),
 })
 
+// - webhook URLs are bearer secrets: a Discord webhook URL lets anyone who holds it post to the    - \\
+// -  channel. only the dashboard owner (cookie auth) gets the raw value back for the settings form; - \\
+// -  api_key (bearer) callers get null. the bot never reads these back — event forwarding runs      - \\
+// -  server-side off project.settings, so redacting here leaks nothing a client actually needs.     - \\
+function __webhook_view(via: 'bearer' | 'cookie', url: string | null | undefined): string | null {
+
+  return via === 'cookie' ? decrypt_webhook(url) : null
+
+}
+
 /**
  * @description GET /api/v3/projects/:project_uuid/webhooks — return the three webhook URLs.
  * @param {NextRequest} req
@@ -38,7 +49,7 @@ export async function handle_webhooks_get(
 
   const gate = await accept_either_auth(req, 'webhooks_get')
   if (!gate.ok) return gate.response
-  const { account_id, hdrs } = gate
+  const { account_id, hdrs, via } = gate
 
   const project = await projects.project_by_id(params.project_uuid, account_id).catch(() => null)
   if (!project) {
@@ -53,9 +64,9 @@ export async function handle_webhooks_get(
   return NextResponse.json(
     models.ok_response({
       project_id    : project.id,
-      exec_logs_wh  : __s.exec_logs_wh   ?? null,
-      alert_logs_wh : __s.alert_logs_wh  ?? null,
-      deploy_logs_wh: __s.deploy_logs_wh ?? null,
+      exec_logs_wh  : __webhook_view(via, __s.exec_logs_wh),
+      alert_logs_wh : __webhook_view(via, __s.alert_logs_wh),
+      deploy_logs_wh: __webhook_view(via, __s.deploy_logs_wh),
     }),
     { status: 200, headers: hdrs },
   )
@@ -78,7 +89,7 @@ export async function handle_webhooks_patch(
 
   const gate = await accept_either_auth(req, 'webhooks_patch')
   if (!gate.ok) return gate.response
-  const { account_id, hdrs } = gate
+  const { account_id, hdrs, via } = gate
 
   const project = await projects.project_by_id(params.project_uuid, account_id).catch(() => null)
   if (!project) {
@@ -117,9 +128,9 @@ export async function handle_webhooks_patch(
   const __current = { ...__default_settings, ...(project.settings ?? {}) }
   const __next    = {
     ...__current,
-    ...(parsed.data.exec_logs_wh   !== undefined ? { exec_logs_wh  : parsed.data.exec_logs_wh   || null } : {}),
-    ...(parsed.data.alert_logs_wh  !== undefined ? { alert_logs_wh : parsed.data.alert_logs_wh  || null } : {}),
-    ...(parsed.data.deploy_logs_wh !== undefined ? { deploy_logs_wh: parsed.data.deploy_logs_wh || null } : {}),
+    ...(parsed.data.exec_logs_wh   !== undefined ? { exec_logs_wh  : parsed.data.exec_logs_wh   ? encrypt_webhook(parsed.data.exec_logs_wh)   : null } : {}),
+    ...(parsed.data.alert_logs_wh  !== undefined ? { alert_logs_wh : parsed.data.alert_logs_wh  ? encrypt_webhook(parsed.data.alert_logs_wh)  : null } : {}),
+    ...(parsed.data.deploy_logs_wh !== undefined ? { deploy_logs_wh: parsed.data.deploy_logs_wh ? encrypt_webhook(parsed.data.deploy_logs_wh) : null } : {}),
   }
 
   try {
@@ -131,11 +142,10 @@ export async function handle_webhooks_patch(
 
   return NextResponse.json(
     models.ok_response({
-      success       : true,
       project_id    : project.id,
-      exec_logs_wh  : __next.exec_logs_wh   ?? null,
-      alert_logs_wh : __next.alert_logs_wh  ?? null,
-      deploy_logs_wh: __next.deploy_logs_wh ?? null,
+      exec_logs_wh  : __webhook_view(via, __next.exec_logs_wh),
+      alert_logs_wh : __webhook_view(via, __next.alert_logs_wh),
+      deploy_logs_wh: __webhook_view(via, __next.deploy_logs_wh),
     }),
     { status: 200, headers: hdrs },
   )

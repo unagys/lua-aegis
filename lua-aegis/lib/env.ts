@@ -337,6 +337,12 @@ export const env = {
   // -                 host is live so ad/privacy blockers can't nuke the JS/CSS/fonts by the `ads.`    - \\
   // -                 hostname. assetPrefix + NEXT_PUBLIC are BUILD-TIME → REBUILD after changing.     - \\
   static_url       : optional_env('NEXT_PUBLIC_STATIC_URL', ''),
+  // -   assets_url  — neutral CDN host for the next/image optimizer (/_cdn/assets?url=...). EMPTY =    - \\
+  // -                 images served same-origin /_s/image (current behaviour). set to                   - \\
+  // -                 https://assets.luaegis.net once that host is live so ad/privacy blockers can't     - \\
+  // -                 nuke images by the `ads.` hostname, and edge-cache them near users. images.path +  - \\
+  // -                 NEXT_PUBLIC are BUILD-TIME → REBUILD after changing.                                - \\
+  assets_url       : optional_env('NEXT_PUBLIC_ASSETS_URL', ''),
   // - CORS allowlist for api subdomain. comma-separated origins (e.g. https://luaegis.net,https://www.luaegis.net). - \\
   // - falls back to [app_url] when unset.                                                                  - \\
   cors_allowed_origins: parse_origins('CORS_ALLOWED_ORIGINS', require_url_in_prod('NEXT_PUBLIC_APP_URL', 'http://192.168.1.5:3000')),

@@ -6,6 +6,7 @@ import * as models                        from '@/models'
 import { __rl_api_public }               from '@/lib/constants'
 import { clamp_int4 }                     from '@/lib/int4'
 import * as env                           from '@/lib/env'
+import { encrypt_webhook, decrypt_webhook } from '@core/crypto/webhook_cipher'
 import * as projects                      from '@core/database/dal/projects'
 import { weave_enabled }                  from '@core/loader/weave_flag'
 import { __invalidate_owner_project_caches } from '@/controller/v3/projects/v3.projects.controller'
@@ -100,9 +101,9 @@ export async function handle_get_project(req: NextRequest, params: { project_uui
       allow_hwid_cloned_keys: s.allow_hwid_cloned_keys ?? false,
       allow_multiple_keys   : s.allow_multiple_keys    ?? false,
       hwidless              : s.hwidless               ?? false,
-      exec_logs_wh          : s.exec_logs_wh           ?? '',
-      alert_logs_wh         : s.alert_logs_wh          ?? '',
-      on_deploy_logs_wh     : s.deploy_logs_wh         ?? '',
+      exec_logs_wh          : decrypt_webhook(s.exec_logs_wh)   ?? '',
+      alert_logs_wh         : decrypt_webhook(s.alert_logs_wh)  ?? '',
+      on_deploy_logs_wh     : decrypt_webhook(s.deploy_logs_wh) ?? '',
     },
     scripts: (row.scripts ?? []).map(sc => ({
       uuid                : sc.id,
@@ -204,9 +205,9 @@ export async function handle_patch_project(req: NextRequest, params: { project_u
   // - label) instead of silently falling back to the previous stored value. each error string maps - \\
   // - to the matching input on the project page so the toast points the user at the right field.   - \\
   const cur        = existing.settings ?? __default_settings
-  const __exec_r   = __sanitize_wh(body.exec_logs_wh,   cur.exec_logs_wh)
-  const __alert_r  = __sanitize_wh(body.alert_logs_wh,  cur.alert_logs_wh)
-  const __deploy_r = __sanitize_wh(body.deploy_logs_wh, cur.deploy_logs_wh)
+  const __exec_r   = __sanitize_wh(body.exec_logs_wh,   decrypt_webhook(cur.exec_logs_wh))
+  const __alert_r  = __sanitize_wh(body.alert_logs_wh,  decrypt_webhook(cur.alert_logs_wh))
+  const __deploy_r = __sanitize_wh(body.deploy_logs_wh, decrypt_webhook(cur.deploy_logs_wh))
 
   if (!__exec_r.ok) {
     return NextResponse.json(
@@ -236,9 +237,9 @@ export async function handle_patch_project(req: NextRequest, params: { project_u
     allow_hwid_cloned_keys: typeof body.allow_hwid_cloned_keys === 'boolean' ? body.allow_hwid_cloned_keys : cur.allow_hwid_cloned_keys,
     allow_multiple_keys   : typeof body.allow_multiple_keys    === 'boolean' ? body.allow_multiple_keys    : (cur.allow_multiple_keys ?? false),
     hwidless              : typeof body.hwidless               === 'boolean' ? body.hwidless               : cur.hwidless,
-    exec_logs_wh          : __exec_r.value,
-    alert_logs_wh         : __alert_r.value,
-    deploy_logs_wh        : __deploy_r.value,
+    exec_logs_wh          : __exec_r.value   ? encrypt_webhook(__exec_r.value)   : null,
+    alert_logs_wh         : __alert_r.value  ? encrypt_webhook(__alert_r.value)  : null,
+    deploy_logs_wh        : __deploy_r.value ? encrypt_webhook(__deploy_r.value) : null,
   }
 
   await projects.project_update(params.project_uuid, auth.owner_id, {
@@ -248,6 +249,6 @@ export async function handle_patch_project(req: NextRequest, params: { project_u
   })
   await __invalidate_owner_project_caches(auth.owner_id)
 
-  return NextResponse.json(models.msg_response('Project updated successfully!'), { headers: hdrs })
+  return NextResponse.json(models.msg_response('Project updated'), { headers: hdrs })
 
 }

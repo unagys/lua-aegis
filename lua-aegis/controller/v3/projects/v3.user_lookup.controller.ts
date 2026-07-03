@@ -254,7 +254,6 @@ export async function handle_user_get_by_identifier(
 
   return NextResponse.json(
     models.ok_response({
-      success      : true,
       identifier   : { kind: __resolved.kind, raw: params.raw_identifier },
       user_data    : __resolved.user,
       sessions     : __enriched,
@@ -301,7 +300,6 @@ export async function handle_user_shutdown(
   if (__sessions.length === 0) {
     return NextResponse.json(
       models.ok_response({
-        success     : true,
         message     : 'No active sessions',
         terminated  : 0,
         pending     : 0,
@@ -359,7 +357,6 @@ export async function handle_user_shutdown(
 
   return NextResponse.json(
     models.ok_response({
-      success     : __summary.pending === 0,
       message     : __summary.pending === 0
         ? 'All sessions terminated'
         : `${__summary.terminated} terminated, ${__summary.pending} still pending after timeout`,
@@ -419,7 +416,6 @@ export async function handle_user_message(
   if (__sessions.length === 0) {
     return NextResponse.json(
       models.ok_response({
-        success     : true,
         message     : 'No active sessions to message',
         delivered   : 0,
         pending     : 0,
@@ -463,7 +459,6 @@ export async function handle_user_message(
 
   return NextResponse.json(
     models.ok_response({
-      success     : __summary.pending === 0,
       message     : __summary.pending === 0
         ? 'All toasts delivered'
         : `${__summary.delivered} delivered, ${__summary.pending} still pending after timeout`,

@@ -1,4 +1,5 @@
 import { get_supabase }                        from '@core/database/supabase'
+import { decrypt_webhook }                     from '@core/crypto/webhook_cipher'
 import type { project_row,
               project_settings,
               script_row,
@@ -352,7 +353,7 @@ export async function project_exec_logs_wh(project_id: string): Promise<string |
     .maybeSingle()
 
   if (error || !data) return null
-  return (data.settings as Record<string, unknown>)?.exec_logs_wh as string | null ?? null
+  return decrypt_webhook((data.settings as Record<string, unknown>)?.exec_logs_wh as string | null | undefined)
 
 }
 
@@ -371,7 +372,7 @@ export async function project_alert_logs_wh(project_id: string): Promise<string 
     .maybeSingle()
 
   if (error || !data) return null
-  return (data.settings as Record<string, unknown>)?.alert_logs_wh as string | null ?? null
+  return decrypt_webhook((data.settings as Record<string, unknown>)?.alert_logs_wh as string | null | undefined)
 
 }
 

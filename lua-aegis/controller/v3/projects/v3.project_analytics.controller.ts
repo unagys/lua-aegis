@@ -75,7 +75,6 @@ export async function handle_project_analytics(
   }
 
   const __response = {
-    success    : true,
     period     : __period,
     project_id : project.id,
     summary    : {

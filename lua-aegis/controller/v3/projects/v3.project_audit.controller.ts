@@ -75,12 +75,11 @@ export async function handle_project_audit(
   const __rows = (data as __activity_row[] | null) ?? []
 
   return NextResponse.json(
+    // - v1: exec events only (activity table). audit_log table for non-exec events is TODO. - \\
     models.ok_response({
-      success     : true,
       project_id  : project.id,
       events      : __rows,
       next_before : __rows.length === __limit ? __rows[__rows.length - 1].created_at : null,
-      note        : 'v1: exec events only (activity table). audit_log table for non-exec events is TODO.',
     }),
     { status: 200, headers: hdrs },
   )

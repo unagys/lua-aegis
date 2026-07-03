@@ -92,4 +92,4 @@ Hapus/`""`-kan `NEXT_PUBLIC_STATIC_URL`, rebuild, restart → balik same-origin.
 
 ## Sisa (follow-up, opsional)
 - XHR app ke `ads.luaegis.net` masih diblok adblock. Reward ber-Turnstile (kayak `lockr-thanhub`) udah aman: Turnstile keblok → `set_adblock_detected` → panel "Ad Block Detected" (lihat `landing.client.tsx` onerror/timeout). Reward TANPA Turnstile bakal nampil "Network error", bukan panel adblock — fix bersihnya: deteksi adblock client-side pas mount (bait fetch) lalu nampilin panel tanpa nunggu API.
-- `/_s/image` (next/image optimizer) tetap di `ads.*` → gambar bisa keblok. Aset utama (JS/CSS/font) udah pindah; gambar kosmetik, halaman tetap jalan.
+- ~~`/_s/image` (next/image optimizer) tetap di `ads.*` → gambar bisa keblok.~~ **SOLVED** — gambar udah pindah ke `assets.luaegis.net/_cdn/assets` (host netral + edge cache). Lihat `assets-subdomain-deploy.md`.
