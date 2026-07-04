@@ -48,6 +48,11 @@ export const __rl_execute        = { window_ms: 10_000, max: 5  }  // - 5 execut
 // - all three must pass before the controller proceeds.                                                - \\
 export const __rl_execute_script = { window_ms: 10_000, max: 100 } // - 100 attempts / 10s per script (across all sources) - \\
 export const __rl_execute_key    = { window_ms: 10_000, max: 20  } // - 20 attempts / 10s per key prefix (12 chars)         - \\
+// - /keys/check per-IP: mobile CGNAT puts many players behind one IP, and the SDK's home_base       - \\
+// - fallback doubles hits into the same bucket — 5/10s caused mass false "gagal cek" (429). the      - \\
+// - endpoint is read-only + signed + latency-floored, and the per-script/per-key buckets above       - \\
+// - still gate enumeration, so a looser per-IP bucket is safe.                                        - \\
+export const __rl_key_check      = { window_ms: 10_000, max: 30  } // - 30 checks / 10s per-IP (CGNAT-tolerant) - \\
 export const __rl_key_generate   = { window_ms: 60_000, max: 10 }  // - 10 keys / min - \\
 export const __rl_ver_restore    = { window_ms: 60_000, max: 10 }  // - 10 version restores / min per-IP - \\
 export const __rl_api_public     = { window_ms: 60_000, max: 60 }  // - 60 req / min - \\

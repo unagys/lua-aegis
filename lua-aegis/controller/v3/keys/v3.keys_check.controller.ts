@@ -8,7 +8,7 @@ import * as unused_keys              from '@core/database/dal/unused_keys'
 import * as projects                 from '@core/database/dal/projects'
 import { retry_read }                from '@core/database/retry_read'
 import { sdk_verify }                from '@core/security/sdk_hash'
-import { __rl_execute,
+import { __rl_key_check,
          __rl_execute_script,
          __rl_execute_key,
          __key_pattern }             from '@/lib/constants'
@@ -55,8 +55,8 @@ const __min_latency_ms = 30
 export async function handle_keys_check(req: NextRequest): Promise<NextResponse> {
 
   const ip   = middleware.get_client_ip(req)
-  const rl   = rate_limit.check_rate_limit(rate_limit.rl_key_ip('key_check', ip), __rl_execute.window_ms, __rl_execute.max)
-  const hdrs = rate_limit.rate_limit_headers(__rl_execute.max, rl.remaining, rl.reset_ms)
+  const rl   = rate_limit.check_rate_limit(rate_limit.rl_key_ip('key_check', ip), __rl_key_check.window_ms, __rl_key_check.max)
+  const hdrs = rate_limit.rate_limit_headers(__rl_key_check.max, rl.remaining, rl.reset_ms)
 
   if (!rl.allowed) {
     return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })
