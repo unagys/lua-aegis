@@ -4,6 +4,7 @@ import { motion }              from 'motion/react'
 import { WindowsIcon, AppleIcon, MacosIcon, AndroidIcon } from '@/components/marketing/brand_icons'
 import { MARKETING_ANALYTICS, type MarketingStatIcon, type MarketingAnalyticsStat } from '@/lib/marketing_content'
 import { cn }                  from '@/lib/utils'
+import { marketing_asset_url } from '@/lib/marketing_asset_url'
 
 // - section 5 — "see what's running, from every angle" pitch. composition mirrors sections 3 + 4: - \\
 // -   - chart fills the container width.                                                            - \\
@@ -108,14 +109,14 @@ function StatLogoRow({ icons, shape, framed }: { icons: MarketingStatIcon[]; sha
         <span key={icon.src} className="relative size-[18px] shrink-0 sm:size-[22px]" title={icon.alt}>
           {/* - blurred + scaled duplicate behind → colored back-glow, same trick as the dashboard. - */}
           <img
-            src        ={icon.src}
+            src        ={marketing_asset_url(icon.src)}
             alt        =""
             aria-hidden ="true"
             className  ={cn('absolute inset-0 size-full scale-110 object-cover opacity-60 blur-[5px]', radius)}
           />
           {/* - crisp mark. framed → subtle tile so mixed backgrounds read as one set; bare → icon only. - */}
           <span className={cn('relative block size-full overflow-hidden', radius, framed && 'bg-white/[0.06] ring-1 ring-white/10')}>
-            <img src={icon.src} alt={icon.alt} loading="lazy" className="size-full object-cover" />
+            <img src={marketing_asset_url(icon.src)} alt={icon.alt} loading="lazy" className="size-full object-cover" />
           </span>
         </span>
       ))}
