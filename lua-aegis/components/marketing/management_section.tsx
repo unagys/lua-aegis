@@ -2,6 +2,7 @@
 
 import { motion }                from 'motion/react'
 import { MARKETING_MANAGEMENT }  from '@/lib/marketing_content'
+import { public_asset_url }      from '@/lib/public_asset_url'
 
 // - section 3 — "manage every script from one screen" pitch. composition mirrors section 2:    - \\
 // -   - preview (wowtiah.svg) is a single SVG composite that bakes the projects dashboard + the   - \\
@@ -47,7 +48,7 @@ export function MarketingManagementSection() {
           {/* -  fades the top-right corner so the text overlay reads over pure-black bg.              - */}
           {/* -  scroll animation: spring scale + blur + y so the panel "lands" rather than fades.     - */}
           <motion.img
-            src         ={preview.src}
+            src         ={public_asset_url(preview.src)}
             alt         ={preview.alt}
             width       ={preview.width}
             height      ={preview.height}

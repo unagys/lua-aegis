@@ -2,6 +2,7 @@
 
 import { motion }            from 'motion/react'
 import { MARKETING_USERS }   from '@/lib/marketing_content'
+import { public_asset_url }  from '@/lib/public_asset_url'
 
 // - section 4 — "moderate every user from one panel" pitch. mirror of section 3:                - \\
 // -   - preview (section3.png) is a single PNG composite that bakes the users list + the three   - \\
@@ -45,7 +46,7 @@ export function MarketingUsersSection() {
           {/* -  modals baked in. mask fades the top-left corner so the text overlay reads on bg.       - */}
           {/* -  scroll animation: spring scale + blur + y so the panel "lands" rather than fades.       - */}
           <motion.img
-            src         ={preview.src}
+            src         ={public_asset_url(preview.src)}
             alt         ={preview.alt}
             width       ={preview.width}
             height      ={preview.height}

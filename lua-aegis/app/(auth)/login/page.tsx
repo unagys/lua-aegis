@@ -19,6 +19,7 @@ import { TurnstileWidget,
 import { __terms_doc,
          type legal_block,
          type legal_section }            from '@/lib/legal_content'
+import { public_asset_path }             from '@/lib/public_asset_url'
 
 type auth_view = 'auth' | 'check_email' | 'forgot' | 'tos' | 'email_taken'
 
@@ -294,7 +295,7 @@ function LoginPageInner() {
           style={__squircle}
           className="relative isolate shrink-0 w-full h-[32dvh] lg:h-auto lg:w-1/2 rounded-b-[40px] lg:rounded-b-none lg:rounded-tl-[52px] lg:rounded-bl-[52px] overflow-hidden select-none"
         >
-          <Image src="/assets/content/reward.bg.png" alt="" fill priority quality={85} sizes="(min-width: 1024px) 50vw, 100vw" className="object-cover pointer-events-none" />
+          <Image src={public_asset_path('/assets/content/reward.bg.png')} alt="" fill priority quality={85} sizes="(min-width: 1024px) 50vw, 100vw" className="object-cover pointer-events-none" />
           <div className="absolute inset-0 bg-transparent rdark:bg-black/15 pointer-events-none" />
 
           <div className="relative z-10 flex h-full flex-col p-7 sm:p-9 lg:p-12">

@@ -2,6 +2,7 @@
 
 import { motion }                  from 'motion/react'
 import { MARKETING_TELEMETRY }     from '@/lib/marketing_content'
+import { public_asset_url }        from '@/lib/public_asset_url'
 
 // - section 2 — "compose the kick" pitch. composition: preview1.png is the visual canvas (no glass - \\
 // - frame, no bezel — bare image with rounded corners). headline + subhead live as an absolute        - \\
@@ -39,7 +40,7 @@ export function MarketingTelemetrySection() {
           {/* - canvas — enters with spring scale + blur reveal so it feels like the panel "lands"     - */}
           {/* -  rather than just fading in. shadow stays static, framed by the entrance animation.     - */}
           <motion.img
-            src         ={preview.src}
+            src         ={public_asset_url(preview.src)}
             alt         ={preview.alt}
             width       ={preview.width}
             height      ={preview.height}

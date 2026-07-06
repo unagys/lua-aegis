@@ -1,6 +1,11 @@
 import type { NextConfig } from 'next'
 import createMDX            from '@next/mdx'
 import path                 from 'node:path'
+import { readdirSync,
+         statSync,
+         existsSync }       from 'node:fs'
+import { public_asset_path,
+         is_public_image_asset_path } from './lib/public_asset_encoding'
 
 // - L-3 fix: dev origin sourced from env, not hardcoded. prod sets nothing → empty allowlist → no - \\
 // - extra-origin trust ever ships. dev sets NEXT_PUBLIC_DEV_ORIGIN=192.168.1.5 (or whatever LAN IP - \\
@@ -19,11 +24,45 @@ if (__dev_origin_host) __action_origins.push(`${__dev_origin_host}:3000`)
 // - that host is live + serving /_s/static/* with CORS. BUILD-TIME: REBUILD after changing it.          - \\
 const __static_prefix = (process.env.NEXT_PUBLIC_STATIC_URL ?? '').trim().replace(/\/+$/, '')
 
-// - images.path: serve the next/image optimizer from a NEUTRAL host (assets.luaegis.net/_cdn/assets)  - \\
+// - images.path: serve the next/image optimizer from the public CDN host (cdn.luaegis.net/_cdn/assets) - \\
 // - so ad/privacy blockers can't kill images by matching `ads.`, AND so Cloudflare edge-caches the      - \\
 // - optimized bytes near the user. built-in optimizer stays alive (default loader) — only the emitted   - \\
-// - URL is prefixed. EMPTY env = images stay same-origin /_s/image (unchanged). BUILD-TIME: REBUILD.     - \\
-const __assets_prefix = (process.env.NEXT_PUBLIC_ASSETS_URL ?? '').trim().replace(/\/+$/, '')
+// - URL is prefixed. BUILD-TIME: REBUILD after changing the host.                                      - \\
+const __default_assets_prefix = 'https://cdn.luaegis.net'
+const __assets_raw            = (process.env.NEXT_PUBLIC_ASSETS_URL ?? __default_assets_prefix).trim()
+const __assets_prefix         = (__assets_raw || __default_assets_prefix).replace(/\/+$/, '')
+
+/**
+ * @description collect root-relative image paths under public/assets for encoded CDN rewrites
+ * @param {string} dir_abs - absolute directory to scan
+ * @param {string} public_prefix - root-relative prefix matching dir_abs
+ * @returns {string[]}
+ */
+function __collect_public_asset_paths(dir_abs: string, public_prefix: string): string[] {
+
+  if (!existsSync(dir_abs)) return []
+
+  const __paths: string[] = []
+  for (const __entry of readdirSync(dir_abs)) {
+    const __abs = path.join(dir_abs, __entry)
+    const __rel = `${public_prefix}/${__entry}`
+    const __stat = statSync(__abs)
+    if (__stat.isDirectory()) {
+      __paths.push(...__collect_public_asset_paths(__abs, __rel))
+      continue
+    }
+    if (__stat.isFile() && is_public_image_asset_path(__rel)) __paths.push(__rel)
+  }
+
+  return __paths.sort((a, b) => a.localeCompare(b))
+
+}
+
+const __encoded_asset_rewrites = __collect_public_asset_paths(path.join(__dirname, 'public', 'assets'), '/assets')
+  .map(source => ({
+    source     : public_asset_path(source),
+    destination: source,
+  }))
 
 const config: NextConfig = {
   // - cross-origin asset host (when set): emit absolute /_s/static URLs at static.luaegis.net.        - \\
@@ -117,11 +156,17 @@ const config: NextConfig = {
       }],
     }]
   },
+  async rewrites() {
+
+    return {
+      beforeFiles: __encoded_asset_rewrites,
+    }
+
+  },
   images: {
-    // - when NEXT_PUBLIC_ASSETS_URL is set, emit optimizer URLs at assets.luaegis.net/_cdn/assets?url=... - \\
-    // - (host netral + CDN-look path). nginx on that host rewrites /_cdn/assets → /_next/image → app.       - \\
-    // - empty = same-origin /_s/image (default). the literal has no /_next/ so the stealth sed skips it.     - \\
-    ...(__assets_prefix ? { path: `${__assets_prefix}/_cdn/assets` } : {}),
+    // - emit optimizer URLs at cdn.luaegis.net/_cdn/assets?url=... (CDN host + CDN-look path). nginx on - \\
+    // - that host rewrites /_cdn/assets → /_next/image → app. the literal has no /_next/ so stealth sed skips it. - \\
+    path: `${__assets_prefix}/_cdn/assets`,
     // - AVIF ~20-30% smaller than WebP → fewer bytes → faster load; falls back to WebP then original. - \\
     formats        : ['image/avif', 'image/webp'],
     // - floor cache 31 days: browser + CF edge hold the optimized image long, revalidations rare. remote - \\
@@ -129,6 +174,7 @@ const config: NextConfig = {
     minimumCacheTTL: 2678400,
     remotePatterns: [
       { protocol: 'https', hostname: 'cdn.discordapp.com'    },
+      { protocol: 'https', hostname: 'cdn.luaegis.net'        },
       // - Roblox thumbnail CDN is load-balanced across t0..t7.rbxcdn.com (and tr.rbxcdn.com); - \\
       // - wildcard covers all current + future subdomains under rbxcdn.com.                    - \\
       { protocol: 'https', hostname: '**.rbxcdn.com'         },

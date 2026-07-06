@@ -10,6 +10,7 @@ import { Input }  from '@hui-component/input'
 import { Switch } from '@hui-component/switch'
 import { Button } from '@hui-component/button'
 import { cn }     from '@/lib/utils'
+import { public_asset_url } from '@/lib/public_asset_url'
 import { AltArrowDown,
          Calendar,
          CheckCircle,
@@ -200,7 +201,7 @@ function AccessBody() {
               {/* identity row */}
               <div className="flex items-center gap-2.5 rounded-xl border border-separator bg-foreground/[0.04] px-3 py-2.5">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src="/assets/synccodeuploadedcontent/imgb.png" alt="" className="h-8 w-8 shrink-0 rounded-lg object-cover" aria-hidden />
+                <img src={public_asset_url('/assets/synccodeuploadedcontent/imgb.png')} alt="" className="h-8 w-8 shrink-0 rounded-lg object-cover" aria-hidden />
                 <div className="flex min-w-0 flex-1 flex-col gap-1">
                   <p className="truncate text-[13px] leading-tight text-foreground/85">Atomic Hub</p>
                   <span className="inline-flex items-center gap-1 text-[10px] text-emerald-400/85">

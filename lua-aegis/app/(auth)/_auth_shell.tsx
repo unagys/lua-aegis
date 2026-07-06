@@ -10,6 +10,7 @@ import { motion, AnimatePresence, useReducedMotion,
 import { ArrowRight, Eye, EyeClosed, LockPassword } from '@solar-icons/react'
 import { Input, Label }       from '@heroui/react'
 import { AegisLogo }          from '@/components/icons/aegis_logo'
+import { public_asset_path }  from '@/lib/public_asset_url'
 
 const __page      = 'bg-white rdark:bg-[#0e0e0e]'
 const __t_head    = 'text-[#1b1b1b] rdark:text-white'
@@ -51,7 +52,7 @@ export function AuthShell({ children }: { children: React.ReactNode }) {
       <div className="flex h-full w-full flex-col lg:flex-row-reverse">
 
         <section style={__squircle} className="relative isolate shrink-0 w-full h-[32dvh] lg:h-auto lg:w-1/2 rounded-b-[40px] lg:rounded-b-none lg:rounded-tl-[52px] lg:rounded-bl-[52px] overflow-hidden select-none">
-          <Image src="/assets/content/reward.bg.png" alt="" fill priority quality={85} sizes="(min-width: 1024px) 50vw, 100vw" className="object-cover pointer-events-none" />
+          <Image src={public_asset_path('/assets/content/reward.bg.png')} alt="" fill priority quality={85} sizes="(min-width: 1024px) 50vw, 100vw" className="object-cover pointer-events-none" />
           <div className="absolute inset-0 bg-transparent rdark:bg-black/15 pointer-events-none" />
           <div className="relative z-10 flex h-full flex-col p-7 sm:p-9 lg:p-12">
             <motion.div {...rise(0.1)} className="flex items-center gap-3" style={__photo_shadow}>

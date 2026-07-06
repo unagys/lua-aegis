@@ -7,6 +7,7 @@ import { cn, csrf_fetch }               from '@/lib/utils'
 import { useSettingsContext }            from '../_context'
 import { fmt_date, get_plan_chip_color } from '../_shared'
 import { plan_label }                    from '@/lib/plan_limits'
+import { public_asset_url }              from '@/lib/public_asset_url'
 
 import { Button, LoadingButton }         from '@hui-component/button'
 import { Card }                          from '@hui-component/card'
@@ -24,10 +25,10 @@ import type { account_detail, account_plan } from '@/models'
 // - asset filenames in /public/assets/plan/ don't have the underscore (`proplus.png`, not `pro_plus.png`); - \\
 // - `free` has no asset. central mapping keeps the row + future surfaces consistent.                       - \\
 const __plan_asset: Partial<Record<account_plan, string>> = {
-  starter : '/assets/plan/starter.png',
-  pro     : '/assets/plan/pro.png',
-  pro_plus: '/assets/plan/proplus.png',
-  max     : '/assets/plan/max.png',
+  starter : public_asset_url('/assets/plan/starter.png'),
+  pro     : public_asset_url('/assets/plan/pro.png'),
+  pro_plus: public_asset_url('/assets/plan/proplus.png'),
+  max     : public_asset_url('/assets/plan/max.png'),
 }
 
 // - extend membership window: 3 days before expiry. mirrors __EXTEND_WINDOW_DAYS in the redeem    - \\

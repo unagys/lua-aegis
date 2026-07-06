@@ -7,6 +7,7 @@
 
 import { discord_avatar_url } from '@/lib/discord_avatar'
 import { env }                from '@/lib/env'
+import { public_asset_url }   from '@/lib/public_asset_url'
 
 // - number of default template images shipped under public/assets/avatar/template/{1..N}.png. bump     - \\
 // - this when adding more templates so the deterministic picker spreads accounts across all of them.    - \\
@@ -32,15 +33,13 @@ function __stable_hash(value: string): number {
  * @description deterministic default-avatar path for an account — picks one of the shipped template
  *   images by hashing the account id, so the choice is stable per account and spread across the set.
  * @param {string} account_id - account UUID
- * @returns {string} root-relative asset path
+ * @returns {string} default avatar url
  */
 export function default_avatar_url(account_id: string): string {
 
   const __n    = (__stable_hash(account_id) % __avatar_template_count) + 1
   const __path = `/assets/avatar/template/${__n}.png`
-  // - absolute cdn url when the public bucket + custom domain are configured (prod), else relative   - \\
-  // - so dev serves the templates straight from the app's /public.                                    - \\
-  return env.r2_public_url ? `${env.r2_public_url}${__path}` : __path
+  return env.r2_public_url ? `${env.r2_public_url}${__path}` : public_asset_url(__path)
 
 }
 

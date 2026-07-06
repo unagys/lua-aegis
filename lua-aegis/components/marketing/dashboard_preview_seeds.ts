@@ -4,6 +4,7 @@
 // - Users page's avatar sweep skips them (no network from the inert preview).                        - \\
 import type { proj_users_item, proj_user_entry } from '@/models'
 import type { rewards_response, reward_item_api, reward_checkpoint, reward_settings, reward_chart_day } from '@/models'
+import { public_asset_url }                      from '@/lib/public_asset_url'
 
 const __min_s = 60
 const __hr_s  = 3_600
@@ -28,10 +29,10 @@ function __gen_discord_id(): string {
 
 // - profile pictures shipped in /public/assets/marketing/pfp, cycled across rows. - \\
 const __pfps = [
-  '/assets/marketing/pfp/1.example.jpeg',
-  '/assets/marketing/pfp/2.example.jpeg',
-  '/assets/marketing/pfp/3.example.jpeg',
-  '/assets/marketing/pfp/4.example.jpg',
+  public_asset_url('/assets/marketing/pfp/1.example.jpeg'),
+  public_asset_url('/assets/marketing/pfp/2.example.jpeg'),
+  public_asset_url('/assets/marketing/pfp/3.example.jpeg'),
+  public_asset_url('/assets/marketing/pfp/4.example.jpg'),
 ]
 
 interface preview_user_opts {

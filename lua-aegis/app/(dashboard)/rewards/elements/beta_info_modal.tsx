@@ -6,6 +6,7 @@ import { Modal as HuiModal,
          useOverlayState }                from '@hui-component/modal'
 import { Button }                         from '@hui-component/button'
 import { Xmark }                          from '@gravity-ui/icons'
+import { public_asset_path }              from '@/lib/public_asset_url'
 
 // - beta-info modal · auto-opens on first /rewards visit, dismissal persisted to localStorage so   - \\
 // - returning users aren't nagged. HuiModal direct + liquid-glass-border + frosted-glass close.     - \\
@@ -102,7 +103,7 @@ export function RewardsBetaInfoModal({ state }: { state: ReturnType<typeof useOv
             {/* !!! banner · edge-to-edge, top corners ride the dialog's outer squircle, bottom flat !!! */}
             <div className="relative w-full aspect-[1740/812] overflow-hidden bg-default-soft shrink-0">
               <Image
-                src      ="/assets/rewards/asiangothic.png"
+                src      ={public_asset_path('/assets/rewards/asiangothic.png')}
                 alt      ="Rewards system · beta"
                 fill
                 sizes    ="(max-width: 480px) 100vw, 440px"

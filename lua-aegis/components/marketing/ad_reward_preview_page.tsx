@@ -14,6 +14,7 @@ import { Table }                                from '@hui-component/table'
 import { Chip }                                 from '@hui-component/chip'
 import { Button }                               from '@hui-component/button'
 import { AegisLogo }                            from '@/components/icons/aegis_logo'
+import { public_asset_path }                    from '@/lib/public_asset_url'
 
 // - tokens mirror landing.client.tsx; kept local so marketing doesn't reach into the ad-reward route. - \\
 const __t_head  = 'text-[#1b1b1b] rdark:text-white'
@@ -239,7 +240,7 @@ export function AdRewardPreviewPage() {
         className="relative isolate h-full w-1/2 shrink-0 select-none overflow-hidden rounded-tr-[52px] rounded-br-[52px]"
       >
         {/* the painting slot is ~half of the design card, scaled down — so a fixed hint, not 50vw. */}
-        <Image src="/assets/content/reward.bg.png" alt="" fill sizes="(min-width: 1024px) 460px, 45vw" className="pointer-events-none object-cover" />
+        <Image src={public_asset_path('/assets/content/reward.bg.png')} alt="" fill sizes="(min-width: 1024px) 460px, 45vw" className="pointer-events-none object-cover" />
         <div className="pointer-events-none absolute inset-0 bg-black/15" />
 
         <div className="relative z-10 flex h-full flex-col p-12">

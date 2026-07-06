@@ -18,6 +18,7 @@ import { AegisLogo } from '@/components/icons/aegis_logo'
 import { DiscordLogo } from '@/components/icons/discord_logo'
 import { ThemeToggle } from './_theme_toggle'
 import { discord_avatar_url, normalise_discord_avatar } from '@/lib/discord_avatar'
+import { public_asset_path, public_asset_url } from '@/lib/public_asset_url'
 
 // - public /r/<slug> — key management surface for the visitor. shows the reward header  - \\
 // - with a START button and a list of keys this visitor has earned for this reward.       - \\
@@ -137,14 +138,14 @@ const __squircle: React.CSSProperties = { cornerShape: 'squircle' } as React.CSS
 // - provider name → reward-icon asset path. mirrors the table in app/(dashboard)/rewards/page.tsx - \\
 // - unknown providers fall through to null and the icon isn't rendered (text-only).                - \\
 const __provider_icons: Record<string, string> = {
-  'Linkvertise': '/assets/rewards/linkvertise.reward.png',
-  'Work.ink'   : '/assets/rewards/workink.reward.png',
-  'Lootlabs'   : '/assets/rewards/lootlabs.reward.png',
-  'Lockr.so'   : '/assets/rewards/lockr.reward.png',
-  'Shrtfly'    : '/assets/rewards/shrtfly.reward.png',
-  'ShrinkEarn' : '/assets/rewards/shrinkearn.reward.png',
-  'Rinku.pro'  : '/assets/rewards/rinkupro.reward.png',
-  'BstShrt'    : '/assets/rewards/bstshrt.png',
+  'Linkvertise': public_asset_url('/assets/rewards/linkvertise.reward.png'),
+  'Work.ink'   : public_asset_url('/assets/rewards/workink.reward.png'),
+  'Lootlabs'   : public_asset_url('/assets/rewards/lootlabs.reward.png'),
+  'Lockr.so'   : public_asset_url('/assets/rewards/lockr.reward.png'),
+  'Shrtfly'    : public_asset_url('/assets/rewards/shrtfly.reward.png'),
+  'ShrinkEarn' : public_asset_url('/assets/rewards/shrinkearn.reward.png'),
+  'Rinku.pro'  : public_asset_url('/assets/rewards/rinkupro.reward.png'),
+  'BstShrt'    : public_asset_url('/assets/rewards/bstshrt.png'),
 }
 
 function fmt_remaining(seconds: number): string {
@@ -1325,7 +1326,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
         >
           {/* the painting is the LCP element; next/image ships it as webp/avif. */}
           <Image
-            src="/assets/content/reward.bg.png"
+            src={public_asset_path('/assets/content/reward.bg.png')}
             alt=""
             fill
             priority

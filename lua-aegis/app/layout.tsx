@@ -10,6 +10,7 @@ import { ChunkRecoveryListener } from '@/components/system/chunk_recovery_listen
 import { ThemeProvider }      from '@/components/layout/theme'
 import { __THEME_COOKIE,
          parse_theme_pref }   from '@/lib/theme_cookie'
+import { public_asset_url }   from '@/lib/public_asset_url'
 import { get_session_user }   from '@core/security/session'
 import './globals.css'
 
@@ -41,8 +42,8 @@ const __font = localFont({
   display : 'swap',
 })
 
-const __og_image = '/assets/content/imgbysyntiah.png'
-const __icon     = '/assets/synccodeuploadedcontent/imgb.png'
+const __og_image = public_asset_url('/assets/content/imgbysyntiah.png')
+const __icon     = public_asset_url('/assets/synccodeuploadedcontent/imgb.png')
 const __desc     = "Your #1 Roblox Script Whitelister. Keep your script protected from crackers, leaks, and unauthorized users."
 
 export const metadata: Metadata = {

@@ -26,6 +26,7 @@ import { Gift,
          PenNewSquare,
          Hourglass }             from '@solar-icons/react'
 import { cn, csrf_fetch }             from '@/lib/utils'
+import { public_asset_path }          from '@/lib/public_asset_url'
 import { toast }                     from '@hui-component/toast'
 import { Card }                      from '@hui-component/card'
 import { Button }                    from '@hui-component/button'
@@ -115,16 +116,16 @@ const __pie_browser_colors= ['#3b82f6', '#e879f9', '#f59e0b', '#06b6d4', '#6b728
 // - neutral gray placeholder instead of mistakenly showing the Linkvertise icon.                - \\
 
 const __provider_icons: Record<string, string> = {
-  'Linkvertise': '/assets/rewards/linkvertise.reward.png',
-  'Work.ink'   : '/assets/rewards/workink.reward.png',
-  'Lootlabs'   : '/assets/rewards/lootlabs.reward.png',
-  'Lockr.so'   : '/assets/rewards/lockr.reward.png',
-  'Shrtfly'    : '/assets/rewards/shrtfly.reward.png',
-  'ShortJambo' : '/assets/rewards/shortjambo.reward.png',
-  'Cuty.io'    : '/assets/rewards/cutyio.reward.png',
-  'ShrinkEarn' : '/assets/rewards/shrinkearn.reward.png',
-  'Rinku.pro'  : '/assets/rewards/rinkupro.reward.png',
-  'BstShrt'    : '/assets/rewards/bstshrt.png',
+  'Linkvertise': public_asset_path('/assets/rewards/linkvertise.reward.png'),
+  'Work.ink'   : public_asset_path('/assets/rewards/workink.reward.png'),
+  'Lootlabs'   : public_asset_path('/assets/rewards/lootlabs.reward.png'),
+  'Lockr.so'   : public_asset_path('/assets/rewards/lockr.reward.png'),
+  'Shrtfly'    : public_asset_path('/assets/rewards/shrtfly.reward.png'),
+  'ShortJambo' : public_asset_path('/assets/rewards/shortjambo.reward.png'),
+  'Cuty.io'    : public_asset_path('/assets/rewards/cutyio.reward.png'),
+  'ShrinkEarn' : public_asset_path('/assets/rewards/shrinkearn.reward.png'),
+  'Rinku.pro'  : public_asset_path('/assets/rewards/rinkupro.reward.png'),
+  'BstShrt'    : public_asset_path('/assets/rewards/bstshrt.png'),
 }
 
 // !!! BROWSER OPTIONS !!! \\

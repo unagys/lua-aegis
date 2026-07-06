@@ -4534,9 +4534,21 @@ lua_aegis.bootstrapper.steps = {
             return true
         end
 
+        -- - origin-host variant of /pl buat attempt terakhir kalau relay-nya flaky. - \\
+        local __cdn_url_origin = __sealed_base_url .. '/api/v9/pl?s=' .. __cdn_s_param
+
         ctx.cdn_done = false
         local function __cdn_fetch()
-            local __blob, __err = lua_aegis.http.get_raw(ctx.cdn_url, ctx.cdn_headers)
+            -- - retry relay → origin biar relay blip ga langsung script_fetch_failed. side-thread jadi - \\
+            -- - retry ga nge-block; 2 attempt cukup di dalam budget join 25s (relay-down fail cepat).  - \\
+            local __blob, __err
+            for __try = 1, 2 do
+                local __u = (__try >= 2) and __cdn_url_origin or ctx.cdn_url
+                __blob, __err = lua_aegis.http.get_raw(__u, ctx.cdn_headers)
+                if __blob then break end
+                if stdlib.tostring(__err or ''):sub(1, 2) == '! ' then break end
+                if __try < 2 then task.wait(0.3) end
+            end
             ctx.cdn_blob  = __blob
             ctx.cdn_error = __err
             ctx.cdn_done  = true
@@ -4876,10 +4888,21 @@ lua_aegis.bootstrapper.steps = {
         -- - step 3: /v9/start — request and response both AK1+envelope wrapped with session_envelope_key - \
         lua_aegis.dev.section('STEP 3 — /api/v9/auth/start')
         lua_aegis.dev.log('start', string.format('GET %s/api/v9/auth/start/%s?t=...&i=...', __resolved_base_url, ctx.session_id))
-        local start_response, start_error = lua_aegis.http.get_v9(string.format(
-            '%s/api/v9/auth/start/%s?t=%s&i=%s',
-            __resolved_base_url, ctx.session_id, ctx.auth_token, ctx.encrypted_session_info
-        ), user_key, ctx.session_envelope_key)
+        -- - bounded retry mirror /init: 1 blip WiFi / edge / relay-restart ga langsung nge-kick        - \\
+        -- - 'Connection Failed'. attempt ke-3 fallback ke sealed ORIGIN (session ada di Supabase shared - \\
+        -- - table → origin bisa baca session yang dibikin /init di node manapun). '! <code>' definitif  - \\
+        -- - (incl OUTDATED_LOADER) break early → di-handle di bawah, ga buang retry.                    - \\
+        local start_response, start_error
+        for __try = 1, 3 do
+            local __base = (__try >= 3) and __sealed_base_url or __resolved_base_url
+            start_response, start_error = lua_aegis.http.get_v9(string.format(
+                '%s/api/v9/auth/start/%s?t=%s&i=%s',
+                __base, ctx.session_id, ctx.auth_token, ctx.encrypted_session_info
+            ), user_key, ctx.session_envelope_key)
+            if start_response then break end
+            if stdlib.tostring(start_error or ''):sub(1, 2) == '! ' then break end
+            if __try < 3 then task.wait(0.4 * __try) end
+        end
 
         if not start_response then
             local __start_err = stdlib.tostring(start_error or '')

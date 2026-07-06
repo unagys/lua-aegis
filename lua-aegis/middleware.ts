@@ -526,8 +526,7 @@ function apply_security_headers(res: NextResponse, nonce: string, pathname: stri
   // - empty in dev / when same-origin → contributes nothing (no behaviour change).                        - \\
   const __static_origin = (() => { try { return env.static_url ? new URL(env.static_url).origin : '' } catch { return '' } })()
   const __static_src    = __static_origin ? ' ' + __static_origin : ''
-  // - image host (images.path). when NEXT_PUBLIC_ASSETS_URL is set, next/image loads cross-origin from  - \\
-  // - assets.luaegis.net/_cdn/assets, so its origin must be allowed in img-src. empty → contributes none. - \\
+  // - image host (images.path + raw /assets). next/image and raw public assets load from cdn.luaegis.net. - \\
   const __assets_origin = (() => { try { return env.assets_url ? new URL(env.assets_url).origin : '' } catch { return '' } })()
   const __assets_src    = __assets_origin ? ' ' + __assets_origin : ''
   res.headers.set('Content-Security-Policy',

@@ -12,6 +12,7 @@
 import { createElement }         from 'react'
 import { render }                from '@react-email/render'
 import { env }                   from '@/lib/env'
+import { public_asset_url }      from '@/lib/public_asset_url'
 import { AuthEmail,
          type auth_email_props } from './auth_email.template'
 
@@ -25,16 +26,13 @@ interface send_args {
 }
 
 /**
- * @description resolve a public asset url (painting / logo) reachable by the recipient's email-image
- *   proxy. prod uses env.app_url (self-host friendly); dev falls back to the live public origin, since a
- *   LAN url (192.168.x) would render as a broken image in the inbox.
+ * @description resolve a public asset url (painting / logo) reachable by the recipient's email-image proxy
  * @param {string} path - absolute asset path under /public (e.g. '/assets/brand/aegis_logo.png')
  * @returns {string}
  */
 function __asset_url(path: string): string {
 
-  const origin = env.is_production ? env.app_url.replace(/\/+$/, '') : 'https://luaegis.net'
-  return `${origin}${path}`
+  return public_asset_url(path)
 
 }
 

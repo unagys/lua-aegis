@@ -7,6 +7,7 @@ import { Modal as HuiModal,
          useOverlayState }                from '@hui-component/modal'
 import { Button }                         from '@hui-component/button'
 import { Xmark }                          from '@gravity-ui/icons'
+import { public_asset_path }              from '@/lib/public_asset_url'
 
 // - account-expired / read-only modal · mirrors RewardsBetaInfoModal (edge-to-edge banner inside a   - \\
 // - SquircleDialog). the server already rejects every write — this just explains why + points to     - \\
@@ -90,7 +91,7 @@ export function ExpiredAccountModal({ read_only }: { read_only: boolean }) {
             {/* !!! banner · edge-to-edge !!! */}
             <div className="relative w-full aspect-[1740/812] overflow-hidden bg-default-soft shrink-0">
               <Image
-                src      ="/assets/accounts/banner.expiry.png"
+                src      ={public_asset_path('/assets/accounts/banner.expiry.png')}
                 alt      ="Plan expired"
                 fill
                 sizes    ="(max-width: 480px) 100vw, 440px"

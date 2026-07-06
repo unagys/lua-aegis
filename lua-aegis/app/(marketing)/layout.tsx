@@ -2,6 +2,7 @@ import type { Metadata }            from 'next'
 import localFont                    from 'next/font/local'
 import { SmoothScrollProvider }     from '@/components/marketing/smooth_scroll_provider'
 import { MarketingNavbar }          from '@/components/marketing/navbar'
+import { public_asset_url }         from '@/lib/public_asset_url'
 
 // TODO: Cache Components adoption. Refactor this route so this opt-out can be removed.
 // See: https://nextjs.org/docs/app/guides/migrating-to-cache-components
@@ -24,8 +25,8 @@ export const instant = false;
 // - OG image dimensions follow the source PNG (870×406). social platforms scale to fit; the explicit width   - \\
 // -  / height saves them an image fetch when generating the card.                                              - \\
 
-const __og_image = '/assets/content/imgbysyntiah.png'
-const __icon     = '/assets/synccodeuploadedcontent/imgb.png'
+const __og_image = public_asset_url('/assets/content/imgbysyntiah.png')
+const __icon     = public_asset_url('/assets/synccodeuploadedcontent/imgb.png')
 const __title    = 'Lua Aegis - Your #1 Script Whitelister'
 const __desc     = "Your #1 Roblox Script Whitelister. Keep your script protected from crackers, leaks, and unauthorized users."
 

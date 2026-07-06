@@ -7,6 +7,7 @@
 import Image                          from 'next/image'
 import { useEffect, useRef, useState } from 'react'
 import { Skeleton }                   from '@hui-component/skeleton'
+import { public_asset_path }          from '@/lib/public_asset_url'
 
 interface props {
   src       : string
@@ -50,7 +51,7 @@ export function DocsImage({ src, alt, width, height, className }: props) {
         />
       )}
       <Image
-        src       ={src}
+        src       ={public_asset_path(src)}
         alt       ={alt}
         width     ={width}
         height    ={height}

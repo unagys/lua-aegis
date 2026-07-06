@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowRight }                  from '@solar-icons/react'
 import { MARKETING_HERO }              from '@/lib/marketing_content'
 import { MarketingHeroBackground }     from '@/components/marketing/hero_background'
+import { public_asset_url }            from '@/lib/public_asset_url'
 import dynamic                         from 'next/dynamic'
 
 // - hero, cinematic & dramatic edition.                                                            - \\
@@ -49,7 +50,7 @@ function PreviewPoster() {
 
   return (
     <img
-      src       ="/assets/content/preview_poster.jpg"
+      src       ={public_asset_url('/assets/content/preview_poster.jpg')}
       alt       ="Lua Aegis dashboard preview"
       width     ={1920}
       height    ={1174}
