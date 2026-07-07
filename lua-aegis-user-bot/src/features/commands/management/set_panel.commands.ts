@@ -24,8 +24,39 @@ const __max_loader_bytes = 64 * 1024  // - 64KB cap. tame source files; rejects 
 const __fetch_timeout_ms = 10_000
 
 /**
+ * @description decode an uploaded loader buffer to source text. handles the encodings editors
+ *   actually emit — UTF-16 LE/BE ("Unicode" saves) and a UTF-8 BOM — and rejects compiled Lua
+ *   bytecode. mirrors the dashboard script-upload path so a file that uploads there uploads here.
+ * @param {Buffer} buf - raw attachment bytes
+ * @returns {string} decoded, BOM-stripped source text
+ */
+function __decode_loader_source(buf: Buffer): string {
+
+  // - compiled Lua bytecode starts with 0x1B — we only serve plain source. -\\
+  if (buf.length > 0 && buf[0] === 0x1B) {
+    throw new Error('loader file is compiled Lua bytecode — upload plain Lua / Luau source instead')
+  }
+
+  // - UTF-16 from "Unicode"/"Unicode big endian" saves (e.g. Notepad): FF FE = LE, FE FF = BE. -\\
+  if (buf.length >= 2 && buf[0] === 0xFF && buf[1] === 0xFE) {
+    return new TextDecoder('utf-16le').decode(buf).replace(/^\uFEFF/, '')
+  }
+  if (buf.length >= 2 && buf[0] === 0xFE && buf[1] === 0xFF) {
+    return new TextDecoder('utf-16be').decode(buf).replace(/^\uFEFF/, '')
+  }
+
+  // - plain UTF-8. fatal so real binary still fails, but the message names the actual fix. -\\
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buf).replace(/^\uFEFF/, '')
+  } catch {
+    throw new Error('loader file is not valid UTF-8 — re-save it as UTF-8 (renaming the file won\'t help)')
+  }
+
+}
+
+/**
  * @description fetch an attachment URL with a hard timeout. throws on non-2xx, > __max_loader_bytes,
- *   or non-UTF-8 content. returns the decoded source text.
+ *   or undecodable content. returns the decoded source text.
  * @param {Attachment} attachment
  * @returns {Promise<string>}
  */
@@ -51,12 +82,8 @@ async function __download_loader(attachment: Attachment): Promise<string> {
     throw new Error(`loader file too large (${__buf.length} bytes; max ${__max_loader_bytes})`)
   }
 
-  // - validate UTF-8: round-trip via TextDecoder with fatal:true so binary attachments throw. -\\
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(__buf)
-  } catch {
-    throw new Error('loader file is not valid UTF-8 — upload a plain Lua / Luau source file')
-  }
+  // - decode: handles UTF-16/BOM, rejects bytecode, throws on genuine binary. -\\
+  return __decode_loader_source(__buf)
 
 }
 
