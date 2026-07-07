@@ -155,6 +155,12 @@ const config: NextConfig = {
           ? 'no-store, no-cache, must-revalidate, max-age=0'
           : 'public, max-age=3600, must-revalidate',
       }],
+    }, {
+      // - fonts (unlike <img>) are ALWAYS fetched in CORS mode by the browser when cross-origin, even   - \\
+      // - without a crossorigin attribute — so the goth @font-face cuts served from assets.luaegis.net  - \\
+      // - 404-silently-fail as a CORS error without this. public brand assets, so '*' is safe (no auth). - \\
+      source : '/assets/:path*',
+      headers: [{ key: 'Access-Control-Allow-Origin', value: '*' }],
     }]
   },
   async rewrites() {
