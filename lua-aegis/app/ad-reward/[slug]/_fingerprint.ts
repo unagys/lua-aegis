@@ -681,9 +681,9 @@ async function __detect_extension_presence(): Promise<{ extensions_present: bool
 
     // - kicked off HERE so the round-trips overlap the ~540 ms cosmetic poll below → near-zero added   - \\
     // - latency for the non-blocked majority. verdicts awaited after the poll. both probes hit the SAME - \\
-    // - real served ad-keyword file (public/pagead/adframe/show_ads_ad_banner.js): a non-blocked user   - \\
+    // - real served ad-keyword file (public/pagead/adframe/a7f3c1e29b4d.js): a non-blocked user         - \\
     // - gets a clean 200 round-trip + the flag sets; a blocker drops it by URL pattern.                  - \\
-    const __bait_path  = '/pagead/adframe/show_ads_ad_banner.js'
+    const __bait_path  = '/pagead/adframe/a7f3c1e29b4d.js'
     const __net_bait_p = __net_probe(__bait_path)                                   // - ad-keyword path · filter-list bait - \\
 
     // - bait JS *file* · stronger than the fetch probe: the served script sets window.__azk1 when it    - \\

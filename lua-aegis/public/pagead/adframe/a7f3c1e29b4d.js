@@ -1,0 +1,1 @@
+!function(w,d){try{var s=w.__gaf||(w.__gaf={q:[],slot:"adframe",rev:"73",t:+new Date});s.q.push(["show_ads",(d.currentScript&&d.currentScript.src)||"",+new Date]);var k=["_","_","a","z","k","1"].join(""),n=+w[k]||0;w[k]=n+1;var g=w.google_ad_status;if(g==null)w.google_ad_status=1}catch(e){}}(window,document);
