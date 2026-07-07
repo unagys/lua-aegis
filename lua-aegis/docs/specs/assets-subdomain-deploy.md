@@ -1,5 +1,9 @@
 # assets.luaegis.net — neutral image host (anti-adblock + edge cache)
 
+> ## ⚠️ Update 2026-07-07 — optimizer path pindah ke `/_s/image`
+> Gerbang `/_cdn/assets` DIBATALKAN. Dia butuh nginx `rewrite /_cdn/assets → optimizer` yang gak pernah kepasang di `assets.luaegis.net` → `?url=...` selalu **404**.
+> `images.path` sekarang nunjuk langsung ke **`/_s/image`** — itu route optimizer app yang ASLI (stealth-rename dari `/_next/image`) dan UDAH ke-proxy di `assets.luaegis.net` (return 200 image/avif tanpa tambahan nginx apa pun). Jadi **STEP nginx `location /_cdn/assets` + Cache Rule `/_cdn/assets*` di bawah gak dipake lagi** — ganti target Cache Rule (kalau mau edge-cache optimizer) ke path `/_s/image`. Raw `location /assets/` TETAP wajib. Sisa isi dokumen ini biarin sebagai konteks histori.
+
 ## Kenapa
 
 `next/image` optimizer di-serve dari `/_s/image` (stealth-rename dari `/_next/image`), masih same-origin di `ads.luaegis.net`. Dua masalah:
