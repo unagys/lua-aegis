@@ -191,6 +191,10 @@ const config: NextConfig = {
     // - floor cache 31 days: browser + CF edge hold the optimized image long, revalidations rare. remote - \\
     // - avatars that change stay correct (their url param changes → new cache key). BUILD-TIME.            - \\
     minimumCacheTTL: 2678400,
+    // - default imageSizes + the exact widths lib/discord_avatar.ts requests (512 avatar, 600/1024   - \\
+    // - banner) — the optimizer 400s on any `w` not in this list, so proxied Discord avatars/banners   - \\
+    // - need their sizes present here. BUILD-TIME: REBUILD after changing this list.                   - \\
+    imageSizes: [16, 32, 48, 64, 96, 128, 256, 384, 512, 600, 1024],
     remotePatterns: [
       { protocol: 'https', hostname: 'cdn.discordapp.com'    },
       { protocol: 'https', hostname: 'assets.luaegis.net'     },

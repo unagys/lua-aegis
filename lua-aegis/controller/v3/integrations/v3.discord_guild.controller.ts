@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse }          from 'next/server'
 import * as jose                              from 'jose'
-import { discord_guild_icon_url }             from '@/lib/discord_avatar'
+import { discord_guild_icon_url,
+         discord_avatar_url,
+         discord_user_banner_url,
+         discord_guild_member_avatar_url,
+         discord_guild_member_banner_url }    from '@/lib/discord_avatar'
 import * as rate_limit                        from '@core/security/rateLimit'
 import * as middleware                        from '@core/security/requestGuard'
 import * as models                            from '@/models'
@@ -84,17 +88,17 @@ export async function handle_guild_detail(req: NextRequest, guild_id: string): P
   // - has_custom_* tracks "user has set a per-guild override" (drives the Reset affordance in UI). - \\
   // - `a_`-prefixed hashes are animated GIFs; everything else is png.                              - \\
   const bot_user_id = bot_member?.user_id ?? bot_user?.id ?? null
-  const guild_avatar_url = bot_member?.avatar && bot_user_id
-    ? `https://cdn.discordapp.com/guilds/${guild_id}/users/${bot_user_id}/avatars/${bot_member.avatar}.${bot_member.avatar.startsWith('a_') ? 'gif' : 'png'}?size=128`
+  const guild_avatar_url = bot_user_id
+    ? discord_guild_member_avatar_url(guild_id, bot_user_id, bot_member?.avatar ?? null)
     : null
-  const guild_banner_url = bot_member?.banner && bot_user_id
-    ? `https://cdn.discordapp.com/guilds/${guild_id}/users/${bot_user_id}/banners/${bot_member.banner}.${bot_member.banner.startsWith('a_') ? 'gif' : 'png'}?size=600`
+  const guild_banner_url = bot_user_id
+    ? discord_guild_member_banner_url(guild_id, bot_user_id, bot_member?.banner ?? null)
     : null
   const global_avatar_url = bot_user?.avatar
-    ? `https://cdn.discordapp.com/avatars/${bot_user.id}/${bot_user.avatar}.${bot_user.avatar.startsWith('a_') ? 'gif' : 'png'}?size=128`
+    ? discord_avatar_url(bot_user.id, bot_user.avatar, 128)
     : null
   const global_banner_url = bot_user?.banner
-    ? `https://cdn.discordapp.com/banners/${bot_user.id}/${bot_user.banner}.${bot_user.banner.startsWith('a_') ? 'gif' : 'png'}?size=600`
+    ? discord_user_banner_url(bot_user.id, bot_user.banner, 600)
     : null
 
   const bot_member_payload = (bot_member || bot_user) ? {

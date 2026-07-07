@@ -15,6 +15,7 @@ import { Chip }                                 from '@hui-component/chip'
 import { Button }                               from '@hui-component/button'
 import { AegisLogo }                            from '@/components/icons/aegis_logo'
 import { public_asset_path }                    from '@/lib/public_asset_url'
+import { discord_avatar_url }                   from '@/lib/discord_avatar'
 
 // - tokens mirror landing.client.tsx; kept local so marketing doesn't reach into the ad-reward route. - \\
 const __t_head  = 'text-[#1b1b1b] rdark:text-white'
@@ -26,10 +27,10 @@ const __pill    = 'bg-[#2d2d2d] text-white rdark:bg-white rdark:text-[#1a1a1a]'
 const __squircle          : React.CSSProperties = { cornerShape: 'squircle' } as React.CSSProperties
 const __photo_text_shadow : React.CSSProperties = { textShadow: '0 1px 16px rgba(0,0,0,0.45)' }
 
-// - mock identity shared with the hero dashboard preview (same Discord account, cdn allowlisted). - \\
+// - mock identity shared with the hero dashboard preview (same Discord account, proxied via assets CDN). - \\
 const __user = {
   username  : '7M Context',
-  avatar_url: 'https://cdn.discordapp.com/avatars/1118453649727823974/dac85d9babedc968b00e1afb7625b910.png?size=64',
+  avatar_url: discord_avatar_url('1118453649727823974', 'dac85d9babedc968b00e1afb7625b910'),
 }
 
 // - real key format = 32-char mixed-case (canonical __key_alphabet), no "AEGIS-" prefix, like a whitelist key. - \\

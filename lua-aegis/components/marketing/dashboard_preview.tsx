@@ -26,21 +26,23 @@ import ScriptsPage                      from '@/app/(dashboard)/scripts/page'
 import UsersPage                        from '@/app/(dashboard)/users/page'
 import RewardsPage                      from '@/app/(dashboard)/rewards/page'
 import type { account_details_response } from '@/models'
+import { discord_avatar_url }             from '@/lib/discord_avatar'
 
 // - identity for the sidebar profile hero + topbar pill: real Discord account (1118453649727823974). - \\
-// - avatar hash is static (no `a_` prefix) → .png. cdn.discordapp.com is allowlisted in next.config.   - \\
+// - avatar hash is static (no `a_` prefix) → .png, proxied through assets.luaegis.net.                - \\
+const __preview_avatar_hash = 'dac85d9babedc968b00e1afb7625b910'
 const __preview_user: session_user = {
   sub       : 'preview',
   discord_id: '1118453649727823974',
   username  : '7M Context',
   handle    : '@v32encrypt',
   email     : null,
-  avatar    : 'dac85d9babedc968b00e1afb7625b910',
-  avatar_url: 'https://cdn.discordapp.com/avatars/1118453649727823974/dac85d9babedc968b00e1afb7625b910.png?size=64',
+  avatar    : __preview_avatar_hash,
+  avatar_url: discord_avatar_url('1118453649727823974', __preview_avatar_hash),
   role      : 'max',
 }
 
-const __avatar_url = `https://cdn.discordapp.com/avatars/${__preview_user.discord_id}/${__preview_user.avatar}.png?size=64`
+const __avatar_url = discord_avatar_url(__preview_user.discord_id, __preview_avatar_hash)
 
 // - mirrors the real topbar's center nav links (layout_components __nav_links) - \\
 const __strip_links = ['Dashboard', 'Pricing', 'Docs']

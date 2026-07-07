@@ -7,6 +7,8 @@ import * as audit                       from '@core/logger/audit'
 import * as users_dal                   from '@core/database/dal/users'
 import { __rl_api_public }              from '@/lib/constants'
 import * as env                         from '@/lib/env'
+import { discord_avatar_url,
+         discord_user_banner_url }      from '@/lib/discord_avatar'
 
 /**
  * @description resolve the caller's account UUID from the session cookie. used to scope per-account
@@ -155,14 +157,11 @@ function __neg_cache_put(discord_id: string, now: number): void {
  */
 function __build_response_unknown(discord_id: string): Record<string, unknown> {
 
-  // - default-avatar index uses the Discord migration formula: (id >> 22) % 6. - \\
-  let __idx = 0
-  try { __idx = Number((BigInt(discord_id) >> 22n) % 6n) } catch { /* malformed id, fall through to 0 */ }
   return {
     id             : discord_id,
     username       : 'unknown',
     display_name   : 'Unknown user',
-    avatar_url     : `https://cdn.discordapp.com/embed/avatars/${__idx}.png`,
+    avatar_url     : discord_avatar_url(discord_id, null),
     is_animated    : false,
     banner_url     : null,
     banner_animated: false,
@@ -473,26 +472,11 @@ export async function resolve_or_fetch_discord_profile(
  */
 function __build_response(user: __discord_user): Record<string, unknown> {
 
-  let avatar_url : string
-  let is_animated = false
-  if (user.avatar) {
-    is_animated = user.avatar.startsWith('a_')
-    const ext   = is_animated ? 'gif' : 'png'
-    avatar_url  = `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.${ext}?size=512`
-  } else {
-    const idx  = user.discriminator
-      ? parseInt(user.discriminator, 10) % 5
-      : Number((BigInt(user.id) >> 22n) % 6n)
-    avatar_url = `https://cdn.discordapp.com/embed/avatars/${idx}.png`
-  }
+  const is_animated = user.avatar?.startsWith('a_') ?? false
+  const avatar_url  = discord_avatar_url(user.id, user.avatar ?? null, 512)
 
-  let banner_url      : string | null = null
-  let banner_animated = false
-  if (user.banner) {
-    banner_animated = user.banner.startsWith('a_')
-    const ext       = banner_animated ? 'gif' : 'png'
-    banner_url      = `https://cdn.discordapp.com/banners/${user.id}/${user.banner}.${ext}?size=1024`
-  }
+  const banner_animated = user.banner?.startsWith('a_') ?? false
+  const banner_url       = discord_user_banner_url(user.id, user.banner ?? null, 1024)
 
   return {
     id           : user.id,
