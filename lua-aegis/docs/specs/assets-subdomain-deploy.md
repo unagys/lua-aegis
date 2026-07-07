@@ -1,4 +1,4 @@
-# cdn.luaegis.net — neutral image host (anti-adblock + edge cache)
+# assets.luaegis.net — neutral image host (anti-adblock + edge cache)
 
 ## Kenapa
 
@@ -7,27 +7,27 @@
 1. **Adblock** — hostname `ads.*` ke-match filter list → gambar kena `(blocked:other)`, gak muncul.
 2. **Lambat** — tiap request nembak optimizer di VPS (1 box Hostinger), gak ada edge cache.
 
-Fix: serve gambar dari subdomain **netral** `cdn.luaegis.net` lewat path `/_cdn/assets` (keliatan CDN biasa, bukan pola `_next`/`image?`), lalu di-cache di **edge Cloudflare** deket user.
+Fix: serve gambar dari subdomain **netral** `assets.luaegis.net` lewat path `/_cdn/assets` (keliatan CDN biasa, bukan pola `_next`/`image?`), lalu di-cache di **edge Cloudflare** deket user.
 
 > Ini pelengkap `static-subdomain-deploy.md` (JS/CSS/font → `static.luaegis.net`). Bedanya: static pakai `assetPrefix`; gambar pakai `images.path` karena optimizer URL gak kena `assetPrefix`.
 
 ## Dua jenis gambar, DUA jalur berbeda
 
-Ada 2 cara gambar dirender di repo ini — masing-masing butuh jalur beda buat sampe ke `cdn.luaegis.net`. URL publik pakai alias UUID supaya nama folder/file asli gak kebuka di request browser.
+Ada 2 cara gambar dirender di repo ini — masing-masing butuh jalur beda buat sampe ke `assets.luaegis.net`. URL publik pakai alias UUID supaya nama folder/file asli gak kebuka di request browser.
 
 ### 1. Lewat `next/image` (dioptimasi)
 Optimizer bawaan tetap dipakai. URL final:
 ```
-https://cdn.luaegis.net/_cdn/assets?url=/assets/<section_uuid>/<folder>/<file_uuid>.png&w=<lebar>&q=<kualitas>
+https://assets.luaegis.net/_cdn/assets?url=/assets/<section_uuid>/<folder>/<file_uuid>.png&w=<lebar>&q=<kualitas>
 ```
 `/_cdn/assets` = gerbang; gambar alias UUID ada di query `?url=`. Alias itu di-rewrite balik ke file asli di `public/assets/*` oleh Next. BUKAN path-style `/_cdn/assets/foto.png` (itu butuh matiin optimizer = lebih lambat).
 
 ### 2. Raw `<img>` ke file statis di `public/assets/*` (TIDAK dioptimasi)
 Beberapa komponen (mis. `components/marketing/analytics_section.tsx` — logo "Top Executors/Games/Regions") render `<img src="/assets/marketing/...">` langsung, BUKAN lewat `<Image>`. `images.path` next.config **gak ngaruh ke ini** — itu cuma prefix URL yang di-emit OPTIMIZER, bukan file `public/` yang di-request langsung.
 
-Fix-nya: helper client-safe `lib/public_asset_url.ts` (`public_asset_url(path)`) yang prefix path itu manual dengan `NEXT_PUBLIC_ASSETS_URL`, fallback ke `https://cdn.luaegis.net`:
+Fix-nya: helper client-safe `lib/public_asset_url.ts` (`public_asset_url(path)`) yang prefix path itu manual dengan `NEXT_PUBLIC_ASSETS_URL`, fallback ke `https://assets.luaegis.net`:
 ```
-https://cdn.luaegis.net/assets/<section_uuid>/executors/<file_uuid>.png
+https://assets.luaegis.net/assets/<section_uuid>/executors/<file_uuid>.png
 ```
 Path alias UUID itu di-rewrite ke file asli di app. Nginx tetap passthrough polos ke app; jangan taruh file fisik UUID di disk.
 
@@ -35,15 +35,15 @@ Path alias UUID itu di-rewrite ke file asli di app. Nginx tetap passthrough polo
 
 ## Code
 
-- `lib/env.ts` → `assets_url: optional_env('NEXT_PUBLIC_ASSETS_URL', 'https://cdn.luaegis.net')`
-- `next.config.ts` → `images.path` default ke `https://cdn.luaegis.net/_cdn/assets` + `formats: ['image/avif','image/webp']` + `minimumCacheTTL: 2678400`
+- `lib/env.ts` → `assets_url: optional_env('NEXT_PUBLIC_ASSETS_URL', 'https://assets.luaegis.net')`
+- `next.config.ts` → `images.path` default ke `https://assets.luaegis.net/_cdn/assets` + `formats: ['image/avif','image/webp']` + `minimumCacheTTL: 2678400`
 - `next.config.ts` → `rewrites().beforeFiles` auto-scan `public/assets/**/*.{png,jpg,jpeg,svg,webp,gif,avif}` dan rewrite alias UUID ke path asli
 - `middleware.ts` CSP → `assets_url` origin ditambah ke `img-src` (nutupin dua-duanya: optimizer + raw img)
 - `lib/public_asset_encoding.ts` → deterministic UUID path encoder
 - `lib/public_asset_url.ts` → prefix helper buat raw `<img>` ke alias UUID
 - `lib/marketing_asset_url.ts` → compatibility wrapper ke `public_asset_url(path)`
 
-Env kosong tetap pakai `https://cdn.luaegis.net`. Override hanya kalau host CDN berubah.
+Env kosong tetap pakai `https://assets.luaegis.net`. Override hanya kalau host CDN berubah.
 
 ## Urutan deploy (PENTING — jangan kebalik)
 
@@ -53,18 +53,18 @@ Env kosong tetap pakai `https://cdn.luaegis.net`. Override hanya kalau host CDN 
 A record `cdn` → `187.77.153.16`, **proxied** (orange cloud — wajib biar edge cache jalan).
 
 ### 2. SSL
-Origin cert wildcard `*.luaegis.net` di `/etc/ssl/cloudflare/origin.{pem,key}` harus cover `cdn.luaegis.net`. Cek SAN:
+Origin cert wildcard `*.luaegis.net` di `/etc/ssl/cloudflare/origin.{pem,key}` harus cover `assets.luaegis.net`. Cek SAN:
 ```bash
 openssl x509 -in /etc/ssl/cloudflare/origin.pem -noout -text | grep -A1 'Subject Alternative Name'
 # → harus ada *.luaegis.net
 ```
 
-### 3. nginx — `/etc/nginx/sites-available/cdn.luaegis.net`
+### 3. nginx — `/etc/nginx/sites-available/assets.luaegis.net`
 ```nginx
 server {
     listen 443 ssl http2;
     listen [::]:443 ssl http2;
-    server_name cdn.luaegis.net;
+    server_name assets.luaegis.net;
 
     ssl_certificate     /etc/ssl/cloudflare/origin.pem;
     ssl_certificate_key /etc/ssl/cloudflare/origin.key;
@@ -99,12 +99,12 @@ server {
 }
 ```
 ```bash
-ln -s /etc/nginx/sites-available/cdn.luaegis.net /etc/nginx/sites-enabled/
+ln -s /etc/nginx/sites-available/assets.luaegis.net /etc/nginx/sites-enabled/
 nginx -t && systemctl reload nginx
 ```
 
 ### 4. Cloudflare Cache Rule (INI yang bikin cepet)
-Match KEDUA path (optimizer + raw static): `Hostname = cdn.luaegis.net AND (URI Path starts with /_cdn/assets OR URI Path starts with /assets/)`.
+Match KEDUA path (optimizer + raw static): `Hostname = assets.luaegis.net AND (URI Path starts with /_cdn/assets OR URI Path starts with /assets/)`.
 - **Cache eligibility: Eligible for cache** (cache everything — kalau gak, CF gak cache URL ber-query-string tanpa ekstensi; `/assets/*` juga butuh ini walau gak ada query, biar konsisten).
 - **Edge TTL: Respect origin** (ikut `Cache-Control` optimizer / nginx, 31 hari buat optimizer; `/assets/*` ikut default Next static headers).
 - **Cache key: include query string** (`url`, `w`, `q`) buat `/_cdn/assets` + kalau plan CF dukung custom cache key, tambah header `Accept` (biar AVIF vs WebP kepisah — hindari salah format ke browser lama).
@@ -114,13 +114,13 @@ Match KEDUA path (optimizer + raw static): `Hostname = cdn.luaegis.net AND (URI 
 ### 5. Verify host SEBELUM flip env
 ```bash
 # optimizer
-curl -sI "https://cdn.luaegis.net/_cdn/assets?url=%2Ffavicon.ico&w=64&q=75" \
+curl -sI "https://assets.luaegis.net/_cdn/assets?url=%2Ffavicon.ico&w=64&q=75" \
   | grep -iE '^(HTTP|content-type|cache-control|access-control|cf-cache-status)'
 # → 200 + content-type: image/avif|webp + cache-control: public, max-age=...
 # → hit ke-2: cf-cache-status: HIT
 
 # raw static (contoh: ambil URL alias dari rendered HTML / JS output)
-curl -sI "https://cdn.luaegis.net/assets/<section_uuid>/executors/<file_uuid>.png" \
+curl -sI "https://assets.luaegis.net/assets/<section_uuid>/executors/<file_uuid>.png" \
   | grep -iE '^(HTTP|content-type|cache-control|access-control|cf-cache-status)'
 # → 200 + content-type: image/png
 ```
@@ -128,7 +128,7 @@ curl -sI "https://cdn.luaegis.net/assets/<section_uuid>/executors/<file_uuid>.pn
 ### 6. Set env + REBUILD (bukan cuma restart)
 Di `.env` prod (`/srv/lua-aegis/...`):
 ```
-NEXT_PUBLIC_ASSETS_URL=https://cdn.luaegis.net
+NEXT_PUBLIC_ASSETS_URL=https://assets.luaegis.net
 ```
 Rebuild (NEXT_PUBLIC di-inline pas build):
 ```bash

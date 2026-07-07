@@ -24,11 +24,11 @@ if (__dev_origin_host) __action_origins.push(`${__dev_origin_host}:3000`)
 // - that host is live + serving /_s/static/* with CORS. BUILD-TIME: REBUILD after changing it.          - \\
 const __static_prefix = (process.env.NEXT_PUBLIC_STATIC_URL ?? '').trim().replace(/\/+$/, '')
 
-// - images.path: serve the next/image optimizer from the public CDN host (cdn.luaegis.net/_cdn/assets) - \\
+// - images.path: serve the next/image optimizer from the public CDN host (assets.luaegis.net/_cdn/assets) - \\
 // - so ad/privacy blockers can't kill images by matching `ads.`, AND so Cloudflare edge-caches the      - \\
 // - optimized bytes near the user. built-in optimizer stays alive (default loader) — only the emitted   - \\
 // - URL is prefixed. BUILD-TIME: REBUILD after changing the host.                                      - \\
-const __default_assets_prefix = 'https://cdn.luaegis.net'
+const __default_assets_prefix = 'https://assets.luaegis.net'
 const __assets_raw            = (process.env.NEXT_PUBLIC_ASSETS_URL ?? __default_assets_prefix).trim()
 const __assets_prefix         = (__assets_raw || __default_assets_prefix).replace(/\/+$/, '')
 
@@ -164,7 +164,7 @@ const config: NextConfig = {
 
   },
   images: {
-    // - emit optimizer URLs at cdn.luaegis.net/_cdn/assets?url=... (CDN host + CDN-look path). nginx on - \\
+    // - emit optimizer URLs at assets.luaegis.net/_cdn/assets?url=... (CDN host + CDN-look path). nginx on - \\
     // - that host rewrites /_cdn/assets → /_next/image → app. the literal has no /_next/ so stealth sed skips it. - \\
     path: `${__assets_prefix}/_cdn/assets`,
     // - AVIF ~20-30% smaller than WebP → fewer bytes → faster load; falls back to WebP then original. - \\
@@ -174,7 +174,7 @@ const config: NextConfig = {
     minimumCacheTTL: 2678400,
     remotePatterns: [
       { protocol: 'https', hostname: 'cdn.discordapp.com'    },
-      { protocol: 'https', hostname: 'cdn.luaegis.net'        },
+      { protocol: 'https', hostname: 'assets.luaegis.net'     },
       // - Roblox thumbnail CDN is load-balanced across t0..t7.rbxcdn.com (and tr.rbxcdn.com); - \\
       // - wildcard covers all current + future subdomains under rbxcdn.com.                    - \\
       { protocol: 'https', hostname: '**.rbxcdn.com'         },

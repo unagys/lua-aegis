@@ -338,9 +338,9 @@ export const env = {
   // -                 hostname. assetPrefix + NEXT_PUBLIC are BUILD-TIME → REBUILD after changing.     - \\
   static_url       : optional_env('NEXT_PUBLIC_STATIC_URL', ''),
   // -   assets_url  — public CDN host for image assets and next/image optimizer (/_cdn/assets?url=...). - \\
-  // -                 default is https://cdn.luaegis.net so /assets images never fall back to luaegis.net. - \\
+  // -                 default is https://assets.luaegis.net so /assets images never fall back to luaegis.net. - \\
   // -                 images.path + NEXT_PUBLIC are BUILD-TIME → REBUILD after changing.                 - \\
-  assets_url       : optional_env('NEXT_PUBLIC_ASSETS_URL', 'https://cdn.luaegis.net'),
+  assets_url       : optional_env('NEXT_PUBLIC_ASSETS_URL', 'https://assets.luaegis.net'),
   // - CORS allowlist for api subdomain. comma-separated origins (e.g. https://luaegis.net,https://www.luaegis.net). - \\
   // - falls back to [app_url] when unset.                                                                  - \\
   cors_allowed_origins: parse_origins('CORS_ALLOWED_ORIGINS', require_url_in_prod('NEXT_PUBLIC_APP_URL', 'http://192.168.1.5:3000')),
