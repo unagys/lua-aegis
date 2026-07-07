@@ -526,7 +526,8 @@ function apply_security_headers(res: NextResponse, nonce: string, pathname: stri
   // - empty in dev / when same-origin → contributes nothing (no behaviour change).                        - \\
   const __static_origin = (() => { try { return env.static_url ? new URL(env.static_url).origin : '' } catch { return '' } })()
   const __static_src    = __static_origin ? ' ' + __static_origin : ''
-  // - image host (images.path + raw /assets). next/image and raw public assets load from assets.luaegis.net. - \\
+  // - image + font host (images.path + raw /assets). next/image, raw public assets, and the goth  - \\
+  // - @font-face cuts (app/styles/fonts.style.css) all load from assets.luaegis.net.               - \\
   const __assets_origin = (() => { try { return env.assets_url ? new URL(env.assets_url).origin : '' } catch { return '' } })()
   const __assets_src    = __assets_origin ? ' ' + __assets_origin : ''
   res.headers.set('Content-Security-Policy',
@@ -534,7 +535,7 @@ function apply_security_headers(res: NextResponse, nonce: string, pathname: stri
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' ${__cf_ts}${__static_src}${__dev ? " 'unsafe-eval'" : ''}; ` +
     `style-src 'self' 'unsafe-inline'${__static_src}; ` +
     `img-src 'self' blob: data: cdn.discordapp.com${__cdn_origin ? ' ' + __cdn_origin : ''}${__static_src}${__assets_src}; ` +
-    `font-src 'self'${__static_src}; ` +
+    `font-src 'self'${__static_src}${__assets_src}; ` +
     `connect-src 'self' ${__subdomain_origins} ${__cf_ts}${__static_src}; ` +
     `frame-src ${__cf_ts}; ` +
     "frame-ancestors 'none'; " +
