@@ -1,35 +1,44 @@
 /* - fonts: Cursor Gothic @font-face cuts + the global font-family token mapping. - */
 
-/* - Cursor Gothic (goth) — brand font for surfaces that can't use next/font's --font-sans var,    - */
-/* - e.g. the ad-reward landing which sets --font-sans on its own root. four cuts: regular + bold  - */
-/* - across normal + italic, so font-bold / italic resolve to real glyphs instead of synthesized.  - */
+/* - Cursor Gothic (goth) — the app-wide brand font. served from the assets CDN host (not next/font's  - */
+/* - own hashed /_next/static/media output) so ad/privacy blockers can't kill it via the app hostname   - */
+/* - and Cloudflare edge-caches it near the user. paths are the deterministic UUID-encoded route from    - */
+/* - lib/public_asset_encoding.ts for public/assets/styles/fonts/goth*.woff2 — regenerate with that      - */
+/* - function if the source filenames ever change. four cuts: regular + bold across normal + italic,    - */
+/* - so font-bold / italic resolve to real glyphs instead of synthesized ones.                          - */
 @font-face {
   font-family : 'Cursor Gothic';
-  src         : url('/fonts/goth/goth.woff2') format('woff2');
+  src         : url('https://assets.luaegis.net/assets/d0dcb5fd-38c3-515e-a089-13fd809c7134/fonts/0e7d672b-b4df-5f4b-9260-c8db3bea289c.woff2') format('woff2');
   font-weight : 100 500;
   font-style  : normal;
   font-display: swap;
 }
 @font-face {
   font-family : 'Cursor Gothic';
-  src         : url('/fonts/goth/goth-Italic.woff2') format('woff2');
+  src         : url('https://assets.luaegis.net/assets/d0dcb5fd-38c3-515e-a089-13fd809c7134/fonts/b804105f-1511-5cc2-83d6-4aa08adc9249.woff2') format('woff2');
   font-weight : 100 500;
   font-style  : italic;
   font-display: swap;
 }
 @font-face {
   font-family : 'Cursor Gothic';
-  src         : url('/fonts/goth/goth-Bold.woff2') format('woff2');
+  src         : url('https://assets.luaegis.net/assets/d0dcb5fd-38c3-515e-a089-13fd809c7134/fonts/c282b502-4546-50fc-b396-d7618120541c.woff2') format('woff2');
   font-weight : 600 900;
   font-style  : normal;
   font-display: swap;
 }
 @font-face {
   font-family : 'Cursor Gothic';
-  src         : url('/fonts/goth/goth-BoldItalic.woff2') format('woff2');
+  src         : url('https://assets.luaegis.net/assets/d0dcb5fd-38c3-515e-a089-13fd809c7134/fonts/75c59382-9668-52e7-af7b-528a9d2eed36.woff2') format('woff2');
   font-weight : 600 900;
   font-style  : italic;
   font-display: swap;
+}
+
+/* - --font-sans used to be injected by next/font/local's `variable` option. now that goth is a plain   - */
+/* - @font-face, this is the single place that defines it — every layout inherits it via this file. - */
+:root {
+  --font-sans: 'Cursor Gothic';
 }
 
 @theme inline {

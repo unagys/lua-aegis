@@ -5,7 +5,7 @@ import { readdirSync,
          statSync,
          existsSync }       from 'node:fs'
 import { public_asset_path,
-         is_public_image_asset_path } from './lib/public_asset_encoding'
+         is_public_static_asset_path } from './lib/public_asset_encoding'
 
 // - L-3 fix: dev origin sourced from env, not hardcoded. prod sets nothing → empty allowlist → no - \\
 // - extra-origin trust ever ships. dev sets NEXT_PUBLIC_DEV_ORIGIN=192.168.1.5 (or whatever LAN IP - \\
@@ -34,7 +34,7 @@ const __assets_raw            = (process.env.NEXT_PUBLIC_ASSETS_URL ?? __default
 const __assets_prefix         = (__assets_raw || __default_assets_prefix).replace(/\/+$/, '')
 
 /**
- * @description collect root-relative image paths under public/assets for encoded CDN rewrites
+ * @description collect root-relative image/font paths under public/assets for encoded CDN rewrites
  * @param {string} dir_abs - absolute directory to scan
  * @param {string} public_prefix - root-relative prefix matching dir_abs
  * @returns {string[]}
@@ -52,7 +52,7 @@ function __collect_public_asset_paths(dir_abs: string, public_prefix: string): s
       __paths.push(...__collect_public_asset_paths(__abs, __rel))
       continue
     }
-    if (__stat.isFile() && is_public_image_asset_path(__rel)) __paths.push(__rel)
+    if (__stat.isFile() && is_public_static_asset_path(__rel)) __paths.push(__rel)
   }
 
   return __paths.sort((a, b) => a.localeCompare(b))
@@ -159,8 +159,18 @@ const config: NextConfig = {
   },
   async rewrites() {
 
+    // - postinstall (scripts/patch_next_stealth.sh) sed-patches node_modules/next/dist to emit    - \\
+    // - /_s/ URLs unconditionally, for both dev and prod. prod nginx has a /_s/ → /_next/ location - \\
+    // - rewrite to bridge that back to the real static handler; `next dev` has no nginx in front,  - \\
+    // - so without this the dev server renders /_s/static/* script tags that 404. dev-only: prod   - \\
+    // - keeps relying on nginx, this just mirrors the same bridge locally.                          - \\
+    const __is_dev = process.env.NODE_ENV !== 'production'
+
     return {
-      beforeFiles: __encoded_asset_rewrites,
+      beforeFiles: [
+        ...__encoded_asset_rewrites,
+        ...(__is_dev ? [{ source: '/_s/static/:path*', destination: '/_next/static/:path*' }] : []),
+      ],
     }
 
   },

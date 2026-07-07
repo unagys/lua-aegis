@@ -1,5 +1,4 @@
 import type { Metadata }     from 'next'
-import localFont              from 'next/font/local'
 import { GeistMono }          from 'geist/font/mono'
 import { cookies }            from 'next/headers'
 import { TopbarProvider }     from '@/components/layout/topbar'
@@ -27,20 +26,6 @@ const __theme_boot = `!function(){try{var e=document.documentElement,m=document.
 // - the root layout transitively imports everything. used to invalidate browser-cached 404 entries   - \\
 // - from deploy-race windows. bump this when you need a full chunk-hash reset.                       - \\
 export const __cache_epoch = 1716422401
-
-// - global brand font: Cursor Gothic (goth). drives --font-sans, which globals.css applies to    - \\
-// - every element + every HeroUI component via `* { font-family: var(--font-sans) }`. four faces  - \\
-// - so font-bold / italic resolve to real cuts instead of synthesized ones.                       - \\
-const __font = localFont({
-  src: [
-    { path: '../public/fonts/goth/goth.woff2',            weight: '100 500', style: 'normal' },
-    { path: '../public/fonts/goth/goth-Italic.woff2',     weight: '100 500', style: 'italic' },
-    { path: '../public/fonts/goth/goth-Bold.woff2',       weight: '600 900', style: 'normal' },
-    { path: '../public/fonts/goth/goth-BoldItalic.woff2', weight: '600 900', style: 'italic' },
-  ],
-  variable: '--font-sans',
-  display : 'swap',
-})
 
 const __og_image = public_asset_url('/assets/content/imgbysyntiah.png')
 const __icon     = public_asset_url('/assets/synccodeuploadedcontent/imgb.png')
@@ -78,7 +63,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const __html_class = __theme_pref === 'light' ? 'light' : 'dark'
 
   return (
-    <html lang="en" className={`${__html_class} ${__font.variable} ${GeistMono.variable}`} suppressHydrationWarning>
+    <html lang="en" className={`${__html_class} ${GeistMono.variable}`} suppressHydrationWarning>
       <body className="font-sans antialiased bg-background text-foreground">
         <script dangerouslySetInnerHTML={{ __html: __theme_boot }} />
         <ConsoleSilencer />

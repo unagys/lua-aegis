@@ -1,29 +1,31 @@
 // - deterministic public-asset path encoding. client-safe: no node/fs imports here. - \\
 
 const __image_asset_exts = new Set(['.avif', '.gif', '.jpeg', '.jpg', '.png', '.svg', '.webp'])
+const __font_asset_exts  = new Set(['.woff', '.woff2'])
 const __uuid_pattern     = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 /**
- * @description true when a path is a root-relative image under /assets
+ * @description true when a path is a root-relative image or font file under /assets
  * @param {string} path - candidate path
  * @returns {boolean}
  */
-export function is_public_image_asset_path(path: string): boolean {
+export function is_public_static_asset_path(path: string): boolean {
 
   const __pathname = __asset_pathname(path)
   if (!__pathname.startsWith('/assets/')) return false
-  return __image_asset_exts.has(__extension(__pathname).toLowerCase())
+  const __ext = __extension(__pathname).toLowerCase()
+  return __image_asset_exts.has(__ext) || __font_asset_exts.has(__ext)
 
 }
 
 /**
- * @description encode a root-relative /assets image path into the public opaque asset route
+ * @description encode a root-relative /assets image or font path into the public opaque asset route
  * @param {string} path - root-relative public asset path
- * @returns {string} encoded asset path, or the original value when it is not a public image asset
+ * @returns {string} encoded asset path, or the original value when it is not a public static asset
  */
 export function public_asset_path(path: string): string {
 
-  if (!is_public_image_asset_path(path)) return path
+  if (!is_public_static_asset_path(path)) return path
 
   const { pathname, suffix } = __split_suffix(path)
   const __parts             = pathname.split('/').filter(Boolean)

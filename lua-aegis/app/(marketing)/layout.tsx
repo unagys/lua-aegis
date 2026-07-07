@@ -1,5 +1,4 @@
 import type { Metadata }            from 'next'
-import localFont                    from 'next/font/local'
 import { SmoothScrollProvider }     from '@/components/marketing/smooth_scroll_provider'
 import { MarketingNavbar }          from '@/components/marketing/navbar'
 import { public_asset_url }         from '@/lib/public_asset_url'
@@ -103,23 +102,13 @@ export const metadata: Metadata = {
 }
 
 
-// - marketing surface font — Cursor Gothic (goth), same brand face as the rest of the app. four   - \\
-// - cuts so font-bold / italic render real glyphs. descendants also inherit the global --font-sans - \\
-// - (also goth) via globals.css; this className covers the wrapper itself.                          - \\
-const __goth = localFont({
-  src: [
-    { path: '../../public/fonts/goth/goth.woff2',            weight: '100 500', style: 'normal' },
-    { path: '../../public/fonts/goth/goth-Italic.woff2',     weight: '100 500', style: 'italic' },
-    { path: '../../public/fonts/goth/goth-Bold.woff2',       weight: '600 900', style: 'normal' },
-    { path: '../../public/fonts/goth/goth-BoldItalic.woff2', weight: '600 900', style: 'italic' },
-  ],
-  display: 'swap',
-})
-
+// - marketing surface font: Cursor Gothic (goth), same brand face as the rest of the app. inherited - \\
+// - from the root layout's --font-sans (app/styles/fonts.style.css) via `font-sans` on <body> — no  - \\
+// - separate font wiring needed here.                                                                - \\
 export default function MarketingLayout({ children }: { children: React.ReactNode }) {
 
   return (
-    <div className={`${__goth.className} min-h-dvh bg-black text-white`}>
+    <div className="min-h-dvh bg-black text-white">
       <MarketingNavbar />
       <SmoothScrollProvider>
         {children}
