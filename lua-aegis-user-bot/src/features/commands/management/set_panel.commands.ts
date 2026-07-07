@@ -24,9 +24,28 @@ const __max_loader_bytes = 64 * 1024  // - 64KB cap. tame source files; rejects 
 const __fetch_timeout_ms = 10_000
 
 /**
- * @description decode an uploaded loader buffer to source text. handles the encodings editors
- *   actually emit — UTF-16 LE/BE ("Unicode" saves) and a UTF-8 BOM — and rejects compiled Lua
- *   bytecode. mirrors the dashboard script-upload path so a file that uploads there uploads here.
+ * @description decode with the given label; null if bytes don't fit (fatal) or the label is
+ *   unsupported by this ICU build. keeps __decode_loader_source flat.
+ * @param {Buffer} buf - raw bytes
+ * @param {string} label - WHATWG encoding label (e.g. 'utf-8', 'windows-1252')
+ * @param {boolean} fatal - reject on any ill-formed sequence
+ * @returns {string | null}
+ */
+function __try_decode(buf: Buffer, label: string, fatal: boolean): string | null {
+
+  try {
+    return new TextDecoder(label, { fatal }).decode(buf)
+  } catch {
+    return null
+  }
+
+}
+
+/**
+ * @description decode an uploaded loader buffer to source text. accepts what editors actually
+ *   emit — UTF-8 (+BOM), UTF-16 LE/BE, and legacy Windows "ANSI" (Windows-1252) — all re-encoded
+ *   to UTF-8. only compiled Lua bytecode is rejected. widens the dashboard's lenient decode so a
+ *   file that uploads there uploads here too.
  * @param {Buffer} buf - raw attachment bytes
  * @returns {string} decoded, BOM-stripped source text
  */
@@ -45,12 +64,14 @@ function __decode_loader_source(buf: Buffer): string {
     return new TextDecoder('utf-16be').decode(buf).replace(/^\uFEFF/, '')
   }
 
-  // - plain UTF-8. fatal so real binary still fails, but the message names the actual fix. -\\
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(buf).replace(/^\uFEFF/, '')
-  } catch {
-    throw new Error('loader file is not valid UTF-8 — re-save it as UTF-8 (renaming the file won\'t help)')
-  }
+  // - clean UTF-8 is the happy path; strict so we don't mis-tag a real ANSI file as UTF-8. -\\
+  const __utf8 = __try_decode(buf, 'utf-8', true)
+  if (__utf8 !== null) return __utf8.replace(/^\uFEFF/, '')
+
+  // - not UTF-8 / not UTF-16 -> legacy Windows "ANSI" (Windows-1252). total mapping, never fails; -\\
+  // - re-encoded as UTF-8 on return. latin1 backstops ICU builds without the 1252 label.          -\\
+  const __ansi = __try_decode(buf, 'windows-1252', false) ?? buf.toString('latin1')
+  return __ansi.replace(/^\uFEFF/, '')
 
 }
 
