@@ -9,6 +9,7 @@ import * as csrf_token_mint           from '@core/security/csrf_token'
 import * as env                       from '@/lib/env'
 import { __rl_api_public }            from '@/lib/constants'
 import { resolve_avatar_url }         from '@/lib/account_avatar'
+import { proxy_discord_cdn_url }      from '@/lib/discord_avatar'
 import { is_account_secured }         from '@core/auth/session_claims'
 
 /**
@@ -48,8 +49,9 @@ export async function handle_auth_me(req: NextRequest): Promise<NextResponse> {
       avatar    : (payload as any).avatar           ?? null,
       // - migration 109: resolved avatar url (custom upload → discord → default template). carried in   - \\
       // - the JWT by build_session_claims; recomputed below from the fresh DB row so a custom-avatar     - \\
-      // - change in another session reflects on the next /auth/me poll.                                  - \\
-      avatar_url: (payload as any).avatar_url        ?? null,
+      // - change in another session reflects on the next /auth/me poll. proxy the JWT-seeded value so a  - \\
+      // - legacy raw cdn.discordapp.com url is never returned even if the DB recompute below is skipped.  - \\
+      avatar_url: proxy_discord_cdn_url((payload as any).avatar_url ?? null),
       role      : (payload as any).role             ?? 'member',
       exp_unix  : typeof (payload as any).exp_unix === 'number' ? (payload as any).exp_unix : 0,
       // - migration 108: secured = password set AND email verified. drives the dashboard "set your    - \\

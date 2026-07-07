@@ -20,6 +20,7 @@ import { ExpiringSoonModal }     from '@/components/features/expiring_soon_modal
 import { __nav_items }            from '@/lib/nav_items'
 import { cn, csrf_fetch }          from '@/lib/utils'
 import { DiscordAvatarImage }     from '@/components/discord_avatar'
+import { proxy_discord_cdn_url }  from '@/lib/discord_avatar'
 import { plan_label }              from '@/lib/plan_limits'
 import type { account_plan }       from '@/models'
 
@@ -66,6 +67,18 @@ let __user_cache: session_user | null | undefined = undefined
 const __LS_KEY = '__atmc__dc-user'
 const __LS_TTL = 10 * 60 * 1000  // - 10 minutes in ms - \\
 
+// - upgrade a session_user whose avatar_url is a LEGACY raw cdn.discordapp.com url (from an old JWT   - \\
+// - or a pre-migration localStorage snapshot) to the proxied form, so the topbar/navbar never paint  - \\
+// - a direct Discord request. immutable: returns a new object only when the url actually changes.     - \\
+function proxy_user_avatar(user: session_user | null): session_user | null {
+
+  if (!user) return null
+  const proxied = proxy_discord_cdn_url(user.avatar_url)
+  if (proxied === user.avatar_url) return user
+  return { ...user, avatar_url: proxied }
+
+}
+
 // - localStorage helpers - \\
 function read_user_ls(): session_user | null {
   if (typeof window === 'undefined') return null
@@ -74,7 +87,7 @@ function read_user_ls(): session_user | null {
     if (!raw) return null
     const { user, expires_at } = JSON.parse(raw) as { user: session_user; expires_at: number }
     if (Date.now() > expires_at) { window.localStorage.removeItem(__LS_KEY); return null }
-    return user
+    return proxy_user_avatar(user)
   } catch { return null }
 }
 
@@ -312,8 +325,10 @@ export function TopbarProvider({
   children,
   initial_user = null,
 }: TopbarProviderProps) {
+  // - a legacy cookie/JWT can hand SSR a raw cdn.discordapp.com avatar_url — proxy it before it paints. - \\
+  const __initial_user = proxy_user_avatar(initial_user)
   // - always start from server value to prevent SSR/client hydration mismatch - \\
-  const [user,         set_user]  = useState<session_user | null>(initial_user ?? null)
+  const [user,         set_user]  = useState<session_user | null>(__initial_user ?? null)
   const [mobile_items,    set_items]    = useState<topbar_mobile_item[] | undefined>(undefined)
   const [mobile_title,    set_title]    = useState('Menu')
   const [mobile_back_href, set_back_href] = useState<string | undefined>(undefined)
@@ -328,9 +343,9 @@ export function TopbarProvider({
 
   // - sync module cache from server prop on first mount - \\
   useEffect(() => {
-    if (initial_user && __user_cache === undefined) {
-      __user_cache = initial_user
-      write_user_ls(initial_user)
+    if (__initial_user && __user_cache === undefined) {
+      __user_cache = __initial_user
+      write_user_ls(__initial_user)
     }
 
     // - suppress harmless next.js 15 navigation abort noise - \\
@@ -353,7 +368,7 @@ export function TopbarProvider({
     fetch('/api/v3/auth/me')
       .then(r => r.ok ? r.json() : null)
       .then(data => {
-        const u = (data?.data ?? null) as session_user | null
+        const u = proxy_user_avatar((data?.data ?? null) as session_user | null)
         if (u) { __user_cache = u; write_user_ls(u); set_user(u) }
       })
       .catch(() => { /* keep the cached/SSR user on a transient error */ })
@@ -382,7 +397,7 @@ export function TopbarProvider({
       const r = await fetch('/api/v3/auth/me')
       if (!r.ok) return
       const data = await r.json()
-      const u = (data?.data ?? null) as session_user | null
+      const u = proxy_user_avatar((data?.data ?? null) as session_user | null)
       if (u) { __user_cache = u; write_user_ls(u); set_user(u) }
     } catch { /* keep the current user on a transient error */ }
   }, [])

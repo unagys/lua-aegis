@@ -14,6 +14,10 @@
 
 const __default_assets_url = 'https://assets.luaegis.net'
 
+// - Discord CDN hosts a full raw url can point at. any of these must be re-routed through our own    - \\
+// - optimizer before it reaches an <img>, or the browser talks to Discord's CDN directly.            - \\
+const __discord_cdn_hosts = ['cdn.discordapp.com', 'media.discordapp.net']
+
 /**
  * @description proxy an absolute image URL through the app's own next/image optimizer host
  *   (assets.luaegis.net/_s/image) instead of exposing the origin host (e.g. cdn.discordapp.com)
@@ -28,6 +32,31 @@ function __proxy_via_assets_cdn(url: string, size: number): string {
   const __raw    = (process.env.NEXT_PUBLIC_ASSETS_URL ?? __default_assets_url).trim()
   const __prefix = (__raw || __default_assets_url).replace(/\/+$/, '')
   return `${__prefix}/_s/image?url=${encodeURIComponent(url)}&w=${size}&q=75`
+
+}
+
+/**
+ * @description defensively proxy a ready-made image url. a value that is ALREADY a full raw Discord
+ *   CDN url (e.g. a legacy avatar_url minted before the proxy migration, still sitting in an old JWT
+ *   or the localStorage session cache) is re-routed through our optimizer so the browser never talks
+ *   to Discord's CDN directly. anything else — an already-proxied `_s/image` url, a Roblox headshot,
+ *   a relative app path, a null — passes through untouched. idempotent: safe to call more than once.
+ * @param {string | null | undefined} url  a ready-to-render image url, or null
+ * @param {number}                    size square px to request when a raw Discord url is re-proxied
+ * @returns {string | null} the same url, or its proxied form when it pointed straight at Discord
+ */
+export function proxy_discord_cdn_url(url: string | null | undefined, size: number = 64): string | null {
+
+  if (!url)                     return null
+  // - already routed through our optimizer → don't double-wrap. - \\
+  if (url.includes('/_s/image?')) return url
+
+  let host: string
+  try   { host = new URL(url).hostname }
+  catch { return url }
+
+  if (!__discord_cdn_hosts.includes(host)) return url
+  return __proxy_via_assets_cdn(url, size)
 
 }
 
@@ -146,7 +175,9 @@ export function normalise_discord_avatar(
 ): string | null {
 
   if (!value)                  return null
-  if (value.startsWith('http')) return value
+  // - a full url may be a legacy RAW cdn.discordapp.com avatar_url — proxy those so the browser never - \\
+  // - hits Discord's CDN. non-Discord urls (already-proxied / Roblox headshots) pass through as-is.   - \\
+  if (value.startsWith('http')) return proxy_discord_cdn_url(value)
   // - already a root-relative asset path (e.g. marketing preview pfp) → use as-is. - \\
   if (value.startsWith('/'))    return value
   if (!id)                     return null
