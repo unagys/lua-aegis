@@ -14,23 +14,24 @@ import { MARKETING_FOOTER }                  from '@/lib/marketing_content'
 // - this is the heavy "landing only" footer. other marketing pages (legal, pricing) use the lighter      - \\
 // -  MarketingFooterMini instead — see components/marketing/footer_mini.tsx.                              - \\
 // -                                                                                                        - \\
-// - the mesh is built entirely from layered static radial gradients — cheap, no runtime cost, and no     - \\
-// -  blur filter, so nothing re-rasterizes while the card's reveal animation runs. lower-center stays     - \\
-// -  darker so the footer text reads.                                                                     - \\
+// - background reuses the hero's halftone dot-glow motif instead of a pastel gradient mesh: a single  - \\
+// -  emerald glow pinned behind the CTA heading (top-left), carved into dots through the same fine      - \\
+// -  grid mask as MarketingHeroBackground. it fades out well before the link columns + copyright, so    - \\
+// -  that text always sits on near-black — no runtime cost, no blur filter.                             - \\
 
 const __viewport = { once: true, amount: 0.25 } as const
 const __ease     : [number, number, number, number] = [0.22, 1, 0.36, 1]
 
-// - emerald gradient mesh. layered radial gradients only — soft by nature, no blur cost. each layer  - \\
-// -  carries an extra mid stop so the fades ramp smoothly (no banding), and the top-right highlight +  - \\
-// -  left emerald pool now bake in the glow the two blurred blobs used to add. dark lower-center pool   - \\
-// -  keeps the footer text legible.                                                                     - \\
-const __mesh_background =
-  'radial-gradient(50% 56% at 82% 14%, rgba(209,250,229,0.55) 0%, rgba(209,250,229,0.20) 40%, transparent 68%),' +
-  'radial-gradient(56% 62% at 14% 24%, rgba(16,185,129,0.50) 0%, rgba(16,185,129,0.18) 42%, transparent 72%),' +
-  'radial-gradient(52% 52% at 50% 30%, rgba(52,211,153,0.30) 0%, rgba(52,211,153,0.11) 46%, transparent 74%),' +
-  'radial-gradient(88% 78% at 50% 92%, rgba(2,12,9,0.92) 0%, rgba(2,12,9,0.50) 50%, transparent 76%),' +
-  'radial-gradient(120% 120% at 50% 38%, rgba(6,60,44,0.95) 0%, rgba(4,40,29,0.97) 46%, #03100b 100%)'
+const __footer_base = '#03100b'
+
+const __footer_glow =
+  'radial-gradient(46% 58% at 20% 18%, rgba(52,211,153,0.30) 0%, rgba(52,211,153,0.10) 46%, transparent 72%)'
+
+// - same dot field + mask technique as the hero background, just static (the card's own reveal - \\
+// -  animation already carries the entrance). - \\
+const __footer_dot_field =
+  'radial-gradient(46% 58% at 20% 18%, rgba(190,255,218,0.85), rgba(74,222,128,0.5) 30%, rgba(74,222,128,0) 66%)'
+const __footer_dot_mask = 'radial-gradient(circle at center, #000 1.2px, transparent 1.7px)'
 
 /**
  * @description landing-page closing card — merged final CTA + footer on an emerald gradient mesh
@@ -49,10 +50,23 @@ export function MarketingFooter() {
         viewport    ={__viewport}
         transition  ={{ duration: 0.9, ease: __ease }}
         className   ="relative isolate mx-auto max-w-6xl overflow-hidden rounded-[40px] border border-white/[0.08]"
-        style       ={{ background: __mesh_background }}
+        style       ={{ background: __footer_base }}
       >
 
-        <div className="px-7 py-9 sm:px-12 sm:py-11 lg:px-16">
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0" style={{ background: __footer_glow }} />
+        <div
+          aria-hidden ="true"
+          className   ="pointer-events-none absolute inset-0"
+          style       ={{
+            background        : __footer_dot_field,
+            WebkitMaskImage   : __footer_dot_mask,
+            maskImage         : __footer_dot_mask,
+            WebkitMaskSize    : '5px 5px',
+            maskSize          : '5px 5px',
+          }}
+        />
+
+        <div className="relative px-7 py-9 sm:px-12 sm:py-11 lg:px-16">
 
           {/* !!! CLOSING CTA !!! */}
 
@@ -88,8 +102,8 @@ export function MarketingFooter() {
               {columns.map(col => (
                 <div key={col.heading}>
                   <div
-                    className ="font-semibold text-[13px] text-white"
-                    style     ={{ letterSpacing: '-0.2px' }}
+                    className ="font-geist-mono font-semibold text-[12px] tracking-tight text-white"
+                    style     ={{ letterSpacing: '-0.1px' }}
                   >
                     {col.heading}
                   </div>
@@ -98,7 +112,7 @@ export function MarketingFooter() {
                       <li key={link.label}>
                         <Link
                           href      ={link.href}
-                          className ="text-[13px] text-white/60 transition-colors hover:text-white"
+                          className ="text-[13px] text-white/70 transition-colors hover:text-white"
                         >
                           {link.label}
                         </Link>
@@ -116,7 +130,7 @@ export function MarketingFooter() {
           {/* !!! COPYRIGHT + LEGAL !!! */}
 
           <div className="mt-10 flex flex-col items-center gap-3 border-t border-white/[0.08] pt-6">
-            <div className="text-[12.5px] text-white/50">
+            <div className="text-[12.5px] text-white/65">
               {copyright}
             </div>
             <div className="flex flex-wrap justify-center gap-x-6 gap-y-2 text-[12.5px]">
@@ -124,7 +138,7 @@ export function MarketingFooter() {
                 <Link
                   key       ={link.label}
                   href      ={link.href}
-                  className ="text-white/50 transition-colors hover:text-white"
+                  className ="text-white/65 transition-colors hover:text-white"
                 >
                   {link.label}
                 </Link>

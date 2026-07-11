@@ -88,8 +88,9 @@ export function WorldMap({ dots = [], lineColor = '#3ddc97', className }: WorldM
       <svg
         ref       ={svg_ref}
         viewBox   ={`0 0 ${__view_w} ${__view_h}`}
-        className ="pointer-events-none absolute inset-0 h-full w-full select-none"
+        className ="pointer-events-none absolute inset-0 h-full w-full select-none overflow-visible"
         preserveAspectRatio="none"
+        style     ={{ overflow: 'visible' }}
       >
         {dots.map((dot, i) => {
 

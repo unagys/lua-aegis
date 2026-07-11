@@ -80,7 +80,7 @@ export function MarketingNavbar() {
                 href     ={item.href}
                 scroll   ={item.section ? false : undefined}
                 onClick  ={item.section && on_landing ? (e) => { e.preventDefault(); scroll_to_section(item.section as string) } : undefined}
-                className="text-[14px] text-white/60 transition-colors duration-200 hover:text-white"
+                className="font-geist-mono text-[13px] tracking-tight text-white/60 transition-colors duration-200 hover:text-white"
               >
                 {item.label}
               </Link>

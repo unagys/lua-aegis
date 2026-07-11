@@ -7,6 +7,9 @@ type continent = 'AS' | 'EU' | 'NA' | 'SA' | 'OC' | 'AF' | 'AN'
 
 // - benua → region-token node. afrika+eropa share node EU; oceania+asia+antarktika share SG;        - \\
 // - amerika utara+selatan share US. token dicocokin ke awalan hostname node.                          - \\
+// - region-token home-base: sg = origin Hostinger, selalu hidup, jadi kandidat cadangan region lain. - \\
+const __home_region_token = 'sg'
+
 const __continent_region: Readonly<Record<continent, string>> = {
   AS: 'sg',
   OC: 'sg',
@@ -61,8 +64,9 @@ function node_region(url: string): string | null {
 /**
  * @description pilih node yang dibalikin /server/sync berdasar negara client (cf-ipcountry).
  *   buang node yang lagi drained (penuh/maintenance), lalu prioritaskan relay region client.
- *   balikin relay region (1+ — SDK race yang tercepat kalau >1); kalau region nggak punya relay
- *   atau negara nggak dikenal → balikin semua node live (SDK race buat nemu tercepat).
+ *   balikin relay region + node home-base (sg) sebagai cadangan — SDK race-probe dan pakai yang
+ *   tercepat sehat, jadi relay mati nggak matiin regionnya. region sg dapat node sg doang;
+ *   region nggak punya relay / negara nggak dikenal → semua node live (SDK race buat nemu tercepat).
  * @param {string} country - ISO alpha-2 dari cf-ipcountry ('XX' kalau nggak ada)
  * @param {readonly string[]} nodes - daftar auth node dari env
  * @param {readonly string[]} drained - node yang lagi penuh/maintenance (di-skip)
@@ -85,7 +89,13 @@ export function select_geo_nodes(
 
   const __token    = __continent_region[__continent]
   const __regional = __pool.filter(u => node_region(u) === __token)
+  if (__regional.length === 0) return __pool
+  if (__token === __home_region_token) return __regional
 
-  return __regional.length > 0 ? __regional : __pool
+  // - tambah node home-base (sg = origin) sebagai kandidat cadangan. >1 kandidat bikin loader     - \\
+  // - race-probe /system/health dan pilih yang sehat — relay mati nggak lagi matiin satu region.   - \\
+  const __home = __pool.filter(u => node_region(u) === __home_region_token)
+
+  return [...__regional, ...__home]
 
 }

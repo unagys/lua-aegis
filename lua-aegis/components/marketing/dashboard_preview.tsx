@@ -80,7 +80,7 @@ const __dwell_ms: Record<PreviewView, number> = {
 function PreviewTopStrip() {
 
   return (
-    <div className="flex items-center h-12 px-3 rounded-full border border-foreground/[0.09] bg-surface">
+    <div className="flex items-center h-12 px-4 rounded-full border border-foreground/[0.09] bg-surface">
 
       {/* - logo + brand - */}
       <div className="flex items-center gap-2.5 pl-1 shrink-0">
@@ -113,10 +113,10 @@ function PreviewTopStrip() {
         <span className="inline-flex items-center rounded-full bg-warning/15 text-warning px-2 py-0.5 text-[11px] font-medium">
           {get_plan(__preview_user)}
         </span>
-        <div className="flex items-center gap-2 px-1.5 py-1 rounded-full text-foreground/70">
+        <div className="flex items-center gap-2 px-2 py-1.5 rounded-full text-foreground/70">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={__avatar_url} alt="" className="w-6 h-6 rounded-full object-cover bg-foreground/10" />
-          <span className="text-xs font-medium pr-1">{__preview_user.handle}</span>
+          <span className="text-xs font-medium pr-1.5">{__preview_user.handle}</span>
           <AltArrowDown size={14} color="currentColor" className="opacity-60" />
         </div>
       </div>

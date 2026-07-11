@@ -31,7 +31,7 @@ export function MarketingTelemetrySection() {
   return (
     <section id="features" className="relative isolate overflow-hidden pt-20 pb-32 sm:pt-28 sm:pb-44 lg:pt-36 lg:pb-56">
 
-      <div className="mx-auto max-w-5xl px-6">
+      <div className="mx-auto max-w-5xl px-6 sm:px-8 lg:px-10">
 
         {/* !!! IMAGE + OVERLAY TEXT !!! */}
 

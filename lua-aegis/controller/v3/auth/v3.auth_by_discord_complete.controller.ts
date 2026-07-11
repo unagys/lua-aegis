@@ -11,8 +11,7 @@ import { decrypt_discord_token }       from '@core/security/discord_token_cipher
 import { add_guild_member,
          resolve_invite_guild_id }     from '@core/integrations/discord_guild'
 import { is_account_banned }           from '@core/security/account_access'
-import { mint_api_key_for,
-         set_api_key_cookies }         from '@/controller/v3/developers/v3.developers_apikey.controller'
+import { mint_api_key_for }            from '@/controller/v3/developers/v3.developers_apikey.controller'
 import * as env                        from '@/lib/env'
 
 // - shape of the signed pending-signup cookie set by the by-discord OAuth callback for a NEW user. - \\
@@ -152,8 +151,11 @@ export async function handle_auth_by_discord_complete(req: NextRequest): Promise
   res.cookies.delete('__atmc__dc_signup__')
   cookies.set_auth_cookies(res, { access_token: jwt_access, refresh_token: jwt_refresh, device_id })
   res.headers.set('X-CSRF-Token', await csrf_token_mint.mint_csrf(account.uuid))
-  const api_key_record = await mint_api_key_for(account.uuid)
-  set_api_key_cookies(res, api_key_record)
+  // - backfill accounts.api_key only — no cookie (nothing reads it) and non-blocking, same as the - \\
+  // - Discord login path. keeps the response header off nginx's 4k proxy_buffer_size cliff.       - \\
+  await mint_api_key_for(account.uuid).catch((e) => {
+    console.log('[ - DISCORD_SIGNUP - ] api key backfill failed (non-blocking):', (e as Error).message)
+  })
   return res
 
 }

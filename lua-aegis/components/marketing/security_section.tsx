@@ -88,7 +88,7 @@ export function MarketingSecuritySection() {
   return (
     <section className="relative isolate overflow-hidden pt-4 pb-32 sm:pt-6 sm:pb-44 lg:pt-8 lg:pb-56">
 
-      <div className="mx-auto max-w-5xl px-6">
+      <div className="mx-auto max-w-5xl px-6 sm:px-8 lg:px-10">
 
         <div className="relative">
 

@@ -6,8 +6,7 @@ import * as account_registry          from '@core/database/dal/account_registry'
 import { account_update }             from '@core/database/dal/accounts'
 import { build_session_claims }       from '@core/auth/session_claims'
 import { is_account_banned }          from '@core/security/account_access'
-import { mint_api_key_for,
-         set_api_key_cookies }         from '@/controller/v3/developers/v3.developers_apikey.controller'
+import { mint_api_key_for }            from '@/controller/v3/developers/v3.developers_apikey.controller'
 import { user_discord_token_get,
          user_discord_token_upsert }   from '@core/database/dal/user_discord_tokens'
 import { encrypt_discord_token }       from '@core/security/discord_token_cipher'
@@ -614,9 +613,15 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
   // - response after the browser follows the 302 (next response will include it via /auth/me on      - \\
   // - mount). storing in memory + sending via x-csrf-token req header is what the new gate validates. - \\
   res.headers.set('X-CSRF-Token', await csrf_token_mint.mint_csrf(existing.uuid))
-  // - api key cookies — auto-mint if missing (legacy users), refresh on every login - \\
-  const api_key_record = await mint_api_key_for(existing.uuid)
-  set_api_key_cookies(res, api_key_record)
+  // - lazily backfill accounts.api_key for legacy users. the raw key is deliberately NOT set as a     - \\
+  // - cookie: nothing reads it (settings fetches GET /api/v3/developers/apikey), so it was ~205 bytes  - \\
+  // - of dead response header — on a redirect already straddling nginx's 4k proxy_buffer_size — plus   - \\
+  // - an account-wide bearer credential parked in the browser for no reason.                            - \\
+  // - non-blocking: mint_api_key_for THROWS on a missing row / db hiccup, and an api-key backfill must  - \\
+  // - never 500 an otherwise-valid login (every other db call on this path is .catch()-guarded).        - \\
+  await mint_api_key_for(existing.uuid).catch((e) => {
+    console.log('[ - DISCORD_OAUTH - ] api key backfill failed (non-blocking):', (e as Error).message)
+  })
   return res
 
 }
