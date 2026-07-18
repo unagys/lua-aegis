@@ -10,9 +10,11 @@ async function main() {
 
   require('@next/env').loadEnvConfig(__root, false)
 
-  const url = process.env.DATABASE_URL
+  // - SUPABASE_DB_URL wins: the app schema lives on Supabase; DATABASE_URL may point at a different  - \\
+  // - postgres (see reference_supabase_project_databaseurl_gotcha).                                  - \\
+  const url = process.env.SUPABASE_DB_URL || process.env.DATABASE_URL
   if (!url) {
-    console.log('[ - MIGRATE - ] DATABASE_URL not set — skipping billing migration')
+    console.log('[ - MIGRATE - ] SUPABASE_DB_URL / DATABASE_URL not set — skipping billing migration')
     process.exit(0)
   }
 
@@ -21,6 +23,18 @@ async function main() {
   const { Client } = require('pg')
   const client = new Client({ connectionString: url, ssl: { rejectUnauthorized: false } })
   await client.connect()
+
+  // - wrong-DB guard: payments references public.accounts. if this postgres has no accounts table,  - \\
+  // - it is NOT the app schema — soft-skip (with a loud log) instead of failing the whole deploy.    - \\
+  const guard = await client.query(
+    "select count(*)::int as n from information_schema.tables where table_schema='public' and table_name='accounts'",
+  )
+  if (guard.rows[0].n !== 1) {
+    console.log('[ - MIGRATE - ] connected DB has no public.accounts — not the app schema, skipping. apply 114_payments.sql to the Supabase project manually (or set SUPABASE_DB_URL).')
+    await client.end()
+    process.exit(0)
+  }
+
   await client.query(sql)
 
   const check = await client.query(

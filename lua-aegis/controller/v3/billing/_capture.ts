@@ -30,11 +30,26 @@ export async function capture_and_grant(order_id: string): Promise<capture_outco
   if (!payment)                        return { status: 'not_found' }
   if (payment.status === 'completed')  return { status: 'already', plan: payment.plan }
 
+  // - PayPal-Request-Id makes the capture idempotent: when the endpoint and the webhook backstop     - \\
+  // - race, the loser replays the SAME capture instead of getting ORDER_ALREADY_CAPTURED.            - \\
   let cap: { status: number; ok: boolean; json: any }
   try {
-    cap = await paypal_fetch(`/v2/checkout/orders/${encodeURIComponent(order_id)}/capture`, { method: 'POST' })
+    cap = await paypal_fetch(`/v2/checkout/orders/${encodeURIComponent(order_id)}/capture`, {
+      method : 'POST',
+      headers: { 'PayPal-Request-Id': `cap_${order_id}` },
+    })
   } catch {
     return { status: 'capture_failed' }
+  }
+
+  // - belt and braces: if PayPal still reports the order as already captured (e.g. a capture from    - \\
+  // - before this header shipped), read the order back and reuse its completed capture.              - \\
+  if (!cap.ok && cap.json?.details?.some?.((d: { issue?: string }) => d.issue === 'ORDER_ALREADY_CAPTURED')) {
+    try {
+      cap = await paypal_fetch(`/v2/checkout/orders/${encodeURIComponent(order_id)}`)
+    } catch {
+      return { status: 'capture_failed' }
+    }
   }
 
   const capture = cap.json?.purchase_units?.[0]?.payments?.captures?.[0] as
