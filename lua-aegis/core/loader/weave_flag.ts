@@ -28,6 +28,29 @@ export function weave_local_uw_enabled(): boolean {
 }
 
 /**
+ * @description ENFORCE flag for constant-weave. when 1, an obfuscation whose source can't be woven
+ *   (tree-sitter can't parse it cleanly) is REJECTED fail-closed instead of shipping an un-woven
+ *   artifact — so no new script goes live without live-session literal binding. only meaningful when
+ *   weave_enabled() is also on. OFF by default → legacy best-effort (un-parseable source ships
+ *   un-woven + "Need Update"). NOTE: this gates the OBFUSCATE-TIME path only (create / re-upload).
+ *   existing un-woven scripts are never touched — they're only re-evaluated when their owner
+ *   re-uploads. LPH_-macro / backtick literals are per-literal skips (did_weave still true), so they
+ *   are NOT rejected — only a genuinely un-parseable source is.
+ * @returns {boolean} true when un-weaveable obfuscations must be rejected
+ */
+export function weave_required(): boolean {
+
+  return process.env.LUA_AEGIS_WEAVE_REQUIRED === '1'
+
+}
+
+// - user-facing reject copy for weave_required. English-only, NO implementation details (no mention  - \\
+// - of weave / tree-sitter / parser) — the owner just needs to know the upload was blocked + what to  - \\
+// - do. one place so create + patch stay identical.                                                   - \\
+export const __weave_required_reject_message =
+  'This script could not be secured and was not published. Please check the script for syntax errors, then upload it again.'
+
+/**
  * @description rollout flag for per-upload WRAPPER POLYMORPHISM. when 1, wrap_script_static shuffles
  *   the order-independent check pool (+ later idiom/junk transforms) per upload so each wrapper is
  *   structurally unique — defeats reverse-once-pattern-match-all. OFF by default → canonical

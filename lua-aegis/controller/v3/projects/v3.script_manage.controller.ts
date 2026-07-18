@@ -20,7 +20,7 @@ import { script_cache_invalidate }    from '@core/cache/script_cache'
 import { account_details_cache_invalidate } from '@core/cache/account_details_cache'
 import { wrap_script_static }        from '@core/loader/wrap_script'
 import { weave_source, make_sentinel } from '@core/loader/weave'
-import { weave_enabled, weave_local_uw_enabled } from '@core/loader/weave_flag'
+import { weave_enabled, weave_local_uw_enabled, weave_required, __weave_required_reject_message } from '@core/loader/weave_flag'
 import { derive_weave_key }          from '@core/crypto/derive_key'
 import { extract_preinit }           from '@core/loader/preinit_extract'
 import { randomBytes }               from 'node:crypto'
@@ -338,6 +338,13 @@ export async function handle_patch_script(
           __obf_weave   = true
           __weave_id    = __wid
           __sentinel    = make_sentinel(__W)
+        } else if (weave_required()) {
+          // - force-weave (fail-closed): source can't be woven → refuse the re-obfuscate so the       - \\
+          // - existing (already-running) artifact stays untouched and NO un-woven artifact replaces   - \\
+          // - it. reject BEFORE wrap + BEFORE try_consume_obfuscation so no quota is spent. the        - \\
+          // - script keeps serving its current version; only THIS update is blocked. reason logged.    - \\
+          console.log('[ - PATCH SCRIPT - ] weave_required reject:', __wv.reason)
+          return NextResponse.json(models.err_response(__weave_required_reject_message, 'HARDENING_REQUIRED'), { status: 422, headers: hdrs })
         }
       }
 

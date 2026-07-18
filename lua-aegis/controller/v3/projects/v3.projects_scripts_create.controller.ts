@@ -13,7 +13,7 @@ import * as plan_enforcement              from '@core/security/plan_enforcement'
 import * as versioning                    from '@core/scripts/versioning'
 import { wrap_script_static }            from '@core/loader/wrap_script'
 import { weave_source, make_sentinel }   from '@core/loader/weave'
-import { weave_enabled, weave_local_uw_enabled } from '@core/loader/weave_flag'
+import { weave_enabled, weave_local_uw_enabled, weave_required, __weave_required_reject_message } from '@core/loader/weave_flag'
 import { derive_weave_key }              from '@core/crypto/derive_key'
 import { extract_preinit }               from '@core/loader/preinit_extract'
 import { obfuscate_and_store,
@@ -197,6 +197,12 @@ export async function handle_create_script(
         __obf_weave   = true
         __weave_id    = __wid
         __sentinel    = make_sentinel(__W)
+      } else if (weave_required()) {
+        // - force-weave (fail-closed): the source can't be woven, so refuse to publish an artifact  - \\
+        // - that would ship without live-session literal binding. reject BEFORE the row insert /     - \\
+        // - obfuscation so nothing is stored + no quota is spent. reason logged for ops only.         - \\
+        console.log('[ - CREATE SCRIPT - ] weave_required reject:', __wv.reason)
+        return NextResponse.json(models.err_response(__weave_required_reject_message, 'HARDENING_REQUIRED'), { status: 422, headers: hdrs })
       }
     }
 
