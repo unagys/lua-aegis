@@ -8,7 +8,7 @@ import { clamp_int4 }                     from '@/lib/int4'
 import * as env                           from '@/lib/env'
 import { encrypt_webhook, decrypt_webhook } from '@core/crypto/webhook_cipher'
 import * as projects                      from '@core/database/dal/projects'
-import { weave_enabled }                  from '@core/loader/weave_flag'
+import { weave_enabled, weave_local_uw_enabled } from '@core/loader/weave_flag'
 import { __invalidate_owner_project_caches } from '@/controller/v3/projects/v3.projects.controller'
 import { __default_settings }            from '@/models/db'
 import type { account_project }          from '@/models'
@@ -115,7 +115,10 @@ export async function handle_get_project(req: NextRequest, params: { project_uui
       fastmode            : sc.fast_mode,
       script_enabled      : sc.status === 'active',
       hardened            : (sc.obf_format ?? 1) >= 2,
-      needs_update        : weave_enabled() && !((sc.obf_weave ?? false) && (sc.weave_local_uw ?? false)),
+      // - flag "Need Update" only when re-obfuscating NOW would actually harden the artifact.       - \\
+      // - gate each requirement by its OWN live flag — else a script freshly woven under the        - \\
+      // - current config (weave on, local-uw canary off) is wrongly flagged with no way to clear.   - \\
+      needs_update        : (weave_enabled() && !(sc.obf_weave ?? false)) || (weave_local_uw_enabled() && !(sc.weave_local_uw ?? false)),
       last_edit_un        : Math.floor(new Date(sc.updated_at).getTime() / 1000),
       created_at_unx      : Math.floor(new Date(sc.created_at).getTime() / 1000),
       auto_security_update: sc.auto_sec_update,

@@ -7,7 +7,7 @@ import { __rl_api_public }               from '@/lib/constants'
 import * as account_registry             from '@core/database/dal/account_registry'
 import * as env                           from '@/lib/env'
 import * as projects                      from '@core/database/dal/projects'
-import { weave_enabled }                  from '@core/loader/weave_flag'
+import { weave_enabled, weave_local_uw_enabled } from '@core/loader/weave_flag'
 import * as analytics_dal                 from '@core/database/dal/analytics'
 import * as users_dal                     from '@core/database/dal/users'
 import { sessions_active_counts_by_project_ids, sessions_active_counts_by_script } from '@core/database/dal/sessions'
@@ -214,7 +214,10 @@ export async function handle_accounts_details(req: NextRequest, params: { accoun
         fastmode            : sc.fast_mode,
         script_enabled      : sc.status === 'active',
         hardened            : (sc.obf_format ?? 1) >= 2,
-        needs_update        : weave_enabled() && !((sc.obf_weave ?? false) && (sc.weave_local_uw ?? false)),
+        // - flag "Need Update" only when re-obfuscating NOW would actually harden the artifact.     - \\
+        // - gate each requirement by its OWN live flag — else a freshly-woven script (weave on,      - \\
+        // - local-uw canary off) is wrongly flagged with no way for the user to clear it.            - \\
+        needs_update        : (weave_enabled() && !(sc.obf_weave ?? false)) || (weave_local_uw_enabled() && !(sc.weave_local_uw ?? false)),
         last_edit_un        : Math.floor(new Date(sc.updated_at).getTime() / 1000),
         created_at_unx      : Math.floor(new Date(sc.created_at).getTime() / 1000),
         auto_security_update: sc.auto_sec_update,

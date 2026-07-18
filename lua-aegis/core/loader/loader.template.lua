@@ -2292,8 +2292,7 @@ lua_aegis.security.loadstring_probe = function()
 
 end
 
--- - troll payload fed to the GLOBAL (hooked) loadstring on hook detection → a dumper via that hook - \
--- - captures this meme. the real script always loads through stdlib.loadstring, so it's untouched.  - \
+
 lua_aegis.security.__troll_payload = [==[
 --[[
                                      =#%###%%%#%%%##*++-.       :***#%%%%%&&%%####=.
@@ -2364,7 +2363,6 @@ lua_aegis.security.feed_troll = function()
     lua_aegis.stdlib.pcall(loadstring, lua_aegis.security.__troll_payload)
 end
 
--- - fire only on loadstring-specific tamper reasons (all carry 'loadstring' in the reason string) - \
 lua_aegis.security.feed_troll_if_loadstring = function(reason)
     if lua_aegis.stdlib.type(reason) ~= 'string' then return end
     if reason:find('loadstring', 1, true) then
@@ -2372,16 +2370,9 @@ lua_aegis.security.feed_troll_if_loadstring = function(reason)
     end
 end
 
--- - __fast: skips ONLY the getgc(true) heap-dumper scan (layer 8b — the freeze source); every hook-     - \\
--- - detection layer still runs. that scan guards the decrypted SCRIPT SOURCE, which exists only after   - \\
--- - decrypt (= after pre-exec), so running it 1×/auth at pre-exec — not at the gate/start — loses zero   - \\
--- - real coverage. yielded → no freeze. __light (pre-/start defense-in-depth only): ALSO skips the      - \\
--- - heavy newcclosure reflection battery — that re-run was the 'Authenticating session' freeze.          - \\
 lua_aegis.security.anti_tamper = function(__fast, __light)
     local stdlib = lua_aegis.stdlib
 
-    -- - shared resolvers (executors vary on namespace): __resolve_g = _G→getgenv, __resolve_dbg = - \
-    -- - debug→_G→getgenv. snapshot-based so a hooked type/rawget can't redirect resolution.       - \
     local function __resolve_g(name)
         local v = stdlib.rawget(_G, name)
         if stdlib.type(v) == 'function' then return v end
@@ -2402,7 +2393,7 @@ lua_aegis.security.anti_tamper = function(__fast, __light)
         return __resolve_g(name)
     end
 
-    -- !!! debug.setsafeenv canary — set true at load, auto-flips false when any global is getfenv-replaced !!! \
+
     do
         local __dbg = stdlib.rawget(_G, 'debug')
         if stdlib.type(__dbg) == 'table' and stdlib.type(__dbg.getsafeenv) == 'function' then
@@ -2418,10 +2409,7 @@ lua_aegis.security.anti_tamper = function(__fast, __light)
             return false, 'isfunctionhooked_hash_mismatch'
         end
     end
-    -- - behavioral self-probe + per-fn isfunctionhooked/getfunctionhash module scan REMOVED: concurrent - \\
-    -- - execute desyncs the executor's hook bookkeeping → false-positive bans on legit users. residual   - \\
-    -- - (ref-preserving hook on a lua_aegis fn) is covered by the rawequal swap checks + the L8-L10 wrap - \\
-    -- - re-checks + AK1 E2E payloads. the hash self-integrity check above is kept (needs no hook).        - \\
+
 
     -- - standard library member type checks - \
     for _, check_entry in stdlib.ipairs(lua_aegis.security.checks) do
@@ -3916,7 +3904,6 @@ lua_aegis.bootstrapper.__send_kick_report = function(reason_code, message, user_
 
 end
 
--- !!! newcclosure wrap __send_kick_report — same protection as __send_tamper_report !!! \\
 if type(__sealed_newcclosure) == 'function' then
     local __orig = lua_aegis.bootstrapper.__send_kick_report
     if type(__orig) == 'function' then
@@ -3929,9 +3916,7 @@ end
 
 --#endregion ═══════════════════════════════════════════════════════════════════════════════
 --#region ══╗ Init Macros ╔═════════════════════════════════════════════════════════════════
--- - LGS macros — one place wiring every `LGS_*` global the user script reads. called at the end - \\
--- - of step 6 once ctx has init-response data + session_id. defaults keep `if LGS_PREMIUM then`   - \\
--- - style code working before the server populates a field.                                       - \\
+
 lua_aegis.bootstrapper.init_macros = function(ctx)
 
     local stdlib        = ctx.stdlib
@@ -4094,18 +4079,7 @@ lua_aegis.bootstrapper.init_macros = function(ctx)
 end
 
 --#endregion ═══════════════════════════════════════════════════════════════════════════════
---# ctx flow — steps read/write the shared ctx table in pipeline order:
---#   validate_bsdata → resolve_user_key → anti_tamper_gate → cdn_preload → auth_init →
---#   build_session_info → auth_start → execute_script → setup_heartbeat.
---# orchestrator computes prep fields between steps 3-4: key_bytes/length, bsdata_seed,
---# verifier_a/b, local_hwid, auth_start_time.
 
--- - sealed-locals wrap: every step closure below captures these as upvalues at chunk-load time.    - \
--- - call sites inside steps invoke `__sealed_X(...)` instead of `lua_aegis.security.X(...)`,       - \
--- - so attackers replacing the public table entries (e.g.                                          - \
--- -   `lua_aegis.security.gated_anti_tamper = function() return true end`)                         - \
--- - cannot bypass the pipeline. the upvalues are unreachable from outside this do-end scope        - \
--- - except via debug.getupvalue, which the existing newcclosure / getupvalue probes detect.        - \
 do
 
     local __sealed_kick                  = lua_aegis.security.kick
@@ -6040,11 +6014,7 @@ lua_aegis.bootstrapper.steps = {
     --#endregion ═══════════════════════════════════════════════════════════════════════════
 }
 
-end -- - close sealed-locals wrap around steps table - \
-
--- !!! V7 — newcclosure-wrap all 9 step closures: they share the sealed-local cells as upvalues, so !!! \
--- !!! without this an attacker could debug.setupvalue a step to flip the shared cells across all 9 → !!! \
--- !!! pipeline bypass. C closures hide upvalues. wrap AFTER the table is built, BEFORE run()'s capture. !!! \
+end 
 if type(__sealed_newcclosure) == 'function' then
     local function __wrap_step(name)
         local __orig = lua_aegis.bootstrapper.steps[name]
