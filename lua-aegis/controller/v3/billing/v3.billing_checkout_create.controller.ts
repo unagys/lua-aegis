@@ -69,10 +69,11 @@ export async function handle_billing_checkout_create(req: NextRequest): Promise<
     return NextResponse.json(models.err_response('Account not found', 'NOT_FOUND'), { status: 404, headers: hdrs })
   }
 
-  // - extend window gate (same rule as invite-code redeem): a paid, unexpired account can only buy    - \\
-  // - again within EXTEND_WINDOW_DAYS of expiry. free + expired accounts purchase any time.           - \\
+  // - purchase gate: upgrades are allowed any time (remaining days value-convert at grant), while    - \\
+  // - same-tier extends + downgrades only open within EXTEND_WINDOW_DAYS of expiry. free + expired    - \\
+  // - accounts purchase any time.                                                                     - \\
   const __now          = Math.floor(Date.now() / 1000)
-  const __locked_until = plan_math.extend_locked_until(account.plan as account_plan, account.expiry_date_unix, __now)
+  const __locked_until = plan_math.purchase_locked_until(account.plan as account_plan, option.plan, account.expiry_date_unix, __now)
   if (__locked_until !== null) {
     return NextResponse.json(
       models.err_response(

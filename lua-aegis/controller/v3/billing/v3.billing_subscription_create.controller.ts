@@ -76,9 +76,9 @@ export async function handle_billing_subscription_create(req: NextRequest): Prom
     return NextResponse.json(models.err_response('Account not found', 'NOT_FOUND'), { status: 404, headers: hdrs })
   }
 
-  // - extend window gate — same rule as the one-time checkout and invite-code redeem. - \\
+  // - purchase gate — same rule as the one-time checkout: upgrades open any time, extends gated. - \\
   const __now          = Math.floor(Date.now() / 1000)
-  const __locked_until = plan_math.extend_locked_until(account.plan as account_plan, account.expiry_date_unix, __now)
+  const __locked_until = plan_math.purchase_locked_until(account.plan as account_plan, plan, account.expiry_date_unix, __now)
   if (__locked_until !== null) {
     return NextResponse.json(
       models.err_response(

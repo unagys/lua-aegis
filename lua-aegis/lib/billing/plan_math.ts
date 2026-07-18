@@ -30,6 +30,67 @@ export function extend_locked_until(current_plan: account_plan, expiry_unix: num
 }
 
 /**
+ * @description true when moving from `current` to `next` raises the tier.
+ * @param {account_plan} current
+ * @param {account_plan} next
+ * @returns {boolean}
+ */
+export function is_upgrade(current: account_plan, next: account_plan): boolean {
+
+  return plan_rank(next) > plan_rank(current)
+
+}
+
+/**
+ * @description purchase-window gate for the PayPal checkout. UPGRADES are allowed any time — the
+ *   remaining lower-tier days are value-converted (see upgrade_converted_days), so buying early gains
+ *   nothing. same-tier extends and downgrades stay behind the extend window.
+ * @param {account_plan} current_plan
+ * @param {account_plan} next_plan
+ * @param {number} expiry_unix
+ * @param {number} now_unix
+ * @returns {number | null} unix seconds when the purchase opens, or null if allowed now
+ */
+export function purchase_locked_until(
+  current_plan: account_plan,
+  next_plan   : account_plan,
+  expiry_unix : number,
+  now_unix    : number,
+): number | null {
+
+  if (is_upgrade(current_plan, next_plan)) return null
+  return extend_locked_until(current_plan, expiry_unix, now_unix)
+
+}
+
+/**
+ * @description days of the NEW (higher) tier that the remaining lower-tier days are worth on an
+ *   upgrade: remaining × value(current) / value(next), floored. ratio < 1, so an upgrader keeps the
+ *   VALUE of what's left — never a free 1:1 day transfer to the pricier tier. 0 when either tier has
+ *   no value (free) or nothing remains.
+ * @param {account_plan} current_plan
+ * @param {account_plan} next_plan
+ * @param {number} current_expiry_unix
+ * @param {number} now_unix
+ * @returns {number} whole days of the new tier
+ */
+export function upgrade_converted_days(
+  current_plan       : account_plan,
+  next_plan          : account_plan,
+  current_expiry_unix: number,
+  now_unix           : number,
+): number {
+
+  const __cur_val  = plan_value(current_plan)
+  const __next_val = plan_value(next_plan)
+  if (__cur_val === 0 || __next_val === 0) return 0
+
+  const __remaining_days = Math.max(0, (current_expiry_unix - now_unix) / __SECONDS_PER_DAY)
+  return Math.floor(__remaining_days * (__cur_val / __next_val))
+
+}
+
+/**
  * @description true when moving from `current` to `next` lowers the tier. free → any-paid is always
  *   an upgrade (rank 0), so this only fires for real downgrades between paid tiers.
  * @param {account_plan} current
@@ -105,7 +166,18 @@ export function compute_purchase_expiry(params: {
     }
   }
 
-  // - stack on top of remaining time (or now, whichever is later) for same-tier / upgrade purchases. - \\
+  // - upgrade with time remaining: anchor at now and add the value-converted remainder (< 1 ratio). - \\
+  // - a paying upgrader keeps the value of what's left, never a 1:1 day transfer to the pricier tier. - \\
+  if (is_upgrade(current_plan, next_plan) && current_expiry_unix > now_unix) {
+    const __converted = upgrade_converted_days(current_plan, next_plan, current_expiry_unix, now_unix)
+    return {
+      final_expiry_unix : now_unix + __term_sec + (__converted * __SECONDS_PER_DAY),
+      extra_days_carried: __converted,
+      is_downgrade      : false,
+    }
+  }
+
+  // - same tier (or nothing remaining): stack on top of remaining time / now. - \\
   const __anchor = Math.max(now_unix, current_expiry_unix)
   return {
     final_expiry_unix : __anchor + __term_sec,

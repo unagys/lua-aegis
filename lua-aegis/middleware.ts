@@ -767,9 +767,12 @@ export async function middleware(req: NextRequest) {
     if (pathname.startsWith('/api/')) {
       return __finalize(NextResponse.json({ success: false, error: 'Unauthorized', code: '401', requestid: crypto.randomUUID() }, { status: 401 }))
     }
-    // - page requests: redirect to login - \\
+    // - page requests: redirect to login, carrying the intended destination (relative path only)     - \\
+    // - so the login page can bounce back after auth — e.g. landing CTA → /buy → login → /buy.        - \\
     const url = req.nextUrl.clone()
     url.pathname = '/login'
+    url.search   = ''
+    url.searchParams.set('next', pathname)
     return __finalize(NextResponse.redirect(url))
   }
 

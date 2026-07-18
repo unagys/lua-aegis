@@ -44,9 +44,10 @@ const __btn_swap: MotionProps = {
 const __photo_shadow: React.CSSProperties = { textShadow: '0 1px 16px rgba(0,0,0,0.45)' }
 
 // - only ever follow a same-origin RELATIVE path after auth — never an attacker-supplied javascript: / - \\
-// - external URL. the server returns '/dashboard' today; this guards against any future drift.          - \\
+// - external URL. backslashes are rejected too: browsers normalise '/\evil.com' to '//evil.com',        - \\
+// - which would turn a ?next= link into an open redirect.                                                - \\
 function __safe_redirect(r: unknown): string {
-  return typeof r === 'string' && r.startsWith('/') && !r.startsWith('//') ? r : '/dashboard'
+  return typeof r === 'string' && r.startsWith('/') && !r.startsWith('//') && !r.includes('\\') ? r : '/dashboard'
 }
 
 /**
@@ -135,6 +136,10 @@ function LoginPageInner() {
 
   const reset_banners = () => { set_error(null); set_notice(null) }
 
+  // - ?next= handoff from middleware (protected page hit without a session, e.g. landing CTA → /buy). - \\
+  // - validated by __safe_redirect, so only same-origin relative paths are ever followed.              - \\
+  const __next_dest = search_params.get('next')
+
   // !!! sign in — email + password !!! \\
   const handle_email_login = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -143,7 +148,7 @@ function LoginPageInner() {
     try {
       const res  = await fetch('/api/v3/auth/sign-in', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) })
       const json = await res.json()
-      if (res.ok) { window.location.href = __safe_redirect(json?.data?.redirect); return }
+      if (res.ok) { window.location.href = __safe_redirect(__next_dest ?? json?.data?.redirect); return }
       if (json?.code === 'VERIFY_REQUIRED') { set_pending_email(email); set_view('check_email'); return }
       set_error(json?.error ?? 'Sign in failed')
     } catch {
@@ -163,7 +168,7 @@ function LoginPageInner() {
       const res  = await fetch('/api/v3/auth/sign-in', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ api_key }) })
       const json = await res.json()
       if (!res.ok) { set_error(json?.error ?? 'Sign in failed'); return }
-      window.location.href = __safe_redirect(json?.data?.redirect)
+      window.location.href = __safe_redirect(__next_dest ?? json?.data?.redirect)
     } catch {
       set_error('Network error, please try again')
     } finally {
@@ -189,7 +194,7 @@ function LoginPageInner() {
     try {
       const res  = await fetch('/api/v3/auth/by-discord/complete', { method: 'POST' })
       const json = await res.json()
-      if (res.ok && json?.success) { window.location.href = __safe_redirect(json?.data?.redirect); return }
+      if (res.ok && json?.success) { window.location.href = __safe_redirect(__next_dest ?? json?.data?.redirect); return }
       set_error(json?.error ?? 'Could not complete sign-up — please continue with Discord again')
     } catch {
       set_error('Network error, please try again')

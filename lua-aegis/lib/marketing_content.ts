@@ -204,7 +204,7 @@ export const MARKETING_PRICING = {
       highlighted  : false,
       inherits_from: 'Everything in Free, plus:',
       cta_label    : 'Upgrade to Pro',
-      cta_href     : 'https://discord.gg/qeMAFDWrn6',
+      cta_href     : '/buy',
       cta_variant  : 'ghost',
       features     : [
         { icon: 'key',        label: '2,000 active keys'        },
@@ -224,7 +224,7 @@ export const MARKETING_PRICING = {
       highlighted  : true,
       inherits_from: 'Everything in Pro, plus:',
       cta_label    : 'Upgrade to Pro+',
-      cta_href     : 'https://discord.gg/qeMAFDWrn6',
+      cta_href     : '/buy',
       cta_variant  : 'emerald',
       features     : [
         { icon: 'key',      label: '15,000 active keys'     },
@@ -242,7 +242,7 @@ export const MARKETING_PRICING = {
       highlighted  : false,
       inherits_from: 'Everything in Pro+, plus:',
       cta_label    : 'Get Max',
-      cta_href     : 'https://discord.gg/qeMAFDWrn6',
+      cta_href     : '/buy',
       cta_variant  : 'white',
       features     : [
         { icon: 'key',        label: '150,000 active keys'         },

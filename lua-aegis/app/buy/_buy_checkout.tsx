@@ -11,9 +11,11 @@ import { useState, useEffect, useRef } from 'react'
 import { useRouter, useSearchParams }  from 'next/navigation'
 import { csrf_fetch }                  from '@/lib/utils'
 import { useSession }                  from '@/components/layout/layout_components'
-import { plan_label }                  from '@/lib/plan_limits'
+import { plan_label, plan_rank,
+         plan_value }                  from '@/lib/plan_limits'
 import { PLAN_PRICING }                from '@/lib/pricing'
 import type { billable_plan }          from '@/lib/pricing'
+import type { account_plan }           from '@/models'
 import { AuthShell, AuthHeading,
          AuthPill, AuthSoftLink,
          __t_sub, __t_faint }          from '@/app/(auth)/_auth_shell'
@@ -59,8 +61,8 @@ export function BuyCheckout() {
   const { user, refresh_user } = useSession()
 
   // - current plan from the JWT role (member = free; legacy enterprise → max). drives the "Current"  - \\
-  // - badge + the Extend/Continue label without needing a separate account fetch.                     - \\
-  const __current_plan = user?.role === 'enterprise' ? 'max' : (user?.role ?? 'free')
+  // - badge + the Extend/Upgrade/Continue label without needing a separate account fetch.             - \\
+  const __current_plan = (user?.role === 'enterprise' ? 'max' : user?.role === 'member' ? 'free' : (user?.role ?? 'free')) as account_plan
 
   const [plan,   set_plan]    = useState<billable_plan>('pro_plus')
   const [status, set_status]  = useState<__status>('idle')
@@ -73,13 +75,21 @@ export function BuyCheckout() {
 
   const price = PLAN_PRICING[plan]
 
-  // - extend-window lock, mirrored from the server gate: a paid plan with more than 3 days left      - \\
-  // - can't buy yet. free ('member') + expired accounts can always purchase.                          - \\
-  const __now_s   = Math.floor(Date.now() / 1000)
-  const __is_paid = !!user && user.role !== 'member' && user.role !== 'free'
-  const __exp     = user?.exp_unix ?? 0
-  const __opens_at = __is_paid && __exp > __now_s ? __exp - (__EXTEND_WINDOW_DAYS * __SECONDS_PER_DAY) : 0
-  const __locked   = __opens_at > __now_s
+  // - purchase lock, mirrored from the server gate: a paid plan with more than 3 days left can't     - \\
+  // - EXTEND (same tier) yet — but UPGRADES to a higher tier are open any time, with the remaining    - \\
+  // - days value-converted onto the new plan. free + expired accounts can always purchase.            - \\
+  const __now_s    = Math.floor(Date.now() / 1000)
+  const __exp      = user?.exp_unix ?? 0
+  const __has_time = plan_value(__current_plan) > 0 && __exp > __now_s
+  const __opens_at = __has_time ? __exp - (__EXTEND_WINDOW_DAYS * __SECONDS_PER_DAY) : 0
+  const __selected_is_upgrade = plan_rank(plan) > plan_rank(__current_plan)
+  const __locked   = __opens_at > __now_s && !__selected_is_upgrade
+
+  // - upgrade conversion preview — mirrors the server's upgrade_converted_days (value ratio < 1). - \\
+  const __remaining_days = __has_time ? Math.floor((__exp - __now_s) / __SECONDS_PER_DAY) : 0
+  const __converted_days = __selected_is_upgrade && __has_time
+    ? Math.floor(((__exp - __now_s) / __SECONDS_PER_DAY) * (plan_value(__current_plan) / plan_value(plan)))
+    : 0
 
   // - reconcile the redirect back from PayPal. one-time: ?paypal=return&token=<orderId> → capture. - \\
   useEffect(() => {
@@ -294,16 +304,25 @@ export function BuyCheckout() {
         </div>
       </div>
 
+      {__selected_is_upgrade && __has_time && __remaining_days > 0 && (
+        <p className={`mb-3 text-[12px] leading-relaxed ${__t_sub}`}>
+          Your remaining {__remaining_days} day{__remaining_days === 1 ? '' : 's'} on {plan_label(__current_plan)} carry
+          over as ~{__converted_days} day{__converted_days === 1 ? '' : 's'} of {plan_label(plan)}, added on top of your
+          new month.
+        </p>
+      )}
+
       {__locked ? (
         <div className={`rounded-3xl p-4 ${__inset}`}>
           <p className="text-[13px] font-medium">Your plan is active until {__fmt_day(__exp)}</p>
           <p className={`mt-1 text-[12px] leading-relaxed ${__t_sub}`}>
             Extending opens within {__EXTEND_WINDOW_DAYS} days of expiry — come back on {__fmt_day(__opens_at)}.
+            You can upgrade to a higher tier at any time.
           </p>
         </div>
       ) : (
         <AuthPill
-          label     ={__current_plan === plan ? 'Extend with PayPal' : 'Continue to PayPal'}
+          label     ={__selected_is_upgrade && __has_time ? 'Upgrade with PayPal' : __current_plan === plan ? 'Extend with PayPal' : 'Continue to PayPal'}
           loading   ={status === 'loading'}
           onClick   ={__buy}
           withArrow
