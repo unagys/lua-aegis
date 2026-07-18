@@ -10,13 +10,12 @@ import { invite_code_peek,
 import { account_push_invite_history } from '@core/database/dal/accounts'
 import * as cookies                   from '@core/security/cookies'
 import * as env                       from '@/lib/env'
-import { plan_rank, plan_value }     from '@/lib/plan_limits'
+import * as plan_math                from '@/lib/billing/plan_math'
 import type { account_plan }         from '@/models'
 
-// - extend membership only opens 3 days before the current expiry. paid users that try to redeem    - \\
-// - earlier are nudged to come back later; free / expired accounts bypass the gate (recovery path). - \\
-const __EXTEND_WINDOW_DAYS = 3
-const __SECONDS_PER_DAY    = 86_400
+// - extend membership only opens EXTEND_WINDOW_DAYS before the current expiry (shared gate in       - \\
+// - plan_math). free / expired accounts bypass the gate (recovery path).                             - \\
+const __SECONDS_PER_DAY = 86_400
 
 /**
  * @description POST /api/v3/accounts/:account_uuid/redeem — redeem an invite code
@@ -91,46 +90,31 @@ export async function handle_accounts_redeem(req: NextRequest, params: { account
 
   const __now = Math.floor(Date.now() / 1000)
 
-  // - 3-day extend window gate. free + expired accounts bypass: free has no expiry to extend, and    - \\
-  // - expired (expiry_date_unix in the past) is the recovery path so users can renew at any time.    - \\
-  if (account.plan !== 'free' && account.expiry_date_unix > __now) {
-    const __days_to_exp = (account.expiry_date_unix - __now) / __SECONDS_PER_DAY
-    if (__days_to_exp > __EXTEND_WINDOW_DAYS) {
-      const __eligible_at = account.expiry_date_unix - (__EXTEND_WINDOW_DAYS * __SECONDS_PER_DAY)
-      return NextResponse.json(
-        models.err_response(
-          `Extend is only available within ${__EXTEND_WINDOW_DAYS} days of expiry. Try again after ${new Date(__eligible_at * 1000).toUTCString()}.`,
-          'EXTEND_TOO_EARLY',
-        ),
-        { status: 403, headers: hdrs },
-      )
-    }
+  // - extend window gate (shared with the PayPal checkout). free + expired accounts bypass: free has - \\
+  // - no expiry to extend, and expired is the recovery path so users can renew at any time.           - \\
+  const __locked_until = plan_math.extend_locked_until(account.plan as account_plan, account.expiry_date_unix, __now)
+  if (__locked_until !== null) {
+    return NextResponse.json(
+      models.err_response(
+        `Extend is only available within ${plan_math.EXTEND_WINDOW_DAYS} days of expiry. Try again after ${new Date(__locked_until * 1000).toUTCString()}.`,
+        'EXTEND_TOO_EARLY',
+      ),
+      { status: 403, headers: hdrs },
+    )
   }
 
   // - downgrade detection: new plan rank strictly lower than current. only fires for paid accounts;  - \\
   // - free → any-paid is always an upgrade.                                                           - \\
-  const __is_downgrade = plan_rank(peek.plan) < plan_rank(account.plan as account_plan)
+  const __is_downgrade = plan_math.is_downgrade(account.plan as account_plan, peek.plan)
 
   // - peek.expiry_date_unix is `__now + duration_seconds`, so this derives the base duration without  - \\
   // - changing the DAL signature.                                                                      - \\
   const __base_duration_days = Math.max(0, Math.round((peek.expiry_date_unix - __now) / __SECONDS_PER_DAY))
 
-  // - carryover math: keep a proportional share of the remaining higher-plan days on the lower tier.  - \\
-  // - ratio < 1 because plan_value(lower) < plan_value(higher). guarded with Math.max so an expired    - \\
-  // - account doesn't go negative, and the plan_value(current)===0 case (current=free) is ruled out   - \\
-  // - earlier by the downgrade check.                                                                   - \\
-  function __carryover_days(current_plan: account_plan, new_plan: account_plan, current_expiry: number): number {
-    const __current_val = plan_value(current_plan)
-    if (__current_val === 0) return 0
-    const __remaining_days = Math.max(0, (current_expiry - __now) / __SECONDS_PER_DAY)
-    const __ratio          = plan_value(new_plan) / __current_val
-    return Math.floor(__remaining_days * __ratio)
-  }
-
   // - two-phase: downgrade without confirmation surfaces a preview (200 OK with requires_confirmation) - \\
   // - and does NOT consume the code. client re-POSTs with confirm_downgrade=true to commit.             - \\
   if (__is_downgrade && !confirm_downgrade) {
-    const __extra_days       = __carryover_days(account.plan as account_plan, peek.plan, account.expiry_date_unix)
+    const __extra_days       = plan_math.carryover_days(account.plan as account_plan, peek.plan, account.expiry_date_unix, __now)
     const __projected_expiry = __now + (__base_duration_days * __SECONDS_PER_DAY) + (__extra_days * __SECONDS_PER_DAY)
 
     return NextResponse.json(
@@ -159,7 +143,7 @@ export async function handle_accounts_redeem(req: NextRequest, params: { account
   let final_expiry  = result.expiry_date_unix
   let extra_carried = 0
   if (__is_downgrade) {
-    extra_carried = __carryover_days(account.plan as account_plan, result.plan, account.expiry_date_unix)
+    extra_carried = plan_math.carryover_days(account.plan as account_plan, result.plan, account.expiry_date_unix, __now)
     final_expiry  = result.expiry_date_unix + (extra_carried * __SECONDS_PER_DAY)
   }
 

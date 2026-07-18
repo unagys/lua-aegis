@@ -25,10 +25,47 @@ jobs:
     runs-on: [self-hosted, lua-aegis-vps]
     timeout-minutes: 30
     steps:
+      # - upsert the PayPal live credentials into the on-box env file BEFORE the build so both the    - \\
+      # - runtime vars and the build-time NEXT_PUBLIC_ var are present. secrets live in GitHub repo   - \\
+      # - secrets, never in the repo. no-op when the secrets aren't configured yet.                   - \\
+      - name: Configure billing env (PayPal live)
+        env:
+          PP_ID:      ${{ secrets.PAYPAL_CLIENT_ID }}
+          PP_SECRET:  ${{ secrets.PAYPAL_CLIENT_SECRET }}
+          PP_WEBHOOK: ${{ secrets.PAYPAL_WEBHOOK_ID }}
+        run: |
+          if [ -z "$PP_ID" ] || [ -z "$PP_SECRET" ]; then
+            echo "PAYPAL_CLIENT_ID / PAYPAL_CLIENT_SECRET secrets unset — skipping billing env"
+            exit 0
+          fi
+          ENVF=""
+          for f in .env.production.local .env.production .env.local .env; do
+            if [ -f "/srv/lua-aegis/lua-aegis/$f" ]; then ENVF="/srv/lua-aegis/lua-aegis/$f"; break; fi
+          done
+          if [ -z "$ENVF" ]; then ENVF="/srv/lua-aegis/lua-aegis/.env.production"; touch "$ENVF"; fi
+          upsert() {
+            if grep -q "^$1=" "$ENVF"; then
+              sed -i "s|^$1=.*|$1=$2|" "$ENVF"
+            else
+              printf '%s=%s\n' "$1" "$2" >> "$ENVF"
+            fi
+          }
+          upsert PAYPAL_ENV live
+          upsert PAYPAL_CLIENT_ID "$PP_ID"
+          upsert PAYPAL_CLIENT_SECRET "$PP_SECRET"
+          upsert PAYPAL_WEBHOOK_ID "$PP_WEBHOOK"
+          upsert NEXT_PUBLIC_PAYPAL_CLIENT_ID "$PP_ID"
+          echo "billing env ensured in $(basename "$ENVF")"
       - name: Deploy on VPS (git pull + selective build + pm2 reload)
         run: |
           unset RUNNER_TRACKING_ID
           bash /srv/lua-aegis/deploy/deploy.sh
+      # - idempotent (IF NOT EXISTS everywhere) — safe on every deploy. runs after deploy.sh so the  - \\
+      # - freshly-pulled migration runner + SQL exist on disk.                                        - \\
+      - name: Apply billing DB migration
+        run: |
+          cd /srv/lua-aegis/lua-aegis
+          node scripts/db_migrate_billing.js
       - name: Verify local web health
         run: |
           # - pm2 reload restarts tsx server.boot.ts; it needs a few seconds to boot. a single  - \\

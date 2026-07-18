@@ -126,11 +126,13 @@ function __subdomain_for(host: string): 'api' | 'ads' | 'loader' | 'docs' | 'sdk
 // - protected route patterns - \\
 // - /onboarding holds the forced-migration "set your password" wizard. it's protected (cookie required) - \\
 // - but reachable while secured=false because the softener gate below only blocks mutating /api/v3.     - \\
-const __protected_prefixes = ['/scripts', '/dashboard', '/keys', '/analytics', '/sync', '/onboarding', '/api/v3']
+const __protected_prefixes = ['/scripts', '/dashboard', '/keys', '/analytics', '/sync', '/onboarding', '/buy', '/api/v3']
 // - M-4 fix: /terms, /privacy-policy, /cookies added so middleware runs on them — earns the CSP +    - \\
 // - HSTS + X-Frame-Options headers (clickjacking shield) the rest of the site already has. matcher    - \\
 // - extended below in the same direction.                                                              - \\
-const __public_paths       = ['/login', '/reset-password', '/verify-email', '/verified', '/terms', '/privacy-policy', '/cookies', '/docs', '/sdk/', '/discord', '/api/v3/auth', '/api/v3/execute', '/api/v3/keys/validate', '/api/v3/keys/check', '/scripts/v4/loaders', '/scripts/v4/req', '/ad-reward/', '/api/v3/r/', '/ads/callback/', '/ads/postback/', '/api/cron/']
+// - /api/v3/billing/paypal/webhook is public (no cookie / no CSRF): PayPal calls it directly and it   - \\
+// - authenticates itself by verifying the PayPal transmission signature server-side.                   - \\
+const __public_paths       = ['/login', '/reset-password', '/verify-email', '/verified', '/terms', '/privacy-policy', '/cookies', '/docs', '/sdk/', '/discord', '/api/v3/auth', '/api/v3/execute', '/api/v3/keys/validate', '/api/v3/keys/check', '/api/v3/billing/paypal/webhook', '/scripts/v4/loaders', '/scripts/v4/req', '/ad-reward/', '/api/v3/r/', '/ads/callback/', '/ads/postback/', '/api/cron/']
 
 // - bot-facing routes — auth via `Authorization: Bearer <api_key>` (apiKeyAuth middleware on the route).      - \\
 // - middleware lets these through (no cookie + no CSRF) ONLY when an Authorization header is present.        - \\
@@ -176,6 +178,8 @@ function __ct_equal(a: string, b: string): boolean {
 // - paths already short-circuit earlier, and bot (Bearer) writes are gated in api_key_gate instead. - \\
 const __readonly_exempt_patterns: RegExp[] = [
   /^\/api\/v3\/accounts\/[^/]+\/redeem$/,
+  // - buying / renewing a plan must work even while expired (same recovery logic as redeem). - \\
+  /^\/api\/v3\/billing\/(checkout\/(create|capture)|subscription\/create)$/,
 ]
 const __plan_expired_msg = 'Your plan has expired — the account is read-only. Renew to make changes.'
 
@@ -866,6 +870,7 @@ export const config = {
     '/cookies',
     '/discord',                           // - vanity short-link (redirect.luaegis.net/discord → discord invite). main subdomain 301s here too - \\
     '/onboarding/:path*',                 // - forced-migration "set your password" wizard (cookie-auth) - \\
+    '/buy',                               // - full-screen PayPal checkout takeover (cookie-auth; redirects to /login if no session) - \\
     '/dashboard/:path*',
     '/scripts/:path*',
     '/keys/:path*',

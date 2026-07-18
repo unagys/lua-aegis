@@ -2,12 +2,13 @@
 
 // - billing settings tab — current plan + extend membership + invite history - \\
 import { useState, useEffect, Suspense } from 'react'
-import { useSearchParams }              from 'next/navigation'
+import { useSearchParams, useRouter }   from 'next/navigation'
 import { cn, csrf_fetch }               from '@/lib/utils'
 import { useSettingsContext }            from '../_context'
 import { fmt_date, get_plan_chip_color } from '../_shared'
 import { plan_label }                    from '@/lib/plan_limits'
 import { public_asset_url }              from '@/lib/public_asset_url'
+import { PaypalUpgradeCard }             from './_paypal_checkout'
 
 import { Button, LoadingButton }         from '@hui-component/button'
 import { Card }                          from '@hui-component/card'
@@ -75,9 +76,9 @@ export default function BillingPage() {
 function BillingPageInner() {
 
   const { user, account, account_loading, on_account_update } = useSettingsContext()
+  const router  = useRouter()
 
   const plan    = account ? plan_label(account.plan) : '—'
-  const is_paid = !!account && account.plan !== 'free'
 
   // - ?invite=CODE handoff from the management bot's /invite generate DM (Extend Membership button). - \\
   // - sanitised to the same alphanumeric+16-char shape the form's onChange enforces so a tampered     - \\
@@ -225,7 +226,7 @@ function BillingPageInner() {
             size     ="sm"
             variant  ="secondary"
             className="shrink-0"
-            onPress  ={() => window.open('https://discord.gg/qeMAFDWrn6', '_blank', 'noopener')}
+            onPress  ={() => router.push('/buy')}
           >
             Explore plans
           </Button>
@@ -261,6 +262,9 @@ function BillingPageInner() {
           </div>
         </div>
       </Card>
+
+      {/* - PayPal upgrade → login-styled pricing page - */}
+      <PaypalUpgradeCard />
 
       {/* - extend membership - */}
       <Card>
@@ -426,26 +430,6 @@ function BillingPageInner() {
         )}
       </Card>
 
-      {/* - upgrade prompt — hidden for paid plans - */}
-      {!is_paid && (
-        <Card>
-          <div className="px-5 py-5 flex flex-row items-center justify-between gap-4">
-            <div className="min-w-0">
-              <p className="text-[14px] font-medium tracking-tight text-foreground/85 mb-1">Looking to upgrade?</p>
-              <p className="text-[12px] text-foreground/35 leading-relaxed max-w-xs">
-                See what you unlock on Pro or Max, and start a 7-day free trial.
-              </p>
-            </div>
-            <Button
-              size     ="sm"
-              className="shrink-0"
-              onPress  ={() => window.open('https://discord.gg/qeMAFDWrn6', '_blank', 'noopener')}
-            >
-              See plans
-            </Button>
-          </div>
-        </Card>
-      )}
     </div>
   )
 
