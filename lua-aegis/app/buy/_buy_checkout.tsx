@@ -85,10 +85,12 @@ export function BuyCheckout() {
   const __selected_is_upgrade = plan_rank(plan) > plan_rank(__current_plan)
   const __locked   = __opens_at > __now_s && !__selected_is_upgrade
 
-  // - upgrade conversion preview — mirrors the server's upgrade_converted_days (value ratio < 1). - \\
+  // - upgrade conversion preview — mirrors the server's upgrade_converted_days (PRICE ratio, so the  - \\
+  // - conversion is money-neutral). non-billable current plans (free / legacy) convert nothing.       - \\
+  const __cur_price      = PLAN_PRICING[__current_plan as billable_plan]?.usd ?? 0
   const __remaining_days = __has_time ? Math.floor((__exp - __now_s) / __SECONDS_PER_DAY) : 0
-  const __converted_days = __selected_is_upgrade && __has_time
-    ? Math.floor(((__exp - __now_s) / __SECONDS_PER_DAY) * (plan_value(__current_plan) / plan_value(plan)))
+  const __converted_days = __selected_is_upgrade && __has_time && __cur_price > 0
+    ? Math.floor(((__exp - __now_s) / __SECONDS_PER_DAY) * (__cur_price / PLAN_PRICING[plan].usd))
     : 0
 
   // - reconcile the redirect back from PayPal. one-time: ?paypal=return&token=<orderId> → capture. - \\

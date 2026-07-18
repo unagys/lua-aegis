@@ -3,6 +3,8 @@
 // - how a tier change translates into an expiry date.                                                 - \\
 import type { account_plan }        from '@/models'
 import { plan_rank, plan_value }    from '@/lib/plan_limits'
+import { PLAN_MONTHLY_USD,
+         is_billable_plan }         from '@/lib/pricing'
 
 const __SECONDS_PER_DAY = 86_400
 
@@ -65,9 +67,10 @@ export function purchase_locked_until(
 
 /**
  * @description days of the NEW (higher) tier that the remaining lower-tier days are worth on an
- *   upgrade: remaining × value(current) / value(next), floored. ratio < 1, so an upgrader keeps the
- *   VALUE of what's left — never a free 1:1 day transfer to the pricier tier. 0 when either tier has
- *   no value (free) or nothing remains.
+ *   upgrade: remaining × price(current) / price(next), floored. the PRICE ratio (not plan_value) makes
+ *   the conversion exactly money-neutral — buy-cheap-then-upgrade always costs the same as buying the
+ *   higher tier directly, so there is nothing to arbitrage. 0 when either tier isn't self-serve
+ *   billable (free / legacy starter) or nothing remains.
  * @param {account_plan} current_plan
  * @param {account_plan} next_plan
  * @param {number} current_expiry_unix
@@ -81,12 +84,14 @@ export function upgrade_converted_days(
   now_unix           : number,
 ): number {
 
-  const __cur_val  = plan_value(current_plan)
-  const __next_val = plan_value(next_plan)
-  if (__cur_val === 0 || __next_val === 0) return 0
+  if (!is_billable_plan(current_plan) || !is_billable_plan(next_plan)) return 0
+
+  const __cur_price  = PLAN_MONTHLY_USD[current_plan]
+  const __next_price = PLAN_MONTHLY_USD[next_plan]
+  if (!__cur_price || !__next_price) return 0
 
   const __remaining_days = Math.max(0, (current_expiry_unix - now_unix) / __SECONDS_PER_DAY)
-  return Math.floor(__remaining_days * (__cur_val / __next_val))
+  return Math.floor(__remaining_days * (__cur_price / __next_price))
 
 }
 
