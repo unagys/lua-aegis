@@ -22,6 +22,7 @@ import { rekey_core, weave_field, is_cache_enabled, loader_delivery_block } from
 import { __BODY_TRAILER_MIN_LOADER_VERSION }  from '@core/loader/loader_version'
 import * as v9                        from './_v9_envelope'
 import { check_rate_limit, rl_key_ip } from '@core/security/rateLimit'
+import * as plan_enforcement          from '@core/security/plan_enforcement'
 import { __auth_uuid_re,
          __auth_active_session_ttl_s } from '@/lib/constants'
 import * as env                       from '@/lib/env'
@@ -237,6 +238,16 @@ export async function handle_v9_auth_start(
   // !!! FFA SHORTCUT !!! \\
   if (session.key_label === 'ffa') {
 
+    // - execution-quota gate: consume one monthly slot for the script owner (free plan = 10k/mo).    - \\
+    // - gate BEFORE session_start so an over-cap execution leaves no orphan started session. paid     - \\
+    // - owners short-circuit inside the helper (no RPC). fail-open on any infra error.                - \\
+    const __exec_ffa = await plan_enforcement.try_consume_execution(session.project_id)
+    if (!__exec_ffa.allowed) {
+      return v9.v9_user_kick('key_invalid', opts, ip_hash,
+        'This script has reached its monthly execution limit. The owner needs to upgrade their plan or wait for the reset.',
+        { session_id, reason: 'exec_limit', cap: __exec_ffa.cap })
+    }
+
     const updated_ffa = await session_store.session_start(session_id, __auth_active_session_ttl_s)
     if (!updated_ffa) return v9.v9_unauthorized('session_expired', opts, ip_hash, { session_id, stage: 'ffa_start' })
 
@@ -422,6 +433,16 @@ export async function handle_v9_auth_start(
           { session_id, reason: 'rbx_uid_missing' })
       }
     }
+  }
+
+  // - execution-quota gate (whitelist path): consume one monthly slot for the script owner (free      - \\
+  // - plan = 10k/mo). gate BEFORE session_start so an over-cap execution leaves no orphan started      - \\
+  // - session. paid owners short-circuit inside the helper (no RPC). fail-open on any infra error.     - \\
+  const __exec_wl = await plan_enforcement.try_consume_execution(session.project_id)
+  if (!__exec_wl.allowed) {
+    return v9.v9_user_kick('key_invalid', opts, ip_hash,
+      'This script has reached its monthly execution limit. The owner needs to upgrade their plan or wait for the reset.',
+      { session_id, reason: 'exec_limit', cap: __exec_wl.cap })
   }
 
   const updated = await session_store.session_start(session_id, __auth_active_session_ttl_s)

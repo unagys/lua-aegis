@@ -4,15 +4,18 @@ import type { account_plan }                  from '@/models'
 import { plan_active_keys_cap,
          plan_obfuscations_cap,
          plan_registered_visitors_cap,
+         plan_executions_cap,
          PLAN_LIMITS }                        from '@/lib/plan_limits'
 import * as account_registry                  from '@core/database/dal/account_registry'
 import { users_count_by_owner }               from '@core/database/dal/users'
 import { unused_count_by_owner }              from '@core/database/dal/unused_keys'
 import { projects_count_by_owner,
-         scripts_active_count_by_owner }      from '@core/database/dal/projects'
+         scripts_active_count_by_owner,
+         project_owner_id }                   from '@core/database/dal/projects'
 import { clicks_count_this_month_by_owner }   from '@core/database/dal/reward_clicks'
 import { account_try_consume_obfuscation,
          account_refund_obfuscation,
+         account_try_consume_execution,
          account_try_consume_keys,
          account_release_keys }               from '@core/database/dal/accounts'
 
@@ -158,6 +161,42 @@ export async function refund_obfuscation(owner_id: string): Promise<void> {
   await account_refund_obfuscation(owner_id).catch((e) => {
     console.log('[ - PLAN_ENFORCEMENT - ] obfuscation refund failed:', (e as Error).message, '| owner:', owner_id)
   })
+
+}
+
+export interface exec_consume_result {
+  allowed: boolean
+  cap    : number   // - integer monthly cap, or Infinity for unlimited (paid) plans - \\
+}
+
+/**
+ * @description atomically consume one monthly EXECUTION slot for the OWNER of `project_id`, enforcing
+ *   PLAN_LIMITS[plan].executions_mo. called on the v9 /start hot-path (once per script run).
+ *   - paid plans (cap = Infinity): allowed immediately with NO counter RPC (keeps the hot-path cheap).
+ *   - free plan: atomically consumes a slot; allowed=false once the monthly cap is reached.
+ *   FAIL-OPEN: any resolution / DB error → allowed:true. a transient infra blip must NEVER block a
+ *   legitimate execution — the cap is a soft business limit, not a security gate.
+ * @param {string | null} project_id - the executing script's project (from the session)
+ * @returns {Promise<exec_consume_result>}
+ */
+export async function try_consume_execution(project_id: string | null): Promise<exec_consume_result> {
+
+  if (!project_id) return { allowed: true, cap: Infinity }
+
+  try {
+    const owner_id = await project_owner_id(project_id)
+    if (!owner_id) return { allowed: true, cap: Infinity }
+
+    const cap = plan_executions_cap(await __resolve_plan(owner_id))
+    if (cap === Infinity) return { allowed: true, cap }   // - paid: skip the per-execution RPC entirely - \\
+
+    const __cap_int = Number.isFinite(cap) ? Math.floor(cap) : 0
+    const allowed   = await account_try_consume_execution(owner_id, __cap_int)
+    return { allowed, cap }
+  } catch (e) {
+    console.log('[ - PLAN_ENFORCEMENT - ] exec consume failed (fail-open):', (e as Error).message, '| project:', project_id)
+    return { allowed: true, cap: Infinity }
+  }
 
 }
 

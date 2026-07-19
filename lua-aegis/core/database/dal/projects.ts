@@ -137,6 +137,25 @@ export async function scripts_active_count_by_owner(owner_id: string): Promise<n
 }
 
 /**
+ * @description resolve a project's owner account uuid. single-column read; used by the v9 /start
+ *   execution-quota gate to map project_id → owner before consuming a monthly execution slot.
+ * @param {string} project_id
+ * @returns {Promise<string | null>} owner_id, or null if the project is missing
+ */
+export async function project_owner_id(project_id: string): Promise<string | null> {
+
+  const { data, error } = await get_supabase()
+    .from('projects')
+    .select('owner_id')
+    .eq('id', project_id)
+    .maybeSingle()
+
+  if (error || !data) return null
+  return (data as { owner_id: string | null }).owner_id ?? null
+
+}
+
+/**
  * @description create a new project with optional initial settings
  * @param {{ owner_id, name, description, settings? }} params
  * @returns {Promise<project_row>}
