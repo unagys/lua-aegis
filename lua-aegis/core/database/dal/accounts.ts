@@ -240,6 +240,33 @@ export async function account_refund_obfuscation(account_id: string): Promise<vo
 }
 
 /**
+ * @description atomically consume one monthly EXECUTION slot for an account (migration 115 RPC).
+ *   resets the counter on a new UTC month, then returns false if the cap is reached, true otherwise.
+ * @param {string} account_id
+ * @param {number} cap - integer monthly execution cap for the account's plan
+ * @returns {Promise<boolean>} true when a slot was consumed
+ */
+export async function account_try_consume_execution(account_id: string, cap: number): Promise<boolean> {
+
+  const { data, error } = await get_supabase().rpc('account_try_consume_execution', { p_account_id: account_id, p_cap: cap })
+  if (error) throw error
+  return data === true
+
+}
+
+/**
+ * @description refund one execution slot (floored at 0) — migration 115 RPC. kept for symmetry.
+ * @param {string} account_id
+ * @returns {Promise<void>}
+ */
+export async function account_refund_execution(account_id: string): Promise<void> {
+
+  const { error } = await get_supabase().rpc('account_refund_execution', { p_account_id: account_id })
+  if (error) throw error
+
+}
+
+/**
  * @description atomically reserve N active-key slots for an account (migration 080 RPC). holds a
  *   SELECT ... FOR UPDATE lock on the accounts row so concurrent callers for the same account
  *   serialize and can't collectively exceed the cap. returns true when reservation succeeded,

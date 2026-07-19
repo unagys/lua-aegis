@@ -13,16 +13,16 @@ export interface plan_limit_row {
   api_access         : boolean  // - can mint + use developer API tokens. false for free/starter. - \\
   api_rate_per_window: number   // - per-account REST API ceiling per 20s window. 0 = no access; Infinity = max. - \\
   max_script_versions: number   // - version-history snapshots kept per script (ring buffer). 0 for free. - \\
+  executions_mo      : number   // - script executions allowed per UTC month. 10k for free; Infinity for paid. - \\
 }
 
 export const PLAN_LIMITS: Record<account_plan, plan_limit_row> = {
-  // - free is now the ENTRY tier (replaces the old paid "Starter"): same allowances, but obfuscation - \\
-  // - is metered at 20/month instead of unlimited (unlimited obfuscation is the paid upgrade). new    - \\
-  // - sign-ups land here with no license key. - \\
+  // - free is the ENTRY tier. downgraded launch allowances: metered obfuscation (5/mo), small key +   - \\
+  // - script caps, and a 10k execution/month ceiling. paid tiers lift these. new sign-ups land here.  - \\
   free: {
-    active_keys        : 500,
-    obfuscations_mo    : 20,
-    scripts            : 4,
+    active_keys        : 50,
+    obfuscations_mo    : 5,
+    scripts            : 2,
     projects           : 1,
     checkpoints        : 15,
     ffa_mode           : false,
@@ -30,6 +30,7 @@ export const PLAN_LIMITS: Record<account_plan, plan_limit_row> = {
     api_access         : false,
     api_rate_per_window: 0,
     max_script_versions: 3,
+    executions_mo      : 10_000,
   },
   starter: {
     active_keys        : 500,
@@ -42,6 +43,7 @@ export const PLAN_LIMITS: Record<account_plan, plan_limit_row> = {
     api_access         : false,
     api_rate_per_window: 0,
     max_script_versions: 3,
+    executions_mo      : Infinity,
   },
   pro: {
     active_keys        : 2_000,
@@ -54,6 +56,7 @@ export const PLAN_LIMITS: Record<account_plan, plan_limit_row> = {
     api_access         : true,
     api_rate_per_window: 60,
     max_script_versions: 5,
+    executions_mo      : Infinity,
   },
   pro_plus: {
     active_keys        : 15_000,
@@ -66,6 +69,7 @@ export const PLAN_LIMITS: Record<account_plan, plan_limit_row> = {
     api_access         : true,
     api_rate_per_window: 120,
     max_script_versions: 7,
+    executions_mo      : Infinity,
   },
   max: {
     active_keys        : 150_000,
@@ -78,6 +82,7 @@ export const PLAN_LIMITS: Record<account_plan, plan_limit_row> = {
     api_access         : true,
     api_rate_per_window: Infinity,
     max_script_versions: 15,
+    executions_mo      : Infinity,
   },
 }
 
@@ -180,6 +185,19 @@ export function plan_registered_visitors_cap(plan: account_plan): number {
 export function plan_active_keys_cap(plan: account_plan): number {
 
   return PLAN_LIMITS[plan].active_keys
+
+}
+
+/**
+ * @description script-execution cap per UTC month for the given plan. 10k for free; Infinity for paid.
+ *   NOTE: not yet enforced in the loader auth hot-path — this exposes the ceiling for display + future
+ *   metering. exec_count is already tracked per project/month in analytics_monthly.
+ * @param {account_plan} plan
+ * @returns {number}
+ */
+export function plan_executions_cap(plan: account_plan): number {
+
+  return PLAN_LIMITS[plan].executions_mo
 
 }
 

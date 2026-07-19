@@ -36,6 +36,10 @@ export interface account_record {
   // - same way the server-side RPC does (reset to 0 when stored period != current).                 - \\
   obf_count      ?: number | null
   obf_period     ?: string | null
+  // - migration 115: per-account monthly execution counter (free plan cap = 10k). exec_count =        - \\
+  // - consumed this UTC month; exec_period = stored 'YYYY-MM'. surfaced for the dashboard usage meter. - \\
+  exec_count     ?: number | null
+  exec_period    ?: string | null
 }
 
 // - migration 072 left the legacy 'enterprise' value in the postgres enum (additive-only — pg can't  - \\
@@ -51,6 +55,7 @@ function _row_to_record(row: Awaited<ReturnType<typeof account_by_id>>): account
   // - even on rows predating migration 078. dashboard /scripts page reads them via /accounts/details. - \\
   const __r = row as typeof row & {
     obf_count?: number | null; obf_period?: string | null
+    exec_count?: number | null; exec_period?: string | null
     email_verified?: boolean; cred_epoch?: number; password_hash?: string | null
   }
   return {
@@ -70,6 +75,8 @@ function _row_to_record(row: Awaited<ReturnType<typeof account_by_id>>): account
     password_set    : !!__r.password_hash,
     obf_count       : __r.obf_count  ?? 0,
     obf_period      : __r.obf_period ?? null,
+    exec_count      : __r.exec_count  ?? 0,
+    exec_period     : __r.exec_period ?? null,
   }
 }
 
