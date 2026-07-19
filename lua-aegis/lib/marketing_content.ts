@@ -161,6 +161,9 @@ export interface MarketingPricingFeature {
 export interface MarketingPricingTier {
   name         : string
   description  : string
+  // - billable-plan key for the paid tiers — the price is read from PLAN_PRICING (lib/pricing.ts) so   - \\
+  // -  the landing surface shows the same discounted + struck-through price as /buy. null = Free tier.  - \\
+  plan         : 'pro' | 'pro_plus' | 'max' | null
   price_usd    : number
   price_idr    : string
   highlighted  : boolean
@@ -180,6 +183,7 @@ export const MARKETING_PRICING = {
     {
       name         : 'Free',
       description  : 'Solo creators getting started — free, no card needed.',
+      plan         : null,
       price_usd    : 0,
       price_idr    : 'Free',
       highlighted  : false,
@@ -199,6 +203,7 @@ export const MARKETING_PRICING = {
     {
       name         : 'Pro',
       description  : 'Developers running a growing catalog.',
+      plan         : 'pro',
       price_usd    : 11,
       price_idr    : 'Rp 179K',
       highlighted  : false,
@@ -219,6 +224,7 @@ export const MARKETING_PRICING = {
     {
       name         : 'Pro+',
       description  : 'Studios with paying customers and a real community.',
+      plan         : 'pro_plus',
       price_usd    : 22,
       price_idr    : 'Rp 359K',
       highlighted  : true,
@@ -237,6 +243,7 @@ export const MARKETING_PRICING = {
     {
       name         : 'Max',
       description  : 'Studios pushing serious traffic every day.',
+      plan         : 'max',
       price_usd    : 45,
       price_idr    : 'Rp 735K',
       highlighted  : false,

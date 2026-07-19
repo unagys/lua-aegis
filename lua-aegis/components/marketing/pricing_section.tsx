@@ -18,6 +18,7 @@ import {
 }                                                from '@solar-icons/react'
 import { MARKETING_PRICING }                     from '@/lib/marketing_content'
 import type { MarketingPricingFeatureIcon }      from '@/lib/marketing_content'
+import { PLAN_PRICING }                          from '@/lib/pricing'
 import { cn }                                    from '@/lib/utils'
 
 // - section 6 — "pick your plan" pricing grid. matches the vercel pricing pattern: borderless tier  - \\
@@ -127,6 +128,10 @@ export function MarketingPricingSection() {
 
             {tiers.map((tier, idx) => {
 
+              // - paid tiers read the discounted + pre-discount price from PLAN_PRICING; Free (no plan) - \\
+              // -  keeps its own $0 / "Free" copy from the marketing data.                               - \\
+              const price = tier.plan ? PLAN_PRICING[tier.plan] : null
+
               // - mobile (1 col): row-divider only (border-t).                                       - \\
               // - sm (2 col): idx 1 → left, idx 2 → top, idx 3 → top + left.                          - \\
               // - lg (4 col): idx 1,2,3 → left, no top.                                                - \\
@@ -169,18 +174,33 @@ export function MarketingPricingSection() {
                     {tier.description}
                   </p>
 
-                  {/* - price line: USD prominent, IDR sub on a separate line. - */}
+                  {/* - price line: discounted USD prominent (pre-discount struck-through), IDR sub below. - */}
+                  {/* -  Free has no plan → shows its own $0 / "Free" copy with no discount treatment.      - */}
                   <div className="mt-5">
                     <div className="flex items-baseline gap-1.5">
+                      {price && (
+                        <span className="text-[14px] text-white/35 line-through" style={{ letterSpacing: '-0.5px' }}>
+                          ${price.usd_original}
+                        </span>
+                      )}
                       <span
                         className ="font-medium text-3xl text-white"
                         style     ={{ letterSpacing: '-1px' }}
                       >
-                        ${tier.price_usd}
+                        ${price ? price.usd : tier.price_usd}
                       </span>
                       <span className="text-[13px] text-white/45">/month</span>
                     </div>
-                    <div className="mt-1 text-[12px] text-white/35">≈ {tier.price_idr} / bulan</div>
+                    <div className="mt-1 text-[12px] text-white/35">
+                      {price ? (
+                        <>
+                          ≈ <span className="line-through">{price.idr_original}</span>{' '}
+                          <span className="text-emerald-400/90">{price.idr}</span> / bulan
+                        </>
+                      ) : (
+                        <>≈ {tier.price_idr} / bulan</>
+                      )}
+                    </div>
                   </div>
 
                   {/* - inheritance line — "All Starter features, plus:" etc. shown on tiers 2-4. - */}

@@ -14,6 +14,7 @@ import type {
   MarketingComparisonCell,
   MarketingPricingTier,
 }                                                from '@/lib/marketing_content'
+import { PLAN_PRICING }                          from '@/lib/pricing'
 import { cn }                                    from '@/lib/utils'
 
 // - dedicated `/pricing` layout — header, then a row of tier cards each sitting on a soft gradient  - \\
@@ -158,6 +159,8 @@ export function MarketingPricingPage() {
           {tiers.map((tier, idx) => {
 
             const accent = accent_of(tier)
+            // - paid tiers pull the discounted + pre-discount price from PLAN_PRICING; Free stays $0. - \\
+            const price  = tier.plan ? PLAN_PRICING[tier.plan] : null
 
             return (
               <motion.div
@@ -203,15 +206,29 @@ export function MarketingPricingPage() {
                       {tier.description}
                     </p>
 
-                    {/* - price block - */}
+                    {/* - price block — discounted price big, pre-discount struck-through (Free: $0). - */}
                     <div className="mt-6">
                       <div className="flex items-baseline gap-1.5">
+                        {price && (
+                          <span className="text-[15px] text-white/35 line-through" style={{ letterSpacing: '-0.5px' }}>
+                            ${price.usd_original}
+                          </span>
+                        )}
                         <span className="font-medium text-4xl text-white" style={{ letterSpacing: '-1.5px' }}>
-                          ${tier.price_usd}
+                          ${price ? price.usd : tier.price_usd}
                         </span>
                         <span className="text-[13px] text-white/40">/ month</span>
                       </div>
-                      <div className="mt-1.5 text-[12px] text-white/35">≈ {tier.price_idr} / bulan</div>
+                      <div className="mt-1.5 text-[12px] text-white/35">
+                        {price ? (
+                          <>
+                            ≈ <span className="line-through">{price.idr_original}</span>{' '}
+                            <span className={__column_text[accent]}>{price.idr}</span> / bulan
+                          </>
+                        ) : (
+                          <>≈ {tier.price_idr} / bulan</>
+                        )}
+                      </div>
                     </div>
 
                     {/* - inheritance line (Pro / Pro+ / Max) - */}
