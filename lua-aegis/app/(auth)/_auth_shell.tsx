@@ -21,10 +21,12 @@ const __pill_soft = 'bg-black/[0.05] text-[#1b1b1b] hover:bg-black/[0.08] rdark:
 const __ease_cls  = 'ease-[cubic-bezier(0.32,0.72,0,1)]'
 const __squircle: React.CSSProperties = { cornerShape: 'squircle' } as React.CSSProperties
 const __photo_shadow: React.CSSProperties = { textShadow: '0 1px 16px rgba(0,0,0,0.45)' }
+// - GPU-only crossfade (scale, not blur) — CSS filter animations can strand at the initial value - \\
+// - when motion mounts inside a streamed Suspense boundary, leaving the swap stuck blurred.        - \\
 const __btn_swap: MotionProps = {
-  initial   : { opacity: 0, filter: 'blur(4px)' },
-  animate   : { opacity: 1, filter: 'blur(0px)' },
-  exit      : { opacity: 0, filter: 'blur(4px)' },
+  initial   : { opacity: 0, scale: 0.9 },
+  animate   : { opacity: 1, scale: 1 },
+  exit      : { opacity: 0, scale: 0.9 },
   transition: { duration: 0.16, ease: [0.16, 1, 0.3, 1] },
 }
 
@@ -37,9 +39,12 @@ const __btn_swap: MotionProps = {
 export function AuthShell({ children }: { children: React.ReactNode }) {
 
   const reduce_motion = useReducedMotion()
+  // - GPU-only rise (opacity + translateY) — NO CSS filter. animating `filter: blur()` here strands   - \\
+  // - at the initial value when motion mounts inside /buy's streamed Suspense boundary, leaving the    - \\
+  // - whole panel + painting stuck blurred. transform/opacity always commit.                           - \\
   const rise = (delay = 0): MotionProps => ({
-    initial   : reduce_motion ? { opacity: 0 } : { opacity: 0, y: 16, filter: 'blur(6px)' },
-    animate   : reduce_motion ? { opacity: 1 } : { opacity: 1, y: 0, filter: 'blur(0px)' },
+    initial   : reduce_motion ? { opacity: 0 } : { opacity: 0, y: 16 },
+    animate   : reduce_motion ? { opacity: 1 } : { opacity: 1, y: 0 },
     transition: { duration: reduce_motion ? 0.2 : 0.7, ease: [0.16, 1, 0.3, 1], delay },
   })
 
