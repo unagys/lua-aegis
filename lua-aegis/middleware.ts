@@ -539,7 +539,7 @@ function apply_security_headers(res: NextResponse, nonce: string, pathname: stri
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' ${__cf_ts}${__static_src}${__dev ? " 'unsafe-eval'" : ''}; ` +
     `style-src 'self' 'unsafe-inline'${__static_src}; ` +
     `img-src 'self' blob: data: cdn.discordapp.com${__cdn_origin ? ' ' + __cdn_origin : ''}${__static_src}${__assets_src}; ` +
-    `font-src 'self'${__static_src}${__assets_src}; ` +
+    `font-src 'self' data:${__static_src}${__assets_src}; ` +
     `connect-src 'self' ${__subdomain_origins} ${__cf_ts}${__static_src}; ` +
     `frame-src ${__cf_ts}; ` +
     "frame-ancestors 'none'; " +

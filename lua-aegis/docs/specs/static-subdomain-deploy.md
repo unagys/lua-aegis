@@ -31,33 +31,75 @@ openssl x509 -in /etc/ssl/cloudflare/origin.pem -noout -text | grep -A1 'Subject
 ```
 
 ### 3. nginx — `/etc/nginx/sites-available/static.luaegis.net`
+
+> Ini config yang KEPASANG live (2026-07-20). Poin penting: **`location /_s/` WAJIB rewrite ke
+> `/_next/`**. Dist patch (`patch_next_stealth.sh`) itu opt-in/OFF di 16.3, jadi Next runtime cuma
+> serve `/_next/static/` — dia GAK ngerti `/_s/static/`. Proxy `/_s/` apa adanya (tanpa rewrite) =
+> semua aset 404. Plus `location /_next/static/` buat sisa ref yang gak ke-sed (lihat gotcha bawah).
+> Host ini pake mTLS (Cloudflare Authenticated Origin Pull) — `ssl_verify_client on`.
+
 ```nginx
 server {
-    listen 443 ssl http2;
-    listen [::]:443 ssl http2;
+    listen 80; listen [::]:80;
+    server_name static.luaegis.net;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2; listen [::]:443 ssl http2;
     server_name static.luaegis.net;
 
     ssl_certificate     /etc/ssl/cloudflare/origin.pem;
     ssl_certificate_key /etc/ssl/cloudflare/origin.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    # - mTLS: cuma terima koneksi dari Cloudflare (Authenticated Origin Pull). - \\
+    ssl_client_certificate /etc/ssl/relay/client-ca-bundle.pem;
+    ssl_verify_client on;
 
-    # - cuma aset statis Next (stealth-renamed /_s/static/*). sisanya 404. - \\
-    location /_s/static/ {
-        # - CORS: JS/CSS cross-origin jalan tanpa ini, tapi @font-face WAJIB ACAO. - \\
+    # - stealth /_s/static/* → BRIDGE ke /_next/ asli. dist patch OFF → Next cuma serve /_next/, - \\
+    # - jadi rewrite di sini WAJIB (proxy /_s/ apa adanya = 404).                                  - \\
+    location /_s/ {
         add_header Access-Control-Allow-Origin   "*"            always;
         add_header Cross-Origin-Resource-Policy  "cross-origin" always;
-
-        # - /_s/ → /_next/ (sama kayak server block lain), proxy ke Next. Cache-Control - \\
-        # - dibiarin lewat dari Next (next.config: max-age=3600 must-revalidate).        - \\
         rewrite ^/_s/(.*)$ /_next/$1 break;
         proxy_pass         http://127.0.0.1:3001;
+        proxy_http_version 1.1;
         proxy_set_header   Host              $host;
         proxy_set_header   X-Forwarded-Proto $scheme;
         proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_hide_header  Cache-Control;
+        add_header Cache-Control "public, max-age=3600, must-revalidate" always;
     }
 
-    location / { return 404; }
+    # - raw /_next/static/* — patch_build_stealth.sh (sed /_next/→/_s/) gak nge-rename SEMUA ref  - \\
+    # - di build Turbopack (16.3): ~88 dari ~1100 chunk/css/font tetep ke-emit /_next/static/.     - \\
+    # - tanpa block ini mereka jatuh ke `location / { return 403 }`. NO rewrite (path udah asli).   - \\
+    location /_next/static/ {
+        add_header Access-Control-Allow-Origin   "*"            always;
+        add_header Cross-Origin-Resource-Policy  "cross-origin" always;
+        proxy_pass         http://127.0.0.1:3001;
+        proxy_http_version 1.1;
+        proxy_set_header   Host              $host;
+        proxy_set_header   X-Forwarded-Proto $scheme;
+        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_hide_header  Cache-Control;
+        add_header Cache-Control "public, max-age=3600, must-revalidate" always;
+    }
+
+    # - styled 403 buat selain aset statis (host ini isolated dari full app). - \\
+    location = /__static_403.html { internal; alias /etc/nginx/error_pages_static_403.html; }
+    error_page 403 /__static_403.html;
+    location / { return 403; }
 }
 ```
+
+> **Gotcha (root cause breakage 2026-07-20):** `patch_build_stealth.sh` cuma rename SEBAGIAN ref di
+> build Turbopack → satu halaman minta CAMPUR `/_s/static/` (mayoritas) + `/_next/static/` (sisa).
+> Dulu config cuma punya `location /_s/` TANPA rewrite → `/_s/` 404 (Next gak serve /_s/) DAN
+> `/_next/` 403 (kena `location /`). Fix = rewrite di `/_s/` + tambah `location /_next/static/`.
+> Ini **murni nginx** — 403-nya dari nginx sendiri (`location / { return 403 }`), BUKAN Cloudflare WAF.
+> Alternatif bersih jangka panjang: **matiin stealth sed** biar build konsisten `/_next/static/`,
+> terus cukup `location /_next/static/` doang (drop `/_s/`).
 ```bash
 ln -s /etc/nginx/sites-available/static.luaegis.net /etc/nginx/sites-enabled/
 nginx -t && systemctl reload nginx
@@ -66,8 +108,9 @@ nginx -t && systemctl reload nginx
 ### 4. Verify host SEBELUM flip env
 Ambil satu nama chunk dari HTML live, lalu:
 ```bash
-# - harus 200 + content-type js + ada Access-Control-Allow-Origin - \\
-curl -sI "https://static.luaegis.net/_s/static/chunks/<CHUNK>.js" | grep -iE '^(HTTP|content-type|access-control|cache-control)'
+# - dua-duanya harus 200 + content-type js + ada Access-Control-Allow-Origin - \\
+curl -sI "https://static.luaegis.net/_s/static/chunks/<CHUNK>.js"    | grep -iE '^(HTTP|content-type|access-control|cache-control)'
+curl -sI "https://static.luaegis.net/_next/static/chunks/<CHUNK>.js" | grep -iE '^(HTTP|content-type|access-control|cache-control)'
 ```
 
 ### 5. Set env + REBUILD (bukan cuma restart)
