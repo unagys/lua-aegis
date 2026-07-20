@@ -1,0 +1,3 @@
+{
+  "/api/v3/billing/paypal/webhook/route": "app/api/v3/billing/paypal/webhook/route.js"
+}

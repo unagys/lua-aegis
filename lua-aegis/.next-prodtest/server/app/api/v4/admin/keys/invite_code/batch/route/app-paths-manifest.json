@@ -1,0 +1,3 @@
+{
+  "/api/v4/admin/keys/invite_code/batch/route": "app/api/v4/admin/keys/invite_code/batch/route.js"
+}

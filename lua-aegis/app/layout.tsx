@@ -1,6 +1,6 @@
 import type { Metadata }     from 'next'
 import { GeistMono }          from 'geist/font/mono'
-import { cookies }            from 'next/headers'
+import { cookies, headers }   from 'next/headers'
 import { TopbarProvider }     from '@/components/layout/topbar'
 import { ToastProvider }      from '@hui-component/toast'
 import { SystemGuard }        from '@/components/layout/system_guard'
@@ -62,6 +62,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const __theme_pref = parse_theme_pref((await cookies()).get(__THEME_COOKIE)?.value)
   const __html_class = __theme_pref === 'light' ? 'light' : 'dark'
 
+  // - CSP nonce forwarded by middleware.ts via the x-nonce request header — required for the inline - \\
+  // - theme-boot <script> below to pass 'script-src ... nonce-...' instead of being blocked. - \\
+  const __nonce = (await headers()).get('x-nonce') ?? undefined
+
   return (
     <html lang="en" className={`${__html_class} ${GeistMono.variable}`} suppressHydrationWarning>
       <head>
@@ -69,7 +73,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         {/* - <body> paints (so no theme flash). placed in <head> (not <body>) so React doesn't hydrate  - */}
         {/* - it as a body child — that's what fired React 19's "inline <script> won't execute on client - */}
         {/* - render" warning. this is Next.js's official preventing-flash-before-hydration pattern.       - */}
-        <script dangerouslySetInnerHTML={{ __html: __theme_boot }} />
+        <script nonce={__nonce} dangerouslySetInnerHTML={{ __html: __theme_boot }} />
       </head>
       <body className="font-sans antialiased bg-background text-foreground">
         <ConsoleSilencer />

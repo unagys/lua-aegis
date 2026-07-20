@@ -1,0 +1,3 @@
+{
+  "/api/v3/projects/[project_uuid]/audit/route": "app/api/v3/projects/[project_uuid]/audit/route.js"
+}

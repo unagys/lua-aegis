@@ -1,0 +1,3 @@
+{
+  "/api/v3/projects/[project_uuid]/users/[user_id]/reset-hwid/route": "app/api/v3/projects/[project_uuid]/users/[user_id]/reset-hwid/route.js"
+}

@@ -1,0 +1,45 @@
+{
+  "status": 200,
+  "headers": {
+    "link": "</_next/static/media/GeistMono_Variable.p.1bcgm0qa26ixg.woff2>; rel=preload; as=\"font\"; crossorigin=\"\"; type=\"font/woff2\", </_next/static/chunks/0idcxpkw_e775.css>; rel=preload; as=\"style\", </_next/static/chunks/3sc83kx_zww0u.css>; rel=preload; as=\"style\"",
+    "x-nextjs-stale-time": "300",
+    "x-nextjs-prerender": "1",
+    "x-next-cache-tags": "_N_T_/layout,_N_T_/(docs)/layout,_N_T_/(docs)/docs/layout,_N_T_/(docs)/docs/user-manual/layout,_N_T_/(docs)/docs/user-manual/hwid-reset/layout,_N_T_/(docs)/docs/user-manual/hwid-reset/page,_N_T_/docs/user-manual/hwid-reset"
+  },
+  "postponed": "751:[0,{\"nextSegmentId\":0,\"rootFormatContext\":{\"insertionMode\":0,\"selectedValue\":null,\"tagScope\":0,\"viewTransition\":null},\"progressiveChunkSize\":12800,\"resumableState\":{\"idPrefix\":\"\",\"nextFormID\":0,\"streamingFormat\":0,\"bootstrapScripts\":[{\"src\":\"/_next/static/chunks/02269ojsba5an.js\"}],\"instructions\":0,\"hasBody\":false,\"hasHtml\":false,\"unknownResources\":{\"font\":{\"/_next/static/media/GeistMono_Variable.p.1bcgm0qa26ixg.woff2\":[]}},\"dnsResources\":{},\"connectResources\":{\"default\":{},\"anonymous\":{},\"credentials\":{}},\"imageResources\":{},\"styleResources\":{\"/_next/static/chunks/0idcxpkw_e775.css\":[],\"/_next/static/chunks/3sc83kx_zww0u.css\":[]},\"scriptResources\":{},\"moduleUnknownResources\":{},\"moduleScriptResources\":{}},\"replayNodes\":[],\"replaySlots\":-1}]eJyllmuPozoShv/Kis/RWW5JmkgrbSedgFkgG5Lh4unRChsnmNjABHNt9X9fkemjM7MatSLtB0tWVdn1VNUL8ptUi/JGpNWbdCYCZ9Lq7X0m4QRnd9vXV6nRrIr9yy56ou3HQYhzvAD5qzR7lbCsLTRsyLKGnxR9jnRNXZ5VhJ/U5dN8edaXSFNSslwqi1dp9vXtVWJJcXmVVq+SIL34cUWZkrvl7+fyhsl/bqQmIuto+remJrfVP+uSk7Igr9L7t28TDynEbZg2bcIaIq0kN6/scNx2+9N1dI89AtQ4Ix7o6cYYU3MnJ6HbxmqmIC5GZ/Sod3KFy+XONZWSWM9NUrjU2YA2UueMWIcWa36Wmix3VK9Mw/kND08DjLYCnZ7nqeZqrpoNDq9GQDvqKEYDo0x2NE+OI7+KByNPrKBJNLd1B+UMI6Cm41bH5tOcHOff8QDqz/meu0TLqsTyecyBkpj6I3wjMYHihmwRh9U15vb5Ib4X/3s0TrlK4YZV4W0e4dv1mPd5qtpNrNl9rG0f6h85MeqcdnIcKiMx+/EhPm19TiJ4S7Tr4Fl2FtNH+LzvJBQtCYEGc5hhEzzUP1xUbfLiDmi8aKi4qA/x7YwSvWSjq6Zyau5Kb3iEb31L1XkHLaxAq+KkcB/h65B1HdDLWo3Hi/C4Kx7i494QaZDuw8MItUBLH9Lfbo4jtydmWuyjy4D49RG+3guBcNXsmqiwjVX/sf4VsPBefOZF8YjCuHtMf3buqaWMx3WORr+BUfyQ/vCL1xPTFUlYnZOTV9z5mFyDq9dii23SyJeRqtPoUHZ7Cq6Hly3d5NtFOIDrVAc0mQpo36RhXztWTWO1z7Dm7eNQYSAvKTSNHA9KjlSfOSFkiHsMmMrcOcUXpEGGOayRhkVisis0gwZYdpuG8ysMDwKZ+BJzY4BmMADTbjH3GaYKR5rNoPYjzhm3HTDtwglEm6h9nmwunZNv9Whcn90NSyfGWM0qZPoDDHW6ZwIBeqDOxr4mUUwdc64gs6vJYOfI3I1Ynmco/EL31ObIDHRgXsT+uK5SMxBTHTCcyzACl6QIxtRknBwVCiNfg2HQ/MRIP+W11rVzchvvuO4wlYf/n5HJMFRGJ/QYKqac6yKOnoVL1/JdY1FVIe4K7+W5+02uH7Pb1dTegBoUXheH+uc51bnshEqL+NMlNSc9Ksg92R3ZyZd0+h+pokIci9RkRWLd68gTk9XQshmiYAEKf9IjPQdKeg7k+k8t2dtu+FlLP+4GC0CNqYc5DIwBRh5LzUxLwsMljTyG8+oZq4aAodHA48QPM8xZhorDxHqNI/sGCiWNIiX9q8b1MMWiIqjRpl8C7tVx5I0nvhPwCBaA+22suSJWjSs8Kh3mX37RKtkoWRr5LbDWunM6XLB1Fe6gK8CELSoOAoVGg4aP3gd171Jd86K1Hh3XNQx31yScF5PdyWMlOv46Izf/3Yw+uLnXQvPLZ7OhcFBkzHcN1tYZ5kGTbrYXvJE7cLyfL5Owv052kFfoz75PsYiCGuTP9HffcMz7NlbrSzzN1LIzNGkkshkqDtkn2h2xuWsmv7sBj7Lez6UWq6c53M+ofYsnzVBfQdxnkLMGhgd6Pv5PXgpayI0hVoMz5sEII79MVXYF1rQHi4PltSgMWsS/fOjuvoxoWofyH9JMEsmlllZfv82kWiSMSCtNlmeSoJzUIuGVtFKWT/p8Iava4kld/LFQlvpMIn1Fpyeirhq6sViqhj6TbqRNGE0TQaSVIcvvMylL6m1fMYqp8H9ynhNWk1+824/rPjw3kqR+WYp/J7eEewknd8D395lECnwbKkHSddkU6fNtQn97f3//L+MdsU8=",
+  "segmentPaths": [
+    "/_tree",
+    "/_full",
+    "/!KGRvY3Mp/docs/user-manual/hwid-reset/__PAGE__",
+    "/_shell"
+  ],
+  "prefetchHints": {
+    "hints": 64,
+    "slots": {
+      "children": {
+        "hints": 96,
+        "slots": {
+          "children": {
+            "hints": 96,
+            "slots": {
+              "children": {
+                "hints": 96,
+                "slots": {
+                  "children": {
+                    "hints": 96,
+                    "slots": {
+                      "children": {
+                        "hints": 160,
+                        "slots": null
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

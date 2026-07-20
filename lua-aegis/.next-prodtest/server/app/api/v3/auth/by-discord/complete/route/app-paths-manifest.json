@@ -1,0 +1,3 @@
+{
+  "/api/v3/auth/by-discord/complete/route": "app/api/v3/auth/by-discord/complete/route.js"
+}

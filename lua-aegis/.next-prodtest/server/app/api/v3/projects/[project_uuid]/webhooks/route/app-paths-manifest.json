@@ -1,0 +1,3 @@
+{
+  "/api/v3/projects/[project_uuid]/webhooks/route": "app/api/v3/projects/[project_uuid]/webhooks/route.js"
+}

@@ -1,0 +1,45 @@
+{
+  "status": 200,
+  "headers": {
+    "link": "</_next/static/media/GeistMono_Variable.p.1bcgm0qa26ixg.woff2>; rel=preload; as=\"font\"; crossorigin=\"\"; type=\"font/woff2\", </_next/static/chunks/0idcxpkw_e775.css>; rel=preload; as=\"style\", </_next/static/chunks/3sc83kx_zww0u.css>; rel=preload; as=\"style\"",
+    "x-nextjs-stale-time": "300",
+    "x-nextjs-prerender": "1",
+    "x-next-cache-tags": "_N_T_/layout,_N_T_/(docs)/layout,_N_T_/(docs)/docs/layout,_N_T_/(docs)/docs/user-manual/layout,_N_T_/(docs)/docs/user-manual/discord-bot-configuration/layout,_N_T_/(docs)/docs/user-manual/discord-bot-configuration/page,_N_T_/docs/user-manual/discord-bot-configuration"
+  },
+  "postponed": "751:[0,{\"nextSegmentId\":0,\"rootFormatContext\":{\"insertionMode\":0,\"selectedValue\":null,\"tagScope\":0,\"viewTransition\":null},\"progressiveChunkSize\":12800,\"resumableState\":{\"idPrefix\":\"\",\"nextFormID\":0,\"streamingFormat\":0,\"bootstrapScripts\":[{\"src\":\"/_next/static/chunks/02269ojsba5an.js\"}],\"instructions\":0,\"hasBody\":false,\"hasHtml\":false,\"unknownResources\":{\"font\":{\"/_next/static/media/GeistMono_Variable.p.1bcgm0qa26ixg.woff2\":[]}},\"dnsResources\":{},\"connectResources\":{\"default\":{},\"anonymous\":{},\"credentials\":{}},\"imageResources\":{},\"styleResources\":{\"/_next/static/chunks/0idcxpkw_e775.css\":[],\"/_next/static/chunks/3sc83kx_zww0u.css\":[]},\"scriptResources\":{},\"moduleUnknownResources\":{},\"moduleScriptResources\":{}},\"replayNodes\":[],\"replaySlots\":-1}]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",
+  "segmentPaths": [
+    "/_tree",
+    "/_full",
+    "/!KGRvY3Mp/docs/user-manual/discord-bot-configuration/__PAGE__",
+    "/_shell"
+  ],
+  "prefetchHints": {
+    "hints": 64,
+    "slots": {
+      "children": {
+        "hints": 96,
+        "slots": {
+          "children": {
+            "hints": 96,
+            "slots": {
+              "children": {
+                "hints": 96,
+                "slots": {
+                  "children": {
+                    "hints": 96,
+                    "slots": {
+                      "children": {
+                        "hints": 160,
+                        "slots": null
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,2306 @@
+{
+  "version": 3,
+  "pages404": true,
+  "appType": "app",
+  "caseSensitive": false,
+  "basePath": "",
+  "redirects": [
+    {
+      "source": "/:path+/",
+      "destination": "/:path+",
+      "internal": true,
+      "priority": true,
+      "statusCode": 308,
+      "regex": "^(?:/((?:[^/]+?)(?:/(?:[^/]+?))*))/$"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/_next/static/:path*",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=3600, must-revalidate"
+        }
+      ],
+      "regex": "^/_next/static(?:/((?:[^/]+?)(?:/(?:[^/]+?))*))?(?:/)?$"
+    },
+    {
+      "source": "/assets/:path*",
+      "headers": [
+        {
+          "key": "Access-Control-Allow-Origin",
+          "value": "*"
+        }
+      ],
+      "regex": "^/assets(?:/((?:[^/]+?)(?:/(?:[^/]+?))*))?(?:/)?$"
+    }
+  ],
+  "onMatchHeaders": [],
+  "rewrites": {
+    "beforeFiles": [
+      {
+        "source": "/assets/f21debf9-4850-5232-b063-65ce6f519e75/8bb30d20-8d90-5282-a61a-592cc605f993.jpeg",
+        "destination": "/assets/_error/bg.jpeg",
+        "regex": "^/assets/f21debf9-4850-5232-b063-65ce6f519e75/8bb30d20-8d90-5282-a61a-592cc605f993\\.jpeg(?:/)?$"
+      },
+      {
+        "source": "/assets/db1c8032-5e14-544c-8590-bb4aad528584/be5d152d-8f6e-55d4-af8d-067265773397.png",
+        "destination": "/assets/accounts/banner.expiry.png",
+        "regex": "^/assets/db1c8032-5e14-544c-8590-bb4aad528584/be5d152d-8f6e-55d4-af8d-067265773397\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/7f10e244-de21-5116-bd66-f1dd5dcff802/template/c4030877-3182-5ef0-b412-a384bf8735af.png",
+        "destination": "/assets/avatar/template/1.png",
+        "regex": "^/assets/7f10e244-de21-5116-bd66-f1dd5dcff802/template/c4030877-3182-5ef0-b412-a384bf8735af\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/7f10e244-de21-5116-bd66-f1dd5dcff802/template/dfd7520a-877a-584f-9915-06b75c9f7c83.png",
+        "destination": "/assets/avatar/template/2.png",
+        "regex": "^/assets/7f10e244-de21-5116-bd66-f1dd5dcff802/template/dfd7520a-877a-584f-9915-06b75c9f7c83\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/7f10e244-de21-5116-bd66-f1dd5dcff802/template/7016c582-00f8-5603-aa57-f9971f933880.png",
+        "destination": "/assets/avatar/template/3.png",
+        "regex": "^/assets/7f10e244-de21-5116-bd66-f1dd5dcff802/template/7016c582-00f8-5603-aa57-f9971f933880\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/7f10e244-de21-5116-bd66-f1dd5dcff802/template/edb93420-e806-55fc-ab4d-908b40e6b4eb.png",
+        "destination": "/assets/avatar/template/4.png",
+        "regex": "^/assets/7f10e244-de21-5116-bd66-f1dd5dcff802/template/edb93420-e806-55fc-ab4d-908b40e6b4eb\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/7f10e244-de21-5116-bd66-f1dd5dcff802/template/7a244df1-3680-5a8c-accb-46d1aec48af7.png",
+        "destination": "/assets/avatar/template/5.png",
+        "regex": "^/assets/7f10e244-de21-5116-bd66-f1dd5dcff802/template/7a244df1-3680-5a8c-accb-46d1aec48af7\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/14083320-71d0-5e47-b99d-ed85fc1faaa5/51dcc359-da69-5d13-815c-c4485606baa6.png",
+        "destination": "/assets/brand/aegis_logo.png",
+        "regex": "^/assets/14083320-71d0-5e47-b99d-ed85fc1faaa5/51dcc359-da69-5d13-815c-c4485606baa6\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/77decc11-b221-5f56-9ad2-5c56b9d73ea9/f7e7a8f5-676d-501d-86c1-7945c619279b.png",
+        "destination": "/assets/content/imgbysyntiah.png",
+        "regex": "^/assets/77decc11-b221-5f56-9ad2-5c56b9d73ea9/f7e7a8f5-676d-501d-86c1-7945c619279b\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/77decc11-b221-5f56-9ad2-5c56b9d73ea9/6c425bdd-c305-55bd-bfdc-fddeae0d789f.jpg",
+        "destination": "/assets/content/preview_poster.jpg",
+        "regex": "^/assets/77decc11-b221-5f56-9ad2-5c56b9d73ea9/6c425bdd-c305-55bd-bfdc-fddeae0d789f\\.jpg(?:/)?$"
+      },
+      {
+        "source": "/assets/77decc11-b221-5f56-9ad2-5c56b9d73ea9/8ecd14a7-8c73-5803-b3b3-890fd292a3ce.png",
+        "destination": "/assets/content/reward.bg.png",
+        "regex": "^/assets/77decc11-b221-5f56-9ad2-5c56b9d73ea9/8ecd14a7-8c73-5803-b3b3-890fd292a3ce\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_getstated/cb6c1cb2-7a88-5f77-b0cf-d152e632fa63.png",
+        "destination": "/assets/docs/_getstated/step3.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_getstated/cb6c1cb2-7a88-5f77-b0cf-d152e632fa63\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_getstated/984d2c8d-4634-5dcf-a780-bb2e547def11.png",
+        "destination": "/assets/docs/_getstated/step4.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_getstated/984d2c8d-4634-5dcf-a780-bb2e547def11\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_getstated/cef47398-7f10-53c9-b0b9-e1c4255ec0e4.png",
+        "destination": "/assets/docs/_getstated/step5.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_getstated/cef47398-7f10-53c9-b0b9-e1c4255ec0e4\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_getstated/fa62df3b-26e0-5527-8ff8-c173981db266.png",
+        "destination": "/assets/docs/_getstated/step6-apikeylogin.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_getstated/fa62df3b-26e0-5527-8ff8-c173981db266\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_getstated/1d879577-6f5c-5bbf-9b72-050aa5100f4d.png",
+        "destination": "/assets/docs/_getstated/stepone.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_getstated/1d879577-6f5c-5bbf-9b72-050aa5100f4d\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_getstated/510360b9-7896-50d2-b333-edfd4f43e268.png",
+        "destination": "/assets/docs/_getstated/steptwo.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_getstated/510360b9-7896-50d2-b333-edfd4f43e268\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/blacklistingakey/af8af8dd-3345-5245-9c2b-19860ca493ab.png",
+        "destination": "/assets/docs/_usermanual/blacklistingakey/1.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/blacklistingakey/af8af8dd-3345-5245-9c2b-19860ca493ab\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/blacklistingakey/85b78d0f-e320-5d43-ac2e-3c2171a2b1cd.png",
+        "destination": "/assets/docs/_usermanual/blacklistingakey/2.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/blacklistingakey/85b78d0f-e320-5d43-ac2e-3c2171a2b1cd\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/blacklistingakey/6e0fe97f-6de8-5275-9a7b-1976dbce7247.png",
+        "destination": "/assets/docs/_usermanual/blacklistingakey/3.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/blacklistingakey/6e0fe97f-6de8-5275-9a7b-1976dbce7247\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/blacklistingakey/f532ecc3-68ca-59f3-b7ce-06a2785291d5.png",
+        "destination": "/assets/docs/_usermanual/blacklistingakey/4.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/blacklistingakey/f532ecc3-68ca-59f3-b7ce-06a2785291d5\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/importusers/b0cf15fd-588a-538e-bd2c-3fe8eae74c58.png",
+        "destination": "/assets/docs/_usermanual/importusers/1.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/importusers/b0cf15fd-588a-538e-bd2c-3fe8eae74c58\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/importusers/93e99a48-394a-5b8a-8d39-4add757148bb.png",
+        "destination": "/assets/docs/_usermanual/importusers/2.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/importusers/93e99a48-394a-5b8a-8d39-4add757148bb\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/importusers/7d29bc5e-073e-5822-aff6-2034845c19d8.png",
+        "destination": "/assets/docs/_usermanual/importusers/3.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/importusers/7d29bc5e-073e-5822-aff6-2034845c19d8\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/importusers/d2083b60-8677-571f-8605-5c080accb5c3.png",
+        "destination": "/assets/docs/_usermanual/importusers/4.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/importusers/d2083b60-8677-571f-8605-5c080accb5c3\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/scriptnproject/192adca0-cd04-5eec-b22e-0d5f5848f0a6.png",
+        "destination": "/assets/docs/_usermanual/scriptnproject/1.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/scriptnproject/192adca0-cd04-5eec-b22e-0d5f5848f0a6\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/scriptnproject/2f74f84e-4e73-573a-9016-ec236ed389cf.png",
+        "destination": "/assets/docs/_usermanual/scriptnproject/2.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/scriptnproject/2f74f84e-4e73-573a-9016-ec236ed389cf\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/scriptnproject/e9d88ca1-cee2-5320-8609-1de7c79b0205.png",
+        "destination": "/assets/docs/_usermanual/scriptnproject/3.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/scriptnproject/e9d88ca1-cee2-5320-8609-1de7c79b0205\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/scriptnproject/05e5d023-cba1-5945-8072-4a978120c6e4.png",
+        "destination": "/assets/docs/_usermanual/scriptnproject/4.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/scriptnproject/05e5d023-cba1-5945-8072-4a978120c6e4\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/scriptnproject/4d75890d-edbf-5e9a-be6c-47075fa00ed7.png",
+        "destination": "/assets/docs/_usermanual/scriptnproject/5.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/scriptnproject/4d75890d-edbf-5e9a-be6c-47075fa00ed7\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/scriptnproject/44df0fa8-4921-5b94-b87f-8f505768aa53.png",
+        "destination": "/assets/docs/_usermanual/scriptnproject/6.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/scriptnproject/44df0fa8-4921-5b94-b87f-8f505768aa53\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/scriptnproject/dc1cf930-f17f-53d8-b4bb-a2038a048da3.png",
+        "destination": "/assets/docs/_usermanual/scriptnproject/7.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/scriptnproject/dc1cf930-f17f-53d8-b4bb-a2038a048da3\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/sessions/hb/19fe9970-9b72-5ec3-9fb6-145dac89c819.png",
+        "destination": "/assets/docs/_usermanual/sessions/hb/1.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/sessions/hb/19fe9970-9b72-5ec3-9fb6-145dac89c819\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/sessions/hb/02a68533-e2c6-5059-9d00-a0201c2f7965.png",
+        "destination": "/assets/docs/_usermanual/sessions/hb/2.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/sessions/hb/02a68533-e2c6-5059-9d00-a0201c2f7965\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/sessions/hb/698d235d-e41e-5f21-b011-4be3d2fad795.png",
+        "destination": "/assets/docs/_usermanual/sessions/hb/3.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/sessions/hb/698d235d-e41e-5f21-b011-4be3d2fad795\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/sessions/hb/2a9e5431-754f-521b-882c-5a29be1f5f1f.png",
+        "destination": "/assets/docs/_usermanual/sessions/hb/4.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/sessions/hb/2a9e5431-754f-521b-882c-5a29be1f5f1f\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/sessions/hb/fe24df7e-b481-5cf6-97eb-444241d546d5.png",
+        "destination": "/assets/docs/_usermanual/sessions/hb/5.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/sessions/hb/fe24df7e-b481-5cf6-97eb-444241d546d5\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/setupbot/c173b3bc-d925-5a86-9349-13ba0634dcbc.png",
+        "destination": "/assets/docs/_usermanual/setupbot/1.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/setupbot/c173b3bc-d925-5a86-9349-13ba0634dcbc\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/setupbot/b5980a37-86cf-56bb-8a1c-40af4594fa13.png",
+        "destination": "/assets/docs/_usermanual/setupbot/2.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/setupbot/b5980a37-86cf-56bb-8a1c-40af4594fa13\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/setupbot/bf2e10b6-fd90-5e1d-9d58-a3d35320ee42.png",
+        "destination": "/assets/docs/_usermanual/setupbot/3.5.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/setupbot/bf2e10b6-fd90-5e1d-9d58-a3d35320ee42\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/setupbot/1eedc9ea-631b-57c9-aea6-b0e771f31f13.png",
+        "destination": "/assets/docs/_usermanual/setupbot/3.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/setupbot/1eedc9ea-631b-57c9-aea6-b0e771f31f13\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/setupbot/db2c0f21-57c0-569a-828f-baa065cd1ee7.png",
+        "destination": "/assets/docs/_usermanual/setupbot/4.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/setupbot/db2c0f21-57c0-569a-828f-baa065cd1ee7\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/setupbot/89214cad-f089-5dbb-9a47-024df226efc2.png",
+        "destination": "/assets/docs/_usermanual/setupbot/5.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/setupbot/89214cad-f089-5dbb-9a47-024df226efc2\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/whitelisting/fromdashboardfr/93a4aaed-a4a2-5020-93af-50faf096db6f.png",
+        "destination": "/assets/docs/_usermanual/whitelisting/fromdashboardfr/1.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/whitelisting/fromdashboardfr/93a4aaed-a4a2-5020-93af-50faf096db6f\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/whitelisting/fromdashboardfr/f53cb8c0-2359-56d4-99e4-74505c39e8a8.png",
+        "destination": "/assets/docs/_usermanual/whitelisting/fromdashboardfr/2.png",
+        "regex": "^/assets/e1300c6b-aadc-5ac3-abf7-cf99b448b84d/_usermanual/whitelisting/fromdashboardfr/f53cb8c0-2359-56d4-99e4-74505c39e8a8\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/03c172ba-847d-55f2-bab6-89a1ac10fbf2/c6a49bff-1446-591e-99f7-ce20fe3cd9b3.png",
+        "destination": "/assets/jokes/abatukan.png",
+        "regex": "^/assets/03c172ba-847d-55f2-bab6-89a1ac10fbf2/c6a49bff-1446-591e-99f7-ce20fe3cd9b3\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/1f328100-af31-5e3f-9238-365c6d3569b1/44522216-2849-5e77-9359-b4d798f80380.webp",
+        "destination": "/assets/maps/bg.webp",
+        "regex": "^/assets/1f328100-af31-5e3f-9238-365c6d3569b1/44522216-2849-5e77-9359-b4d798f80380\\.webp(?:/)?$"
+      },
+      {
+        "source": "/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/executors/9fb0f7b7-c92e-557c-a331-9ee6ca08a747.png",
+        "destination": "/assets/marketing/executors/codex.png",
+        "regex": "^/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/executors/9fb0f7b7-c92e-557c-a331-9ee6ca08a747\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/executors/d0b399ae-6e49-5143-9b07-4c8b08178f54.png",
+        "destination": "/assets/marketing/executors/delta.png",
+        "regex": "^/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/executors/d0b399ae-6e49-5143-9b07-4c8b08178f54\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/executors/75d59a01-4770-584c-8f86-1cdf41f2ac22.png",
+        "destination": "/assets/marketing/executors/potassium.png",
+        "regex": "^/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/executors/75d59a01-4770-584c-8f86-1cdf41f2ac22\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/executors/7e4e7ceb-82dd-545d-b414-f36814e6447b.svg",
+        "destination": "/assets/marketing/executors/volt_icon.svg",
+        "regex": "^/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/executors/7e4e7ceb-82dd-545d-b414-f36814e6447b\\.svg(?:/)?$"
+      },
+      {
+        "source": "/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/executors/be34efba-dee4-5e6f-809c-48063c013293.png",
+        "destination": "/assets/marketing/executors/wave.png",
+        "regex": "^/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/executors/be34efba-dee4-5e6f-809c-48063c013293\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/flags/9c5671ab-5abe-5ad4-9082-96befd5bd158.svg",
+        "destination": "/assets/marketing/flags/br.svg",
+        "regex": "^/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/flags/9c5671ab-5abe-5ad4-9082-96befd5bd158\\.svg(?:/)?$"
+      },
+      {
+        "source": "/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/flags/e0df015b-e09b-5361-97d4-6652847861b9.svg",
+        "destination": "/assets/marketing/flags/id.svg",
+        "regex": "^/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/flags/e0df015b-e09b-5361-97d4-6652847861b9\\.svg(?:/)?$"
+      },
+      {
+        "source": "/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/flags/94f391ff-b29f-53b5-883f-fd9f0d1d17b7.svg",
+        "destination": "/assets/marketing/flags/kr.svg",
+        "regex": "^/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/flags/94f391ff-b29f-53b5-883f-fd9f0d1d17b7\\.svg(?:/)?$"
+      },
+      {
+        "source": "/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/flags/59d04ba6-6ad7-56af-af5c-f7d5d7dd5e4f.svg",
+        "destination": "/assets/marketing/flags/sg.svg",
+        "regex": "^/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/flags/59d04ba6-6ad7-56af-af5c-f7d5d7dd5e4f\\.svg(?:/)?$"
+      },
+      {
+        "source": "/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/flags/0f1ad4b3-3b61-58d0-9804-53fe4443fb8d.svg",
+        "destination": "/assets/marketing/flags/us.svg",
+        "regex": "^/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/flags/0f1ad4b3-3b61-58d0-9804-53fe4443fb8d\\.svg(?:/)?$"
+      },
+      {
+        "source": "/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/games/5e539460-00ee-58b4-a48c-e64b6edb5ff8.png",
+        "destination": "/assets/marketing/games/bloxfruits.png",
+        "regex": "^/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/games/5e539460-00ee-58b4-a48c-e64b6edb5ff8\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/games/99fd84ce-d7c9-5c0d-8679-d28e153871fa.png",
+        "destination": "/assets/marketing/games/cdid.png",
+        "regex": "^/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/games/99fd84ce-d7c9-5c0d-8679-d28e153871fa\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/games/2a1acaae-38f9-5f4f-a1ac-f1f38b53c0d8.png",
+        "destination": "/assets/marketing/games/dds.png",
+        "regex": "^/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/games/2a1acaae-38f9-5f4f-a1ac-f1f38b53c0d8\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/games/98ee3063-24fa-5983-9c5e-8f316fea9349.png",
+        "destination": "/assets/marketing/games/fishit.png",
+        "regex": "^/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/games/98ee3063-24fa-5983-9c5e-8f316fea9349\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/games/5dab16c8-d0b4-5f6a-b6ca-819ecbe6b0b2.png",
+        "destination": "/assets/marketing/games/growagarden.png",
+        "regex": "^/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/games/5dab16c8-d0b4-5f6a-b6ca-819ecbe6b0b2\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/games/4f61fd40-d69c-5353-a49c-536e661745b6.png",
+        "destination": "/assets/marketing/games/sailorpiece.png",
+        "regex": "^/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/games/4f61fd40-d69c-5353-a49c-536e661745b6\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/pfp/f8021632-3247-5b7d-a88a-b532de295e25.jpeg",
+        "destination": "/assets/marketing/pfp/1.example.jpeg",
+        "regex": "^/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/pfp/f8021632-3247-5b7d-a88a-b532de295e25\\.jpeg(?:/)?$"
+      },
+      {
+        "source": "/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/pfp/1adb5d37-a22d-54ef-b101-60e237a284e3.jpeg",
+        "destination": "/assets/marketing/pfp/2.example.jpeg",
+        "regex": "^/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/pfp/1adb5d37-a22d-54ef-b101-60e237a284e3\\.jpeg(?:/)?$"
+      },
+      {
+        "source": "/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/pfp/8fad3130-4e6e-597f-ab68-5612b92d3b34.jpeg",
+        "destination": "/assets/marketing/pfp/3.example.jpeg",
+        "regex": "^/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/pfp/8fad3130-4e6e-597f-ab68-5612b92d3b34\\.jpeg(?:/)?$"
+      },
+      {
+        "source": "/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/pfp/349609d3-aa5e-53c9-a0fe-6c5dc4b6ce1b.jpg",
+        "destination": "/assets/marketing/pfp/4.example.jpg",
+        "regex": "^/assets/8c31b607-9bf6-5fce-8ad2-3d6bd783febf/pfp/349609d3-aa5e-53c9-a0fe-6c5dc4b6ce1b\\.jpg(?:/)?$"
+      },
+      {
+        "source": "/assets/3f1af99f-679f-551f-af7d-70eb983a561f/9aca77c8-424b-5bff-850b-a64bed4b433c.png",
+        "destination": "/assets/plan/max.png",
+        "regex": "^/assets/3f1af99f-679f-551f-af7d-70eb983a561f/9aca77c8-424b-5bff-850b-a64bed4b433c\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/3f1af99f-679f-551f-af7d-70eb983a561f/2231b44d-a5d5-5243-88d3-d529feba08b1.png",
+        "destination": "/assets/plan/pro.png",
+        "regex": "^/assets/3f1af99f-679f-551f-af7d-70eb983a561f/2231b44d-a5d5-5243-88d3-d529feba08b1\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/3f1af99f-679f-551f-af7d-70eb983a561f/c46d53e7-acca-58cb-8f43-19d0ab82f8f9.png",
+        "destination": "/assets/plan/proplus.png",
+        "regex": "^/assets/3f1af99f-679f-551f-af7d-70eb983a561f/c46d53e7-acca-58cb-8f43-19d0ab82f8f9\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/3f1af99f-679f-551f-af7d-70eb983a561f/a0d95086-1d75-5537-bdda-1e021d5133d5.png",
+        "destination": "/assets/plan/starter.png",
+        "regex": "^/assets/3f1af99f-679f-551f-af7d-70eb983a561f/a0d95086-1d75-5537-bdda-1e021d5133d5\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/212c4eed-ee0d-548b-b9d0-3b8aad2f6f57.png",
+        "destination": "/assets/rewards/asiangothic.png",
+        "regex": "^/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/212c4eed-ee0d-548b-b9d0-3b8aad2f6f57\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/d3dfc4e7-54aa-5152-94d9-218908b51faa.png",
+        "destination": "/assets/rewards/bstshrt.png",
+        "regex": "^/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/d3dfc4e7-54aa-5152-94d9-218908b51faa\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/a86b42d9-ad43-5900-a846-d636bc3b0e2b.png",
+        "destination": "/assets/rewards/cutyio.reward.png",
+        "regex": "^/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/a86b42d9-ad43-5900-a846-d636bc3b0e2b\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/7758ae8b-4841-5f11-b8b6-d64f451767b8.png",
+        "destination": "/assets/rewards/dashboard-preview.png",
+        "regex": "^/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/7758ae8b-4841-5f11-b8b6-d64f451767b8\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/5e60e19d-c03c-584f-a67f-7ecb1ed6c59f.png",
+        "destination": "/assets/rewards/kicianet.reward.png",
+        "regex": "^/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/5e60e19d-c03c-584f-a67f-7ecb1ed6c59f\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/landing/966c82b7-0a79-52fd-86e6-806dcf9320e4.png",
+        "destination": "/assets/rewards/landing/1.png",
+        "regex": "^/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/landing/966c82b7-0a79-52fd-86e6-806dcf9320e4\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/landing/455b670a-58bf-5db7-8aef-95f16361d722.png",
+        "destination": "/assets/rewards/landing/123.png",
+        "regex": "^/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/landing/455b670a-58bf-5db7-8aef-95f16361d722\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/landing/f9604cc3-24e0-531f-8747-b28b4fba68f2.png",
+        "destination": "/assets/rewards/landing/2.png",
+        "regex": "^/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/landing/f9604cc3-24e0-531f-8747-b28b4fba68f2\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/landing/beaeb3ea-1e61-59cf-99c9-db2344b87fdd.png",
+        "destination": "/assets/rewards/landing/3.png",
+        "regex": "^/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/landing/beaeb3ea-1e61-59cf-99c9-db2344b87fdd\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/landing/dacddd70-d0a7-54ef-8907-61cd12296bf5.png",
+        "destination": "/assets/rewards/landing/4.png",
+        "regex": "^/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/landing/dacddd70-d0a7-54ef-8907-61cd12296bf5\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/landing/dff48173-68ed-5229-8edc-eb06e032d35a.png",
+        "destination": "/assets/rewards/landing/phone.png",
+        "regex": "^/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/landing/dff48173-68ed-5229-8edc-eb06e032d35a\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/landing/2d9c240d-295d-5772-8b55-66e5d2a71b0f.png",
+        "destination": "/assets/rewards/landing/preview1.png",
+        "regex": "^/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/landing/2d9c240d-295d-5772-8b55-66e5d2a71b0f\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/landing/9f9db880-6053-571d-915c-256a246d0868.png",
+        "destination": "/assets/rewards/landing/resultkick.png",
+        "regex": "^/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/landing/9f9db880-6053-571d-915c-256a246d0868\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/landing/593dd5ba-7212-50a0-98b6-f172a5013df8.png",
+        "destination": "/assets/rewards/landing/section3.png",
+        "regex": "^/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/landing/593dd5ba-7212-50a0-98b6-f172a5013df8\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/landing/341ddf27-601d-55bf-9668-535619fbe3b9.png",
+        "destination": "/assets/rewards/landing/th.png",
+        "regex": "^/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/landing/341ddf27-601d-55bf-9668-535619fbe3b9\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/landing/a6e94889-43d4-5018-af33-47e4db079fa1.png",
+        "destination": "/assets/rewards/landing/verifikasiberhasil.ass.png",
+        "regex": "^/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/landing/a6e94889-43d4-5018-af33-47e4db079fa1\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/landing/04a7989b-90de-5638-803e-a1c28f66ac32.svg",
+        "destination": "/assets/rewards/landing/wowtiah.svg",
+        "regex": "^/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/landing/04a7989b-90de-5638-803e-a1c28f66ac32\\.svg(?:/)?$"
+      },
+      {
+        "source": "/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/28f07c7d-f375-51da-bb73-4fc79972f852.png",
+        "destination": "/assets/rewards/linkvertise.reward.png",
+        "regex": "^/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/28f07c7d-f375-51da-bb73-4fc79972f852\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/f60c28a3-170a-5d73-ba5a-9e1f1b0ba6cf.png",
+        "destination": "/assets/rewards/lockr.reward.png",
+        "regex": "^/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/f60c28a3-170a-5d73-ba5a-9e1f1b0ba6cf\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/b7097a61-10a7-5e7d-aa92-5ecbbe6f47e1.png",
+        "destination": "/assets/rewards/lootlabs.reward.png",
+        "regex": "^/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/b7097a61-10a7-5e7d-aa92-5ecbbe6f47e1\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/63ba4dab-bac7-54ce-9c71-932b805fd0e8.png",
+        "destination": "/assets/rewards/rinkupro.reward.png",
+        "regex": "^/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/63ba4dab-bac7-54ce-9c71-932b805fd0e8\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/cc9b844a-d3b6-5d12-af53-80b89764f5ae.png",
+        "destination": "/assets/rewards/shortjambo.reward.png",
+        "regex": "^/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/cc9b844a-d3b6-5d12-af53-80b89764f5ae\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/6ed42b43-c4c4-5fac-826e-46d14c53e6df.png",
+        "destination": "/assets/rewards/shrinkearn.reward.png",
+        "regex": "^/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/6ed42b43-c4c4-5fac-826e-46d14c53e6df\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/3ee3ba98-3eb4-5a18-846d-5dea2a8c629d.png",
+        "destination": "/assets/rewards/shrtfly.reward.png",
+        "regex": "^/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/3ee3ba98-3eb4-5a18-846d-5dea2a8c629d\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/3cecf8e1-d6a0-5ac6-82de-5bfc449413cb.png",
+        "destination": "/assets/rewards/test1.png",
+        "regex": "^/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/3cecf8e1-d6a0-5ac6-82de-5bfc449413cb\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/c0d81986-9ba2-514c-b30a-410b8d11f88d.png",
+        "destination": "/assets/rewards/workink.reward.png",
+        "regex": "^/assets/563b6bec-ebd4-5f00-86b2-52379cbe2000/c0d81986-9ba2-514c-b30a-410b8d11f88d\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/d0dcb5fd-38c3-515e-a089-13fd809c7134/fonts/c282b502-4546-50fc-b396-d7618120541c.woff2",
+        "destination": "/assets/styles/fonts/goth-Bold.woff2",
+        "regex": "^/assets/d0dcb5fd-38c3-515e-a089-13fd809c7134/fonts/c282b502-4546-50fc-b396-d7618120541c\\.woff2(?:/)?$"
+      },
+      {
+        "source": "/assets/d0dcb5fd-38c3-515e-a089-13fd809c7134/fonts/75c59382-9668-52e7-af7b-528a9d2eed36.woff2",
+        "destination": "/assets/styles/fonts/goth-BoldItalic.woff2",
+        "regex": "^/assets/d0dcb5fd-38c3-515e-a089-13fd809c7134/fonts/75c59382-9668-52e7-af7b-528a9d2eed36\\.woff2(?:/)?$"
+      },
+      {
+        "source": "/assets/d0dcb5fd-38c3-515e-a089-13fd809c7134/fonts/b804105f-1511-5cc2-83d6-4aa08adc9249.woff2",
+        "destination": "/assets/styles/fonts/goth-Italic.woff2",
+        "regex": "^/assets/d0dcb5fd-38c3-515e-a089-13fd809c7134/fonts/b804105f-1511-5cc2-83d6-4aa08adc9249\\.woff2(?:/)?$"
+      },
+      {
+        "source": "/assets/d0dcb5fd-38c3-515e-a089-13fd809c7134/fonts/0e7d672b-b4df-5f4b-9260-c8db3bea289c.woff2",
+        "destination": "/assets/styles/fonts/goth.woff2",
+        "regex": "^/assets/d0dcb5fd-38c3-515e-a089-13fd809c7134/fonts/0e7d672b-b4df-5f4b-9260-c8db3bea289c\\.woff2(?:/)?$"
+      },
+      {
+        "source": "/assets/b477a90b-7c69-527d-acda-d117ed01e09c/a41c85c1-425f-5977-967e-1c6210a13435.png",
+        "destination": "/assets/synccodeuploadedcontent/comingsoonby7yuw.png",
+        "regex": "^/assets/b477a90b-7c69-527d-acda-d117ed01e09c/a41c85c1-425f-5977-967e-1c6210a13435\\.png(?:/)?$"
+      },
+      {
+        "source": "/assets/b477a90b-7c69-527d-acda-d117ed01e09c/b744d230-b9ec-5085-81bb-c258677d4a6d.png",
+        "destination": "/assets/synccodeuploadedcontent/imgb.png",
+        "regex": "^/assets/b477a90b-7c69-527d-acda-d117ed01e09c/b744d230-b9ec-5085-81bb-c258677d4a6d\\.png(?:/)?$"
+      }
+    ],
+    "afterFiles": [],
+    "fallback": []
+  },
+  "dynamicRoutes": [
+    {
+      "page": "/ad-reward/[slug]",
+      "regex": "^/ad\\-reward/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug"
+      },
+      "namedRegex": "^/ad\\-reward/(?<nxtPslug>[^/]+?)(?:/)?$",
+      "prefetchSegmentDataRoutes": [
+        {
+          "destination": "/ad-reward/[slug].segments/ad-reward/$d$slug$segment",
+          "source": "^/ad\\-reward/(?<nxtPslug>[^/]+?)\\.segments/ad\\-reward/\\$d\\$slug(?<segment>/__PAGE__\\.segment\\.rsc|\\.segment\\.rsc)(?:/)?$",
+          "routeKeys": {
+            "nxtPslug": "nxtPslug"
+          }
+        }
+      ]
+    },
+    {
+      "page": "/ad-reward/[slug]/done",
+      "regex": "^/ad\\-reward/([^/]+?)/done(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug"
+      },
+      "namedRegex": "^/ad\\-reward/(?<nxtPslug>[^/]+?)/done(?:/)?$",
+      "prefetchSegmentDataRoutes": [
+        {
+          "destination": "/ad-reward/[slug]/done.segments/ad-reward/$d$slug/done$segment",
+          "source": "^/ad\\-reward/(?<nxtPslug>[^/]+?)/done\\.segments/ad\\-reward/\\$d\\$slug/done(?<segment>/__PAGE__\\.segment\\.rsc|\\.segment\\.rsc)(?:/)?$",
+          "routeKeys": {
+            "nxtPslug": "nxtPslug"
+          }
+        }
+      ]
+    },
+    {
+      "page": "/ads/callback/[start_token]/[finish_token]",
+      "regex": "^/ads/callback/([^/]+?)/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPstart_token": "nxtPstart_token",
+        "nxtPfinish_token": "nxtPfinish_token"
+      },
+      "namedRegex": "^/ads/callback/(?<nxtPstart_token>[^/]+?)/(?<nxtPfinish_token>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/ads/postback/[postback_token]",
+      "regex": "^/ads/postback/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPpostback_token": "nxtPpostback_token"
+      },
+      "namedRegex": "^/ads/postback/(?<nxtPpostback_token>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/internal/ban-check/[account_id]",
+      "regex": "^/api/internal/ban\\-check/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPaccount_id": "nxtPaccount_id"
+      },
+      "namedRegex": "^/api/internal/ban\\-check/(?<nxtPaccount_id>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/v3/accounts/[account_uuid]/details",
+      "regex": "^/api/v3/accounts/([^/]+?)/details(?:/)?$",
+      "routeKeys": {
+        "nxtPaccount_uuid": "nxtPaccount_uuid"
+      },
+      "namedRegex": "^/api/v3/accounts/(?<nxtPaccount_uuid>[^/]+?)/details(?:/)?$"
+    },
+    {
+      "page": "/api/v3/accounts/[account_uuid]/invite-history",
+      "regex": "^/api/v3/accounts/([^/]+?)/invite\\-history(?:/)?$",
+      "routeKeys": {
+        "nxtPaccount_uuid": "nxtPaccount_uuid"
+      },
+      "namedRegex": "^/api/v3/accounts/(?<nxtPaccount_uuid>[^/]+?)/invite\\-history(?:/)?$"
+    },
+    {
+      "page": "/api/v3/accounts/[account_uuid]/redeem",
+      "regex": "^/api/v3/accounts/([^/]+?)/redeem(?:/)?$",
+      "routeKeys": {
+        "nxtPaccount_uuid": "nxtPaccount_uuid"
+      },
+      "namedRegex": "^/api/v3/accounts/(?<nxtPaccount_uuid>[^/]+?)/redeem(?:/)?$"
+    },
+    {
+      "page": "/api/v3/collaboration/invitations/[token]",
+      "regex": "^/api/v3/collaboration/invitations/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPtoken": "nxtPtoken"
+      },
+      "namedRegex": "^/api/v3/collaboration/invitations/(?<nxtPtoken>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/v3/discord/user/[discord_id]",
+      "regex": "^/api/v3/discord/user/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPdiscord_id": "nxtPdiscord_id"
+      },
+      "namedRegex": "^/api/v3/discord/user/(?<nxtPdiscord_id>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/v3/integrations/discord/guilds/[guild_id]",
+      "regex": "^/api/v3/integrations/discord/guilds/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPguild_id": "nxtPguild_id"
+      },
+      "namedRegex": "^/api/v3/integrations/discord/guilds/(?<nxtPguild_id>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/v3/integrations/discord/guilds/[guild_id]/bot-appearance",
+      "regex": "^/api/v3/integrations/discord/guilds/([^/]+?)/bot\\-appearance(?:/)?$",
+      "routeKeys": {
+        "nxtPguild_id": "nxtPguild_id"
+      },
+      "namedRegex": "^/api/v3/integrations/discord/guilds/(?<nxtPguild_id>[^/]+?)/bot\\-appearance(?:/)?$"
+    },
+    {
+      "page": "/api/v3/integrations/discord/guilds/[guild_id]/panels/[panel_id]",
+      "regex": "^/api/v3/integrations/discord/guilds/([^/]+?)/panels/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPguild_id": "nxtPguild_id",
+        "nxtPpanel_id": "nxtPpanel_id"
+      },
+      "namedRegex": "^/api/v3/integrations/discord/guilds/(?<nxtPguild_id>[^/]+?)/panels/(?<nxtPpanel_id>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]",
+      "regex": "^/api/v3/projects/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/analytics",
+      "regex": "^/api/v3/projects/([^/]+?)/analytics(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/analytics(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/audit",
+      "regex": "^/api/v3/projects/([^/]+?)/audit(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/audit(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/scripts",
+      "regex": "^/api/v3/projects/([^/]+?)/scripts(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/scripts(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/scripts/[script_uuid]",
+      "regex": "^/api/v3/projects/([^/]+?)/scripts/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid",
+        "nxtPscript_uuid": "nxtPscript_uuid"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/scripts/(?<nxtPscript_uuid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/scripts/[script_uuid]/broadcast",
+      "regex": "^/api/v3/projects/([^/]+?)/scripts/([^/]+?)/broadcast(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid",
+        "nxtPscript_uuid": "nxtPscript_uuid"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/scripts/(?<nxtPscript_uuid>[^/]+?)/broadcast(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/scripts/[script_uuid]/loader",
+      "regex": "^/api/v3/projects/([^/]+?)/scripts/([^/]+?)/loader(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid",
+        "nxtPscript_uuid": "nxtPscript_uuid"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/scripts/(?<nxtPscript_uuid>[^/]+?)/loader(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/scripts/[script_uuid]/restart",
+      "regex": "^/api/v3/projects/([^/]+?)/scripts/([^/]+?)/restart(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid",
+        "nxtPscript_uuid": "nxtPscript_uuid"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/scripts/(?<nxtPscript_uuid>[^/]+?)/restart(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/scripts/[script_uuid]/stats",
+      "regex": "^/api/v3/projects/([^/]+?)/scripts/([^/]+?)/stats(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid",
+        "nxtPscript_uuid": "nxtPscript_uuid"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/scripts/(?<nxtPscript_uuid>[^/]+?)/stats(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/scripts/[script_uuid]/versions",
+      "regex": "^/api/v3/projects/([^/]+?)/scripts/([^/]+?)/versions(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid",
+        "nxtPscript_uuid": "nxtPscript_uuid"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/scripts/(?<nxtPscript_uuid>[^/]+?)/versions(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/scripts/[script_uuid]/versions/[version_id]/restore",
+      "regex": "^/api/v3/projects/([^/]+?)/scripts/([^/]+?)/versions/([^/]+?)/restore(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid",
+        "nxtPscript_uuid": "nxtPscript_uuid",
+        "nxtPversion_id": "nxtPversion_id"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/scripts/(?<nxtPscript_uuid>[^/]+?)/versions/(?<nxtPversion_id>[^/]+?)/restore(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/sessions/[session_id]/message",
+      "regex": "^/api/v3/projects/([^/]+?)/sessions/([^/]+?)/message(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid",
+        "nxtPsession_id": "nxtPsession_id"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/sessions/(?<nxtPsession_id>[^/]+?)/message(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/sessions/[session_id]/shutdown",
+      "regex": "^/api/v3/projects/([^/]+?)/sessions/([^/]+?)/shutdown(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid",
+        "nxtPsession_id": "nxtPsession_id"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/sessions/(?<nxtPsession_id>[^/]+?)/shutdown(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/stats",
+      "regex": "^/api/v3/projects/([^/]+?)/stats(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/stats(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/users",
+      "regex": "^/api/v3/projects/([^/]+?)/users(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/users(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/users/compensate",
+      "regex": "^/api/v3/projects/([^/]+?)/users/compensate(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/users/compensate(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/users/get_sessions",
+      "regex": "^/api/v3/projects/([^/]+?)/users/get_sessions(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/users/get_sessions(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/users/import",
+      "regex": "^/api/v3/projects/([^/]+?)/users/import(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/users/import(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/users/keys/export",
+      "regex": "^/api/v3/projects/([^/]+?)/users/keys/export(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/users/keys/export(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/users/keys/mass_generate",
+      "regex": "^/api/v3/projects/([^/]+?)/users/keys/mass_generate(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/users/keys/mass_generate(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/users/redeem",
+      "regex": "^/api/v3/projects/([^/]+?)/users/redeem(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/users/redeem(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/users/[user_id]",
+      "regex": "^/api/v3/projects/([^/]+?)/users/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid",
+        "nxtPuser_id": "nxtPuser_id"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/users/(?<nxtPuser_id>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/users/[user_id]/ban",
+      "regex": "^/api/v3/projects/([^/]+?)/users/([^/]+?)/ban(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid",
+        "nxtPuser_id": "nxtPuser_id"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/users/(?<nxtPuser_id>[^/]+?)/ban(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/users/[user_id]/keys",
+      "regex": "^/api/v3/projects/([^/]+?)/users/([^/]+?)/keys(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid",
+        "nxtPuser_id": "nxtPuser_id"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/users/(?<nxtPuser_id>[^/]+?)/keys(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/users/[user_id]/message",
+      "regex": "^/api/v3/projects/([^/]+?)/users/([^/]+?)/message(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid",
+        "nxtPuser_id": "nxtPuser_id"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/users/(?<nxtPuser_id>[^/]+?)/message(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/users/[user_id]/reset-hwid",
+      "regex": "^/api/v3/projects/([^/]+?)/users/([^/]+?)/reset\\-hwid(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid",
+        "nxtPuser_id": "nxtPuser_id"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/users/(?<nxtPuser_id>[^/]+?)/reset\\-hwid(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/users/[user_id]/sessions",
+      "regex": "^/api/v3/projects/([^/]+?)/users/([^/]+?)/sessions(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid",
+        "nxtPuser_id": "nxtPuser_id"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/users/(?<nxtPuser_id>[^/]+?)/sessions(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/users/[user_id]/sessions/[session_id]/actions",
+      "regex": "^/api/v3/projects/([^/]+?)/users/([^/]+?)/sessions/([^/]+?)/actions(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid",
+        "nxtPuser_id": "nxtPuser_id",
+        "nxtPsession_id": "nxtPsession_id"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/users/(?<nxtPuser_id>[^/]+?)/sessions/(?<nxtPsession_id>[^/]+?)/actions(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/users/[user_id]/sessions/[session_id]/message",
+      "regex": "^/api/v3/projects/([^/]+?)/users/([^/]+?)/sessions/([^/]+?)/message(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid",
+        "nxtPuser_id": "nxtPuser_id",
+        "nxtPsession_id": "nxtPsession_id"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/users/(?<nxtPuser_id>[^/]+?)/sessions/(?<nxtPsession_id>[^/]+?)/message(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/users/[user_id]/sessions/[session_id]/shutdown",
+      "regex": "^/api/v3/projects/([^/]+?)/users/([^/]+?)/sessions/([^/]+?)/shutdown(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid",
+        "nxtPuser_id": "nxtPuser_id",
+        "nxtPsession_id": "nxtPsession_id"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/users/(?<nxtPuser_id>[^/]+?)/sessions/(?<nxtPsession_id>[^/]+?)/shutdown(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/users/[user_id]/shutdown",
+      "regex": "^/api/v3/projects/([^/]+?)/users/([^/]+?)/shutdown(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid",
+        "nxtPuser_id": "nxtPuser_id"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/users/(?<nxtPuser_id>[^/]+?)/shutdown(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/users/[user_id]/stats",
+      "regex": "^/api/v3/projects/([^/]+?)/users/([^/]+?)/stats(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid",
+        "nxtPuser_id": "nxtPuser_id"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/users/(?<nxtPuser_id>[^/]+?)/stats(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/users/[user_id]/unban",
+      "regex": "^/api/v3/projects/([^/]+?)/users/([^/]+?)/unban(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid",
+        "nxtPuser_id": "nxtPuser_id"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/users/(?<nxtPuser_id>[^/]+?)/unban(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/[project_uuid]/webhooks",
+      "regex": "^/api/v3/projects/([^/]+?)/webhooks(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid"
+      },
+      "namedRegex": "^/api/v3/projects/(?<nxtPproject_uuid>[^/]+?)/webhooks(?:/)?$"
+    },
+    {
+      "page": "/api/v3/r/[slug]/b",
+      "regex": "^/api/v3/r/([^/]+?)/b(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug"
+      },
+      "namedRegex": "^/api/v3/r/(?<nxtPslug>[^/]+?)/b(?:/)?$"
+    },
+    {
+      "page": "/api/v3/r/[slug]/f",
+      "regex": "^/api/v3/r/([^/]+?)/f(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug"
+      },
+      "namedRegex": "^/api/v3/r/(?<nxtPslug>[^/]+?)/f(?:/)?$"
+    },
+    {
+      "page": "/api/v3/r/[slug]/i",
+      "regex": "^/api/v3/r/([^/]+?)/i(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug"
+      },
+      "namedRegex": "^/api/v3/r/(?<nxtPslug>[^/]+?)/i(?:/)?$"
+    },
+    {
+      "page": "/api/v3/r/[slug]/k",
+      "regex": "^/api/v3/r/([^/]+?)/k(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug"
+      },
+      "namedRegex": "^/api/v3/r/(?<nxtPslug>[^/]+?)/k(?:/)?$"
+    },
+    {
+      "page": "/api/v3/r/[slug]/m",
+      "regex": "^/api/v3/r/([^/]+?)/m(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug"
+      },
+      "namedRegex": "^/api/v3/r/(?<nxtPslug>[^/]+?)/m(?:/)?$"
+    },
+    {
+      "page": "/api/v3/r/[slug]/o/out",
+      "regex": "^/api/v3/r/([^/]+?)/o/out(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug"
+      },
+      "namedRegex": "^/api/v3/r/(?<nxtPslug>[^/]+?)/o/out(?:/)?$"
+    },
+    {
+      "page": "/api/v3/r/[slug]/o/s",
+      "regex": "^/api/v3/r/([^/]+?)/o/s(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug"
+      },
+      "namedRegex": "^/api/v3/r/(?<nxtPslug>[^/]+?)/o/s(?:/)?$"
+    },
+    {
+      "page": "/api/v3/r/[slug]/p/[idx]",
+      "regex": "^/api/v3/r/([^/]+?)/p/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug",
+        "nxtPidx": "nxtPidx"
+      },
+      "namedRegex": "^/api/v3/r/(?<nxtPslug>[^/]+?)/p/(?<nxtPidx>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/v3/r/[slug]/s",
+      "regex": "^/api/v3/r/([^/]+?)/s(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug"
+      },
+      "namedRegex": "^/api/v3/r/(?<nxtPslug>[^/]+?)/s(?:/)?$"
+    },
+    {
+      "page": "/api/v3/rewards/[uuid]",
+      "regex": "^/api/v3/rewards/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPuuid": "nxtPuuid"
+      },
+      "namedRegex": "^/api/v3/rewards/(?<nxtPuuid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/v3/rewards/[uuid]/credentials",
+      "regex": "^/api/v3/rewards/([^/]+?)/credentials(?:/)?$",
+      "routeKeys": {
+        "nxtPuuid": "nxtPuuid"
+      },
+      "namedRegex": "^/api/v3/rewards/(?<nxtPuuid>[^/]+?)/credentials(?:/)?$"
+    },
+    {
+      "page": "/api/v3/rewards/[uuid]/credentials/[cred_id]",
+      "regex": "^/api/v3/rewards/([^/]+?)/credentials/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPuuid": "nxtPuuid",
+        "nxtPcred_id": "nxtPcred_id"
+      },
+      "namedRegex": "^/api/v3/rewards/(?<nxtPuuid>[^/]+?)/credentials/(?<nxtPcred_id>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/v3/rewards/[uuid]/postbacks",
+      "regex": "^/api/v3/rewards/([^/]+?)/postbacks(?:/)?$",
+      "routeKeys": {
+        "nxtPuuid": "nxtPuuid"
+      },
+      "namedRegex": "^/api/v3/rewards/(?<nxtPuuid>[^/]+?)/postbacks(?:/)?$"
+    },
+    {
+      "page": "/api/v3/rewards/[uuid]/[reward_id]",
+      "regex": "^/api/v3/rewards/([^/]+?)/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPuuid": "nxtPuuid",
+        "nxtPreward_id": "nxtPreward_id"
+      },
+      "namedRegex": "^/api/v3/rewards/(?<nxtPuuid>[^/]+?)/(?<nxtPreward_id>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/v3/rewards/[uuid]/[reward_id]/activate",
+      "regex": "^/api/v3/rewards/([^/]+?)/([^/]+?)/activate(?:/)?$",
+      "routeKeys": {
+        "nxtPuuid": "nxtPuuid",
+        "nxtPreward_id": "nxtPreward_id"
+      },
+      "namedRegex": "^/api/v3/rewards/(?<nxtPuuid>[^/]+?)/(?<nxtPreward_id>[^/]+?)/activate(?:/)?$"
+    },
+    {
+      "page": "/api/v3/rewards/[uuid]/[reward_id]/blacklist",
+      "regex": "^/api/v3/rewards/([^/]+?)/([^/]+?)/blacklist(?:/)?$",
+      "routeKeys": {
+        "nxtPuuid": "nxtPuuid",
+        "nxtPreward_id": "nxtPreward_id"
+      },
+      "namedRegex": "^/api/v3/rewards/(?<nxtPuuid>[^/]+?)/(?<nxtPreward_id>[^/]+?)/blacklist(?:/)?$"
+    },
+    {
+      "page": "/api/v3/rewards/[uuid]/[reward_id]/blacklist/[id]",
+      "regex": "^/api/v3/rewards/([^/]+?)/([^/]+?)/blacklist/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPuuid": "nxtPuuid",
+        "nxtPreward_id": "nxtPreward_id",
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/api/v3/rewards/(?<nxtPuuid>[^/]+?)/(?<nxtPreward_id>[^/]+?)/blacklist/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/v3/rewards/[uuid]/[reward_id]/checkpoints",
+      "regex": "^/api/v3/rewards/([^/]+?)/([^/]+?)/checkpoints(?:/)?$",
+      "routeKeys": {
+        "nxtPuuid": "nxtPuuid",
+        "nxtPreward_id": "nxtPreward_id"
+      },
+      "namedRegex": "^/api/v3/rewards/(?<nxtPuuid>[^/]+?)/(?<nxtPreward_id>[^/]+?)/checkpoints(?:/)?$"
+    },
+    {
+      "page": "/api/v3/rewards/[uuid]/[reward_id]/checkpoints/reorder",
+      "regex": "^/api/v3/rewards/([^/]+?)/([^/]+?)/checkpoints/reorder(?:/)?$",
+      "routeKeys": {
+        "nxtPuuid": "nxtPuuid",
+        "nxtPreward_id": "nxtPreward_id"
+      },
+      "namedRegex": "^/api/v3/rewards/(?<nxtPuuid>[^/]+?)/(?<nxtPreward_id>[^/]+?)/checkpoints/reorder(?:/)?$"
+    },
+    {
+      "page": "/api/v3/rewards/[uuid]/[reward_id]/checkpoints/[cp_id]",
+      "regex": "^/api/v3/rewards/([^/]+?)/([^/]+?)/checkpoints/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPuuid": "nxtPuuid",
+        "nxtPreward_id": "nxtPreward_id",
+        "nxtPcp_id": "nxtPcp_id"
+      },
+      "namedRegex": "^/api/v3/rewards/(?<nxtPuuid>[^/]+?)/(?<nxtPreward_id>[^/]+?)/checkpoints/(?<nxtPcp_id>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/v3/roblox/user/[roblox_id]",
+      "regex": "^/api/v3/roblox/user/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtProblox_id": "nxtProblox_id"
+      },
+      "namedRegex": "^/api/v3/roblox/user/(?<nxtProblox_id>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/v3/workspaces/invitations/[invitation_id]",
+      "regex": "^/api/v3/workspaces/invitations/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPinvitation_id": "nxtPinvitation_id"
+      },
+      "namedRegex": "^/api/v3/workspaces/invitations/(?<nxtPinvitation_id>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/v3/workspaces/invitations/[invitation_id]/resend",
+      "regex": "^/api/v3/workspaces/invitations/([^/]+?)/resend(?:/)?$",
+      "routeKeys": {
+        "nxtPinvitation_id": "nxtPinvitation_id"
+      },
+      "namedRegex": "^/api/v3/workspaces/invitations/(?<nxtPinvitation_id>[^/]+?)/resend(?:/)?$"
+    },
+    {
+      "page": "/api/v3/workspaces/members/[membership_id]",
+      "regex": "^/api/v3/workspaces/members/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPmembership_id": "nxtPmembership_id"
+      },
+      "namedRegex": "^/api/v3/workspaces/members/(?<nxtPmembership_id>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/v3/workspaces/members/[membership_id]/activity",
+      "regex": "^/api/v3/workspaces/members/([^/]+?)/activity(?:/)?$",
+      "routeKeys": {
+        "nxtPmembership_id": "nxtPmembership_id"
+      },
+      "namedRegex": "^/api/v3/workspaces/members/(?<nxtPmembership_id>[^/]+?)/activity(?:/)?$"
+    },
+    {
+      "page": "/api/v3/workspaces/members/[membership_id]/avatar",
+      "regex": "^/api/v3/workspaces/members/([^/]+?)/avatar(?:/)?$",
+      "routeKeys": {
+        "nxtPmembership_id": "nxtPmembership_id"
+      },
+      "namedRegex": "^/api/v3/workspaces/members/(?<nxtPmembership_id>[^/]+?)/avatar(?:/)?$"
+    },
+    {
+      "page": "/api/v3/workspaces/members/[membership_id]/profile",
+      "regex": "^/api/v3/workspaces/members/([^/]+?)/profile(?:/)?$",
+      "routeKeys": {
+        "nxtPmembership_id": "nxtPmembership_id"
+      },
+      "namedRegex": "^/api/v3/workspaces/members/(?<nxtPmembership_id>[^/]+?)/profile(?:/)?$"
+    },
+    {
+      "page": "/api/v4/admin/accounts/[discord_id]",
+      "regex": "^/api/v4/admin/accounts/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPdiscord_id": "nxtPdiscord_id"
+      },
+      "namedRegex": "^/api/v4/admin/accounts/(?<nxtPdiscord_id>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/v4/admin/accounts/[discord_id]/ban",
+      "regex": "^/api/v4/admin/accounts/([^/]+?)/ban(?:/)?$",
+      "routeKeys": {
+        "nxtPdiscord_id": "nxtPdiscord_id"
+      },
+      "namedRegex": "^/api/v4/admin/accounts/(?<nxtPdiscord_id>[^/]+?)/ban(?:/)?$"
+    },
+    {
+      "page": "/api/v4/admin/accounts/[discord_id]/plan",
+      "regex": "^/api/v4/admin/accounts/([^/]+?)/plan(?:/)?$",
+      "routeKeys": {
+        "nxtPdiscord_id": "nxtPdiscord_id"
+      },
+      "namedRegex": "^/api/v4/admin/accounts/(?<nxtPdiscord_id>[^/]+?)/plan(?:/)?$"
+    },
+    {
+      "page": "/api/v4/admin/accounts/[discord_id]/unban",
+      "regex": "^/api/v4/admin/accounts/([^/]+?)/unban(?:/)?$",
+      "routeKeys": {
+        "nxtPdiscord_id": "nxtPdiscord_id"
+      },
+      "namedRegex": "^/api/v4/admin/accounts/(?<nxtPdiscord_id>[^/]+?)/unban(?:/)?$"
+    },
+    {
+      "page": "/api/v8/auth/start/[session]",
+      "regex": "^/api/v8/auth/start/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPsession": "nxtPsession"
+      },
+      "namedRegex": "^/api/v8/auth/start/(?<nxtPsession>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/v8/init/[uuid]",
+      "regex": "^/api/v8/init/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPuuid": "nxtPuuid"
+      },
+      "namedRegex": "^/api/v8/init/(?<nxtPuuid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/v8/loaders/[hash]",
+      "regex": "^/api/v8/loaders/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPhash": "nxtPhash"
+      },
+      "namedRegex": "^/api/v8/loaders/(?<nxtPhash>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/v8/preload/[script_uuid]",
+      "regex": "^/api/v8/preload/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPscript_uuid": "nxtPscript_uuid"
+      },
+      "namedRegex": "^/api/v8/preload/(?<nxtPscript_uuid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/v8/script/[session_id]",
+      "regex": "^/api/v8/script/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPsession_id": "nxtPsession_id"
+      },
+      "namedRegex": "^/api/v8/script/(?<nxtPsession_id>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/v9/auth/start/[session]",
+      "regex": "^/api/v9/auth/start/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPsession": "nxtPsession"
+      },
+      "namedRegex": "^/api/v9/auth/start/(?<nxtPsession>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/api/v9/script/[session_id]",
+      "regex": "^/api/v9/script/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPsession_id": "nxtPsession_id"
+      },
+      "namedRegex": "^/api/v9/script/(?<nxtPsession_id>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/avatars/membership/[id]",
+      "regex": "^/avatars/membership/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/avatars/membership/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/avatars/[id]",
+      "regex": "^/avatars/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPid": "nxtPid"
+      },
+      "namedRegex": "^/avatars/(?<nxtPid>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/docs/raw/[[...slug]]",
+      "regex": "^/docs/raw(?:/(.+?))?(?:/)?$",
+      "routeKeys": {
+        "nxtPslug": "nxtPslug"
+      },
+      "namedRegex": "^/docs/raw(?:/(?<nxtPslug>.+?))?(?:/)?$"
+    },
+    {
+      "page": "/integrations/discord/[guild_id]",
+      "regex": "^/integrations/discord/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPguild_id": "nxtPguild_id"
+      },
+      "namedRegex": "^/integrations/discord/(?<nxtPguild_id>[^/]+?)(?:/)?$",
+      "prefetchSegmentDataRoutes": [
+        {
+          "destination": "/integrations/discord/[guild_id].segments/!KGRhc2hib2FyZCk/integrations/discord/$d$guild_id$segment",
+          "source": "^/integrations/discord/(?<nxtPguild_id>[^/]+?)\\.segments/!KGRhc2hib2FyZCk/integrations/discord/\\$d\\$guild_id(?<segment>/__PAGE__\\.segment\\.rsc|\\.segment\\.rsc)(?:/)?$",
+          "routeKeys": {
+            "nxtPguild_id": "nxtPguild_id"
+          }
+        }
+      ]
+    },
+    {
+      "page": "/project/[uuid]",
+      "regex": "^/project/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPuuid": "nxtPuuid"
+      },
+      "namedRegex": "^/project/(?<nxtPuuid>[^/]+?)(?:/)?$",
+      "prefetchSegmentDataRoutes": [
+        {
+          "destination": "/project/[uuid].segments/!KGRhc2hib2FyZCk/project/$d$uuid$segment",
+          "source": "^/project/(?<nxtPuuid>[^/]+?)\\.segments/!KGRhc2hib2FyZCk/project/\\$d\\$uuid(?<segment>/__PAGE__\\.segment\\.rsc|\\.segment\\.rsc)(?:/)?$",
+          "routeKeys": {
+            "nxtPuuid": "nxtPuuid"
+          }
+        }
+      ]
+    },
+    {
+      "page": "/project/[uuid]/[section]",
+      "regex": "^/project/([^/]+?)/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPuuid": "nxtPuuid",
+        "nxtPsection": "nxtPsection"
+      },
+      "namedRegex": "^/project/(?<nxtPuuid>[^/]+?)/(?<nxtPsection>[^/]+?)(?:/)?$",
+      "prefetchSegmentDataRoutes": [
+        {
+          "destination": "/project/[uuid]/[section].segments/!KGRhc2hib2FyZCk/project/$d$uuid/$d$section$segment",
+          "source": "^/project/(?<nxtPuuid>[^/]+?)/(?<nxtPsection>[^/]+?)\\.segments/!KGRhc2hib2FyZCk/project/\\$d\\$uuid/\\$d\\$section(?<segment>/__PAGE__\\.segment\\.rsc|\\.segment\\.rsc)(?:/)?$",
+          "routeKeys": {
+            "nxtPuuid": "nxtPuuid",
+            "nxtPsection": "nxtPsection"
+          }
+        }
+      ]
+    },
+    {
+      "page": "/scripts/v4/loaders/[script_id]",
+      "regex": "^/scripts/v4/loaders/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPscript_id": "nxtPscript_id"
+      },
+      "namedRegex": "^/scripts/v4/loaders/(?<nxtPscript_id>[^/]+?)(?:/)?$"
+    },
+    {
+      "page": "/versions/[project_uuid]/[script_uuid]",
+      "regex": "^/versions/([^/]+?)/([^/]+?)(?:/)?$",
+      "routeKeys": {
+        "nxtPproject_uuid": "nxtPproject_uuid",
+        "nxtPscript_uuid": "nxtPscript_uuid"
+      },
+      "namedRegex": "^/versions/(?<nxtPproject_uuid>[^/]+?)/(?<nxtPscript_uuid>[^/]+?)(?:/)?$",
+      "prefetchSegmentDataRoutes": [
+        {
+          "destination": "/versions/[project_uuid]/[script_uuid].segments/!KGRhc2hib2FyZCk/versions/$d$project_uuid/$d$script_uuid$segment",
+          "source": "^/versions/(?<nxtPproject_uuid>[^/]+?)/(?<nxtPscript_uuid>[^/]+?)\\.segments/!KGRhc2hib2FyZCk/versions/\\$d\\$project_uuid/\\$d\\$script_uuid(?<segment>/__PAGE__\\.segment\\.rsc|\\.segment\\.rsc)(?:/)?$",
+          "routeKeys": {
+            "nxtPproject_uuid": "nxtPproject_uuid",
+            "nxtPscript_uuid": "nxtPscript_uuid"
+          }
+        }
+      ]
+    }
+  ],
+  "staticRoutes": [
+    {
+      "page": "/",
+      "regex": "^/(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/(?:/)?$"
+    },
+    {
+      "page": "/_global-error",
+      "regex": "^/_global\\-error(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/_global\\-error(?:/)?$"
+    },
+    {
+      "page": "/_not-found",
+      "regex": "^/_not\\-found(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/_not\\-found(?:/)?$"
+    },
+    {
+      "page": "/ad-reward/privacy",
+      "regex": "^/ad\\-reward/privacy(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/ad\\-reward/privacy(?:/)?$"
+    },
+    {
+      "page": "/ad-reward/terms",
+      "regex": "^/ad\\-reward/terms(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/ad\\-reward/terms(?:/)?$"
+    },
+    {
+      "page": "/analytics",
+      "regex": "^/analytics(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/analytics(?:/)?$"
+    },
+    {
+      "page": "/api/cron/analytics-rollup",
+      "regex": "^/api/cron/analytics\\-rollup(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/cron/analytics\\-rollup(?:/)?$"
+    },
+    {
+      "page": "/api/cron/reward-clicks-purge",
+      "regex": "^/api/cron/reward\\-clicks\\-purge(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/cron/reward\\-clicks\\-purge(?:/)?$"
+    },
+    {
+      "page": "/api/cron/reward-janitor",
+      "regex": "^/api/cron/reward\\-janitor(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/cron/reward\\-janitor(?:/)?$"
+    },
+    {
+      "page": "/api/cron/signal-log-purge",
+      "regex": "^/api/cron/signal\\-log\\-purge(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/cron/signal\\-log\\-purge(?:/)?$"
+    },
+    {
+      "page": "/api/executor-compability.lua",
+      "regex": "^/api/executor\\-compability\\.lua(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/executor\\-compability\\.lua(?:/)?$"
+    },
+    {
+      "page": "/api/init_/country",
+      "regex": "^/api/init_/country(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/init_/country(?:/)?$"
+    },
+    {
+      "page": "/api/v1/pet_finder/get",
+      "regex": "^/api/v1/pet_finder/get(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v1/pet_finder/get(?:/)?$"
+    },
+    {
+      "page": "/api/v1/pet_finder/sync",
+      "regex": "^/api/v1/pet_finder/sync(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v1/pet_finder/sync(?:/)?$"
+    },
+    {
+      "page": "/api/v3/analytics/overview",
+      "regex": "^/api/v3/analytics/overview(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/analytics/overview(?:/)?$"
+    },
+    {
+      "page": "/api/v3/auth/by-discord",
+      "regex": "^/api/v3/auth/by\\-discord(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/auth/by\\-discord(?:/)?$"
+    },
+    {
+      "page": "/api/v3/auth/by-discord/complete",
+      "regex": "^/api/v3/auth/by\\-discord/complete(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/auth/by\\-discord/complete(?:/)?$"
+    },
+    {
+      "page": "/api/v3/auth/forgot-password",
+      "regex": "^/api/v3/auth/forgot\\-password(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/auth/forgot\\-password(?:/)?$"
+    },
+    {
+      "page": "/api/v3/auth/me",
+      "regex": "^/api/v3/auth/me(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/auth/me(?:/)?$"
+    },
+    {
+      "page": "/api/v3/auth/resend-verification",
+      "regex": "^/api/v3/auth/resend\\-verification(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/auth/resend\\-verification(?:/)?$"
+    },
+    {
+      "page": "/api/v3/auth/reset-password",
+      "regex": "^/api/v3/auth/reset\\-password(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/auth/reset\\-password(?:/)?$"
+    },
+    {
+      "page": "/api/v3/auth/sign-in",
+      "regex": "^/api/v3/auth/sign\\-in(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/auth/sign\\-in(?:/)?$"
+    },
+    {
+      "page": "/api/v3/auth/sign-out",
+      "regex": "^/api/v3/auth/sign\\-out(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/auth/sign\\-out(?:/)?$"
+    },
+    {
+      "page": "/api/v3/auth/sign-up",
+      "regex": "^/api/v3/auth/sign\\-up(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/auth/sign\\-up(?:/)?$"
+    },
+    {
+      "page": "/api/v3/auth/verify-email",
+      "regex": "^/api/v3/auth/verify\\-email(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/auth/verify\\-email(?:/)?$"
+    },
+    {
+      "page": "/api/v3/billing/checkout/capture",
+      "regex": "^/api/v3/billing/checkout/capture(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/billing/checkout/capture(?:/)?$"
+    },
+    {
+      "page": "/api/v3/billing/checkout/create",
+      "regex": "^/api/v3/billing/checkout/create(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/billing/checkout/create(?:/)?$"
+    },
+    {
+      "page": "/api/v3/billing/paypal/webhook",
+      "regex": "^/api/v3/billing/paypal/webhook(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/billing/paypal/webhook(?:/)?$"
+    },
+    {
+      "page": "/api/v3/billing/subscription/create",
+      "regex": "^/api/v3/billing/subscription/create(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/billing/subscription/create(?:/)?$"
+    },
+    {
+      "page": "/api/v3/developers/apikey",
+      "regex": "^/api/v3/developers/apikey(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/developers/apikey(?:/)?$"
+    },
+    {
+      "page": "/api/v3/developers/apitoken",
+      "regex": "^/api/v3/developers/apitoken(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/developers/apitoken(?:/)?$"
+    },
+    {
+      "page": "/api/v3/discord/user/details",
+      "regex": "^/api/v3/discord/user/details(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/discord/user/details(?:/)?$"
+    },
+    {
+      "page": "/api/v3/executions/reset",
+      "regex": "^/api/v3/executions/reset(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/executions/reset(?:/)?$"
+    },
+    {
+      "page": "/api/v3/integrations/discord/bots",
+      "regex": "^/api/v3/integrations/discord/bots(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/integrations/discord/bots(?:/)?$"
+    },
+    {
+      "page": "/api/v3/keys/check",
+      "regex": "^/api/v3/keys/check(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/keys/check(?:/)?$"
+    },
+    {
+      "page": "/api/v3/keys/generate",
+      "regex": "^/api/v3/keys/generate(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/keys/generate(?:/)?$"
+    },
+    {
+      "page": "/api/v3/keys/revoke",
+      "regex": "^/api/v3/keys/revoke(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/keys/revoke(?:/)?$"
+    },
+    {
+      "page": "/api/v3/keys/validate",
+      "regex": "^/api/v3/keys/validate(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/keys/validate(?:/)?$"
+    },
+    {
+      "page": "/api/v3/me/account",
+      "regex": "^/api/v3/me/account(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/me/account(?:/)?$"
+    },
+    {
+      "page": "/api/v3/me/avatar",
+      "regex": "^/api/v3/me/avatar(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/me/avatar(?:/)?$"
+    },
+    {
+      "page": "/api/v3/me/credentials",
+      "regex": "^/api/v3/me/credentials(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/me/credentials(?:/)?$"
+    },
+    {
+      "page": "/api/v3/me/projects",
+      "regex": "^/api/v3/me/projects(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/me/projects(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects",
+      "regex": "^/api/v3/projects(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/projects(?:/)?$"
+    },
+    {
+      "page": "/api/v3/projects/users",
+      "regex": "^/api/v3/projects/users(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/projects/users(?:/)?$"
+    },
+    {
+      "page": "/api/v3/r/oauth/discord/callback",
+      "regex": "^/api/v3/r/oauth/discord/callback(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/r/oauth/discord/callback(?:/)?$"
+    },
+    {
+      "page": "/api/v3/r/pp",
+      "regex": "^/api/v3/r/pp(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/r/pp(?:/)?$"
+    },
+    {
+      "page": "/api/v3/r/tos",
+      "regex": "^/api/v3/r/tos(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/r/tos(?:/)?$"
+    },
+    {
+      "page": "/api/v3/roblox/thumbnails",
+      "regex": "^/api/v3/roblox/thumbnails(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/roblox/thumbnails(?:/)?$"
+    },
+    {
+      "page": "/api/v3/sync/executor-fingerprinting/logs",
+      "regex": "^/api/v3/sync/executor\\-fingerprinting/logs(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/sync/executor\\-fingerprinting/logs(?:/)?$"
+    },
+    {
+      "page": "/api/v3/sync/loader",
+      "regex": "^/api/v3/sync/loader(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/sync/loader(?:/)?$"
+    },
+    {
+      "page": "/api/v3/sync/loader/luraph-nodes",
+      "regex": "^/api/v3/sync/loader/luraph\\-nodes(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/sync/loader/luraph\\-nodes(?:/)?$"
+    },
+    {
+      "page": "/api/v3/system/announcement",
+      "regex": "^/api/v3/system/announcement(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/system/announcement(?:/)?$"
+    },
+    {
+      "page": "/api/v3/system/checkmasiidupapakaga",
+      "regex": "^/api/v3/system/checkmasiidupapakaga(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/system/checkmasiidupapakaga(?:/)?$"
+    },
+    {
+      "page": "/api/v3/system/guatakutdidarderdorjir",
+      "regex": "^/api/v3/system/guatakutdidarderdorjir(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/system/guatakutdidarderdorjir(?:/)?$"
+    },
+    {
+      "page": "/api/v3/system/redis",
+      "regex": "^/api/v3/system/redis(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/system/redis(?:/)?$"
+    },
+    {
+      "page": "/api/v3/system/stats",
+      "regex": "^/api/v3/system/stats(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/system/stats(?:/)?$"
+    },
+    {
+      "page": "/api/v3/workspaces",
+      "regex": "^/api/v3/workspaces(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/workspaces(?:/)?$"
+    },
+    {
+      "page": "/api/v3/workspaces/active",
+      "regex": "^/api/v3/workspaces/active(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/workspaces/active(?:/)?$"
+    },
+    {
+      "page": "/api/v3/workspaces/invitations",
+      "regex": "^/api/v3/workspaces/invitations(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/workspaces/invitations(?:/)?$"
+    },
+    {
+      "page": "/api/v3/workspaces/members",
+      "regex": "^/api/v3/workspaces/members(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v3/workspaces/members(?:/)?$"
+    },
+    {
+      "page": "/api/v4/admin/accounts",
+      "regex": "^/api/v4/admin/accounts(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v4/admin/accounts(?:/)?$"
+    },
+    {
+      "page": "/api/v4/admin/keys/invite_code/batch",
+      "regex": "^/api/v4/admin/keys/invite_code/batch(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v4/admin/keys/invite_code/batch(?:/)?$"
+    },
+    {
+      "page": "/api/v4/admin/keys/invite_code/generate",
+      "regex": "^/api/v4/admin/keys/invite_code/generate(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v4/admin/keys/invite_code/generate(?:/)?$"
+    },
+    {
+      "page": "/api/v8/auth/init",
+      "regex": "^/api/v8/auth/init(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v8/auth/init(?:/)?$"
+    },
+    {
+      "page": "/api/v8/heartbeat",
+      "regex": "^/api/v8/heartbeat(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v8/heartbeat(?:/)?$"
+    },
+    {
+      "page": "/api/v8/pl",
+      "regex": "^/api/v8/pl(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v8/pl(?:/)?$"
+    },
+    {
+      "page": "/api/v9/auth/init",
+      "regex": "^/api/v9/auth/init(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v9/auth/init(?:/)?$"
+    },
+    {
+      "page": "/api/v9/auth/rs",
+      "regex": "^/api/v9/auth/rs(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v9/auth/rs(?:/)?$"
+    },
+    {
+      "page": "/api/v9/auth/rt",
+      "regex": "^/api/v9/auth/rt(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v9/auth/rt(?:/)?$"
+    },
+    {
+      "page": "/api/v9/heartbeat",
+      "regex": "^/api/v9/heartbeat(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v9/heartbeat(?:/)?$"
+    },
+    {
+      "page": "/api/v9/pl",
+      "regex": "^/api/v9/pl(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v9/pl(?:/)?$"
+    },
+    {
+      "page": "/api/v9/proxy",
+      "regex": "^/api/v9/proxy(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v9/proxy(?:/)?$"
+    },
+    {
+      "page": "/api/v9/tlog",
+      "regex": "^/api/v9/tlog(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/api/v9/tlog(?:/)?$"
+    },
+    {
+      "page": "/buy",
+      "regex": "^/buy(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/buy(?:/)?$"
+    },
+    {
+      "page": "/collaboration/invitations",
+      "regex": "^/collaboration/invitations(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/collaboration/invitations(?:/)?$"
+    },
+    {
+      "page": "/cookies",
+      "regex": "^/cookies(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/cookies(?:/)?$"
+    },
+    {
+      "page": "/dashboard",
+      "regex": "^/dashboard(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/dashboard(?:/)?$"
+    },
+    {
+      "page": "/development",
+      "regex": "^/development(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/development(?:/)?$"
+    },
+    {
+      "page": "/development/all",
+      "regex": "^/development/all(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/development/all(?:/)?$"
+    },
+    {
+      "page": "/development/bot-flow",
+      "regex": "^/development/bot\\-flow(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/development/bot\\-flow(?:/)?$"
+    },
+    {
+      "page": "/development/data-model",
+      "regex": "^/development/data\\-model(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/development/data\\-model(?:/)?$"
+    },
+    {
+      "page": "/development/defense-catalog",
+      "regex": "^/development/defense\\-catalog(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/development/defense\\-catalog(?:/)?$"
+    },
+    {
+      "page": "/development/deployment",
+      "regex": "^/development/deployment(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/development/deployment(?:/)?$"
+    },
+    {
+      "page": "/development/rewards-flow",
+      "regex": "^/development/rewards\\-flow(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/development/rewards\\-flow(?:/)?$"
+    },
+    {
+      "page": "/development/roadmap",
+      "regex": "^/development/roadmap(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/development/roadmap(?:/)?$"
+    },
+    {
+      "page": "/development/system-overview",
+      "regex": "^/development/system\\-overview(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/development/system\\-overview(?:/)?$"
+    },
+    {
+      "page": "/development/whitelist-flow",
+      "regex": "^/development/whitelist\\-flow(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/development/whitelist\\-flow(?:/)?$"
+    },
+    {
+      "page": "/discord",
+      "regex": "^/discord(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/discord(?:/)?$"
+    },
+    {
+      "page": "/docs",
+      "regex": "^/docs(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/docs(?:/)?$"
+    },
+    {
+      "page": "/docs/api-reference",
+      "regex": "^/docs/api\\-reference(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/docs/api\\-reference(?:/)?$"
+    },
+    {
+      "page": "/docs/api-reference/account",
+      "regex": "^/docs/api\\-reference/account(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/docs/api\\-reference/account(?:/)?$"
+    },
+    {
+      "page": "/docs/api-reference/analytics",
+      "regex": "^/docs/api\\-reference/analytics(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/docs/api\\-reference/analytics(?:/)?$"
+    },
+    {
+      "page": "/docs/api-reference/bans",
+      "regex": "^/docs/api\\-reference/bans(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/docs/api\\-reference/bans(?:/)?$"
+    },
+    {
+      "page": "/docs/api-reference/projects",
+      "regex": "^/docs/api\\-reference/projects(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/docs/api\\-reference/projects(?:/)?$"
+    },
+    {
+      "page": "/docs/api-reference/redeem",
+      "regex": "^/docs/api\\-reference/redeem(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/docs/api\\-reference/redeem(?:/)?$"
+    },
+    {
+      "page": "/docs/api-reference/reset-hwid",
+      "regex": "^/docs/api\\-reference/reset\\-hwid(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/docs/api\\-reference/reset\\-hwid(?:/)?$"
+    },
+    {
+      "page": "/docs/api-reference/sessions",
+      "regex": "^/docs/api\\-reference/sessions(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/docs/api\\-reference/sessions(?:/)?$"
+    },
+    {
+      "page": "/docs/api-reference/user-stats",
+      "regex": "^/docs/api\\-reference/user\\-stats(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/docs/api\\-reference/user\\-stats(?:/)?$"
+    },
+    {
+      "page": "/docs/api-reference/users",
+      "regex": "^/docs/api\\-reference/users(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/docs/api\\-reference/users(?:/)?$"
+    },
+    {
+      "page": "/docs/discord-bot",
+      "regex": "^/docs/discord\\-bot(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/docs/discord\\-bot(?:/)?$"
+    },
+    {
+      "page": "/docs/get-started",
+      "regex": "^/docs/get\\-started(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/docs/get\\-started(?:/)?$"
+    },
+    {
+      "page": "/docs/macros/luaegis",
+      "regex": "^/docs/macros/luaegis(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/docs/macros/luaegis(?:/)?$"
+    },
+    {
+      "page": "/docs/macros/luraph",
+      "regex": "^/docs/macros/luraph(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/docs/macros/luraph(?:/)?$"
+    },
+    {
+      "page": "/docs/user-manual",
+      "regex": "^/docs/user\\-manual(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/docs/user\\-manual(?:/)?$"
+    },
+    {
+      "page": "/docs/user-manual/blacklist",
+      "regex": "^/docs/user\\-manual/blacklist(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/docs/user\\-manual/blacklist(?:/)?$"
+    },
+    {
+      "page": "/docs/user-manual/discord-bot-configuration",
+      "regex": "^/docs/user\\-manual/discord\\-bot\\-configuration(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/docs/user\\-manual/discord\\-bot\\-configuration(?:/)?$"
+    },
+    {
+      "page": "/docs/user-manual/faq",
+      "regex": "^/docs/user\\-manual/faq(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/docs/user\\-manual/faq(?:/)?$"
+    },
+    {
+      "page": "/docs/user-manual/hwid-reset",
+      "regex": "^/docs/user\\-manual/hwid\\-reset(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/docs/user\\-manual/hwid\\-reset(?:/)?$"
+    },
+    {
+      "page": "/docs/user-manual/key-check-library",
+      "regex": "^/docs/user\\-manual/key\\-check\\-library(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/docs/user\\-manual/key\\-check\\-library(?:/)?$"
+    },
+    {
+      "page": "/docs/user-manual/projects",
+      "regex": "^/docs/user\\-manual/projects(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/docs/user\\-manual/projects(?:/)?$"
+    },
+    {
+      "page": "/docs/user-manual/sessions",
+      "regex": "^/docs/user\\-manual/sessions(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/docs/user\\-manual/sessions(?:/)?$"
+    },
+    {
+      "page": "/docs/user-manual/whitelisting",
+      "regex": "^/docs/user\\-manual/whitelisting(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/docs/user\\-manual/whitelisting(?:/)?$"
+    },
+    {
+      "page": "/forbidden",
+      "regex": "^/forbidden(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/forbidden(?:/)?$"
+    },
+    {
+      "page": "/integrations/collaboration",
+      "regex": "^/integrations/collaboration(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/integrations/collaboration(?:/)?$"
+    },
+    {
+      "page": "/integrations/discord",
+      "regex": "^/integrations/discord(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/integrations/discord(?:/)?$"
+    },
+    {
+      "page": "/keys",
+      "regex": "^/keys(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/keys(?:/)?$"
+    },
+    {
+      "page": "/login",
+      "regex": "^/login(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/login(?:/)?$"
+    },
+    {
+      "page": "/onboarding/secure",
+      "regex": "^/onboarding/secure(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/onboarding/secure(?:/)?$"
+    },
+    {
+      "page": "/pricing",
+      "regex": "^/pricing(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/pricing(?:/)?$"
+    },
+    {
+      "page": "/privacy-policy",
+      "regex": "^/privacy\\-policy(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/privacy\\-policy(?:/)?$"
+    },
+    {
+      "page": "/project",
+      "regex": "^/project(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/project(?:/)?$"
+    },
+    {
+      "page": "/reset-password",
+      "regex": "^/reset\\-password(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/reset\\-password(?:/)?$"
+    },
+    {
+      "page": "/rewards",
+      "regex": "^/rewards(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/rewards(?:/)?$"
+    },
+    {
+      "page": "/robots.txt",
+      "regex": "^/robots\\.txt(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/robots\\.txt(?:/)?$"
+    },
+    {
+      "page": "/scripts",
+      "regex": "^/scripts(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/scripts(?:/)?$"
+    },
+    {
+      "page": "/scripts/v4/req/_ui.message.luau",
+      "regex": "^/scripts/v4/req/_ui\\.message\\.luau(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/scripts/v4/req/_ui\\.message\\.luau(?:/)?$"
+    },
+    {
+      "page": "/scripts/v4/req/luaegisdev.luau",
+      "regex": "^/scripts/v4/req/luaegisdev\\.luau(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/scripts/v4/req/luaegisdev\\.luau(?:/)?$"
+    },
+    {
+      "page": "/scripts/v4/req/luaegisinit.luau",
+      "regex": "^/scripts/v4/req/luaegisinit\\.luau(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/scripts/v4/req/luaegisinit\\.luau(?:/)?$"
+    },
+    {
+      "page": "/sdk/keycheck",
+      "regex": "^/sdk/keycheck(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/sdk/keycheck(?:/)?$"
+    },
+    {
+      "page": "/sdk/library.lua",
+      "regex": "^/sdk/library\\.lua(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/sdk/library\\.lua(?:/)?$"
+    },
+    {
+      "page": "/server/sync",
+      "regex": "^/server/sync(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/server/sync(?:/)?$"
+    },
+    {
+      "page": "/settings",
+      "regex": "^/settings(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/settings(?:/)?$"
+    },
+    {
+      "page": "/settings/api_tokens",
+      "regex": "^/settings/api_tokens(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/settings/api_tokens(?:/)?$"
+    },
+    {
+      "page": "/settings/billing",
+      "regex": "^/settings/billing(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/settings/billing(?:/)?$"
+    },
+    {
+      "page": "/settings/profile",
+      "regex": "^/settings/profile(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/settings/profile(?:/)?$"
+    },
+    {
+      "page": "/settings/theme",
+      "regex": "^/settings/theme(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/settings/theme(?:/)?$"
+    },
+    {
+      "page": "/sync/executor-fingerprinting/logs",
+      "regex": "^/sync/executor\\-fingerprinting/logs(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/sync/executor\\-fingerprinting/logs(?:/)?$"
+    },
+    {
+      "page": "/sync/loader",
+      "regex": "^/sync/loader(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/sync/loader(?:/)?$"
+    },
+    {
+      "page": "/sync/redis",
+      "regex": "^/sync/redis(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/sync/redis(?:/)?$"
+    },
+    {
+      "page": "/sync/system",
+      "regex": "^/sync/system(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/sync/system(?:/)?$"
+    },
+    {
+      "page": "/system/health",
+      "regex": "^/system/health(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/system/health(?:/)?$"
+    },
+    {
+      "page": "/system/schedule",
+      "regex": "^/system/schedule(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/system/schedule(?:/)?$"
+    },
+    {
+      "page": "/terms",
+      "regex": "^/terms(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/terms(?:/)?$"
+    },
+    {
+      "page": "/users",
+      "regex": "^/users(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/users(?:/)?$"
+    },
+    {
+      "page": "/verified",
+      "regex": "^/verified(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/verified(?:/)?$"
+    },
+    {
+      "page": "/verify-email",
+      "regex": "^/verify\\-email(?:/)?$",
+      "routeKeys": {},
+      "namedRegex": "^/verify\\-email(?:/)?$"
+    }
+  ],
+  "dataRoutes": [],
+  "rsc": {
+    "header": "rsc",
+    "varyHeader": "rsc, next-router-state-tree, next-router-prefetch, next-router-segment-prefetch",
+    "prefetchHeader": "next-router-prefetch",
+    "didPostponeHeader": "x-nextjs-postponed",
+    "contentTypeHeader": "text/x-component",
+    "suffix": ".rsc",
+    "prefetchSegmentHeader": "next-router-segment-prefetch",
+    "prefetchSegmentSuffix": ".segment.rsc",
+    "prefetchSegmentDirSuffix": ".segments",
+    "clientParamParsing": true,
+    "dynamicRSCPrerender": true
+  },
+  "rewriteHeaders": {
+    "pathHeader": "x-nextjs-rewritten-path",
+    "queryHeader": "x-nextjs-rewritten-query"
+  },
+  "ppr": {
+    "chain": {
+      "headers": {
+        "next-resume": "1"
+      }
+    }
+  }
+}

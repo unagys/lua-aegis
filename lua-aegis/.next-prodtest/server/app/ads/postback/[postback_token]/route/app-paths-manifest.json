@@ -1,0 +1,3 @@
+{
+  "/ads/postback/[postback_token]/route": "app/ads/postback/[postback_token]/route.js"
+}

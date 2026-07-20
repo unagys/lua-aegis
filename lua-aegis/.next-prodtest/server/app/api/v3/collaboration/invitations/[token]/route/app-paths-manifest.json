@@ -1,0 +1,3 @@
+{
+  "/api/v3/collaboration/invitations/[token]/route": "app/api/v3/collaboration/invitations/[token]/route.js"
+}

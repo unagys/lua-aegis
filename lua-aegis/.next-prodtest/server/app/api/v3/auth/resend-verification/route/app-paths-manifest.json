@@ -1,0 +1,3 @@
+{
+  "/api/v3/auth/resend-verification/route": "app/api/v3/auth/resend-verification/route.js"
+}

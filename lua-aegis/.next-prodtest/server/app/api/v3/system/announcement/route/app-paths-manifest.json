@@ -1,0 +1,3 @@
+{
+  "/api/v3/system/announcement/route": "app/api/v3/system/announcement/route.js"
+}

@@ -1,0 +1,3 @@
+{
+  "/api/v3/integrations/discord/guilds/[guild_id]/panels/[panel_id]/route": "app/api/v3/integrations/discord/guilds/[guild_id]/panels/[panel_id]/route.js"
+}

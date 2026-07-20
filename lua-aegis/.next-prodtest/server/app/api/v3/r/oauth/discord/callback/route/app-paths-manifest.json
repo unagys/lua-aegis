@@ -1,0 +1,3 @@
+{
+  "/api/v3/r/oauth/discord/callback/route": "app/api/v3/r/oauth/discord/callback/route.js"
+}

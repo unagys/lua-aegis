@@ -1,0 +1,3 @@
+{
+  "/api/v3/auth/me/route": "app/api/v3/auth/me/route.js"
+}

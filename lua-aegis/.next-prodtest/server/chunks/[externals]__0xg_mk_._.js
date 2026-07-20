@@ -1,0 +1,3 @@
+module.exports=[57328,(e,o,r)=>{o.exports=e.x("node:assert",()=>require("node:assert"))},478500,(e,o,r)=>{o.exports=e.x("node:async_hooks",()=>require("node:async_hooks"))},951615,(e,o,r)=>{o.exports=e.x("node:buffer",()=>require("node:buffer"))},687769,(e,o,r)=>{o.exports=e.x("node:events",()=>require("node:events"))},812057,(e,o,r)=>{o.exports=e.x("node:util",()=>require("node:util"))},727028,(e,o,r)=>{o.exports=e.x("node:zlib",()=>require("node:zlib"))}];
+
+//# sourceMappingURL=%5Bexternals%5D__0xg_mk_._.js.map

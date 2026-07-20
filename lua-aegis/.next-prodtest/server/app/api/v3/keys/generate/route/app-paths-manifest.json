@@ -1,0 +1,3 @@
+{
+  "/api/v3/keys/generate/route": "app/api/v3/keys/generate/route.js"
+}

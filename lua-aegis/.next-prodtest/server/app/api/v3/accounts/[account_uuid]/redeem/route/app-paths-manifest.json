@@ -1,0 +1,3 @@
+{
+  "/api/v3/accounts/[account_uuid]/redeem/route": "app/api/v3/accounts/[account_uuid]/redeem/route.js"
+}

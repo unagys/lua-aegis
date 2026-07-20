@@ -1,0 +1,3 @@
+module.exports=[22884,a=>{"use strict";var b=a.i(187924),c=a.i(572131),d=a.i(446063);let e={Singapore:{lat:1.29,lng:103.85},"US East":{lat:39,lng:-77},Europe:{lat:50.1,lng:8.7}};a.s(["default",0,function({regions:a}){let f=a.filter(a=>a.online).map(a=>a.name).sort().join("|"),g=(0,c.useMemo)(()=>(function(a){let b=a.filter(a=>a.online&&e[a.name]),c=[];for(let a=0;a<b.length;a++)for(let d=a+1;d<b.length;d++){let f=e[b[a].name],g=e[b[d].name];f!==g&&c.push({start:f,end:g})}return c})(a),[f]);return(0,b.jsx)("div",{className:"mx-auto w-full max-w-3xl",children:(0,b.jsx)(d.WorldMap,{dots:g,lineColor:"#3ddc97"})})}])},285008,function(a){a.n(a.i(22884))}];
+
+//# sourceMappingURL=app_%28dashboard%29_sync_system__globe_system_globe_tsx_1r1pxcw._.js.map

@@ -1,0 +1,3 @@
+{
+  "/(dashboard)/integrations/discord/page": "app/(dashboard)/integrations/discord/page.js"
+}

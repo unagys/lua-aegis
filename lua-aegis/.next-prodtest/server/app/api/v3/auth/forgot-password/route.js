@@ -1,0 +1,13 @@
+var R=require("../../../../../chunks/[turbopack]_runtime.js")("server/app/api/v3/auth/forgot-password/route.js")
+R.c("server/chunks/node_modules_next_dist_compiled_react-dom_server_node_1dn2gtz.js")
+R.c("server/chunks/[root-of-the-server]__0m1ccri._.js")
+R.c("server/chunks/node_modules_zod_v3_external_1pf3m_7.js")
+R.c("server/chunks/[root-of-the-server]__1h9319w._.js")
+R.c("server/chunks/_1-stf04._.js")
+R.c("server/chunks/core_database_supabase_ts_0vy7kd8._.js")
+R.c("server/chunks/[root-of-the-server]__15bjnu5._.js")
+R.c("server/chunks/[root-of-the-server]__1jk-h1c._.js")
+R.c("server/chunks/node_modules_next_1zc5q0a._.js")
+R.c("server/chunks/_next-internal_server_app_api_v3_auth_forgot-password_route_actions_0qpp4rs.js")
+R.m(305286)
+module.exports=R.m(305286).exports

@@ -1,0 +1,11 @@
+var R=require("../../../../../../../chunks/[turbopack]_runtime.js")("server/app/api/v4/admin/accounts/[discord_id]/ban/route.js")
+R.c("server/chunks/[root-of-the-server]__1kqq4w9._.js")
+R.c("server/chunks/node_modules_next_1zc5q0a._.js")
+R.c("server/chunks/_1tbjfoh._.js")
+R.c("server/chunks/core_database_supabase_ts_0vy7kd8._.js")
+R.c("server/chunks/_1-stf04._.js")
+R.c("server/chunks/[root-of-the-server]__15bjnu5._.js")
+R.c("server/chunks/node_modules_zod_v3_external_1pf3m_7.js")
+R.c("server/chunks/1oeh_server_app_api_v4_admin_accounts_[discord_id]_ban_route_actions_1x9ji5b.js")
+R.m(406857)
+module.exports=R.m(406857).exports

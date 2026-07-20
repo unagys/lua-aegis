@@ -1,0 +1,3 @@
+{
+  "/api/v4/admin/accounts/[discord_id]/plan/route": "app/api/v4/admin/accounts/[discord_id]/plan/route.js"
+}
