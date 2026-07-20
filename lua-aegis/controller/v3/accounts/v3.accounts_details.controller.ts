@@ -1,22 +1,24 @@
 import { NextRequest, NextResponse }      from 'next/server'
-import * as jose                          from 'jose'
 import * as rate_limit                    from '@core/security/rateLimit'
 import * as middleware                    from '@core/security/requestGuard'
 import * as models                        from '@/models'
 import { __rl_api_public }               from '@/lib/constants'
 import * as account_registry             from '@core/database/dal/account_registry'
-import * as env                           from '@/lib/env'
 import * as projects                      from '@core/database/dal/projects'
 import { weave_enabled, weave_local_uw_enabled } from '@core/loader/weave_flag'
 import * as analytics_dal                 from '@core/database/dal/analytics'
 import * as users_dal                     from '@core/database/dal/users'
 import { sessions_active_counts_by_project_ids, sessions_active_counts_by_script } from '@core/database/dal/sessions'
-import { unused_count_by_owner }         from '@core/database/dal/unused_keys'
+import { unused_count_by_owner,
+         unused_count_by_project }       from '@core/database/dal/unused_keys'
 import { account_details_cache_get,
          account_details_cache_seed }    from '@core/cache/account_details_cache'
 import { __default_settings }            from '@/models/db'
 import type { account_details_response } from '@/models'
 import { mint_api_key_for }              from '@/controller/v3/developers/v3.developers_apikey.controller'
+import { resolve_workspace_context,
+         workspace_has_permission }      from '@core/security/workspace_access'
+import { workspace_error_response }      from '@/controller/v3/workspaces/v3.workspace_helpers'
 
 /**
  * @description GET /api/v3/accounts/:account_uuid/details — full account snapshot:
@@ -35,25 +37,17 @@ export async function handle_accounts_details(req: NextRequest, params: { accoun
     return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })
   }
 
-  // - verify session - \\
-  const token = req.cookies.get('__atmc__sess__')?.value
-  if (!token) {
-    return NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
-  }
-
-  let session_sub: string
+  let context
   try {
-    const secret      = new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
-    const { payload } = await jose.jwtVerify(token, secret, { algorithms: ['HS256'] })
-    session_sub       = payload.sub as string
-  } catch {
-    return NextResponse.json(models.err_response('Invalid session', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
+    context = await resolve_workspace_context(req)
+  } catch (error) {
+    return workspace_error_response(error, hdrs)
   }
 
   const { account_uuid } = params
 
   // - only the account owner may view their own details - \\
-  if (session_sub !== account_uuid) {
+  if (context.actor_id !== account_uuid) {
     return NextResponse.json(models.err_response('Forbidden', 'FORBIDDEN'), { status: 403, headers: hdrs })
   }
 
@@ -68,8 +62,12 @@ export async function handle_accounts_details(req: NextRequest, params: { accoun
       .map(s => s.trim().toLowerCase())
       .filter(Boolean),
   )
-  const __skip_analytics = __ignore_set.has('analytics')
-  const __skip_projects  = __ignore_set.has('projects')
+  const __personal_only  = __ignore_set.has('analytics') && __ignore_set.has('projects')
+  const __target_owner   = __personal_only ? context.actor_id : context.owner_id
+  const __can_projects   = context.is_owner || workspace_has_permission(context, 'projects_view')
+  const __can_analytics  = context.is_owner || workspace_has_permission(context, 'analytics_view')
+  const __skip_analytics = __ignore_set.has('analytics') || (!__personal_only && !__can_analytics)
+  const __skip_projects  = __ignore_set.has('projects')  || (!__personal_only && !__can_projects)
   const __cache_mode: 'full' | 'lite' | 'no-projects' | 'minimal' = __skip_analytics
     ? (__skip_projects ? 'minimal'     : 'lite')
     : (__skip_projects ? 'no-projects' : 'full')
@@ -78,14 +76,17 @@ export async function handle_accounts_details(req: NextRequest, params: { accoun
   // - few seconds, not the cache TTL). mint_api_key_for is idempotent on existing keys.            - \\
   let __api_key_raw = ''
   try {
-    const api_key_state = await mint_api_key_for(account_uuid)
-    __api_key_raw       = api_key_state.raw
+    if (__target_owner === context.actor_id) {
+      const api_key_state = await mint_api_key_for(__target_owner)
+      __api_key_raw       = api_key_state.raw
+    }
   } catch {
     // - silently leave empty; key will be accessible via POST /api/v3/developers/apikey - \\
   }
 
   // !!! cache hit · response was assembled previously (within last 60s) for the same mode !!! \\
-  const __cached = await account_details_cache_get(account_uuid, __cache_mode)
+  const __cache_allowed = __personal_only || (context.is_owner && context.scope_type === 'account')
+  const __cached = __cache_allowed ? await account_details_cache_get(__target_owner, __cache_mode) : null
   if (__cached) {
     const __resp = __cached as account_details_response
     // - inject fresh api_key (cache stores empty string in account_id slot) - \\
@@ -94,7 +95,7 @@ export async function handle_accounts_details(req: NextRequest, params: { accoun
   }
 
   // !!! cache miss · build fresh from PG + analytics rollup + user counts !!! \\
-  const account = await account_registry.registry_by_uuid(account_uuid)
+  const account = await account_registry.registry_by_uuid(__target_owner)
   if (!account) {
     return NextResponse.json(models.err_response('Account not found', 'NOT_FOUND'), { status: 404, headers: hdrs })
   }
@@ -104,7 +105,8 @@ export async function handle_accounts_details(req: NextRequest, params: { accoun
 
   if (!__skip_projects) {
     try {
-      rows = await projects.projects_by_owner(account_uuid)
+      rows = (await projects.projects_by_owner(__target_owner))
+        .filter(row => context.scope_type === 'account' || context.project_ids.includes(row.id))
     } catch (err) {
       console.error('[ - ACCOUNTS DETAILS - ] projects_by_owner failed:', err)
       return NextResponse.json(
@@ -116,7 +118,10 @@ export async function handle_accounts_details(req: NextRequest, params: { accoun
 
   if (!__skip_analytics) {
     try {
-      analytics = await analytics_dal.analytics_for_owner(account_uuid)
+      analytics = await analytics_dal.analytics_for_owner(
+        __target_owner,
+        context.scope_type === 'projects' ? context.project_ids : undefined,
+      )
     } catch {
       analytics = {
         total_exec         : 0,
@@ -154,10 +159,16 @@ export async function handle_accounts_details(req: NextRequest, params: { accoun
   let scripts_count     = 0
   let projects_count    = rows.length
   try {
-    const [__users_n, __unused_n] = await Promise.all([
-      users_dal.users_count_by_owner(account_uuid),
-      unused_count_by_owner(account_uuid),
-    ])
+    const __project_ids = rows.map(row => row.id)
+    const [__users_n, __unused_n] = context.scope_type === 'projects'
+      ? await Promise.all([
+          Promise.all(__project_ids.map(project_id => users_dal.users_count_for_project(project_id))).then(counts => counts.reduce((sum, count) => sum + count, 0)),
+          Promise.all(__project_ids.map(unused_count_by_project)).then(counts => counts.reduce((sum, count) => sum + count, 0)),
+        ])
+      : await Promise.all([
+          users_dal.users_count_by_owner(__target_owner),
+          unused_count_by_owner(__target_owner),
+        ])
     active_keys_count = __users_n + __unused_n
   } catch (err) {
     console.error('[ - ACCOUNTS DETAILS - ] active_keys count failed:', err)
@@ -231,11 +242,11 @@ export async function handle_accounts_details(req: NextRequest, params: { accoun
   const __response_for_cache: account_details_response = {
     account: {
       uuid            : account.uuid,
-      email           : account.email ?? '',
-      reg_discord_id  : account.discord_id ?? '',
+      email           : __target_owner === context.actor_id ? account.email ?? '' : '',
+      reg_discord_id  : __target_owner === context.actor_id ? account.discord_id ?? '' : '',
       plan            : account.plan,
       reg_date_unix   : account.reg_date_unix,
-      expiry_date_unix: account.expiry_date_unix,
+      expiry_date_unix: __target_owner === context.actor_id ? account.expiry_date_unix : 0,
       server_region   : account.server_region,
       account_id      : '',                              // - intentionally empty in cache · injected per-request - \\
       // - monthly obfuscation quota (migration 078). dashboard /scripts page computes remaining as     - \\
@@ -279,7 +290,7 @@ export async function handle_accounts_details(req: NextRequest, params: { accoun
   }
 
   // !!! seed cache with credential-free payload, then inject the fresh raw key for THIS response !!! \\
-  await account_details_cache_seed(account_uuid, __cache_mode, __response_for_cache)
+  if (__cache_allowed) await account_details_cache_seed(__target_owner, __cache_mode, __response_for_cache)
 
   const response: account_details_response = {
     ...__response_for_cache,

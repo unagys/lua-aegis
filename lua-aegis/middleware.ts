@@ -126,7 +126,7 @@ function __subdomain_for(host: string): 'api' | 'ads' | 'loader' | 'docs' | 'sdk
 // - protected route patterns - \\
 // - /onboarding holds the forced-migration "set your password" wizard. it's protected (cookie required) - \\
 // - but reachable while secured=false because the softener gate below only blocks mutating /api/v3.     - \\
-const __protected_prefixes = ['/scripts', '/dashboard', '/keys', '/analytics', '/sync', '/onboarding', '/buy', '/api/v3']
+const __protected_prefixes = ['/scripts', '/dashboard', '/keys', '/analytics', '/sync', '/onboarding', '/buy', '/collaboration', '/api/v3']
 // - M-4 fix: /terms, /privacy-policy, /cookies added so middleware runs on them — earns the CSP +    - \\
 // - HSTS + X-Frame-Options headers (clickjacking shield) the rest of the site already has. matcher    - \\
 // - extended below in the same direction.                                                              - \\
@@ -769,10 +769,13 @@ export async function middleware(req: NextRequest) {
     }
     // - page requests: redirect to login, carrying the intended destination (relative path only)     - \\
     // - so the login page can bounce back after auth — e.g. landing CTA → /buy → login → /buy.        - \\
+    // - preserve the original query string so token-bearing links (e.g. an invitation accept URL)     - \\
+    // - survive the login bounce instead of landing on a bare path.                                   - \\
     const url = req.nextUrl.clone()
+    const __intended = pathname + (req.nextUrl.search || '')
     url.pathname = '/login'
     url.search   = ''
-    url.searchParams.set('next', pathname)
+    url.searchParams.set('next', __intended)
     return __finalize(NextResponse.redirect(url))
   }
 
@@ -879,6 +882,7 @@ export const config = {
     '/keys/:path*',
     '/analytics/:path*',
     '/sync/:path*',                       // - operator-only exec-fingerprint logs dashboard (cookie-auth) - \\
+    '/collaboration/:path*',              // - collaboration invitation accept page (cookie-auth; redirects to /login carrying token) - \\
     '/ad-reward/:path*',                  // - public reward landing + done pages (allowlisted via __public_paths) - \\
     '/ads/:path*',                        // - opaque /ads/callback/<...>/<...> + /ads/postback/<...> (public)     - \\
     '/api/v1/pet_finder/:path*',          // - Pet Finder (write-on-GET): needs middleware for no-store + api host-routing - \\

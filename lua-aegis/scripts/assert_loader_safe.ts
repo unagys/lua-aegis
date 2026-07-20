@@ -6,6 +6,7 @@
 
 import { readFileSync, readdirSync, statSync } from 'fs'
 import { join, resolve }                       from 'path'
+import * as luaparse                          from 'luaparse'
 
 const __root         = process.cwd()
 const __template_path = join(__root, 'core', 'loader', 'loader.template.lua')
@@ -27,6 +28,12 @@ const __strict_mode = process.env.NODE_ENV === 'production' || process.env.LOADE
 // !!! RULE 1 — loader template hygiene !!! \\
 
 const __template_src = readFileSync(__template_path, 'utf-8')
+
+try {
+  luaparse.parse(__template_src, { luaVersion: '5.1' })
+} catch (e) {
+  __failures.push({ rule: 'loader_template_parses', detail: `loader.template.lua failed to parse: ${(e as Error).message}` })
+}
 
 // - dev_mode = true must NEVER ship to production. local dev intentionally has it set, so we only - \\
 // - enforce the off-state in strict mode.                                                          - \\
@@ -68,8 +75,93 @@ if (!__template_src.includes('__fresh_fn(user_key)')) {
 if (!__template_src.includes('local __sealed_restorefunction')) {
   __failures.push({ rule: 'sealed_restorefunction', detail: 'loader.template.lua must capture restorefunction before late global swaps' })
 }
-if (!__template_src.includes('local __script_function, __script_function_error = stdlib.loadstring(__script_source)')) {
+if (!__template_src.includes('local __fn, __fn_error = stdlib.loadstring(__source)')) {
   __failures.push({ rule: 'execute_uses_snapshotted_loadstring', detail: 'script execution must compile via snapshotted stdlib.loadstring' })
+}
+if (!__template_src.includes('local __get_ok, __first, __second = pcall(__dbg.getupvalue, __wrapped, 1)')) {
+  __failures.push({ rule: 'newcclosure_probe_return_shapes', detail: 'newcclosure probe must support both UNC single-value and Lua name/value getupvalue shapes' })
+}
+if (!__template_src.includes('if not ctx.reblob and ctx.cdn_done == false then')) {
+  __failures.push({ rule: 'format2_skips_preload_join', detail: 'format-2 execution must not wait for the unused preload request' })
+}
+if (!__template_src.includes('inner_body.__reblob_trailer = true') ||
+    !__template_src.includes('inner.__reblob_trailer = true') ||
+    !__template_src.includes('if ctx.reblob and ctx.reblob_is_trailer then') ||
+    !__template_src.includes("ctx.reblob_sig = stdlib.type(start_response.sh) == 'string' and start_response.sh or nil") ||
+    !__template_src.includes("ctx.reblob_legacy_sig = stdlib.type(start_response.si) == 'string' and start_response.si or nil") ||
+    !__template_src.includes('lua_aegis.hmac_sha256.digest_is_native()') ||
+    !__template_src.includes('lua_aegis.hmac_sha256.hmac_is_native_for(ctx.session_envelope_key)') ||
+    !__template_src.includes('lua_aegis.hmac_sha256.digest_hex(ctx.reblob)') ||
+    !__template_src.includes('lua_aegis.hmac_sha256.hex(ctx.session_envelope_key, ctx.reblob)')) {
+  __failures.push({ rule: 'trailer_requires_integrity_proof', detail: 'out-of-envelope reblob delivery must select and verify an authenticated digest or legacy HMAC proof' })
+}
+if (!__template_src.includes("if stdlib.type(ctx.weave_g_sig) == 'string' then") ||
+    !__template_src.includes('lua_aegis.hmac_sha256.eq_ct(__wg_mac, ctx.weave_g_sig)')) {
+  __failures.push({ rule: 'weave_verifies_optional_integrity_proof', detail: 'woven delivery must verify the defense-in-depth proof when an authenticated head carries it' })
+}
+if (!__template_src.includes(".. ',f2=' .. ((ctx.reblob ~= nil) and 'true' or 'false')") ||
+    !__template_src.includes('if __resume.f2 ~= true and not __start_preload() then return end') ||
+    !__template_src.includes('elseif not ctx.reblob then')) {
+  __failures.push({ rule: 'resume_preload_by_format', detail: 'format-1 resume must overlap preload with auth while format-2 avoids the unused request' })
+}
+if (!__template_src.includes('return __sealed_gated_unhook_loaders()')) {
+  __failures.push({ rule: 'compiler_verified_before_decrypt', detail: 'loader must restore and verify the compiler before plaintext decryption' })
+}
+if (!__template_src.includes("__probe_hooked(lua_aegis.ak1.decrypt_b64, 'decrypt_b64')") ||
+    !__template_src.includes("return false, __label .. '_ishooked'") ||
+    !__template_src.includes("__restore_and_check(lua_aegis.ak1.decrypt_b64, 'decrypt_b64')")) {
+  __failures.push({ rule: 'decryptor_hook_checked', detail: 'loader must detect and restore in-place hooks on the script decryptor' })
+}
+const __unhook_start_pos          = __template_src.indexOf('lua_aegis.security.unhook_loaders = function()')
+const __hook_state_helper_pos     = __template_src.indexOf('local function __hook_state(__fn)', __unhook_start_pos)
+const __per_read_validation_pos   = __template_src.indexOf('local __verdict = __validate_hook_detector()', __hook_state_helper_pos)
+const __critical_hook_state_pos   = __template_src.indexOf('local __ok, __hooked = stdlib.pcall(hook_state_fn, __fn)', __hook_state_helper_pos)
+const __restore_state_check_pos   = __template_src.indexOf('local __restore_hooked, __restore_state_error = __hook_state(restore_fn)', __unhook_start_pos)
+const __compiler_restore_call_pos = __template_src.indexOf("__restore_and_check(stdlib.loadstring, 'loadstring')", __unhook_start_pos)
+if (__unhook_start_pos < 0 ||
+    !(__unhook_start_pos < __hook_state_helper_pos &&
+      __hook_state_helper_pos < __per_read_validation_pos &&
+      __per_read_validation_pos < __critical_hook_state_pos &&
+      __critical_hook_state_pos < __restore_state_check_pos &&
+      __restore_state_check_pos < __compiler_restore_call_pos) ||
+    !__template_src.includes("return nil, 'capability:getfunctionhash_invalid'")) {
+  __failures.push({ rule: 'hook_detector_revalidated_at_compile_boundary', detail: 'critical compiler restoration must revalidate the detector before every hook-state read and reject a hooked restore primitive' })
+}
+const __compiler_ready_pos       = __template_src.indexOf('local function __compiler_ready()')
+const __decrypt_helper_pos       = __template_src.indexOf('local function __decrypt_and_compile(__blob, __key)')
+const __compiler_ready_src       = (__compiler_ready_pos >= 0 && __decrypt_helper_pos > __compiler_ready_pos)
+  ? __template_src.slice(__compiler_ready_pos, __decrypt_helper_pos)
+  : ''
+const __compiler_gate_pos        = __template_src.indexOf('local __compiler_ok, __compiler_reason = __compiler_ready()', __decrypt_helper_pos)
+const __plaintext_pos            = __template_src.indexOf('local __source = lua_aegis.ak1.decrypt_b64(__blob, __key)')
+const __post_decrypt_gate_pos    = __template_src.indexOf('__compiler_ok, __compiler_reason = __compiler_ready()', __plaintext_pos)
+const __failure_clear_pos        = __template_src.indexOf('__source = nil', __post_decrypt_gate_pos)
+const __compiler_failure_return  = __template_src.indexOf("return nil, nil, __frame_t0, nil, 'compiler', __compiler_reason", __post_decrypt_gate_pos)
+const __compile_pos              = __template_src.indexOf('local __fn, __fn_error = stdlib.loadstring(__source)')
+const __plaintext_end_pos        = __template_src.indexOf('__source = nil', __compile_pos)
+const __terminal_handler_call_pos = __template_src.indexOf('__handle_compiler_failure(__compiler_failure_reason)', __compile_pos)
+const __plaintext_window         = (__plaintext_pos >= 0 && __plaintext_end_pos > __plaintext_pos)
+  ? __template_src.slice(__plaintext_pos, __plaintext_end_pos)
+  : ''
+if (!__template_src.includes('__decrypt_and_compile(__decrypt_blob, __decrypt_key)') ||
+    !__template_src.includes('__decrypt_and_compile(__fresh_blob, __decrypt_key)') ||
+    __compiler_gate_pos < 0 ||
+    !(__compiler_gate_pos < __plaintext_pos &&
+      __plaintext_pos < __post_decrypt_gate_pos &&
+      __post_decrypt_gate_pos < __failure_clear_pos &&
+      __failure_clear_pos < __compiler_failure_return &&
+      __compiler_failure_return < __compile_pos &&
+      __compile_pos < __plaintext_end_pos) ||
+    __terminal_handler_call_pos < __plaintext_end_pos ||
+    __compiler_ready_src.includes('__sealed_kick_by_key') ||
+    __plaintext_window.includes('task.spawn') ||
+    __plaintext_window.includes('__emit_test') ||
+    __plaintext_window.includes('__ts(')) {
+  __failures.push({ rule: 'compiler_plaintext_window_sealed', detail: 'normal and stale-cache paths must clear plaintext before any terminal compiler-integrity handling' })
+}
+if (!__template_src.includes("return false, 'capability:isfunctionhooked_invalid'") ||
+    !__template_src.includes("and lua_aegis.stdlib.string.sub(__reason, 1, 11) == 'capability:'")) {
+  __failures.push({ rule: 'compiler_capability_fail_closed', detail: 'unreliable compiler-hook APIs must abort without being treated as confirmed tampering' })
 }
 
 // !!! RULE 2 — server-side known-weak secret strings must not be checked into TS source !!! \\
@@ -178,10 +270,122 @@ const __v9_start_src = readFileSync(join(__root, 'controller/v9/v9.auth_start.co
 if (!__v9_start_src.includes('rekey_core(') || !__v9_start_src.includes('__body_ffa.s = __reblob_ffa') || !__v9_start_src.includes('__body_wl.s = __reblob_wl')) {
   __failures.push({ rule: 'v9_start_reblob_response', detail: 'v9.auth_start must keep per-session re-keyed body `s` for FFA and whitelisted flows' })
 }
+if (!__v9_start_src.includes('small.si = hmac_hex(envelope_key, s)') ||
+    !__v9_start_src.includes("small.sh = createHash('sha256').update(s).digest('hex')") ||
+    !__v9_start_src.includes('loader_version >= __BODY_TRAILER_MIN_LOADER_VERSION') ||
+    !__v9_start_src.includes('__body_ffa.gi = hmac_hex(envelope_key, __g_weave_ffa)') ||
+    !__v9_start_src.includes('__body_wl.gi = hmac_hex(envelope_key, __g_weave_wl)')) {
+  __failures.push({ rule: 'v9_start_delivery_proofs', detail: 'v9.auth_start must version-gate trailers and bind legacy HMAC, fast digest, and weave-key proofs to the authenticated head' })
+}
+if (__v9_start_src.includes('__body_ffa.si =') || __v9_start_src.includes('__body_wl.si =')) {
+  __failures.push({ rule: 'v9_start_no_redundant_inline_proof', detail: 'inline reblobs must rely on their response envelope instead of adding a duplicate full-body proof' })
+}
+if (!__template_src.includes('if start_response then break end') ||
+    __template_src.includes("start_error    = 'protocol_proof_missing'") ||
+    !__template_src.includes('if start_response.__reblob_trailer == true')) {
+  __failures.push({ rule: 'v9_start_nonce_single_use', detail: 'loader must stop after any authenticated response and validate trailer proofs without replaying a consumed nonce' })
+}
+
+const __v9_resume_src = readFileSync(join(__root, 'controller/v9/v9.rs.controller.ts'), 'utf-8')
+if (!__v9_resume_src.includes('body.tr === true') ||
+    !__v9_resume_src.includes('__body.si = hmac_hex(__ek, __reblob)') ||
+    !__v9_resume_src.includes("createHash('sha256').update(__reblob).digest('hex')") ||
+    !__v9_resume_src.includes('seal_v9_response_with_trailer(__body, __reblob') ||
+    !__v9_resume_src.includes('__body.gi = hmac_hex(__ek, __weave_g)')) {
+  __failures.push({ rule: 'v9_resume_delivery_proofs', detail: 'v9 resume must negotiate trailer delivery with authenticated digest, HMAC, and weave proofs' })
+}
+if (!__template_src.includes('tr = true,') ||
+    !__template_src.includes('inner.__reblob_trailer = true') ||
+    !__template_src.includes("ctx.reblob_sig           = stdlib.type(__resp.sh) == 'string' and __resp.sh or nil") ||
+    !__template_src.includes("ctx.reblob_legacy_sig    = stdlib.type(__resp.si) == 'string' and __resp.si or nil") ||
+    !__template_src.includes('ctx.reblob_is_trailer    = __resp.__reblob_trailer == true') ||
+    !__template_src.includes("ctx.weave_g_sig          = stdlib.type(__resp.gi) == 'string' and __resp.gi or nil")) {
+  __failures.push({ rule: 'v9_resume_proof_consumer', detail: 'loader resume must negotiate trailers and consume authenticated digest, HMAC, and weave proof fields' })
+}
 
 const __luraph_src = readFileSync(join(__root, 'core/loader/luraph.ts'), 'utf-8')
 if (!__luraph_src.includes("LUA_AEGIS_OBF_FORMAT2 === '1'") || !__luraph_src.includes('obf_format          : __obf_format')) {
   __failures.push({ rule: 'format2_upload_flag', detail: 'luraph upload must keep the LUA_AEGIS_OBF_FORMAT2 format-2 storage flag wired' })
+}
+const __build_loader_src = readFileSync(join(__root, 'scripts/build_loader.ts'), 'utf-8')
+if (!__luraph_src.includes("const enforce_settings = profile === 'loader'") ||
+    !__build_loader_src.includes("obfuscate_lua(__src, 'loader.template.lua', 'loader')") ||
+    !__luraph_src.includes('defaults: { ...__loader_options }')) {
+  __failures.push({ rule: 'loader_luraph_settings_fail_closed', detail: 'Luraph loader jobs must reject option drift instead of silently using node defaults' })
+}
+const __loader_luraph_profile = {
+  TARGET_VERSION           : 'Luau',
+  STATIC_ENVIRONMENT       : false,
+  HARDCODE_GLOBALS         : false,
+  ENABLE_FFI_LIBRARY       : false,
+  ENABLE_COMPATIBILITY_MODE: false,
+  ENABLE_GC_FIXES          : false,
+  INTENSE_VM_STRUCTURE     : false,
+  VM_COMPRESSION           : false,
+  DISABLE_LINE_INFORMATION : true,
+  USE_DEBUG_LIBRARY        : true,
+  SMALL_INTEGERS           : false,
+  OPTIMIZATION_LEVEL       : 'Level 3',
+} as const
+
+const __loader_profile_start = __luraph_src.indexOf('const __loader_options: LuraphOptionList = {')
+const __loader_profile_end   = __luraph_src.indexOf('\n}', __loader_profile_start)
+const __loader_profile_src   = (__loader_profile_start >= 0 && __loader_profile_end > __loader_profile_start)
+  ? __luraph_src.slice(__loader_profile_start, __loader_profile_end)
+  : ''
+const __loader_profile_keys = Array.from(
+  __loader_profile_src.matchAll(/^\s*([A-Z][A-Z0-9_]*)\s*:/gm),
+  __match => __match[1],
+)
+const __expected_loader_keys = Object.keys(__loader_luraph_profile)
+if (__loader_profile_keys.length !== __expected_loader_keys.length ||
+    new Set(__loader_profile_keys).size !== __expected_loader_keys.length ||
+    __loader_profile_keys.some(__key => !Object.prototype.hasOwnProperty.call(__loader_luraph_profile, __key))) {
+  __failures.push({ rule: 'loader_balanced_vm_profile_exact', detail: 'loader-only Luraph profile must contain exactly the 12 attested options with no extras or duplicates' })
+}
+for (const [__key, __expected] of Object.entries(__loader_luraph_profile)) {
+  const __literal        = typeof __expected === 'string' ? `'${__expected}'` : String(__expected)
+  const __source_pattern = new RegExp(`^\\s*${__key}\\s*:\\s*${__literal}\\s*,`, 'm')
+  if (!__source_pattern.test(__loader_profile_src)) {
+    __failures.push({ rule: 'loader_balanced_vm_profile', detail: `loader-only Luraph profile must keep ${__key}=${__literal}` })
+  }
+}
+
+const __script_profile_start = __luraph_src.indexOf('const __default_options: LuraphOptionList = {')
+const __script_profile_end   = __luraph_src.indexOf('\n}', __script_profile_start)
+const __script_profile_src   = (__script_profile_start >= 0 && __script_profile_end > __script_profile_start)
+  ? __luraph_src.slice(__script_profile_start, __script_profile_end)
+  : ''
+if (!/^\s*INTENSE_VM_STRUCTURE\s*:\s*true\s*,/m.test(__script_profile_src) ||
+    !__luraph_src.includes("profile  : luraph_job_profile = 'script'")) {
+  __failures.push({ rule: 'loader_profile_scope_isolated', detail: 'balanced loader settings must not change the stronger customer-script defaults' })
+}
+
+const __luraph_override_raw = process.env.LURAPH_OPTIONS
+if (__luraph_override_raw) {
+  try {
+    const __override = JSON.parse(__luraph_override_raw) as unknown
+    if (Array.isArray(__override)) {
+      __failures.push({ rule: 'loader_balanced_vm_override', detail: 'loader builds cannot attest an array-shaped LURAPH_OPTIONS override' })
+    } else if (typeof __override === 'object' && __override !== null) {
+      for (const [__key, __value] of Object.entries(__override)) {
+        const __known    = Object.prototype.hasOwnProperty.call(__loader_luraph_profile, __key)
+        const __expected = __loader_luraph_profile[__key as keyof typeof __loader_luraph_profile]
+        if (!__known || __value !== __expected) {
+          const __detail = __known
+            ? `loader builds require the exact balanced profile; remove ${__key} or set it to ${JSON.stringify(__expected)}`
+            : `loader builds cannot attest unknown Luraph option ${__key}; remove it`
+          __failures.push({ rule: 'loader_balanced_vm_override', detail: __detail })
+        }
+      }
+    }
+  } catch { /* luraph.ts falls back to the balanced defaults for malformed JSON */ }
+}
+
+const __loader_builds_src = readFileSync(join(__root, 'core/loader/loader_builds.ts'), 'utf-8')
+if (!__loader_builds_src.includes("if (__tracked.safety_profile !== 'balanced-v1')") ||
+    !__loader_builds_src.includes("artifact hash does not match its manifest")) {
+  __failures.push({ rule: 'loader_promotion_attestation', detail: 'every loader promotion must require the balanced profile and verify archived artifact bytes' })
 }
 
 const __wrap_src = readFileSync(join(__root, 'core/loader/wrap_script.ts'), 'utf-8')

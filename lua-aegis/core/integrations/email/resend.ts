@@ -166,3 +166,33 @@ export async function send_password_changed_email(to: string, username: string):
   return send_email({ to, subject: 'Your LuaAegis password was changed', html, text })
 
 }
+
+/**
+ * @description send a seven-day workspace collaboration invitation.
+ * @param {string} to
+ * @param {string} workspace_name
+ * @param {string} token
+ * @returns {Promise<boolean>}
+ */
+export async function send_workspace_invitation_email(
+
+  to            : string,
+  workspace_name: string,
+  token         : string,
+
+): Promise<boolean> {
+
+  const __url = `${env.app_url.replace(/\/+$/, '')}/collaboration/invitations?token=${encodeURIComponent(token)}`
+
+  const { html, text } = await __compose({
+    preheader: `You were invited to collaborate in ${workspace_name}.`,
+    title    : 'Join a LuaAegis workspace',
+    intro    : `You were invited to collaborate in ${workspace_name}. Sign in with this email address to review and accept the invitation.`,
+    cta_label: 'Review invitation',
+    cta_url  : __url,
+    fineprint: 'This single-use link expires in 7 days. The signed-in account email must match this invitation.',
+  })
+
+  return send_email({ to, subject: `Invitation to ${workspace_name}`, html, text })
+
+}

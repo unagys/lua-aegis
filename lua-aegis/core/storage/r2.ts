@@ -254,6 +254,82 @@ export async function delete_avatar(account_id: string): Promise<void> {
 
 }
 
+// !!! workspace membership avatars !!! \\
+// - owner-set per-member override avatars live under a DISTINCT key namespace so they can never collide  - \\
+// - with or overwrite an account avatar (both ids are UUIDs). same private bucket + streaming serve.      - \\
+
+/**
+ * @description deterministic R2 object key for a membership override avatar. membership_id is a
+ *   server-validated UUID so the key can never carry user-controlled path traversal.
+ * @param {string} membership_id - workspace membership UUID
+ * @returns {string} the object key
+ */
+function __membership_avatar_key(membership_id: string): string {
+
+  return `avatars/membership/${membership_id}`
+
+}
+
+/**
+ * @description upload (or overwrite) a membership override avatar. mime + size validated by the caller.
+ * @param {string} membership_id - workspace membership UUID
+ * @param {Buffer} body          - image bytes
+ * @param {string} mime          - content type (image/webp | image/png | image/jpeg)
+ * @returns {Promise<string>} the stored object key
+ */
+export async function upload_membership_avatar(membership_id: string, body: Buffer, mime: string): Promise<string> {
+
+  const key = __membership_avatar_key(membership_id)
+
+  await get_r2().send(new PutObjectCommand({
+    Bucket      : __avatar_bucket(),
+    Key         : key,
+    Body        : body,
+    ContentType : mime,
+    CacheControl: 'public, max-age=31536000, immutable',
+  }))
+
+  return key
+
+}
+
+/**
+ * @description fetch a membership override avatar's bytes + content type for the serve route.
+ * @param {string} membership_id - workspace membership UUID
+ * @returns {Promise<{ body: Buffer; mime: string } | null>}
+ */
+export async function get_membership_avatar(membership_id: string): Promise<{ body: Buffer; mime: string } | null> {
+
+  try {
+    const res = await get_r2().send(new GetObjectCommand({
+      Bucket: __avatar_bucket(),
+      Key   : __membership_avatar_key(membership_id),
+    }))
+    if (!res.Body) return null
+
+    const chunks: Uint8Array[] = []
+    for await (const chunk of res.Body as AsyncIterable<Uint8Array>) chunks.push(chunk)
+    return { body: Buffer.concat(chunks), mime: res.ContentType ?? 'image/webp' }
+  } catch {
+    return null
+  }
+
+}
+
+/**
+ * @description delete a membership override avatar object (best-effort) when the owner reverts it.
+ * @param {string} membership_id - workspace membership UUID
+ * @returns {Promise<void>}
+ */
+export async function delete_membership_avatar(membership_id: string): Promise<void> {
+
+  await get_r2().send(new DeleteObjectCommand({
+    Bucket: __avatar_bucket(),
+    Key   : __membership_avatar_key(membership_id),
+  }))
+
+}
+
 /**
  * @description build the deterministic R2 key for a stored version-snapshot blob. all segments are
  *   server-validated UUIDs so the key can never carry user-controlled path traversal.

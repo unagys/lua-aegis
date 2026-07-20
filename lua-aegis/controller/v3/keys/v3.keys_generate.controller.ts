@@ -14,6 +14,8 @@ import * as projects_dal             from '@core/database/dal/projects'
 import * as unused_keys              from '@core/database/dal/unused_keys'
 import * as plan_enforcement         from '@core/security/plan_enforcement'
 import * as env                      from '@/lib/env'
+import { require_project_permission } from '@core/security/workspace_access'
+import { workspace_error_response }   from '@/controller/v3/workspaces/v3.workspace_helpers'
 
 const __schema = z.object({
   label       : z.string().max(64).optional(),
@@ -72,7 +74,7 @@ export async function handle_keys_generate(req: NextRequest): Promise<NextRespon
   let owner_id: string | null = null
   const __cookie_token = req.cookies.get('__atmc__sess__')?.value
   const __bearer_token = req.headers.get('authorization')?.replace('Bearer ', '').trim()
-  const __jwt_token    = __cookie_token || __bearer_token
+  const __jwt_token    = __cookie_token ? null : __bearer_token
   if (__jwt_token) {
     try {
       const secret      = new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
@@ -80,7 +82,7 @@ export async function handle_keys_generate(req: NextRequest): Promise<NextRespon
       owner_id          = typeof payload.sub === 'string' && payload.sub.length > 0 ? payload.sub : null
     } catch { owner_id = null }
   }
-  if (!owner_id) {
+  if (!__cookie_token && !owner_id) {
     return NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
   }
 
@@ -92,15 +94,25 @@ export async function handle_keys_generate(req: NextRequest): Promise<NextRespon
 
   // - ownership gate: caller must own the project that owns this script. project_by_id filters - \\
   // - by (id, owner_id) so a non-owner gets null → 404 (preserves existence ambiguity).         - \\
-  const __owned_project = await projects_dal.project_by_id(script.project_id, owner_id).catch(() => null)
-  if (!__owned_project) {
-    return NextResponse.json(models.err_response('Script not found', 'NOT_FOUND'), { status: 404, headers: hdrs })
+  if (__cookie_token) {
+    try {
+      const access = await require_project_permission(req, script.project_id, 'keys_manage')
+      owner_id = access.context.owner_id
+    } catch (error) {
+      return workspace_error_response(error, hdrs)
+    }
+  } else {
+    const __owned_project = await projects_dal.project_by_id(script.project_id, owner_id!).catch(() => null)
+    if (!__owned_project) {
+      return NextResponse.json(models.err_response('Script not found', 'NOT_FOUND'), { status: 404, headers: hdrs })
+    }
   }
+  const __owner_id = owner_id!
 
   // - per-account cap (1000 unclaimed keys total across every project). free a slot by claiming - \\
   // - or deleting an existing key. enforced here AND on mass-gen / import — every insert path. - \\
   try {
-    const __existing = await unused_keys.unused_count_by_owner(owner_id)
+    const __existing = await unused_keys.unused_count_by_owner(__owner_id)
     if (__existing + 1 > __unused_keys_per_account_cap) {
       return NextResponse.json(
         models.err_response(
@@ -119,7 +131,7 @@ export async function handle_keys_generate(req: NextRequest): Promise<NextRespon
   // - generate requests can't collectively exceed the cap (closes TOCTOU race vs. keys_capacity). - \\
   let __consumed = false
   try {
-    const __res = await plan_enforcement.try_consume_keys(owner_id, 1)
+    const __res = await plan_enforcement.try_consume_keys(__owner_id, 1)
     if (!__res.allowed) {
       return plan_enforcement.plan_limit_response(`Reached your plan's ${__res.cap} active-key limit. Upgrade or remove keys.`, hdrs)
     }
@@ -141,19 +153,19 @@ export async function handle_keys_generate(req: NextRequest): Promise<NextRespon
       script_id,
       key_note  : label ?? '',
       key_expire,
-      owner_id,
+      owner_id: __owner_id,
     }])
   } catch (e) {
     console.log('[ - KEY_GENERATE - ] insert failed:', (e as Error).message)
     // - refund the reserved slot so the counter stays accurate after a failed insert - \\
-    if (__consumed) await plan_enforcement.release_keys(owner_id, 1)
+    if (__consumed) await plan_enforcement.release_keys(__owner_id, 1)
     return NextResponse.json(models.err_response('Failed to generate key', 'INTERNAL'), { status: 500, headers: hdrs })
   }
 
   audit.audit_log({
     event   : 'key.generate',
     ip_hash,
-    metadata: { mode: 'single', label, expires_days, script_id, project_id: script.project_id, owner_id },
+    metadata: { mode: 'single', label, expires_days, script_id, project_id: script.project_id, owner_id: __owner_id },
   })
 
   return NextResponse.json(

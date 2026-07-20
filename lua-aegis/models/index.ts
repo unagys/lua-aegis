@@ -10,4 +10,4 @@ export * from '@/models/idx/rewards.models'
 export * from '@/models/idx/projects.models'
 export * from '@/models/idx/whitelist.models'
 export * from '@/models/idx/system.models'
-
+export * from '@/models/idx/workspace.models'

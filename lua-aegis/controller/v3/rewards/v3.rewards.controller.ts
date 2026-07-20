@@ -1,10 +1,8 @@
 import { NextRequest, NextResponse }  from 'next/server'
-import * as jose                      from 'jose'
 import * as rate_limit                from '@core/security/rateLimit'
 import * as middleware                from '@core/security/requestGuard'
 import * as models                    from '@/models'
 import { __rl_api_public }           from '@/lib/constants'
-import * as env                       from '@/lib/env'
 import * as account_registry          from '@core/database/dal/account_registry'
 import * as projects                  from '@core/database/dal/projects'
 import * as rewards                   from '@core/database/dal/rewards'
@@ -16,6 +14,8 @@ import { rewards_overview_cache_get,
          rewards_overview_cache_seed } from '@core/cache/rewards_overview_cache'
 import type { rewards_response,
               reward_item_api }       from '@/models'
+import { require_workspace_permission } from '@core/security/workspace_access'
+import { workspace_error_response }     from '@/controller/v3/workspaces/v3.workspace_helpers'
 
 // - cached portion of the rewards overview · everything that's slow-changing config. NOT cached:    - \\
 // -  postback_token (secret) + today's live click blend (must be minute-fresh). assembled into the   - \\
@@ -48,31 +48,17 @@ export async function handle_rewards(req: NextRequest, params: { uuid: string })
     )
   }
 
-  // - verify session - \\
-  const token = req.cookies.get('__atmc__sess__')?.value
-  if (!token) {
-    return NextResponse.json(
-      models.err_response('Unauthorized', 'UNAUTHORIZED'),
-      { status: 401, headers: hdrs },
-    )
-  }
-
-  let session_sub: string
+  let context
   try {
-    const secret      = new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
-    const { payload } = await jose.jwtVerify(token, secret, { algorithms: ['HS256'] })
-    session_sub       = payload.sub as string
-  } catch {
-    return NextResponse.json(
-      models.err_response('Invalid session', 'UNAUTHORIZED'),
-      { status: 401, headers: hdrs },
-    )
+    context = await require_workspace_permission(req, 'rewards_view')
+  } catch (error) {
+    return workspace_error_response(error, hdrs)
   }
 
   const { uuid } = params
 
   // - only the account owner may view their own rewards - \\
-  if (session_sub !== uuid) {
+  if (context.actor_id !== uuid) {
     return NextResponse.json(
       models.err_response('Forbidden', 'FORBIDDEN'),
       { status: 403, headers: hdrs },
@@ -80,16 +66,17 @@ export async function handle_rewards(req: NextRequest, params: { uuid: string })
   }
 
   // - always fresh-fetched outside the cache (secret + minute-fresh data) - \\
-  const postback_token = await account_registry.ensure_postback_token(uuid).catch(() => null)
+  const owner_id       = context.owner_id
+  const postback_token = context.is_owner ? await account_registry.ensure_postback_token(owner_id).catch(() => null) : null
   const today_iso      = new Date().toISOString().slice(0, 10)
 
   // !!! cache lookup · slow-moving config + 30-day rollup served from Redis when warm !!! \\
-  const __cached_raw = await rewards_overview_cache_get(uuid)
+  const __cached_raw = context.is_owner ? await rewards_overview_cache_get(owner_id) : null
   let   __cached: __cached_rewards_overview | null = __cached_raw as __cached_rewards_overview | null
 
   if (!__cached) {
 
-    const account = await account_registry.registry_by_uuid(uuid)
+    const account = await account_registry.registry_by_uuid(owner_id)
     if (!account) {
       return NextResponse.json(
         models.err_response('Account not found', 'NOT_FOUND'),
@@ -98,11 +85,13 @@ export async function handle_rewards(req: NextRequest, params: { uuid: string })
     }
 
     // - fetch projects from DB - \\
-    const projs = await projects.projects_by_owner(uuid).catch(() => [])
+    const projs = (await projects.projects_by_owner(owner_id).catch(() => []))
+      .filter(project => context.scope_type === 'account' || context.project_ids.includes(project.id))
     const proj_by_id = new Map(projs.map(p => [p.id, { uuid: p.id, name: p.name }]))
 
     // - fetch rewards + checkpoints for the owner (N+1 collapsed to a single payload via cache) - \\
-    const reward_rows = await rewards.rewards_by_owner(uuid).catch(() => [])
+    const reward_rows = (await rewards.rewards_by_owner(owner_id).catch(() => []))
+      .filter(reward => proj_by_id.has(reward.project_id))
 
     const reward_items: reward_item_api[] = []
     for (const r of reward_rows) {
@@ -123,11 +112,11 @@ export async function handle_rewards(req: NextRequest, params: { uuid: string })
     __cached = {
       account_no_secret: {
         uuid            : account.uuid,
-        email           : account.email ?? '',
-        reg_discord_id  : account.discord_id ?? '',
+        email           : context.is_owner ? account.email ?? '' : '',
+        reg_discord_id  : context.is_owner ? account.discord_id ?? '' : '',
         plan            : account.plan,
         reg_date_unix   : account.reg_date_unix,
-        expiry_date_unix: account.expiry_date_unix,
+        expiry_date_unix: context.is_owner ? account.expiry_date_unix : 0,
         server_region   : account.server_region,
         account_id      : '',
       },
@@ -137,7 +126,7 @@ export async function handle_rewards(req: NextRequest, params: { uuid: string })
       historical_rollup_rows,
     }
 
-    await rewards_overview_cache_seed(uuid, __cached)
+    if (context.is_owner) await rewards_overview_cache_seed(owner_id, __cached)
 
   }
 
@@ -155,7 +144,13 @@ export async function handle_rewards(req: NextRequest, params: { uuid: string })
       })()
 
   const response: rewards_response = {
-    account: { ...__cached.account_no_secret, postback_token },
+    account: {
+      ...__cached.account_no_secret,
+      email           : context.is_owner ? __cached.account_no_secret.email : '',
+      reg_discord_id  : context.is_owner ? __cached.account_no_secret.reg_discord_id : '',
+      expiry_date_unix: context.is_owner ? __cached.account_no_secret.expiry_date_unix : 0,
+      postback_token,
+    },
     projects: __cached.projects,
     rewards : __cached.reward_items,
     analytics,

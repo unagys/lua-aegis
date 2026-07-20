@@ -7,6 +7,11 @@ import * as models                          from '@/models'
 import { __rl_api_public }                  from '@/lib/constants'
 import { account_banned_response }          from '@core/security/account_access'
 import { is_account_banned_cached }         from '@core/security/ban_cache'
+import { require_project_permission,
+         require_workspace_permission,
+         workspace_access_error }           from '@core/security/workspace_access'
+import type { workspace_context,
+              workspace_permission }         from '@/models'
 
 // - dual-auth resolver. accepts EITHER `Authorization: Bearer <api_key>` (bot/external) OR the      - \\
 // -  dashboard's session cookie `__atmc__sess__` (logged-in browser). returns a unified shape so     - \\
@@ -29,6 +34,7 @@ export interface either_auth_ok {
   account_id: string
   hdrs      : Record<string, string>
   via       : 'bearer' | 'cookie'
+  workspace?: workspace_context
 }
 
 export interface either_auth_err {
@@ -47,6 +53,7 @@ export async function accept_either_auth(
 
   req   : NextRequest,
   bucket: string,
+  access?: { permission: workspace_permission; project_id?: string },
 
 ): Promise<either_auth_ok | either_auth_err> {
 
@@ -89,6 +96,26 @@ export async function accept_either_auth(
   // - within seconds.                                                                                - \\
   if (await is_account_banned_cached(__sub)) {
     return { ok: false, response: account_banned_response(__hdrs) }
+  }
+
+  if (access) {
+    try {
+      const workspace = access.project_id
+        ? (await require_project_permission(req, access.project_id, access.permission)).context
+        : await require_workspace_permission(req, access.permission)
+      return { ok: true, account_id: workspace.owner_id, hdrs: __hdrs, via: 'cookie', workspace }
+    } catch (error) {
+      if (error instanceof workspace_access_error) {
+        return {
+          ok      : false,
+          response: NextResponse.json(models.err_response(error.message, error.code), { status: error.status, headers: __hdrs }),
+        }
+      }
+      return {
+        ok      : false,
+        response: NextResponse.json(models.err_response('Workspace authorization failed', 'INTERNAL_ERROR'), { status: 500, headers: __hdrs }),
+      }
+    }
   }
 
   return { ok: true, account_id: __sub, hdrs: __hdrs, via: 'cookie' }

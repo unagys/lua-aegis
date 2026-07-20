@@ -40,8 +40,9 @@ function __body_trailer_enabled(): boolean {
 
 /**
  * @description seal the /start response. when the body trailer is enabled AND a re-keyed body `s` is
- *   present, deliver `s` as a '\n'-separated trailer outside the wire envelope (single-decrypt on the
- *   loader); otherwise fall back to the legacy inline seal. identical crypto either way.
+ *   present, deliver `s` as a '\n'-separated trailer and bind its proofs inside the authenticated head.
+ *   `si` remains the legacy HMAC for rolling compatibility; `sh` is the new fast digest. otherwise keep
+ *   `s` inline, where the response envelope already authenticates it directly.
  * @param {Record<string, unknown>} body - the assembled /start body (may contain `s`)
  * @param {string} ak1_key
  * @param {string} envelope_key
@@ -64,6 +65,8 @@ function __seal_start(
     loader_version >= __BODY_TRAILER_MIN_LOADER_VERSION
   ) {
     const { s, ...small } = body
+    small.si = hmac_hex(envelope_key, s)
+    small.sh = createHash('sha256').update(s).digest('hex')
     return v9.seal_v9_response_with_trailer(small, s, ak1_key, envelope_key, hdrs)
   }
   return v9.seal_v9_response(body, ak1_key, envelope_key, hdrs)
@@ -290,22 +293,27 @@ export async function handle_v9_auth_start(
       })
     } catch { /* non-fatal — loader falls back to HTTP heartbeat */ }
 
-    void activity_dal.activity_log_event({
-      project_id: updated_ffa.project_id,
-      script_id : updated_ffa.script_uuid,
-      user_id   : null,
-      key_id    : null,
-      hwid_hash : updated_ffa.hwid,
-      ip_hash,
-      executor  : __executor_ffa,
-      device    : typeof session_info_ffa?.device === 'string' ? session_info_ffa.device : null,
-      region    : typeof session_info_ffa?.region === 'string' ? session_info_ffa.region : null,
-      place_id  : session_info_ffa?.pid != null ? String(session_info_ffa.pid) : null,
-      metadata  : { protocol: 'v9', session_id, ffa: true, uid: session_info_ffa?.uid ?? null },
-    })
-
-    // - back LGS_ScriptExecutions macro. fire-and-forget; counter drift is acceptable. - \\
-    void projects_dal.script_increment_total_executions(updated_ffa.script_uuid)
+    // - metrics are non-fatal: only record when the FFA session actually carries a project, and - \\
+    // - never let a stats-write failure kick the player (matches the pre-hardening behavior).    - \\
+    if (updated_ffa.project_id && updated_ffa.script_uuid) {
+      try {
+        await activity_dal.activity_log_event({
+          execution_key: `v9:${session_id}`,
+          project_id: updated_ffa.project_id,
+          script_id : updated_ffa.script_uuid,
+          user_id   : null,
+          hwid_hash : updated_ffa.hwid,
+          ip_hash,
+          executor  : __executor_ffa,
+          device    : typeof session_info_ffa?.device === 'string' ? session_info_ffa.device : null,
+          region    : typeof session_info_ffa?.region === 'string' ? session_info_ffa.region : null,
+          place_id  : session_info_ffa?.pid != null ? String(session_info_ffa.pid) : null,
+          metadata  : { protocol: 'v9', session_id, ffa: true, uid: session_info_ffa?.uid ?? null },
+        })
+      } catch (error) {
+        console.log('[ - V9_START - ] execution metrics failed (non-fatal):', (error as Error).message)
+      }
+    }
 
     if (updated_ffa.project_id) {
       void (async () => {
@@ -340,11 +348,8 @@ export async function handle_v9_auth_start(
     // - g = per-session weave key W (woven scripts only). loader decrypts with the rk it recomputes. - \\
     const __g_weave_ffa = weave_field(__script_ffa, session_id, updated_ffa.hwid, __bs_secret)
     if (__g_weave_ffa) __body_ffa.g = __g_weave_ffa
-    // - blob-integrity HMAC (2026-07-02): authenticate the re-keyed body + weave key end-to-end so a - \\
-    // - relay/MITM can't tamper the AK1 ciphertext (its 16-bit checksum is unkeyed/forgeable). the     - \\
-    // - HMAC rides in the sealed envelope; the loader re-derives session_envelope_key + verifies       - \\
-    // - before decrypt. loader treats si/gi as optional → older loaders just ignore them.              - \\
-    if (__reblob_ffa)  __body_ffa.si = hmac_hex(envelope_key, __reblob_ffa)
+    // - The trailer helper adds rolling-compatible HMAC and digest proofs only when `s` moves outside - \\
+    // - the response envelope. Inline `s` needs no duplicate proof. `gi` stays session-keyed.          - \\
     if (__g_weave_ffa) __body_ffa.gi = hmac_hex(envelope_key, __g_weave_ffa)
     // - graceful leak gate (P0.2): tell the loader NOT to publish getgenv().__uw for a SECURE local-uw - \\
     // - woven script (decoder leak closed). legacy woven → omit wpl → loader keeps publishing (woven   - \\
@@ -498,41 +503,40 @@ export async function handle_v9_auth_start(
     }).catch(() => { /* non-fatal — WS upgrade just won't authenticate */ }),
   ])
 
-  // - back LGS_ScriptExecutions macro. runs for both whitelist + FFA-with-script_key paths in the    - \\
-  // - whitelist branch. fire-and-forget. - \\
-  void projects_dal.script_increment_total_executions(updated.script_uuid)
-
   if (updated.user_id) {
-    void users_dal.user_increment_exec(updated.user_id)
-    void users_dal.user_set_last_exec(updated.user_id, {
-      executor: __executor,
-      place_id: session_info?.pid != null ? String(session_info.pid) : null,
-    })
     // - lifetime distinct-Roblox-account registry. survives sessions/activity retention so the - \\
     // - dashboard's total_roblox_accounts doesn't regress when older rows get purged.            - \\
     const __rbx_uid = __valid_roblox_uid(session_info?.uid)
     if (__rbx_uid) void users_dal.user_track_roblox_uid(updated.user_id, __rbx_uid)
   }
 
-  void activity_dal.activity_log_event({
-    project_id: updated.project_id,
-    script_id : updated.script_uuid,
-    user_id   : updated.user_id,
-    key_id    : updated.key_id,
-    hwid_hash : client_hwid,
-    ip_hash,
-    executor  : __executor,
-    device    : typeof session_info?.device === 'string' ? session_info.device : null,
-    region    : typeof session_info?.region === 'string' ? session_info.region : null,
-    place_id  : session_info?.pid != null ? String(session_info.pid) : null,
-    metadata  : { protocol: 'v9', session_id, uid: session_info?.uid ?? null },
-  })
+  // - execution metrics are a stats write, NOT part of auth. a DB blip here must never turn a - \\
+  // - valid execution into a kick — record best-effort and continue serving the script.       - \\
+  let __execution_metrics: Awaited<ReturnType<typeof activity_dal.activity_log_event>> | null = null
+  if (updated.project_id && updated.script_uuid) {
+    try {
+      __execution_metrics = await activity_dal.activity_log_event({
+        execution_key: `v9:${session_id}`,
+        project_id: updated.project_id,
+        script_id : updated.script_uuid,
+        user_id   : updated.user_id,
+        hwid_hash : client_hwid,
+        ip_hash,
+        executor  : __executor,
+        device    : typeof session_info?.device === 'string' ? session_info.device : null,
+        region    : typeof session_info?.region === 'string' ? session_info.region : null,
+        place_id  : session_info?.pid != null ? String(session_info.pid) : null,
+        metadata  : { protocol: 'v9', session_id, uid: session_info?.uid ?? null },
+      })
+    } catch (error) {
+      console.log('[ - V9_START - ] execution metrics failed (non-fatal):', (error as Error).message)
+    }
+  }
 
   // - whitelisted execution-log webhook. fire-and-forget: 3 DB lookups (webhook url, script row,    - \\
   // - user row, active sessions list, account counts) all happen off the response path. errors are   - \\
   // - swallowed — webhooks must never surface to the loader.                                          - \\
-  // - displayed total_executions = user_row.total_executions + 1: the increment above is fire-and-    - \\
-  // - forget so user_row hasn't been re-read post-increment; +1 reflects this just-fired execution.   - \\
+  // - use the transactional writer result so reset generations and the webhook stay consistent. - \\
   if (updated.user_id && updated.project_id) {
     const __user_id_wl    = updated.user_id
     const __project_id_wl = updated.project_id
@@ -558,7 +562,7 @@ export async function handle_v9_auth_start(
           executor           : __executor,
           discord_id         : user_row.discord_id ?? null,
           user_key           : user_row.user_key,
-          total_executions   : user_row.total_executions + 1,
+          total_executions   : __execution_metrics?.user_executions ?? user_row.total_executions ?? 0,
           registered_accounts: account_counts.get(__user_id_wl) ?? 0,
           active_sessions    : active_sessions.length,
           session_id         ,
@@ -583,9 +587,8 @@ export async function handle_v9_auth_start(
   // - g = per-session weave key W (woven scripts only). loader decrypts with the rk it recomputes. - \\
   const __g_weave_wl = weave_field(__script, session_id, updated.hwid, __bs_secret)
   if (__g_weave_wl) __body_wl.g = __g_weave_wl
-  // - blob-integrity HMAC (2026-07-02): same as FFA path — authenticate reblob + weave key so a relay - \\
-  // - can't tamper the AK1 ciphertext (unkeyed checksum). loader verifies before decrypt (opt-in).    - \\
-  if (__reblob_wl)  __body_wl.si = hmac_hex(envelope_key, __reblob_wl)
+  // - The trailer helper authenticates an out-of-envelope reblob for old and new loaders. Inline `s` - \\
+  // - is already covered by the response envelope; the small weave proof remains session-keyed.      - \\
   if (__g_weave_wl) __body_wl.gi = hmac_hex(envelope_key, __g_weave_wl)
   // - graceful leak gate (P0.2): wpl=false → loader skips the getgenv().__uw publish for this local-uw - \\
   // - woven script (leak closed). legacy woven → omit → loader keeps publishing (no break). see loader. - \\

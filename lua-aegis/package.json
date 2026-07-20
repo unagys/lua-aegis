@@ -13,6 +13,7 @@
     "start:ws": "NODE_ENV=production PORT=\"${PORT:-3001}\" tsx server.boot.ts",
     "lint": "next lint",
     "type-check": "tsc --noEmit",
+    "test": "tsx --test test/**/*.test.ts",
     "loader-safe": "tsx scripts/assert_loader_safe.ts",
     "build-loader": "tsx scripts/build_loader.ts",
     "db:backup": "node scripts/db_backup.mjs",

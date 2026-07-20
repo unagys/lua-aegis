@@ -18,15 +18,17 @@ import { createHash }                                                           
 import { execFileSync }                                                               from 'node:child_process'
 
 export type loader_build_status = 'pending' | 'live' | 'archived'
+export type loader_safety_profile = 'balanced-v1'
 
 export interface loader_build {
-  version   : number               // - unix-seconds stamp baked by build_loader.ts (== loader_version) - \\
-  size_bytes: number
-  sha256    : string
-  status    : loader_build_status
-  created_at: number               // - unix ms - \\
-  note     ?: string               // - optional label (commit msg / source) - \\
-  r2_key   ?: string               // - mirror location (follow-up) - \\
+  version         : number               // - unix-seconds stamp baked by build_loader.ts (== loader_version) - \\
+  size_bytes      : number
+  sha256          : string
+  status          : loader_build_status
+  created_at      : number               // - unix ms - \\
+  safety_profile ?: loader_safety_profile // - absent only on builds created before attestation - \\
+  note           ?: string               // - optional label (commit msg / source) - \\
+  r2_key         ?: string               // - mirror location (follow-up) - \\
 }
 
 const __loader_dir   = join(process.cwd(), 'core', 'loader')
@@ -93,10 +95,16 @@ export function read_min_version(): number {
  *   .min_loader_version — promotion is an explicit operator action. called by scripts/build_loader.ts.
  * @param {number} version - unix-seconds loader version stamp
  * @param {string} content - the final obfuscated loader bytes (branding + obfuscated)
+ * @param {loader_safety_profile} safety_profile - source guard and effective runtime profile attestation
  * @param {string} [note]
  * @returns {loader_build}
  */
-export function record_build(version: number, content: string, note?: string): loader_build {
+export function record_build(
+  version       : number,
+  content       : string,
+  safety_profile: loader_safety_profile,
+  note?         : string,
+): loader_build {
 
   const __artifact = __build_artifact(version)
   mkdirSync(dirname(__artifact), { recursive: true })
@@ -108,6 +116,7 @@ export function record_build(version: number, content: string, note?: string): l
     sha256    : createHash('sha256').update(content).digest('hex'),
     status    : 'pending',
     created_at: Date.now(),
+    safety_profile,
     note,
   }
 
@@ -270,6 +279,12 @@ function __sync_live_to_edges(): void {
 
 }
 
+/**
+ * @description promote an archived loader only after verifying its manifest hash and balanced
+ *   safety-profile attestation. pre-attestation archives must be rebuilt before reuse.
+ * @param {number} version
+ * @returns {loader_build}
+ */
 export function promote(version: number): loader_build {
 
   const __artifact = __build_artifact(version)
@@ -277,11 +292,23 @@ export function promote(version: number): loader_build {
     throw new Error(`loader build ${version} has no archived artifact — cannot promote`)
   }
 
+  const __tracked = read_manifest().find(build => build.version === version)
+  if (!__tracked) {
+    throw new Error(`loader build ${version} is not tracked in the manifest — cannot promote`)
+  }
+  if (__tracked.safety_profile !== 'balanced-v1') {
+    throw new Error(`loader build ${version} lacks the balanced safety attestation — rebuild it before promotion`)
+  }
+  const __artifact_sha = createHash('sha256').update(readFileSync(__artifact)).digest('hex')
+  if (__artifact_sha !== __tracked.sha256) {
+    throw new Error(`loader build ${version} artifact hash does not match its manifest — cannot promote`)
+  }
+
   // - swap the live slot. mtime bump invalidates the mtime-keyed serve cache automatically. - \\
   copyFileSync(__artifact, __live_artifact)
 
-  // - BARRIER: sync + verify byte baru di SEMUA node regional SEBELUM gerbang naik. gagal = throw   - \\
-  // - (gerbang TIDAK naik → tidak ada window "gerbang>byte" yang bikin OUTDATED_LOADER self-DoS).     - \\
+  // - Barrier: sync and verify the new bytes on every regional node before raising the gate. A - \\
+  // - failed sync throws while the old gate remains active, avoiding an outdated-loader window. - \\
   __sync_live_to_edges()
 
   writeFileSync(__min_lv_path, String(version), 'utf-8')

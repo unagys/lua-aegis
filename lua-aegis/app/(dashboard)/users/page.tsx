@@ -23,6 +23,7 @@ import { cn,
 import { normalise_discord_avatar } from '@/lib/discord_avatar'
 import { request_discord_avatar_refresh } from '@/components/discord_avatar'
 import { usePreviewSeed }           from '@/components/marketing/preview_seed'
+import { useWorkspace }             from '@/components/layout/workspace_provider'
 
 import { AppModal,
          useOverlayState }       from '@hui-component/modal'
@@ -88,13 +89,8 @@ function map_user(u: proj_user_entry, project_uuid: string): user_view {
   const days_left = u.key_expire != null
     ? Math.max(0, Math.floor((u.key_expire - now_s) / 86400))
     : null
-  // - badge "HWID Reset" needs BOTH:                                                              - \\
-  // -   1. total_resets > 0    → pernah di-reset (kalau 0, ini user awalan / unclaimed key)        - \\
-  // -   2. status === 'no_hwid' → HWID belum ke-rebind (kalau 'assigned', /v9/init udah commit     - \\
-  // -      fingerprint baru, jadi reset-nya "selesai")                                              - \\
-  // - tanpa #1, unclaimed key (yg controller-nya set status='no_hwid' default) bakal salah show    - \\
-  // - "HWID Reset". tanpa #2, badge stuck selamanya pas user udah re-execute (total_resets itu     - \\
-  // - lifetime counter, ga pernah decremented).                                                     - \\
+  // - the HWID Reset badge requires a prior reset and a still-unbound fingerprint. this excludes - \\
+  // - initial unclaimed keys and clears the badge after /v9/init commits a replacement fingerprint. - \\
   const status: user_status =
     u.banned                                       ? 'banned'     :
     u.total_resets > 0 && u.status === 'no_hwid'   ? 'hwid_reset' :
@@ -292,6 +288,7 @@ interface user_row_props {
   on_delete_request   : (user: user_view) => void
   on_copy_script_key  : (key: string)     => void
   on_copy_discord_id  : (id: string)      => void
+  can_manage          : boolean
 }
 
 const UserRow = memo(function UserRow({
@@ -301,6 +298,7 @@ const UserRow = memo(function UserRow({
   on_delete_request,
   on_copy_script_key,
   on_copy_discord_id,
+  can_manage,
 }: user_row_props) {
 
   // - resolution precedence: live Discord proxy first, then DB cache (users.discord_username column). - \\
@@ -334,7 +332,7 @@ const UserRow = memo(function UserRow({
       <Table.Cell className="font-medium">
         <div className="flex items-center gap-1">
           <MarqueeKey value={user.script_key} />
-          <Button
+          {can_manage && <Button
             isIconOnly
             size      ="sm"
             variant   ="ghost"
@@ -342,7 +340,7 @@ const UserRow = memo(function UserRow({
             onPress   ={() => on_copy_script_key(user.script_key)}
           >
             <Copy size={11} color="currentColor" />
-          </Button>
+          </Button>}
         </div>
       </Table.Cell>
 
@@ -517,6 +515,8 @@ const UserRow = memo(function UserRow({
  */
 export default function UsersPage() {
   const router = useRouter()
+  const { can } = useWorkspace()
+  const can_manage_users = can('users_manage') || can('keys_manage')
   // - marketing hero preview: when seeded, hydrate from sample data + skip the fetch (null in app). - \\
   const __preview_seed = usePreviewSeed()
 
@@ -1329,7 +1329,7 @@ export default function UsersPage() {
                   <Card.Description className="mt-0.5 overflow-hidden whitespace-nowrap [mask-image:linear-gradient(to_right,black_calc(100%_-_1.5rem),transparent)] [-webkit-mask-image:linear-gradient(to_right,black_calc(100%_-_1.5rem),transparent)]">{project.uuid}</Card.Description>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <Button
+                  {can_manage_users && <Button
                     variant="primary"
                     size   ="sm"
                     onPress={() => { set_add_project(project); add_state.open() }}
@@ -1338,8 +1338,8 @@ export default function UsersPage() {
                       <path d="M3.5 1v5M1 3.5h5" stroke="currentColor" strokeWidth="0.9" strokeLinecap="round"/>
                     </svg>
                     Add Users
-                  </Button>
-                  <Dropdown>
+                  </Button>}
+                  {can_manage_users && <Dropdown>
                     <Button isIconOnly variant="ghost" size="sm" aria-label="Project actions">
                       <svg width="15" height="15" viewBox="0 0 15 15" fill="none">
                         <circle cx="3"   cy="7.5" r="1.3" fill="currentColor" opacity="0.45" />
@@ -1355,7 +1355,7 @@ export default function UsersPage() {
                         <Dropdown.Item id="delete-unused" textValue="Delete Unused" variant="danger"><Label>Delete Unused</Label></Dropdown.Item>
                       </Dropdown.Menu>
                     </Dropdown.Popover>
-                  </Dropdown>
+                  </Dropdown>}
                 </div>
               </div>
             </Card.Header>
@@ -1516,6 +1516,7 @@ export default function UsersPage() {
                             on_delete_request  ={handle_delete_request}
                             on_copy_script_key ={handle_copy_script_key}
                             on_copy_discord_id ={handle_copy_discord_id}
+                            can_manage         ={can_manage_users}
                           />
                         ))}
                       </Table.Body>
@@ -1583,7 +1584,7 @@ export default function UsersPage() {
         )
       })}
 
-      <ManageUsersModal
+      {can_manage_users && <ManageUsersModal
         state       ={manage_state}
         project     ={manage_project}
         on_completed={() => {
@@ -1597,9 +1598,9 @@ export default function UsersPage() {
           const __end   = __cur * __psize
           void refetch_project(__uuid, __start, __end)
         }}
-      />
+      />}
 
-      <AddUserModal
+      {can_manage_users && <AddUserModal
         state    ={add_state}
         project  ={add_project}
         on_added ={() => {
@@ -1611,7 +1612,7 @@ export default function UsersPage() {
           const __end   = __cur * __psize
           void refetch_project(__uuid, __start, __end)
         }}
-      />
+      />}
 
       {/* - delete confirm modal - */}
       <AppModal
@@ -1648,21 +1649,20 @@ export default function UsersPage() {
       />
 
       {/* - bulk action bar + adaptive input modal (selection-driven) - */}
-      <BulkActionBar
+      {can_manage_users && <BulkActionBar
         count   ={bulk_active_count}
         onAction={handle_bulk_open}
         onClear ={handle_bulk_clear}
-      />
-      <BulkActionModal
+      />}
+      {can_manage_users && <BulkActionModal
         state       ={bulk_state}
         kind        ={bulk_kind}
         count       ={bulk_uuid ? bulk_selected_ids(bulk_uuid).length : 0}
         online_count={bulk_uuid ? bulk_selected_ids(bulk_uuid).filter(id => users.find(u => u.id === id)?.is_online).length : 0}
         loading     ={bulk_loading}
         on_submit   ={handle_bulk_submit}
-      />
+      />}
 
     </div>
   )
 }
-

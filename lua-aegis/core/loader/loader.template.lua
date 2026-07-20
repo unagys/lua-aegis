@@ -170,6 +170,15 @@ lua_aegis.config = {
     -- - body arrives byte-intact. the server always sends the header; this only gates loader ENFORCEMENT. - \
     require_bootstrap_sig = false,
 
+    -- - SECURITY 2026-07-20: strict compiler-hook probe. true (default) = an executor whose - \
+    -- - isfunctionhooked/getfunctionhash are PRESENT but return non-conforming shapes (non-  - \
+    -- - boolean / non-string) is hard-kicked. set FALSE only if a popular legit executor is  - \
+    -- - non-conforming and gets false-kicked — then such an executor degrades to the same    - \
+    -- - reference/behavior checks as one that never exposed the API (no lower than that       - \
+    -- - already-reachable floor). a CONFIRMED hook (true) or a hash MISMATCH still hard-kicks  - \
+    -- - regardless of this flag. needs rebuild loader.                                          - \
+    strict_compiler_probe = true,
+
     -- - heartbeat / keep-alive tunables (step 9 / __setup_heartbeat) - \\
     ws_silence_threshold_s = 60,   -- - kick if no server frame within N seconds - \\
     ws_watchdog_tick_s     = 5,    -- - watchdog poll interval - \\
@@ -185,6 +194,9 @@ local __sealed_devzone_advisory = (lua_aegis.config.devzone_advisory ~= false)
 
 -- !!! sealed weave-publish kill-switch — upvalue, same as dev_mode; runtime flip can't re-open leak. !!! \
 local __sealed_weave_publish = (lua_aegis.config.weave_publish_global ~= false)
+
+-- !!! sealed strict compiler-hook probe — upvalue, so a runtime flip can't relax the probe mid-session. !!! \
+local __sealed_strict_compiler_probe = (lua_aegis.config.strict_compiler_probe ~= false)
 
 -- !!! sealed heavy-preexec flag — upvalue so a runtime flip can't downgrade the pre-exec scan. !!! \
 local __sealed_heavy_preexec = (lua_aegis.config.heavy_preexec_scan == true)
@@ -460,7 +472,9 @@ do
         if __ok and type(__wrapped) == 'function' then
             local __dbg = rawget(_G, 'debug')
             if type(__dbg) == 'table' and type(__dbg.getupvalue) == 'function' then
-                local __get_ok, _, __leaked = pcall(__dbg.getupvalue, __wrapped, 1)
+                -- - UNC executors return the value directly; Lua-compatible variants return name, value. - \\
+                local __get_ok, __first, __second = pcall(__dbg.getupvalue, __wrapped, 1)
+                local __leaked = (__second ~= nil) and __second or __first
                 if __get_ok and __leaked == __sentinel then
                     -- - wrap is a no-op or Lua-closure: secrets would be reachable. terminate. - \\
                     pcall(function()
@@ -1556,15 +1570,16 @@ end
 
 --#endregion ═══════════════════════════════════════════════════════════════════════════════
 --#region ══╗ HMAC-SHA256 ╔═════════════════════════════════════════════════════════════════
---@ hmac_sha256 — pure-Lua SHA-256 + HMAC for the v9 envelope auth layer.
--- - executor-native crypto APIs vary, so we ship our own. not perf-critical: 1-2 HMACs per /v9/* - \
--- - call, input <1KB. constant-time hex compare lives in eq_ct below.                              - \
+--@ hmac_sha256 — pure-Lua SHA-256 + HMAC with self-tested native fast paths.
+-- - Envelope HMAC inputs stay small; the digest path may cover a large trailer before decrypt. - \
+-- - Constant-time hex comparison lives in eq_ct below.                                          - \
 
 lua_aegis.hmac_sha256 = {}
 
 do
     local bxor, band, bnot, lshift, rshift, rrotate =
         bit32.bxor, bit32.band, bit32.bnot, bit32.lshift, bit32.rshift, bit32.rrotate
+    local __native_hmac_enabled = false
 
     local k_const = {
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -1663,6 +1678,75 @@ do
         return table.concat(out)
     end
 
+    -- - Resolve and self-test native SHA lazily: format-1 and inline flows never pay this startup tax. - \
+    local __digest_ready   = false
+    local __digest_native  = false
+    local __purelua_digest = function(__message) return bytes_to_hex(sha256(__message)) end
+    local __digest_impl    = __purelua_digest
+
+    local function __init_digest()
+
+        if __digest_ready then return end
+        __digest_ready = true
+
+        local __crypt = rawget(_G, 'crypt')
+        if type(__crypt) ~= 'table' and type(getgenv) == 'function' then
+            local __ok, __ge = pcall(getgenv)
+            if __ok and type(__ge) == 'table' then __crypt = rawget(__ge, 'crypt') end
+        end
+        local __hash_fn  = (type(__crypt) == 'table' and type(__crypt.hash) == 'function') and __crypt.hash or nil
+        local __hash_b64 = (type(__crypt) == 'table' and type(__crypt.base64decode) == 'function') and __crypt.base64decode or nil
+        if __hash_fn then
+            local function __native_digest(msg)
+
+                local __ok, __result = pcall(__hash_fn, msg, 'sha256')
+                if not __ok or type(__result) ~= 'string' then return nil end
+                if #__result == 64 and __result:match('^[0-9a-fA-F]+$') then return __result:lower() end
+                if #__result == 32 then return bytes_to_hex(__result) end
+                if __hash_b64 then
+                    local __decode_ok, __raw = pcall(__hash_b64, __result)
+                    if __decode_ok and type(__raw) == 'string' and #__raw == 32 then return bytes_to_hex(__raw) end
+                end
+                return nil
+
+            end
+            -- - the last vector is trailer-scale (~10KB, hundreds of block iterations) so a native - \\
+            -- - crypt.hash that is correct on small inputs but diverges on a large trailer fails the - \\
+            -- - self-test here and we stay on pure-lua (the reference). guards digest_hex #3.        - \\
+            local __vectors = {
+                '',
+                'lua_aegis::sha256::selftest',
+                string.rep('multi block boundary message test ', 4),
+                string.rep('lua_aegis trailer-scale sha256 self-test block; ', 256),
+            }
+            local __native_ok = true
+            for _, __message in ipairs(__vectors) do
+                if __native_digest(__message) ~= __purelua_digest(__message) then __native_ok = false ; break end
+            end
+            if __native_ok then
+                __digest_native = true
+                __digest_impl = function(__message)
+                    return __native_digest(__message) or __purelua_digest(__message)
+                end
+            end
+        end
+
+    end
+
+    function lua_aegis.hmac_sha256.digest_hex(__message)
+
+        __init_digest()
+        return __digest_impl(__message)
+
+    end
+
+    function lua_aegis.hmac_sha256.digest_is_native()
+
+        __init_digest()
+        return __digest_native
+
+    end
+
     -- - memoize the HMAC key schedule. o_pad/i_pad depend only on `key`, never on `msg` — but the    - \
     -- - same bsdata master key + session_envelope_key each drive ~3 HMACs on the auth path, so the    - \
     -- - hex-decode + 64-iter pad build was repeated. cache the derived pads per-key. bounded (~2-3     - \
@@ -1706,6 +1790,17 @@ do
         return diff == 0
     end
 
+    function lua_aegis.hmac_sha256.hmac_is_native_for(__key)
+
+        if not __native_hmac_enabled then return false end
+        if #__key ~= 64 or not __key:match('^[0-9a-fA-F]+$') then return false end
+        for __i = 1, 63, 2 do
+            if __key:byte(__i) == 48 and __key:byte(__i + 1) == 48 then return false end
+        end
+        return true
+
+    end
+
     -- - O12: native crypt.hmac fast-path with a FAIL-CLOSED self-test. native C HMAC is ~100x the      - \\
     -- - pure-Lua SHA-256 above and runs ~3x/auth + every heartbeat. we keep native ONLY if it reproduces - \\
     -- - the pure-Lua hex output byte-for-byte across vectors (covers algorithm + key-prep + output       - \\
@@ -1725,6 +1820,7 @@ do
         if __hmac_fn then
             local __purelua_hex = lua_aegis.hmac_sha256.hex
             local function __native_hex(key, msg)
+
                 -- - SAME key-prep as pure-Lua up to the block-pad (HMAC pads ≤64-byte keys internally). - \\
                 local key_bytes = (#key == 64 and key:match('^[0-9a-fA-F]+$')) and hex_to_bytes(key) or key
                 if #key_bytes > 64 then key_bytes = sha256(key_bytes) end
@@ -1742,6 +1838,7 @@ do
                     if __dok and type(__raw) == 'string' and #__raw == 32 then return bytes_to_hex(__raw) end
                 end
                 return nil
+
             end
             -- - vectors: a 64-hex key (exercises the hex-decode path), a short raw key, an empty msg. - \\
             -- - vectors: 64-hex key (hex-decode → 32-byte key = SAME class as real envelope keys), short - \\
@@ -1763,6 +1860,7 @@ do
             -- - pure-Lua (correct); native for the rest (self-test-proven non-NUL, fast). 5 non-NUL vectors - \\
             -- - above still guard a BROADER native bug (→ __native_ok false → pure-Lua everywhere).         - \\
             if __native_ok then
+                __native_hmac_enabled = true
                 lua_aegis.hmac_sha256.hex = function(__k, __m)
                     local __nul = false
                     if #__k == 64 and __k:match('^[0-9a-fA-F]+$') then
@@ -1773,7 +1871,7 @@ do
                         __nul = true
                     end
                     if __nul then return __purelua_hex(__k, __m) end
-                    return __native_hex(__k, __m)
+                    return __native_hex(__k, __m) or __purelua_hex(__k, __m)
                 end
             end
         end
@@ -1964,7 +2062,10 @@ lua_aegis.http.get_v9 = function(url, ak1_key, envelope_key)
     local inner_body = lua_aegis.envelope.open(envelope_str, envelope_key)
     if not inner_body then return nil, 'envelope_open_failed' end
 
-    if __trailer and lua_aegis.stdlib.type(inner_body) == 'table' then inner_body.s = __trailer end
+    if __trailer and lua_aegis.stdlib.type(inner_body) == 'table' then
+        inner_body.s                 = __trailer
+        inner_body.__reblob_trailer = true
+    end
 
     return inner_body, nil
 
@@ -2120,10 +2221,22 @@ do
         local body, err = lua_aegis.http.get_raw(url)
         if not body then return nil, err end
         if body:sub(1, 2) == '! ' then return nil, body end
+
+        local __nl = body:find('\n', 1, true)
+        local __trailer
+        if __nl then
+            __trailer = body:sub(__nl + 1)
+            body      = body:sub(1, __nl - 1)
+        end
+
         local envelope_str = lua_aegis.ak1.decrypt(body, ak1_key)
         if not envelope_str then return nil, 'ak1_decrypt_failed' end
         local inner = lua_aegis.envelope.open(envelope_str, __bs_k)
         if not inner then return nil, 'envelope_open_failed' end
+        if __trailer and lua_aegis.stdlib.type(inner) == 'table' then
+            inner.s                 = __trailer
+            inner.__reblob_trailer = true
+        end
         return inner, nil
     end
 
@@ -2408,6 +2521,31 @@ lua_aegis.security.anti_tamper = function(__fast, __light)
         if __ok and stdlib.type(__cur) == 'string' and __cur ~= __sealed_isfunctionhooked_hash then
             return false, 'isfunctionhooked_hash_mismatch'
         end
+    end
+
+    -- - Cheap in-place compiler/decryptor hook check. Reference equality cannot detect a hook that - \\
+    -- - keeps the same closure identity, so query executor hook metadata before the light return.  - \\
+    if stdlib.type(__sealed_isfunctionhooked) == 'function' then
+        -- - probe one function. a CONFIRMED hook (true) always hard-kicks. a non-conforming     - \\
+        -- - result (non-boolean / erroring) hard-kicks under strict_compiler_probe, else it      - \\
+        -- - degrades to the reference/behavior checks below — the same floor an executor without - \\
+        -- - the API already takes, so the relaxed path never drops below that.                   - \\
+        local function __probe_hooked(__fn, __label)
+            if stdlib.type(__fn) ~= 'function' then return true, nil end
+            local __q_ok, __hooked = stdlib.pcall(__sealed_isfunctionhooked, __fn)
+            if not __q_ok or stdlib.type(__hooked) ~= 'boolean' then
+                if __sealed_strict_compiler_probe then return false, 'capability:isfunctionhooked_invalid' end
+                return true, nil
+            end
+            if __hooked then return false, __label .. '_ishooked' end
+            return true, nil
+        end
+        local __ls_ok, __ls_err = __probe_hooked(stdlib.loadstring, 'loadstring')
+        if not __ls_ok then return false, __ls_err end
+        local __ld_ok, __ld_err = __probe_hooked(load, 'load')
+        if not __ld_ok then return false, __ld_err end
+        local __db_ok, __db_err = __probe_hooked(lua_aegis.ak1.decrypt_b64, 'decrypt_b64')
+        if not __db_ok then return false, __db_err end
     end
 
 
@@ -2779,11 +2917,11 @@ lua_aegis.security.anti_tamper = function(__fast, __light)
         end
     end
 
-    -- - self-integrity: lua_aegis L-closures must not be re-wrapped as C closures - \
+    -- - AK1 primitives remain Lua closures. anti_tamper itself is intentionally newcclosure-wrapped - \\
+    -- - later and is protected by the identity battery, so asserting islclosure on it is invalid.   - \\
     if stdlib.type(islclosure) == 'function' then
-        if not islclosure(lua_aegis.ak1.decrypt)          then return false, 'aegis_decrypt_hooked' end
-        if not islclosure(lua_aegis.ak1.encrypt)          then return false, 'aegis_encrypt_hooked' end
-        if not islclosure(lua_aegis.security.anti_tamper) then return false, 'aegis_at_hooked'      end
+        if not islclosure(lua_aegis.ak1.decrypt) then return false, 'aegis_decrypt_hooked' end
+        if not islclosure(lua_aegis.ak1.encrypt) then return false, 'aegis_encrypt_hooked' end
     end
 
     -- - debug hook detection — active hook signals execution interception via dll/inject - \
@@ -3059,18 +3197,89 @@ lua_aegis.security.advisory_scan = function()
 
 end
 
--- - destructive defense: call restorefunction on loadstring/load to break any active hook - \
--- - mitigation, not detection - executes even if anti_tamper missed the hook - \
+-- - Restore compiler hooks, then verify the exact snapshotted compiler is clean. This remains - \\
+-- - capability-aware: executors without hook metadata keep the reference/behavior checks.     - \\
 lua_aegis.security.unhook_loaders = function()
 
-    local stdlib = lua_aegis.stdlib
+    local stdlib         = lua_aegis.stdlib
+    local restore_fn     = __sealed_restorefunction
+    local hook_state_fn  = __sealed_isfunctionhooked
+    local has_hook_state = stdlib.type(hook_state_fn) == 'function'
 
-    local restore_fn = __sealed_restorefunction
+    -- - verdict: 'ok' = detector trustworthy · 'tampered' = hash mismatch (ALWAYS hard-kick) · - \\
+    -- - 'fault' = capability non-conforming under strict (hard-kick) · 'degrade' = capability   - \\
+    -- - non-conforming with strict relaxed → fall back to the legacy best-effort restore.       - \\
+    local function __validate_hook_detector()
+
+        if not (__sealed_isfunctionhooked_hash and __sealed_getfunctionhash and has_hook_state) then
+            return 'ok'
+        end
+        local __hash_ok, __current_hash = stdlib.pcall(__sealed_getfunctionhash, hook_state_fn)
+        if not __hash_ok or stdlib.type(__current_hash) ~= 'string' then
+            return __sealed_strict_compiler_probe and 'fault' or 'degrade'
+        end
+        if __current_hash ~= __sealed_isfunctionhooked_hash then
+            return 'tampered'
+        end
+        return 'ok'
+
+    end
+
+    local function __hook_state(__fn)
+        if not has_hook_state then return nil, nil end
+
+        -- - Revalidate before every read. A hooked restore callback must not gain a TOCTOU window - \\
+        -- - to replace the detector between the initial query and the post-restore verification. - \\
+        local __verdict = __validate_hook_detector()
+        if __verdict == 'tampered' then return nil, 'isfunctionhooked_hash_mismatch' end
+        if __verdict == 'fault'    then return nil, 'capability:getfunctionhash_invalid' end
+        if __verdict == 'degrade'  then return nil, nil end
+        local __ok, __hooked = stdlib.pcall(hook_state_fn, __fn)
+        if not __ok or stdlib.type(__hooked) ~= 'boolean' then
+            -- - present but non-conforming: strict hard-kicks; relaxed degrades to legacy best-effort. - \\
+            if __sealed_strict_compiler_probe then return nil, 'capability:isfunctionhooked_invalid' end
+            return nil, nil
+        end
+        return __hooked, nil
+    end
+
+    local function __restore_and_check(__fn, __label)
+        if stdlib.type(__fn) ~= 'function' then return true, nil end
+
+        local __hooked, __state_error = __hook_state(__fn)
+        if __state_error then return false, __state_error end
+
+        if __hooked == true then
+            if stdlib.type(restore_fn) ~= 'function' then return false, __label .. '_restore_unavailable' end
+            local __restore_ok = stdlib.pcall(restore_fn, __fn)
+            if not __restore_ok then return false, 'capability:restorefunction_failed' end
+            local __after, __after_error = __hook_state(__fn)
+            if __after_error then return false, __after_error end
+            if __after then return false, __label .. '_restore_failed' end
+        elseif __hooked == nil and stdlib.type(restore_fn) == 'function' then
+            -- - Without hook metadata, preserve the legacy best-effort restore and rely on the - \
+            -- - snapshotted reference plus behavioral compiler probes for final verification.  - \
+            stdlib.pcall(restore_fn, __fn)
+        end
+
+        return true, nil
+    end
 
     if stdlib.type(restore_fn) == 'function' then
-        stdlib.pcall(restore_fn, loadstring)
-        stdlib.pcall(restore_fn, load)
+        local __restore_hooked, __restore_state_error = __hook_state(restore_fn)
+        if __restore_state_error then return false, __restore_state_error end
+        if __restore_hooked then return false, 'restorefunction_ishooked' end
     end
+
+    local __loadstring_ok, __loadstring_error   = __restore_and_check(stdlib.loadstring, 'loadstring')
+    local __load_ok, __load_error               = __restore_and_check(load, 'load')
+    local __decrypt_b64_ok, __decrypt_b64_error = __restore_and_check(lua_aegis.ak1.decrypt_b64, 'decrypt_b64')
+
+    if not stdlib.rawequal(stdlib.loadstring, loadstring) then return false, 'compiler_ref_swap' end
+    if not __loadstring_ok then return false, __loadstring_error end
+    if not __load_ok       then return false, __load_error       end
+    if not __decrypt_b64_ok then return false, __decrypt_b64_error end
+    return true, nil
 
 end
 
@@ -3094,9 +3303,9 @@ lua_aegis.security.gated_unhook_loaders = function()
 
     if __sealed_dev_mode then
         lua_aegis.dev.log('security', 'unhook_loaders bypassed (dev_mode on)')
-        return
+        return true, nil
     end
-    lua_aegis.security.unhook_loaders()
+    return lua_aegis.security.unhook_loaders()
 
 end
 
@@ -3379,7 +3588,10 @@ do
     -- - are defined once at load → stable ref → cannot false-kick a legit session.                          - \
     local __snap_envelope_open       = lua_aegis.envelope.open
     local __snap_envelope_seal       = lua_aegis.envelope.seal
+    local __snap_hmac_digest         = lua_aegis.hmac_sha256.digest_hex
+    local __snap_digest_is_native    = lua_aegis.hmac_sha256.digest_is_native
     local __snap_hmac_hex            = lua_aegis.hmac_sha256.hex
+    local __snap_hmac_is_native_for  = lua_aegis.hmac_sha256.hmac_is_native_for
     local __snap_hmac_eq_ct          = lua_aegis.hmac_sha256.eq_ct
     local __snap_http_get_v9         = lua_aegis.http.get_v9
     local __snap_http_post_v9        = lua_aegis.http.post_v9
@@ -3411,7 +3623,10 @@ do
         if not stdlib.rawequal(lua_aegis.base64.decode_url,            __snap_base64_decode_url)   then return false, 'identity:base64.decode_url'   end
         if not stdlib.rawequal(lua_aegis.envelope.open,               __snap_envelope_open)       then return false, 'identity:envelope.open'       end
         if not stdlib.rawequal(lua_aegis.envelope.seal,               __snap_envelope_seal)       then return false, 'identity:envelope.seal'       end
+        if not stdlib.rawequal(lua_aegis.hmac_sha256.digest_hex,      __snap_hmac_digest)         then return false, 'identity:hmac.digest_hex'     end
+        if not stdlib.rawequal(lua_aegis.hmac_sha256.digest_is_native, __snap_digest_is_native)   then return false, 'identity:hmac.digest_native'  end
         if not stdlib.rawequal(lua_aegis.hmac_sha256.hex,             __snap_hmac_hex)            then return false, 'identity:hmac.hex'            end
+        if not stdlib.rawequal(lua_aegis.hmac_sha256.hmac_is_native_for, __snap_hmac_is_native_for) then return false, 'identity:hmac.native_for'    end
         if not stdlib.rawequal(lua_aegis.hmac_sha256.eq_ct,           __snap_hmac_eq_ct)          then return false, 'identity:hmac.eq_ct'          end
         if not stdlib.rawequal(lua_aegis.http.get_v9,                 __snap_http_get_v9)         then return false, 'identity:http.get_v9'         end
         if not stdlib.rawequal(lua_aegis.http.post_v9,                __snap_http_post_v9)        then return false, 'identity:http.post_v9'        end
@@ -4065,7 +4280,8 @@ lua_aegis.bootstrapper.init_macros = function(ctx)
             -- - bootstrap. loader URL + rt + key are %q-escaped literals; base is OUR sealed host.     - \\
             local __loader_url = __ce_canon .. '/scripts/v4/loaders/' .. stdlib.tostring(__ce_uuid) .. '.lua'
             local __stub = '__lgs_tsk={rt=' .. string.format('%q', __resp.rt)
-                .. ',k=' .. string.format('%q', __ce_key) .. '} '
+                .. ',k=' .. string.format('%q', __ce_key)
+                .. ',f2=' .. ((ctx.reblob ~= nil) and 'true' or 'false') .. '} '
                 .. 'loadstring(game:HttpGet(' .. string.format('%q', __loader_url) .. '))()'
 
             return stdlib.pcall(__qot, __stub) == true
@@ -4088,6 +4304,11 @@ do
     local __sealed_gated_anti_tamper     = lua_aegis.security.gated_anti_tamper
     local __sealed_gated_unhook_loaders  = lua_aegis.security.gated_unhook_loaders
     local __sealed_frame_snapshot        = lua_aegis.security.frame_snapshot
+
+    local function __is_capability_failure(__reason)
+        return lua_aegis.stdlib.type(__reason) == 'string'
+            and lua_aegis.stdlib.string.sub(__reason, 1, 11) == 'capability:'
+    end
 
     -- - WD getgc dumper-scan helpers REMOVED (owner speed choice): the pre-exec snapshot + [1..400]    - \\
     -- - slice + post-handoff detective that called them were deleted, so these were dead code. the     - \\
@@ -4453,16 +4674,15 @@ lua_aegis.bootstrapper.steps = {
         local anti_tamper_ok, anti_tamper_reason = __sealed_gated_anti_tamper(true, true)
         if not anti_tamper_ok then
             lua_aegis.dev.log('security', 'FATAL: anti_tamper failed reason=' .. stdlib.tostring(anti_tamper_reason))
-            -- - loadstring hook → feed the attacker's hook a troll payload before we kick. - \
-            lua_aegis.security.feed_troll_if_loadstring(anti_tamper_reason)
-            -- - pass ctx.user_key so server's resolve_key sees the real user → user_ban applied to     - \
-            -- - the whitelisted account too (not just HWID). without it the report falls through to a   - \
-            -- - random key and the user keeps their account access.                                     - \
-            lua_aegis.bootstrapper.__send_tamper_report(5, ctx.user_key)
-            -- - extra punishment for tamper (vs normal kick): schedule executor crash 1.5s after kick  - \
-            -- - UI renders. spawned BEFORE kick_by_key so the deferred task survives prong 4 wait.      - \
-            lua_aegis.security.crash_after(1.5)
-            __sealed_kick_by_key('anti_tamper')
+            if __is_capability_failure(anti_tamper_reason) then
+                __sealed_kick_by_key('script_load_failed', 'Your executor could not verify compiler integrity. Please update it or use a supported executor.')
+            else
+                -- - Confirmed tamper keeps the report and crash response; capability faults only abort. - \
+                lua_aegis.security.feed_troll_if_loadstring(anti_tamper_reason)
+                lua_aegis.bootstrapper.__send_tamper_report(5, ctx.user_key)
+                lua_aegis.security.crash_after(1.5)
+                __sealed_kick_by_key('anti_tamper')
+            end
             return false
         end
         lua_aegis.dev.log('security', 'anti_tamper PASSED (or bypassed in dev_mode)')
@@ -4852,9 +5072,13 @@ lua_aegis.bootstrapper.steps = {
             local __at_ok, __at_reason = __sealed_gated_anti_tamper(true, true)
             if not __at_ok then
                 lua_aegis.dev.log('security', 'FATAL pre-start: ' .. stdlib.tostring(__at_reason))
-                lua_aegis.bootstrapper.__send_tamper_report(5, user_key)
-                lua_aegis.security.crash_after(1.5)
-                __sealed_kick_by_key('anti_tamper')
+                if __is_capability_failure(__at_reason) then
+                    __sealed_kick_by_key('script_load_failed', 'Your executor could not verify compiler integrity. Please update it or use a supported executor.')
+                else
+                    lua_aegis.bootstrapper.__send_tamper_report(5, user_key)
+                    lua_aegis.security.crash_after(1.5)
+                    __sealed_kick_by_key('anti_tamper')
+                end
                 return false
             end
         end
@@ -4862,10 +5086,10 @@ lua_aegis.bootstrapper.steps = {
         -- - step 3: /v9/start — request and response both AK1+envelope wrapped with session_envelope_key - \
         lua_aegis.dev.section('STEP 3 — /api/v9/auth/start')
         lua_aegis.dev.log('start', string.format('GET %s/api/v9/auth/start/%s?t=...&i=...', __resolved_base_url, ctx.session_id))
-        -- - bounded retry mirror /init: 1 blip WiFi / edge / relay-restart ga langsung nge-kick        - \\
-        -- - 'Connection Failed'. attempt ke-3 fallback ke sealed ORIGIN (session ada di Supabase shared - \\
-        -- - table → origin bisa baca session yang dibikin /init di node manapun). '! <code>' definitif  - \\
-        -- - (incl OUTDATED_LOADER) break early → di-handle di bawah, ga buang retry.                    - \\
+
+        -- - Retry transient transport failures. Attempt three uses the sealed origin, which can read - \\
+        -- - sessions created by any node in the shared store.                                        - \\
+        -- - Any authenticated response stops immediately because its request nonce is single-use.    - \\
         local start_response, start_error
         for __try = 1, 3 do
             local __base = (__try >= 3) and __sealed_base_url or __resolved_base_url
@@ -4926,6 +5150,13 @@ lua_aegis.bootstrapper.steps = {
             __sealed_kick_by_key('auth_start_failed')
             return false
         end
+        if start_response.__reblob_trailer == true
+            and stdlib.type(start_response.sh) ~= 'string'
+            and stdlib.type(start_response.si) ~= 'string' then
+            lua_aegis.dev.log('start', 'FATAL: trailer response has no integrity proof')
+            __sealed_kick_by_key('auth_start_failed')
+            return false
+        end
 
         local __cdn_key  = start_response.k
         -- - ws_token issued by /start; used to authenticate the WebSocket upgrade. nil on legacy servers. - \\
@@ -4952,7 +5183,9 @@ lua_aegis.bootstrapper.steps = {
         ctx.ws_token   = __ws_token
         ctx.cdn_marker = __cdn_marker
         ctx.reblob     = __reblob
-        ctx.reblob_sig = stdlib.type(start_response.si) == 'string' and start_response.si or nil
+        ctx.reblob_sig = stdlib.type(start_response.sh) == 'string' and start_response.sh or nil
+        ctx.reblob_legacy_sig = stdlib.type(start_response.si) == 'string' and start_response.si or nil
+        ctx.reblob_is_trailer = start_response.__reblob_trailer == true
         ctx.weave_g    = __weave_g
         ctx.weave_g_sig = stdlib.type(start_response.gi) == 'string' and start_response.gi or nil
         ctx.weave_publish_legacy = __weave_pub_legacy
@@ -4991,6 +5224,7 @@ lua_aegis.bootstrapper.steps = {
             va = ctx.verifier_a,
             vb = ctx.verifier_b,
             h  = __pin,
+            tr = true,
         })
         local __token = lua_aegis.ak1.encrypt(__env, user_key)
         local __resp, __err = lua_aegis._bs_init_get(string.format(
@@ -5013,6 +5247,12 @@ lua_aegis.bootstrapper.steps = {
 
         if stdlib.type(__resp.k)  ~= 'string' or #__resp.k ~= 32 then return false end
         if stdlib.type(__resp.sid) ~= 'string' or stdlib.type(__resp.ek) ~= 'string' then return false end
+        if __resp.__reblob_trailer == true
+            and stdlib.type(__resp.sh) ~= 'string'
+            and stdlib.type(__resp.si) ~= 'string' then
+            lua_aegis.dev.log('resume', 'fallback: trailer response has no integrity proof')
+            return false
+        end
 
         -- - populate ctx exactly like /start would + the session_id and per-session envelope key the - \\
         -- - fresh VM lacks. execute_script + setup_heartbeat read these straight from ctx.            - \\
@@ -5022,7 +5262,9 @@ lua_aegis.bootstrapper.steps = {
         ctx.ws_token             = stdlib.type(__resp.w) == 'string' and __resp.w or nil
         ctx.cdn_marker           = stdlib.type(__resp.m) == 'string' and __resp.m or nil
         ctx.reblob               = stdlib.type(__resp.s) == 'string' and __resp.s or nil
-        ctx.reblob_sig           = stdlib.type(__resp.si) == 'string' and __resp.si or nil
+        ctx.reblob_sig           = stdlib.type(__resp.sh) == 'string' and __resp.sh or nil
+        ctx.reblob_legacy_sig    = stdlib.type(__resp.si) == 'string' and __resp.si or nil
+        ctx.reblob_is_trailer    = __resp.__reblob_trailer == true
         ctx.weave_g              = stdlib.type(__resp.g) == 'string' and __resp.g or nil
         ctx.weave_g_sig          = stdlib.type(__resp.gi) == 'string' and __resp.gi or nil
         ctx.weave_publish_legacy = (__resp.wpl ~= false)
@@ -5138,17 +5380,15 @@ lua_aegis.bootstrapper.steps = {
         -- - without a live /start. legacy format-1 (no reblob) → cdn_key. hoisted above the cdn-join so this   - \\
         -- - key-derivation overlaps the fetch RTT; output byte-identical.                                      - \\
         local __rk
-        if ctx.reblob or ctx.weave_g then
+        if (ctx.reblob or ctx.weave_g)
+            and stdlib.type(ctx.session_envelope_key) == 'string'
+            and stdlib.type(ctx.local_hwid) == 'string' then
             __rk = lua_aegis.hmac_sha256.hex(ctx.session_envelope_key, 'rkv1:' .. stdlib.tostring(ctx.local_hwid)):sub(1, 32)
         end
 
-        -- - JOIN the async cdn preload (kicked off in step 4). it overlapped the auth handshake, so it's - \\
-        -- - normally already done → ~0 wait; bound to 25s (the fetch has its own ~20s timeout). only wait - \\
-        -- - while a fetch is explicitly in progress (cdn_done == false). joined BEFORE the FULL anti-     - \\
-        -- - tamper scan below so any residual fetch RTT overlaps the scan's time-budgeted task.wait yields - \\
-        -- - (the spawned __cdn_fetch thread drains the socket during those yields); on the common case    - \\
-        -- - (cdn_done already true) this is a single false test → no-op, never adds time.                  - \\
-        if ctx.cdn_done == false then
+        -- - Join preload only for format-1. Format-2 executes the authenticated reblob from /start, so - \\
+        -- - waiting for the marker-only /pl request adds latency without supplying executable bytes.  - \\
+        if not ctx.reblob and ctx.cdn_done == false then
             local __cdn_wait = 0
             while ctx.cdn_done == false and __cdn_wait < 25 do
                 __cdn_wait = __cdn_wait + (task.wait() or 0.03)
@@ -5184,11 +5424,14 @@ lua_aegis.bootstrapper.steps = {
             __ts('anti_tamper_full')
             if not __pre_exec_ok then
                 lua_aegis.dev.log('security', 'FATAL pre-exec: ' .. stdlib.tostring(__pre_exec_reason))
-                -- - loadstring hook → feed the attacker's hook a troll payload before we kick. - \
-                lua_aegis.security.feed_troll_if_loadstring(__pre_exec_reason)
-                lua_aegis.bootstrapper.__send_tamper_report(5, ctx.user_key)
-                lua_aegis.security.crash_after(1.5)
-                __sealed_kick_by_key('anti_tamper')
+                if __is_capability_failure(__pre_exec_reason) then
+                    __sealed_kick_by_key('script_load_failed', 'Your executor could not verify compiler integrity. Please update it or use a supported executor.')
+                else
+                    lua_aegis.security.feed_troll_if_loadstring(__pre_exec_reason)
+                    lua_aegis.bootstrapper.__send_tamper_report(5, ctx.user_key)
+                    lua_aegis.security.crash_after(1.5)
+                    __sealed_kick_by_key('anti_tamper')
+                end
                 return false
             end
             lua_aegis.dev.log('security', 'pre-exec anti_tamper PASSED (or bypassed in dev_mode)')
@@ -5213,11 +5456,10 @@ lua_aegis.bootstrapper.steps = {
             end
         end
 
-        -- - step 3.5: decrypt cdn blob with cdn_key from /start (base64url output from server). the  - \\
-        -- - decrypt → loadstring window is where the plaintext script source exists in memory. the   - \\
-        -- - frame-gap snapshot now brackets ONLY loadstring (captured below, right before it) so the  - \\
-        -- - synchronous full-GC sweep (variable 50-200ms on a loaded heap) is EXCLUDED — that GC      - \\
-        -- - stall was the false-positive source (legit work tripping >2 frames → wrongful ban).        - \\
+        -- - step 3.5: decrypt the CDN blob with the key from /start. The frame snapshot now covers - \\
+        -- - synchronous compiler checks, decrypt, and compile; its counter advances only if one of - \\
+        -- - those dependencies yields. Deferred full GC remains outside this boundary to avoid the - \\
+        -- - old 50-200ms hitch and its false-positive frame gap.                                     - \\
         lua_aegis.dev.section('STEP 3.5 — decrypt cdn blob')
 
         -- - cdn_blob only matters when there's no per-session reblob body (format-2 uses ctx.reblob). - \\
@@ -5236,91 +5478,155 @@ lua_aegis.bootstrapper.steps = {
         else
             __decrypt_blob, __decrypt_key = ctx.cdn_blob, ctx.cdn_key
         end
-        -- - blob-integrity (2026-07-02): verify the re-keyed body HMAC (server 'si', keyed by         - \\
-        -- - session_envelope_key) BEFORE decrypt. AK1's own checksum is unkeyed → a relay/MITM could   - \\
-        -- - tamper the ciphertext; this HMAC rode in the authenticated /start envelope. verify-if-      - \\
-        -- - present so an older server (no 'si') still works. reblob (format-2) path only.             - \\
-        if ctx.reblob and ctx.reblob_sig and stdlib.type(ctx.session_envelope_key) == 'string' then
-            local __blob_mac = lua_aegis.hmac_sha256.hex(ctx.session_envelope_key, ctx.reblob)
-            if not lua_aegis.hmac_sha256.eq_ct(__blob_mac, ctx.reblob_sig) then
-                lua_aegis.dev.log('cdn', 'FATAL: reblob integrity HMAC mismatch (tampered body)')
+        -- - Only an out-of-envelope trailer needs a separate proof. New servers carry both a digest - \\
+        -- - and a legacy session-keyed HMAC in the authenticated head. Prefer native SHA, then native - \\
+        -- - HMAC, then one-pass pure-Lua SHA; an HMAC-only legacy head remains rolling-compatible.    - \\
+        if ctx.reblob and ctx.reblob_is_trailer then
+            local __has_digest = stdlib.type(ctx.reblob_sig) == 'string'
+            local __has_hmac   = stdlib.type(ctx.reblob_legacy_sig) == 'string'
+                and stdlib.type(ctx.session_envelope_key) == 'string'
+            if not __has_digest and not __has_hmac then
+                lua_aegis.dev.log('cdn', 'FATAL: trailer integrity proof missing')
+                __sealed_kick_by_key('script_load_failed')
+                return false
+            end
+
+            local __use_hmac = __has_hmac and (
+                not __has_digest
+                or (not lua_aegis.hmac_sha256.digest_is_native()
+                    and lua_aegis.hmac_sha256.hmac_is_native_for(ctx.session_envelope_key))
+            )
+            local __actual_proof, __expected_proof, __proof_name
+            if __use_hmac then
+                __actual_proof   = lua_aegis.hmac_sha256.hex(ctx.session_envelope_key, ctx.reblob)
+                __expected_proof = ctx.reblob_legacy_sig
+                __proof_name     = 'HMAC'
+            else
+                __actual_proof   = lua_aegis.hmac_sha256.digest_hex(ctx.reblob)
+                __expected_proof = ctx.reblob_sig
+                __proof_name     = 'digest'
+            end
+            if not lua_aegis.hmac_sha256.eq_ct(__actual_proof, __expected_proof) then
+                lua_aegis.dev.log('cdn', 'FATAL: trailer integrity ' .. __proof_name .. ' mismatch (tampered body)')
                 __sealed_kick_by_key('script_load_failed')
                 return false
             end
         end
-        local __script_source = lua_aegis.ak1.decrypt_b64(__decrypt_blob, __decrypt_key)
-        __ts('blob_decrypt')
+
+        -- - The weave ciphertext already lives inside the authenticated response head. New servers add - \\
+        -- - a session-keyed proof as defense in depth; verify it when present while accepting older     - \\
+        -- - authenticated heads. Prepare the decoder before the script plaintext exists.                 - \\
+        local __uw_fn
+        if ctx.weave_g then
+            if stdlib.type(ctx.session_envelope_key) ~= 'string' or stdlib.type(__rk) ~= 'string' then
+                lua_aegis.dev.log('cdn', 'FATAL: weave key context missing')
+                __sealed_kick_by_key('script_load_failed')
+                return false
+            end
+            if stdlib.type(ctx.weave_g_sig) == 'string' then
+                local __wg_mac = lua_aegis.hmac_sha256.hex(ctx.session_envelope_key, ctx.weave_g)
+                if not lua_aegis.hmac_sha256.eq_ct(__wg_mac, ctx.weave_g_sig) then
+                    lua_aegis.dev.log('cdn', 'FATAL: weave-key integrity HMAC mismatch (tampered)')
+                    __sealed_kick_by_key('script_load_failed')
+                    return false
+                end
+            end
+            local __W = lua_aegis.ak1.decrypt_b64(ctx.weave_g, __rk)
+            if stdlib.type(__W) ~= 'string' or #__W ~= 64 then
+                lua_aegis.dev.log('cdn', 'FATAL: weave-key decrypt failed')
+                __sealed_kick_by_key('script_load_failed')
+                return false
+            end
+            __uw_fn = __build_uw(__W)
+        end
+
+        lua_aegis.dev.section('STEP 4 — loadstring + execute')
+
+        -- - Restore and verify the compiler and decryptor before plaintext exists. Decrypt and loadstring - \\
+        -- - stay adjacent inside __decrypt_and_compile; a second compiler check closes hooks installed  - \\
+        -- - synchronously by a native decoder while the plaintext local exists.                           - \\
+        local function __handle_compiler_failure(__compiler_reason)
+
+            lua_aegis.dev.log('security', 'FATAL compiler integrity: ' .. stdlib.tostring(__compiler_reason))
+            if __is_capability_failure(__compiler_reason) then
+                __sealed_kick_by_key('script_load_failed', 'Your executor could not verify compiler integrity. Please update it or use a supported executor.')
+            else
+                lua_aegis.security.feed_troll_if_loadstring(__compiler_reason)
+                __sealed_kick_by_key('anti_tamper')
+            end
+
+        end
+
+        local function __compiler_ready()
+
+            return __sealed_gated_unhook_loaders()
+
+        end
+
+        local function __decrypt_and_compile(__blob, __key)
+
+            -- - Snapshot before decrypt so no callable boundary exists after plaintext creation. The - \\
+            -- - compiler check and AK1 decode are synchronous, so only a yielding compile advances it. - \\
+            local __frame_t0 = (stdlib.type(__sealed_frame_snapshot) == 'function')
+                and __sealed_frame_snapshot() or nil
+            local __compiler_ok, __compiler_reason = __compiler_ready()
+            if not __compiler_ok then
+                return nil, nil, __frame_t0, nil, 'compiler', __compiler_reason
+            end
+
+            local __source = lua_aegis.ak1.decrypt_b64(__blob, __key)
+            if not __source then
+                return nil, nil, __frame_t0, nil, 'decrypt'
+            end
+
+            local __source_length = #__source
+            __compiler_ok, __compiler_reason = __compiler_ready()
+            if not __compiler_ok then
+                __source = nil
+                return nil, nil, __frame_t0, nil, 'compiler', __compiler_reason
+            end
+            local __fn, __fn_error = stdlib.loadstring(__source)
+            __source = nil
+            return __fn, __fn_error, __frame_t0, __source_length, 'compiled', nil
+
+        end
+
+        local __script_function, __script_function_error, __frame_t0, __script_source_length,
+              __compile_state, __compiler_failure_reason =
+            __decrypt_and_compile(__decrypt_blob, __decrypt_key)
+        if __compile_state == 'compiler' then
+            __handle_compiler_failure(__compiler_failure_reason)
+            return false
+        end
 
         -- - STALE-CACHE FALLBACK: a cached blob that won't decrypt = the build rotated (cdn_key       - \\
         -- - changed) or the file is corrupt. drop it, refetch /pl once, retry. format-1 + cache only;  - \\
         -- - reblob has no cache path. __decrypt_key here is ctx.cdn_key (set above for the non-reblob   - \\
         -- - branch), so the retry decrypts with the fresh session key.                                 - \\
-        if (not __script_source) and ctx.cdn_from_cache and (not ctx.reblob) then
+        if __compile_state == 'decrypt' and ctx.cdn_from_cache and (not ctx.reblob) then
             lua_aegis.dev.log('cdn', 'blob cache STALE (decrypt failed) — refetching /pl')
             lua_aegis.blob_cache.drop(ctx.config.script_uuid)
             local __fresh_blob = lua_aegis.http.get_raw(ctx.cdn_url, ctx.cdn_headers)
             if stdlib.type(__fresh_blob) == 'string' and #__fresh_blob >= 34 then
                 ctx.cdn_blob       = __fresh_blob
                 ctx.cdn_from_cache = false
-                __script_source    = lua_aegis.ak1.decrypt_b64(__fresh_blob, __decrypt_key)
+                __script_function, __script_function_error, __frame_t0, __script_source_length,
+                    __compile_state, __compiler_failure_reason =
+                    __decrypt_and_compile(__fresh_blob, __decrypt_key)
+                if __compile_state == 'compiler' then
+                    __handle_compiler_failure(__compiler_failure_reason)
+                    return false
+                end
             end
         end
 
-        if not __script_source then
+        if __compile_state ~= 'compiled' then
             lua_aegis.dev.log('cdn', 'FATAL: cdn decrypt failed')
             __emit_test('error', 'decrypt', 'cdn decrypt failed')
             __sealed_kick_by_key('script_load_failed')
             return false
         end
-        __emit_test('info', 'execute', 'script decrypted (' .. lua_aegis.stdlib.tostring(#__script_source) .. ' bytes) · executing')
-
-        -- - WARM CACHE: persist the freshly-fetched ciphertext (FFA format-1, network path only) so   - \\
-        -- - the next run skips the /pl download. FFA-gated: only FFA's build-stable cdn_key makes the  - \\
-        -- - cache reliably re-decryptable (non-FFA seed key rotates ~5min → useless writes + wrong-hit - \\
-        -- - risk). deferred off-frame; ciphertext → inert without a live /start (no weaker than wire). - \\
-        if (not ctx.cdn_from_cache) and (not ctx.reblob) and (ctx.is_ffa_mode or ctx.is_cacheable) and stdlib.type(ctx.cdn_blob) == 'string' then
-            local __cache_uuid = ctx.config.script_uuid
-            local __cache_blob = ctx.cdn_blob
-            stdlib.pcall(task.spawn, function()
-                stdlib.pcall(task.wait)
-                lua_aegis.blob_cache.write(__cache_uuid, __cache_blob)
-            end)
-        end
-
-        -- - weave (audit C1.a): decrypt the per-session weave key W (field g) with rk, build the __uw     - \\
-        -- - decoder the wrapper takes as its 2nd vararg. absent g / failed decrypt → nil → loader hands   - \\
-        -- - off the legacy 1-arg form (un-woven scripts unaffected; backward-compat).                     - \\
-        -- - blob-integrity (2026-07-02): verify weave-key W HMAC (server 'gi') before decrypt. same     - \\
-        -- - key (session_envelope_key), verify-if-present. tampered W → wrong decode → kick.            - \\
-        if ctx.weave_g and ctx.weave_g_sig and stdlib.type(ctx.session_envelope_key) == 'string' then
-            local __wg_mac = lua_aegis.hmac_sha256.hex(ctx.session_envelope_key, ctx.weave_g)
-            if not lua_aegis.hmac_sha256.eq_ct(__wg_mac, ctx.weave_g_sig) then
-                lua_aegis.dev.log('cdn', 'FATAL: weave-key integrity HMAC mismatch (tampered)')
-                __sealed_kick_by_key('script_load_failed')
-                return false
-            end
-        end
-        local __uw_fn
-        if ctx.weave_g and __rk then
-            local __W = lua_aegis.ak1.decrypt_b64(ctx.weave_g, __rk)
-            if __W and #__W == 64 then __uw_fn = __build_uw(__W) end
-        end
-
-        -- - destructive defense: kill any loadstring hook before script source touches it - \
-        -- - last line of defense: even if every detection layer missed, the dumper is now broken - \
-        -- - runs for FFA too now; dev_mode still bypasses via gated_unhook_loaders (executor hooks    - \
-        -- - needed for local debugging).                                                               - \
-        __sealed_gated_unhook_loaders()
-
-        -- - execute decrypted script — pass cdn_key as proof token, 7-layer wrapper validates it - \
-        lua_aegis.dev.section('STEP 4 — loadstring + execute')
-        -- - capture frame counter RIGHT before loadstring so the measured window is loadstring only  - \\
-        -- - (≈0 frames); decrypt + the full-GC below are excluded. a deliberate yield-dump still      - \\
-        -- - burns many frames, so detection survives.                                                 - \\
-        local __frame_t0 = (stdlib.type(__sealed_frame_snapshot) == 'function')
-            and __sealed_frame_snapshot() or nil
-        local __script_function, __script_function_error = stdlib.loadstring(__script_source)
-        __ts('loadstring')
+        __ts('decrypt_loadstring')
 
         -- - frame-gap check (runs BEFORE the GC sweep). tolerance >4 absorbs one legit stalled frame; - \\
         -- - a deliberate cross-coroutine yield mid-loadstring burns many more. dev_mode/FFA skip via   - \\
@@ -5340,16 +5646,6 @@ lua_aegis.bootstrapper.steps = {
                 return false
             end
         end
-
-        -- - wipe plaintext source: drop the ref now (immediately collectible); DEFER the full GC to a - \\
-        -- - side thread (task.wait → next frame) so the 50-200ms collect doesn't hitch this frame. the - \\
-        -- - the frame-gap scan that guards the plaintext ran BEFORE decrypt (getgc dump-scan removed),  - \\
-        -- - frame delay is safe. bytecode stays newcclosure-wrapped. no scheduler → collect sync.       - \\
-        __script_source = nil
-        stdlib.pcall(task.spawn, function()
-            stdlib.pcall(task.wait)
-            stdlib.pcall(collectgarbage, 'collect')
-        end)
 
         if stdlib.type(__script_function) ~= 'function' then
             lua_aegis.dev.log('exec', 'FATAL loadstring: ' .. stdlib.tostring(__script_function_error))
@@ -5392,6 +5688,26 @@ lua_aegis.bootstrapper.steps = {
         -- - setstackhidden the user chunk (FP-safe in-place): hides its frame from callstack loggers.   - \\
         -- - does NOT affect error surfacing — errors propagate naturally via the task.spawn handoff below. - \\
         if stdlib.type(__sealed_setstackhidden) == 'function' then stdlib.pcall(__sealed_setstackhidden, __script_function, true) end
+
+        __emit_test('info', 'execute', 'script compiled (' .. lua_aegis.stdlib.tostring(__script_source_length) .. ' bytes) · executing')
+
+        -- - WARM CACHE: persist freshly-fetched ciphertext only after plaintext is gone and the compiled - \\
+        -- - chunk is newcclosure-wrapped. FFA format-1 uses a build-stable key; other modes stay gated.   - \\
+        if (not ctx.cdn_from_cache) and (not ctx.reblob) and (ctx.is_ffa_mode or ctx.is_cacheable) and stdlib.type(ctx.cdn_blob) == 'string' then
+            local __cache_uuid = ctx.config.script_uuid
+            local __cache_blob = ctx.cdn_blob
+            stdlib.pcall(task.spawn, function()
+                stdlib.pcall(task.wait)
+                lua_aegis.blob_cache.write(__cache_uuid, __cache_blob)
+            end)
+        end
+
+        -- - The plaintext local was cleared inside __decrypt_and_compile. Defer collection off-frame - \\
+        -- - after wrapping the compiled chunk so garbage collection cannot hitch the execution frame. - \\
+        stdlib.pcall(task.spawn, function()
+            stdlib.pcall(task.wait)
+            stdlib.pcall(collectgarbage, 'collect')
+        end)
 
         lua_aegis.dev.log('exec', 'loadstring compiled OK, calling with cdn_key as proof token')
 
@@ -6072,15 +6388,19 @@ lua_aegis.bootstrapper.run = function()
     -- - kick off the region probe ASAP so its yield overlaps the whole pipeline (see __start_region_probe). - \\
     __start_region_probe()
 
-    -- - resume mode (LGS_ExecOnRejoin): a queued teleport stub set the bare global __lgs_tsk = {rt,k}  - \\
-    -- - before re-running the loader. read it WITHOUT getgenv (bare global = _ENV access), then clear  - \\
-    -- - it immediately (hygiene + anti-replay). absent → normal fresh run.                              - \\
+    -- - resume mode (LGS_ExecOnRejoin): a queued teleport stub sets {rt,k,f2?}. The optional format - \\
+    -- - hint lets format-1 overlap /pl with /rs while format-2 avoids the unused fetch. Read the bare - \\
+    -- - global without getgenv, then clear it immediately for hygiene and anti-replay.                  - \\
     local __resume
     do
         local __ok, __v = ctx.stdlib.pcall(function() return __lgs_tsk end)
         if __ok and ctx.stdlib.type(__v) == 'table'
             and ctx.stdlib.type(__v.rt) == 'string' and ctx.stdlib.type(__v.k) == 'string' then
-            __resume = { rt = __v.rt, k = __v.k }
+            __resume = {
+                rt = __v.rt,
+                k  = __v.k,
+                f2 = ctx.stdlib.type(__v.f2) == 'boolean' and __v.f2 or nil,
+            }
         end
         ctx.stdlib.pcall(function() __lgs_tsk = nil end)
     end
@@ -6175,20 +6495,35 @@ lua_aegis.bootstrapper.run = function()
     end
     __emit_test('info', 'flow', 'node sync done · base=' .. ctx.stdlib.tostring(__resolved_base_url))
 
-    if not __sealed_cdn_preload(ctx)        then return end
-    __emit_test('info', 'flow', 'cdn preload fetched')
+    local __preload_started = false
+    local function __start_preload()
+
+        if __preload_started then return true end
+        if not __sealed_cdn_preload(ctx) then return false end
+        __preload_started = true
+        __emit_test('info', 'flow', 'cdn preload fetched')
+        return true
+
+    end
 
     if __resume then
         -- - try to resume the same session. __auth_resume KICKs internally on ! Undefined (hwid       - \\
         -- - mismatch, never returns); returns true on success, false on a benign fallback → run the    - \\
-        -- - normal fresh /init+/start path (fresh session, exec +1) so the script still launches.      - \\
+        -- - normal fresh /init+/start path. Known format-1 (and legacy no-hint) starts /pl first so     - \\
+        -- - its RTT overlaps /rs; known format-2 skips the unused fetch. A changed server-side format   - \\
+        -- - is corrected after /rs from the actual presence of ctx.reblob.                               - \\
+        if __resume.f2 ~= true and not __start_preload() then return end
         if not __sealed_auth_resume(ctx) then
             __emit_test('info', 'flow', 'resume fallback → fresh auth')
+            if not __start_preload()                then return end
             if not __sealed_auth_init(ctx)          then return end
             if not __sealed_build_session_info(ctx) then return end
             if not __sealed_auth_start(ctx)         then return end
+        elseif not ctx.reblob then
+            if not __start_preload()                then return end
         end
     else
+        if not __start_preload()                then return end
         if not __sealed_auth_init(ctx)          then return end
         if not __sealed_build_session_info(ctx) then return end
         if not __sealed_auth_start(ctx)         then return end

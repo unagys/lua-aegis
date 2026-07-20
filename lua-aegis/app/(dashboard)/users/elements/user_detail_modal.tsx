@@ -42,6 +42,7 @@ import { DiscordAvatarImage }    from '@/components/discord_avatar'
 import { UserStatusBadge }       from './user_status_badge'
 import { SessionShutdownModal }  from './session_shutdown_modal'
 import { SessionMessageModal }   from './session_message_modal'
+import { useWorkspace }          from '@/components/layout/workspace_provider'
 
 // !!! TYPES !!! \\
 
@@ -210,6 +211,9 @@ export interface UserDetailModalProps {
  */
 export function UserDetailModal({ state, user, set_user, set_users }: UserDetailModalProps) {
 
+  const { can } = useWorkspace()
+  const can_manage_users = can('users_manage')
+
   // - discord profile fetch (avatar + banner) - \\
   const [view_dc_profile, set_view_dc_profile] = useState<discord_profile | null>(null)
   const [view_dc_loading, set_view_dc_loading] = useState(false)
@@ -220,9 +224,9 @@ export function UserDetailModal({ state, user, set_user, set_users }: UserDetail
   const [view_sessions_loading, set_view_sessions_loading] = useState(false)
   const [view_sessions_acting,  set_view_sessions_acting]  = useState<Record<string, 'shutdown' | 'message' | null>>({})
 
-  // - fresh user row dari /users/{id} (parallel ke /sessions). nyediain `roblox_uids` array buat       - \\
-  // - field "Roblox Accounts" yang sebelumnya stuck di 0 karena baca dari stale page-list cache.       - \\
-  // - cuma field yang DASHBOARD butuh — bukan mirror full user_row.                                    - \\
+  // - fresh user row from /users/{id}, loaded beside /sessions. it supplies `roblox_uids` for the   - \\
+  // - Roblox Accounts field instead of relying on a stale page-list cache. only dashboard fields   - \\
+  // - belong in this local shape.                                                                     - \\
   const [view_user_data, set_view_user_data] = useState<{ roblox_uids?: string[] } | null>(null)
 
   // - which session a child modal is targeting; cleared when neither modal is open - \\
@@ -281,8 +285,7 @@ export function UserDetailModal({ state, user, set_user, set_users }: UserDetail
           .catch(() => {})
       : Promise.resolve()
 
-    // - parallel: fetch fresh user row (no cache layer) to get roblox_uids buat field "Roblox Accounts" - \\
-    // - di Activity tab. handle_user_get_by_identifier return user_data dengan kolom DB-nya as-is.      - \\
+    // - fetch the uncached user row in parallel for the Activity tab Roblox Accounts field. - \\
     void csrf_fetch(`/api/v3/projects/${user.project_uuid}/users/${user.id}`)
       .then(async res => {
         if (!res.ok) return
@@ -291,7 +294,7 @@ export function UserDetailModal({ state, user, set_user, set_users }: UserDetail
           set_view_user_data({ roblox_uids: json.data.user_data.roblox_uids ?? [] })
         }
       })
-      .catch(() => { /* silent — fallback ke user.total_roblox_accounts di render */ })
+      .catch(() => { /* silent — rendering falls back to user.total_roblox_accounts */ })
 
     const __sess_promise = csrf_fetch(`/api/v3/projects/${user.project_uuid}/users/${user.id}/sessions`)
       .then(async res => {
@@ -412,7 +415,7 @@ export function UserDetailModal({ state, user, set_user, set_users }: UserDetail
     <>
       {/* - confirm + compose modals — own their form state, handlers, and API calls. - */}
       {/* - parent passes the overlay state, which session is being targeted, and shared setters. - */}
-      {user && (
+      {user && can_manage_users && (
         <>
           <SessionShutdownModal
             state       ={shutdown_state}
@@ -565,7 +568,7 @@ export function UserDetailModal({ state, user, set_user, set_users }: UserDetail
                   { id: 'overview' as const, label: 'Overview' },
                   { id: 'activity' as const, label: 'Activity' },
                   { id: 'sessions' as const, label: 'Active Sessions' },
-                  { id: 'manage'   as const, label: 'Manage' },
+                  ...(can_manage_users ? [{ id: 'manage' as const, label: 'Manage' }] : []),
                 ]).map(({ id, label }) => (
                   <button
                     key      ={id}
@@ -746,7 +749,7 @@ export function UserDetailModal({ state, user, set_user, set_users }: UserDetail
                       <span className="text-[13px] text-foreground/40">Roblox Accounts</span>
                     </div>
                     {/* - source: fresh user_get response (view_user_data.roblox_uids.length) — fallback   - \\ */}
-                    {/* - ke page-list value kalau fresh fetch belum landed. backend writes via v9 auth_   - \\ */}
+                    {/* - use the page-list value until the fresh fetch lands. the backend writes via v9   - \\ */}
                     {/* - start (user_track_roblox_uid).                                                    - \\ */}
                     <span className="text-[13px] text-foreground/75">{view_user_data?.roblox_uids?.length ?? user.total_roblox_accounts}</span>
                   </div>
@@ -898,7 +901,7 @@ export function UserDetailModal({ state, user, set_user, set_users }: UserDetail
 
                                 {/* - actions: message + shutdown — solar icons in Bold (filled) weight - */}
                                 <Table.Cell>
-                                  <div className="flex items-center justify-end gap-1">
+                                  {can_manage_users && <div className="flex items-center justify-end gap-1">
                                     <Button
                                       isIconOnly
                                       size      ="sm"
@@ -925,7 +928,7 @@ export function UserDetailModal({ state, user, set_user, set_users }: UserDetail
                                     >
                                       <Power size={13} color="currentColor" weight="Bold" />
                                     </Button>
-                                  </div>
+                                  </div>}
                                 </Table.Cell>
 
                               </Table.Row>
@@ -940,7 +943,7 @@ export function UserDetailModal({ state, user, set_user, set_users }: UserDetail
               )}
 
               {/* manage: iOS-style grouped settings — note + expire + blacklist + reset HWID */}
-              {view_tab === 'manage' && (
+              {view_tab === 'manage' && can_manage_users && (
                 <div className="flex flex-col">
                 <div className="px-5 pt-4 pb-0 space-y-5">
 

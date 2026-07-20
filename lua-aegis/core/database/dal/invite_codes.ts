@@ -66,6 +66,42 @@ export async function invite_code_create(params: {
 }
 
 /**
+ * @description bulk-insert many invite codes sharing one plan_type / created_by / duration.
+ *   used by the admin bulk-generate flow (resellers). single round-trip insert like
+ *   unused_insert_batch. invite_code has a UNIQUE constraint — a collision throws (astronomically
+ *   unlikely at 16 chars over a 62-char alphabet), same non-retry contract as invite_code_create.
+ * @param {{ invite_codes, plan_type, created_by, duration_days? }} params
+ * @returns {Promise<invite_code_row[]>}
+ */
+export async function invite_code_create_batch(params: {
+  invite_codes : string[]
+  plan_type    : 1 | 2 | 3 | 4
+  created_by   : string
+  duration_days?: number
+}): Promise<invite_code_row[]> {
+
+  const now  = Math.floor(Date.now() / 1000)
+  const rows = params.invite_codes.map(code => ({
+    invite_code  : code,
+    plan_type    : params.plan_type,
+    created_by   : params.created_by,
+    created_at   : now,
+    used         : false,
+    used_by      : null,
+    duration_days: params.duration_days ?? 30,
+  }))
+
+  const { data, error } = await get_supabase()
+    .from('invite_codes')
+    .insert(rows)
+    .select()
+
+  if (error) throw error
+  return data
+
+}
+
+/**
  * @description validate an invite code and return its details without consuming it.
  *   Returns { row_uuid, plan, created_by } if valid, null if not found or already used.
  * @param {string} code - raw code as entered by the user

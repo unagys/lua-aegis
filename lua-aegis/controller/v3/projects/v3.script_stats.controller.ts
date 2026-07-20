@@ -1,35 +1,19 @@
 import { NextRequest, NextResponse }          from 'next/server'
-import * as jose                              from 'jose'
 import * as rate_limit                        from '@core/security/rateLimit'
 import * as middleware                        from '@core/security/requestGuard'
 import * as models                            from '@/models'
 import { __rl_api_public }                   from '@/lib/constants'
-import * as env                               from '@/lib/env'
 import * as projects                          from '@core/database/dal/projects'
 import { session_active_count_by_script }    from '@core/database/dal/sessions'
 import { activity_exec_count_by_script,
          activity_exec_count_24h_by_script } from '@core/database/dal/activity'
 import { make_endpoint_cache }                from '@core/cache/_simple_endpoint_cache'
+import { require_project_permission }         from '@core/security/workspace_access'
+import { workspace_error_response }           from '@/controller/v3/workspaces/v3.workspace_helpers'
 
 // - short TTL (15s) · active_sessions changes second-to-second when players join/leave. 15s cap on   - \\
 // - staleness still gives a 10× DB load reduction on dashboards polling every 1-2s.                    - \\
 const __script_stats_cache = make_endpoint_cache('projects:script_stats', 15)
-
-// - shared session verify - \\
-async function verify_session(req: NextRequest): Promise<string | null> {
-
-  const token = req.cookies.get('__atmc__sess__')?.value
-  if (!token) return null
-
-  try {
-    const secret      = new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
-    const { payload } = await jose.jwtVerify(token, secret, { algorithms: ['HS256'] })
-    return payload.sub as string
-  } catch {
-    return null
-  }
-
-}
 
 /**
  * @description GET /api/v3/projects/:project_uuid/scripts/:script_uuid/stats
@@ -52,12 +36,14 @@ export async function handle_script_stats(
     return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })
   }
 
-  const owner_id = await verify_session(req)
-  if (!owner_id) {
-    return NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
-  }
-
   const { project_uuid, script_uuid } = params
+  let access
+  try {
+    access = await require_project_permission(req, project_uuid, 'analytics_view')
+  } catch (error) {
+    return workspace_error_response(error, hdrs)
+  }
+  const owner_id  = access.context.owner_id
   const __cache_id = `${owner_id}:${project_uuid}:${script_uuid}`
 
   // !!! cache lookup · key includes owner_id to enforce per-owner scoping !!! \\
@@ -70,10 +56,7 @@ export async function handle_script_stats(
   }
 
   // - verify ownership - \\
-  const project = await projects.project_by_id(project_uuid, owner_id).catch(() => null)
-  if (!project) {
-    return NextResponse.json(models.err_response('Project not found', 'NOT_FOUND'), { status: 404, headers: hdrs })
-  }
+  const project = access.project
 
   const script_belongs = project.scripts?.some((s: { id: string }) => s.id === script_uuid)
   if (!script_belongs) {

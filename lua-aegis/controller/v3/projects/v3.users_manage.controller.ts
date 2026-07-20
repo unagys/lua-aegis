@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse }    from 'next/server'
 import { z }                            from 'zod'
-import * as jose                        from 'jose'
 import * as rate_limit                  from '@core/security/rateLimit'
 import * as middleware                  from '@core/security/requestGuard'
 import * as models                      from '@/models'
@@ -17,7 +16,8 @@ import { __rl_api_public,
          __key_length,
          __key_alphabet,
          __unused_keys_per_account_cap } from '@/lib/constants'
-import * as env                         from '@/lib/env'
+import { require_project_permission }   from '@core/security/workspace_access'
+import { workspace_error_response }     from '@/controller/v3/workspaces/v3.workspace_helpers'
 
 // !!! SHARED HELPERS !!! \\
 
@@ -32,26 +32,6 @@ function gen_key(): string {
 
   const arr = crypto.getRandomValues(new Uint8Array(__key_length))
   return Array.from(arr).map(b => __key_alphabet[b % __key_alphabet.length]).join('')
-
-}
-
-/**
- * @description verify session cookie and return owner_id (sub claim) or null
- * @param {NextRequest} req
- * @returns {Promise<string | null>}
- */
-async function verify_session(req: NextRequest): Promise<string | null> {
-
-  const token = req.cookies.get('__atmc__sess__')?.value
-  if (!token) return null
-
-  try {
-    const secret      = new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
-    const { payload } = await jose.jwtVerify(token, secret, { algorithms: ['HS256'] })
-    return payload.sub as string
-  } catch {
-    return null
-  }
 
 }
 
@@ -88,15 +68,14 @@ async function __gate(
     return { ok: false, response: NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs }) }
   }
 
-  const owner_id = await verify_session(req)
-  if (!owner_id) {
-    return { ok: false, response: NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401, headers: hdrs }) }
+  let access
+  try {
+    access = await require_project_permission(req, project_uuid, 'keys_manage')
+  } catch (error) {
+    return { ok: false, response: workspace_error_response(error, hdrs) }
   }
-
-  const project = await projects.project_by_id(project_uuid, owner_id).catch(() => null)
-  if (!project) {
-    return { ok: false, response: NextResponse.json(models.err_response('Project not found', 'NOT_FOUND'), { status: 404, headers: hdrs }) }
-  }
+  const project  = access.project
+  const owner_id = access.context.owner_id
 
   return { ok: true, owner_id, project, hdrs }
 
@@ -125,7 +104,7 @@ export async function handle_mass_generate(
 
   // - dual-auth: dashboard cookie OR Bearer api_key (the user bot's /bulk_key). other __gate handlers - \\
   // - stay cookie-only. owner + project ownership are gated exactly as __gate does.                    - \\
-  const auth = await accept_either_auth(req, 'mass_gen')
+  const auth = await accept_either_auth(req, 'mass_gen', { permission: 'keys_manage', project_id: params.project_uuid })
   if (!auth.ok) return auth.response
   const owner_id = auth.account_id
   const hdrs     = auth.hdrs

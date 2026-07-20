@@ -62,7 +62,7 @@ interface discord_guild_option {
   guild_id      : string
   guild_name    : string
   guild_icon_url: string | null
-  status        : 'bound' | 'conflict'
+  status        : 'bound' | 'conflict' | 'unbound'
 }
 
 // !!! OPTIONS — local to the modal !!! \\

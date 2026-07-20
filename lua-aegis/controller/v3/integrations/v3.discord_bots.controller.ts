@@ -1,11 +1,9 @@
 import { NextRequest, NextResponse }          from 'next/server'
 import { createHash }                         from 'node:crypto'
 import { discord_guild_icon_url }             from '@/lib/discord_avatar'
-import * as jose                              from 'jose'
 import * as rate_limit                        from '@core/security/rateLimit'
 import * as middleware                        from '@core/security/requestGuard'
 import * as models                            from '@/models'
-import * as env                               from '@/lib/env'
 import { __rl_api_public }                    from '@/lib/constants'
 import { bot_guild_configs_by_account,
          bot_guild_configs_by_guild_ids,
@@ -14,6 +12,9 @@ import { bot_guild_configs_by_account,
 import { account_by_id }                       from '@core/database/dal/accounts'
 import { get_valid_user_token }                from '@core/integrations/discord_user_token'
 import { encrypt_discord_token }              from '@core/security/discord_token_cipher'
+import { require_account_scope_permission,
+         workspace_has_permission }           from '@core/security/workspace_access'
+import { workspace_error_response }           from '@/controller/v3/workspaces/v3.workspace_helpers'
 
 // - dashboard-facing: list Discord guilds where user + lua-aegis-user-bot share access. detection - \\
 // - is OAuth-driven (scope=guilds), not DB-driven — we INTERSECT user's guilds with the bot's      - \\
@@ -257,7 +258,7 @@ interface bot_entry {
   guild_id      : string
   guild_name    : string
   guild_icon_url: string | null
-  status        : 'bound' | 'conflict'
+  status        : 'bound' | 'conflict' | 'unbound'
   project_uuid  : string | null
   panel_set     : boolean
   connected_at  : string | null
@@ -281,20 +282,14 @@ export async function handle_discord_bots(req: NextRequest): Promise<NextRespons
     return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })
   }
 
-  // - resolve account from session cookie - \\
-  const token = req.cookies.get('__atmc__sess__')?.value
-  if (!token) {
-    return NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
-  }
-
-  let account_id: string
+  let context: models.workspace_context
   try {
-    const secret      = new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
-    const { payload } = await jose.jwtVerify(token, secret, { algorithms: ['HS256'] })
-    account_id        = payload.sub as string
-  } catch {
-    return NextResponse.json(models.err_response('Invalid session', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
+    context = await require_account_scope_permission(req, 'integrations_view')
+  } catch (error) {
+    return workspace_error_response(error, hdrs)
   }
+  const account_id = context.owner_id
+  const can_manage = workspace_has_permission(context, 'integrations_manage')
 
   // - the "Add to Discord" invite URL needs the USER-BOT's client_id (the bot we actually invite), - \\
   // - NOT DISCORD_CLIENT_ID which is the dashboard's OAuth auth app. confusing these causes Discord  - \\
@@ -387,11 +382,11 @@ export async function handle_discord_bots(req: NextRequest): Promise<NextRespons
   const conflict_map = new Map(conflict_rows.map(r => [r.guild_id, r]))
 
   // - auto-bind: guilds where user is admin + bot present + no existing row at all - \\
-  const to_bind = shared.filter(g => {
+  const to_bind = can_manage ? shared.filter(g => {
     if (existing_for_user.has(g.id))             return false   // - already bound to this account - \\
     const other = conflict_map.get(g.id) ?? null
     return other == null                                       // - bind only when truly unbound - \\
-  })
+  }) : []
 
   await Promise.all(
     to_bind.map(g => __auto_bind(g.id, account_id, account.api_key!).catch(e => {
@@ -421,7 +416,7 @@ export async function handle_discord_bots(req: NextRequest): Promise<NextRespons
       guild_id      : g.id,
       guild_name    : g.name,
       guild_icon_url: icon_url,
-      status        : conflict ? 'conflict' : 'bound',
+      status        : conflict ? 'conflict' : my_row ? 'bound' : 'unbound',
       project_uuid  : my_row?.project_uuid ?? null,
       panel_set     : my_row?.panel_channel_id != null && my_row?.panel_message_id != null,
       connected_at  : my_row?.created_at ?? null,

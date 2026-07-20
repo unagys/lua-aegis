@@ -38,6 +38,7 @@ import { Input }               from '@hui-component/input'
 import { ProgressCircle }      from '@hui-component/progress'
 import { useSession }           from '@/components/layout/layout_components'
 import { usePreviewSeed }       from '@/components/marketing/preview_seed'
+import { useWorkspace }         from '@/components/layout/workspace_provider'
 import { EditRewardModal }      from '@/app/(dashboard)/rewards/elements/edit_reward_modal'
 import { CreateCheckpointModal,
          EditCheckpointModal }  from '@/app/(dashboard)/rewards/elements/edit_checkpoint_modal'
@@ -531,6 +532,8 @@ function RewardsSkeleton() {
  * @returns {JSX.Element}
  */
 export default function RewardsPage() {
+  const { can } = useWorkspace()
+  const can_manage_rewards = can('rewards_manage')
   // - marketing hero preview seed (null in the real app); drives the no-flicker initial loading below. - \\
   const __preview_seed = usePreviewSeed()
   const [bar_period,      set_bar_period]      = useState<'7d' | '14d' | '30d'>('14d')
@@ -814,7 +817,7 @@ export default function RewardsPage() {
                 <Tabs.ListContainer>
                   <Tabs.List
                     aria-label="Period"
-                    className="w-fit *:h-6 *:w-fit *:px-3 *:text-sm *:font-normal *:data-[selected=true]:text-accent-foreground"
+                    className="w-fit overflow-hidden *:h-6 *:w-fit *:px-3 *:text-sm *:font-normal *:data-[selected=true]:text-accent-foreground"
                   >
                     <Tabs.Tab id="7d">7d<Tabs.Indicator className="bg-accent" /></Tabs.Tab>
                     <Tabs.Tab id="14d">14d<Tabs.Indicator className="bg-accent" /></Tabs.Tab>
@@ -1079,7 +1082,7 @@ export default function RewardsPage() {
                     <span className="text-[11px] text-foreground/35 tabular-nums">
                       {rw_checkpoints.length} / {__cp_cap === Infinity ? '∞' : __cp_cap}
                     </span>
-                    <Button
+                    {can_manage_rewards && <Button
                       variant   ="primary"
                       size      ="sm"
                       isDisabled={__at_cap}
@@ -1090,8 +1093,8 @@ export default function RewardsPage() {
                     >
                       <span className="text-xl leading-none font-light">+</span>
                       Checkpoint
-                    </Button>
-                    <Dropdown>
+                    </Button>}
+                    {can_manage_rewards && <Dropdown>
                       <Button isIconOnly variant="ghost" size="sm" aria-label="Reward actions">
                         <svg width="15" height="15" viewBox="0 0 15 15" fill="none">
                           <circle cx="3"   cy="7.5" r="1.3" fill="currentColor" opacity="0.45" />
@@ -1105,7 +1108,7 @@ export default function RewardsPage() {
                           <Dropdown.Item id="delete" textValue="Delete Reward" variant="danger" onAction={() => { set_del_rw(rw); del_rw_state.open() }}><Label>Delete Reward</Label></Dropdown.Item>
                         </Dropdown.Menu>
                       </Dropdown.Popover>
-                    </Dropdown>
+                    </Dropdown>}
                   </div>
                 </div>
               </Card.Header>
@@ -1194,7 +1197,7 @@ export default function RewardsPage() {
                                     size     ="sm"
                                     variant  ="secondary"
                                     aria-label="Move up"
-                                    isDisabled={i === 0}
+                                    isDisabled={!can_manage_rewards || i === 0}
                                     onPress  ={() => move_cp(cp.id, 'up')}
                                   >
                                     <AltArrowUp size={13} color="currentColor" />
@@ -1204,7 +1207,7 @@ export default function RewardsPage() {
                                     size     ="sm"
                                     variant  ="secondary"
                                     aria-label="Move down"
-                                    isDisabled={i === rw_checkpoints.length - 1}
+                                    isDisabled={!can_manage_rewards || i === rw_checkpoints.length - 1}
                                     onPress  ={() => move_cp(cp.id, 'down')}
                                   >
                                     <AltArrowDown size={13} color="currentColor" />
@@ -1214,7 +1217,7 @@ export default function RewardsPage() {
 
                               {/* - edit + delete - */}
                               <Table.Cell>
-                                <div className="flex items-center justify-end gap-1.5">
+                                {can_manage_rewards && <div className="flex items-center justify-end gap-1.5">
                                   <Button
                                     size     ="sm"
                                     variant  ="primary"
@@ -1233,7 +1236,7 @@ export default function RewardsPage() {
                                     <TrashBinTrash size={12} color="currentColor" />
                                     Delete
                                   </Button>
-                                </div>
+                                </div>}
                               </Table.Cell>
 
                             </Table.Row>
@@ -1269,7 +1272,7 @@ export default function RewardsPage() {
       </div>
 
       {/* - create reward button - */}
-      <div className="flex flex-col items-center gap-1.5 pt-2">
+      {can_manage_rewards && <div className="flex flex-col items-center gap-1.5 pt-2">
         <Button
           variant="primary"
           size   ="md"
@@ -1282,7 +1285,7 @@ export default function RewardsPage() {
           <AddCircle size={15} color="currentColor" />
           Create Reward
         </Button>
-      </div>
+      </div>}
 
       </>)}
 

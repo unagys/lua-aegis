@@ -188,9 +188,8 @@ export async function handle_auth_start(req: NextRequest, params: { session: str
     // - persist per-session context (executor, uid, place_id, device, region) into sessions.metadata. - \\
     // - so the dashboard can show real values instead of falling back to users.last_executor.          - \\
     // - ws_token MUST be persisted BEFORE the response returns: the loader receives ws_token in the    - \\
-    // - response and immediately attempts WS upgrade; if the metadata write hasn't landed yet the      - \\
-    // - upgrade handler reads `ws_token = null` and rejects with 403. await on the critical metadata   - \\
-    // - write; activity_log_event below stays fire-and-forget because it doesn't gate any other call.   - \\
+    // - response and immediately attempts WS upgrade; if the metadata write has not landed yet the    - \\
+    // - upgrade handler reads `ws_token = null` and rejects with 403. await the critical write.        - \\
     try {
       await session_store.session_set_metadata(session_id, updated_ffa.project_id, {
         executor: __executor_ffa,
@@ -202,27 +201,30 @@ export async function handle_auth_start(req: NextRequest, params: { session: str
       })
     } catch { /* non-fatal: WS just won't upgrade — loader falls back to HTTP heartbeat */ }
 
-    // - record successful ffa execution - \\
-    void activity_dal.activity_log_event({
-      project_id: updated_ffa.project_id,
-      script_id : updated_ffa.script_uuid,
-      user_id   : null,
-      key_id    : null,
-      hwid_hash : updated_ffa.hwid,
-      ip_hash   : ip_hash_ffa,
-      executor  : __executor_ffa,
-      device    : typeof session_info_ffa?.device === 'string' ? session_info_ffa.device : null,
-      region    : typeof session_info_ffa?.region === 'string' ? session_info_ffa.region : null,
-      place_id  : session_info_ffa?.pid != null ? String(session_info_ffa.pid) : null,
-      metadata  : {
-        session_id,
-        ffa: true,
-        uid: session_info_ffa?.uid ?? null,
-      },
-    })
-
-    // - back LGS_ScriptExecutions macro (v8 mirror). fire-and-forget. - \\
-    void projects_dal.script_increment_total_executions(updated_ffa.script_uuid)
+    // - record successful ffa execution — metrics are non-fatal, never kick on a stats-write fail - \\
+    if (updated_ffa.project_id && updated_ffa.script_uuid) {
+      try {
+        await activity_dal.activity_log_event({
+          execution_key: `v8:${session_id}`,
+          project_id: updated_ffa.project_id,
+          script_id : updated_ffa.script_uuid,
+          user_id   : null,
+          hwid_hash : updated_ffa.hwid,
+          ip_hash   : ip_hash_ffa,
+          executor  : __executor_ffa,
+          device    : typeof session_info_ffa?.device === 'string' ? session_info_ffa.device : null,
+          region    : typeof session_info_ffa?.region === 'string' ? session_info_ffa.region : null,
+          place_id  : session_info_ffa?.pid != null ? String(session_info_ffa.pid) : null,
+          metadata  : {
+            session_id,
+            ffa: true,
+            uid: session_info_ffa?.uid ?? null,
+          },
+        })
+      } catch (error) {
+        console.log('[ - V8_START - ] execution metrics failed (non-fatal):', (error as Error).message)
+      }
+    }
 
     // - fire exec webhook — fire-and-forget, never blocks response - \\
     if (updated_ffa.project_id) {
@@ -364,20 +366,7 @@ export async function handle_auth_start(req: NextRequest, params: { session: str
     }
   }
 
-  // - back LGS_ScriptExecutions macro (v8 mirror, whitelist branch). fire-and-forget. - \\
-  void projects_dal.script_increment_total_executions(updated.script_uuid)
-
-  // - bump users.total_execs + last_seen_at; non-fatal so logging never blocks exec - \\
   if (updated.user_id) {
-    void users_dal.user_increment_exec(updated.user_id)
-
-    // - stamp last_executor / last_place_id on the users row from this exec's session_info. - \\
-    // - the increment RPC doesn't touch these columns; without this call they stay NULL.    - \\
-    void users_dal.user_set_last_exec(updated.user_id, {
-      executor: typeof session_info?.executor === 'string' ? session_info.executor : null,
-      place_id: session_info?.pid != null ? String(session_info.pid) : null,
-    })
-
     // - lifetime distinct-Roblox-account registry. survives sessions/activity retention so the - \\
     // - dashboard's total_roblox_accounts doesn't regress when older rows get purged.            - \\
     const __rbx_uid = session_info?.uid != null ? String(session_info.uid) : ''
@@ -387,9 +376,8 @@ export async function handle_auth_start(req: NextRequest, params: { session: str
   // - persist per-session context (executor, uid, place_id, device, region) into sessions.metadata. - \\
   // - so the dashboard can show real values instead of falling back to users.last_executor.          - \\
   // - ws_token MUST be persisted BEFORE the response returns: the loader receives ws_token in the    - \\
-  // - response and immediately attempts WS upgrade; if the metadata write hasn't landed yet the      - \\
-  // - upgrade handler reads `ws_token = null` and rejects with 403. await on the critical metadata   - \\
-  // - write; activity_log_event below stays fire-and-forget because it doesn't gate any other call.   - \\
+  // - response and immediately attempts WS upgrade; if the metadata write has not landed yet the    - \\
+  // - upgrade handler reads `ws_token = null` and rejects with 403. await the critical write.        - \\
   try {
     await session_store.session_set_metadata(session_id, updated.project_id, {
       executor: typeof session_info?.executor === 'string' ? session_info.executor : null,
@@ -401,28 +389,35 @@ export async function handle_auth_start(req: NextRequest, params: { session: str
     })
   } catch { /* non-fatal: WS just won't upgrade — loader falls back to HTTP heartbeat */ }
 
-  // - record successful execution — session passed all checks, script will now run - \\
-  void activity_dal.activity_log_event({
-    project_id: updated.project_id,
-    script_id : updated.script_uuid,
-    user_id   : updated.user_id,
-    key_id    : updated.key_id,
-    hwid_hash : updated.hwid,
-    ip_hash,
-    executor  : typeof session_info?.executor === 'string' ? session_info.executor : null,
-    device    : typeof session_info?.device   === 'string' ? session_info.device   : null,
-    region    : typeof session_info?.region   === 'string' ? session_info.region   : null,
-    place_id  : session_info?.pid != null ? String(session_info.pid) : null,
-    metadata  : {
-      session_id,
-      uid: session_info?.uid ?? null,
-    },
-  })
+  // - record successful execution — metrics are a stats write, NOT auth. never fail the response - \\
+  // - on a DB blip; record best-effort and keep serving the script.                              - \\
+  let __execution_metrics: Awaited<ReturnType<typeof activity_dal.activity_log_event>> | null = null
+  if (updated.project_id && updated.script_uuid) {
+    try {
+      __execution_metrics = await activity_dal.activity_log_event({
+        execution_key: `v8:${session_id}`,
+        project_id: updated.project_id,
+        script_id : updated.script_uuid,
+        user_id   : updated.user_id,
+        hwid_hash : updated.hwid,
+        ip_hash,
+        executor  : typeof session_info?.executor === 'string' ? session_info.executor : null,
+        device    : typeof session_info?.device   === 'string' ? session_info.device   : null,
+        region    : typeof session_info?.region   === 'string' ? session_info.region   : null,
+        place_id  : session_info?.pid != null ? String(session_info.pid) : null,
+        metadata  : {
+          session_id,
+          uid: session_info?.uid ?? null,
+        },
+      })
+    } catch (error) {
+      console.log('[ - V8_START - ] execution metrics failed (non-fatal):', (error as Error).message)
+    }
+  }
 
   // - whitelisted execution-log webhook (v8 parity with v9). fire-and-forget: 5 DB lookups all run    - \\
   // - off the response path. errors are swallowed — webhooks must never surface to the loader.        - \\
-  // - displayed total_executions = user_row.total_executions + 1: the increment above is fire-and-    - \\
-  // - forget so user_row hasn't been re-read post-increment; +1 reflects this just-fired execution.   - \\
+  // - use the transactional writer result so reset generations and the webhook stay consistent. - \\
   if (updated.user_id && updated.project_id) {
     const __user_id_wl    = updated.user_id
     const __project_id_wl = updated.project_id
@@ -449,7 +444,7 @@ export async function handle_auth_start(req: NextRequest, params: { session: str
           executor           : __executor_wl,
           discord_id         : user_row.discord_id ?? null,
           user_key           : user_row.user_key,
-          total_executions   : user_row.total_executions + 1,
+          total_executions   : __execution_metrics?.user_executions ?? user_row.total_executions ?? 0,
           registered_accounts: account_counts.get(__user_id_wl) ?? 0,
           active_sessions    : active_sessions.length,
           session_id         ,

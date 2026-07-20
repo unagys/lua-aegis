@@ -9,6 +9,8 @@ import type { whitelist_init_response } from '@/models'
 import * as projects_dal             from '@core/database/dal/projects'
 import * as users_dal                from '@core/database/dal/users'
 import * as sessions_dal             from '@core/database/dal/sessions'
+import * as activity_dal             from '@core/database/dal/activity'
+import * as execution_resets_dal     from '@core/database/dal/execution_resets'
 import { resolve_key }               from '@core/auth/key_resolver'
 import { resolve_or_fetch_discord_profile } from '@/controller/v3/discord/v3.discord_user.controller'
 import { __auth_key_len,
@@ -171,6 +173,7 @@ export async function handle_auth_init(req: NextRequest): Promise<NextResponse> 
         session_bytes.map((b, i) => b ^ key_bytes_ffa[i % key_bytes_ffa.length]),
       ).toString('base64url')
 
+      const __script_executions_ffa = await activity_dal.activity_exec_count_by_script(script_row.id)
       const ffa_payload: whitelist_init_response = {
         __status          : 'ok',
         __session_token   : encoded_session,
@@ -195,7 +198,7 @@ export async function handle_auth_init(req: NextRequest): Promise<NextResponse> 
         __user_note        : '',
         __is_whitelisted   : false,
         __total_sessions   : 0,
-        __script_executions: (script_row as { total_executions?: number }).total_executions ?? 0,
+        __script_executions: __script_executions_ffa,
       }
 
       return new NextResponse(ak1.ak1_encrypt(JSON.stringify(ffa_payload), k), {
@@ -327,6 +330,11 @@ export async function handle_auth_init(req: NextRequest): Promise<NextResponse> 
     } catch { /* non-fatal */ }
   }
 
+  const [__effective_user_executions, __effective_script_executions] = await Promise.all([
+    resolved.user_id ? execution_resets_dal.execution_effective_user_count(resolved.user_id).catch(() => key_row.total_exec) : Promise.resolve(0),
+    activity_dal.activity_exec_count_by_script(script_uuid),
+  ])
+
   const payload: whitelist_init_response = {
     __status          : 'ok',
     __session_token   : encoded_session,
@@ -334,7 +342,7 @@ export async function handle_auth_init(req: NextRequest): Promise<NextResponse> 
     __key_label       : key_row.label,
     __key_status      : key_row.status,
     __key_expire      : key_row.key_expire,
-    __total_executions: key_row.total_exec,
+    __total_executions: __effective_user_executions,
     __script_name     : key_row.script_name,
     __script_version  : key_row.script_version,
     __expires_at      : expires_at,
@@ -351,7 +359,7 @@ export async function handle_auth_init(req: NextRequest): Promise<NextResponse> 
     __user_note        : __user_note,
     __is_whitelisted   : resolved.source === 'users',
     __total_sessions   : __total_sessions,
-    __script_executions: (script_row as { total_executions?: number } | null)?.total_executions ?? 0,
+    __script_executions: __effective_script_executions,
   }
 
   // - AK1-encrypt full payload — proprietary cipher; client must decrypt with their key - \\

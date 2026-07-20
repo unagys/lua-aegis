@@ -31,7 +31,7 @@ export async function handle_project_analytics(
 
 ): Promise<NextResponse> {
 
-  const gate = await accept_either_auth(req, 'project_analytics')
+  const gate = await accept_either_auth(req, 'project_analytics', { permission: 'analytics_view', project_id: params.project_uuid })
   if (!gate.ok) return gate.response
   const { account_id, hdrs } = gate
 
@@ -54,17 +54,18 @@ export async function handle_project_analytics(
 
   // !!! cache lookup for the owner-wide overview blob !!! \\
   let __overview: analytics_dal.analytics_overview_result
-  const __cached_ov = await __project_analytics_cache.get(account_id)
+  const __can_cache = gate.via === 'bearer' || gate.workspace?.scope_type === 'account'
+  const __cached_ov = __can_cache ? await __project_analytics_cache.get(account_id) : null
   if (__cached_ov) {
     __overview = __cached_ov as analytics_dal.analytics_overview_result
   } else {
     try {
-      __overview = await analytics_dal.analytics_for_owner(account_id)
+      __overview = await analytics_dal.analytics_for_owner(account_id, gate.workspace?.scope_type === 'projects' ? gate.workspace.project_ids : undefined)
     } catch (e) {
       console.log('[ - PROJECT_ANALYTICS - ]', (e as Error).message)
       return NextResponse.json(models.err_response('Failed to load analytics', 'INTERNAL'), { status: 500, headers: hdrs })
     }
-    await __project_analytics_cache.seed(account_id, __overview)
+    if (__can_cache) await __project_analytics_cache.seed(account_id, __overview)
   }
 
   // - period slicing for daily/exec charts (matches dashboard convention) -\\

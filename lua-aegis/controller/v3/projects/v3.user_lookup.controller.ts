@@ -7,6 +7,7 @@ import { roblox_user_lookup }                                 from '@/controller
 import * as projects                                          from '@core/database/dal/projects'
 import * as users_dal                                         from '@core/database/dal/users'
 import * as sessions_dal                                      from '@core/database/dal/sessions'
+import { execution_effective_user_count }                     from '@core/database/dal/execution_resets'
 import * as outbound                                          from '@core/database/dal/outbound_messages'
 import * as roblox_places                                     from '@core/database/dal/roblox_places'
 import { banned_hwid_remove }                                 from '@core/database/dal/banned_hwids'
@@ -58,7 +59,10 @@ async function __bot_gate(
 
 ): Promise<__ctx_ok | __ctx_err> {
 
-  const gate = await accept_either_auth(req, bucket)
+  const gate = await accept_either_auth(req, bucket, {
+    permission: req.method === 'GET' ? 'users_view' : 'users_manage',
+    project_id: project_uuid,
+  })
   if (!gate.ok) return gate
   const { account_id, hdrs } = gate
 
@@ -634,12 +638,13 @@ export async function handle_user_stats_v3(
   const __now_s    = Math.floor(Date.now() / 1000)
   const __banned   = __user.status === 'banned' || (__user.ban_until != null && __user.ban_until > __now_s)
   const __sessions = await sessions_dal.sessions_active_by_user(__user.id).catch(() => [])
+  const __effective_executions = await execution_effective_user_count(__user.id).catch(() => __user.total_executions)
 
   const __payload = {
     stats: {
       user_id         : __user.id,
       status          : __user.status,
-      total_executions: __user.total_executions,
+      total_executions: __effective_executions,
       total_resets    : __user.total_resets,
       last_seen_at    : __user.last_seen_at  ?? null,
       last_executor   : __user.last_executor ?? null,

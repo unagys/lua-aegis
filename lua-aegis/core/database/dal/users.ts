@@ -947,7 +947,7 @@ export async function user_claim_key(input: {
       discord_username  : input.discord_username  ?? null,
       discord_avatar    : input.discord_avatar    ?? null,
       status            : 'active' satisfies user_status,
-      total_executions  : 1,
+      total_executions  : 0,
       total_resets      : 0,
       key_note          : input.key_note          ?? null,
       key_expire        : input.key_expire        ?? null,

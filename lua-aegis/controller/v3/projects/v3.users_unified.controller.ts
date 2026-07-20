@@ -69,7 +69,10 @@ async function __bot_gate(
 
 ): Promise<__ctx_ok | __ctx_err> {
 
-  const gate = await accept_either_auth(req, bucket)
+  const gate = await accept_either_auth(req, bucket, {
+    permission: req.method === 'GET' ? 'keys_view' : 'keys_manage',
+    project_id: project_uuid,
+  })
   if (!gate.ok) return gate
   const { account_id, hdrs } = gate
 

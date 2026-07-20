@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse }    from 'next/server'
 import { z }                            from 'zod'
-import * as jose                        from 'jose'
 import * as rate_limit                  from '@core/security/rateLimit'
 import * as middleware                  from '@core/security/requestGuard'
 import * as models                      from '@/models'
@@ -17,32 +16,13 @@ import * as ws_registry                  from '@core/realtime/ws_registry'
 import { proj_users_cache_invalidate }  from '@core/cache/projects_users_cache'
 import { account_details_cache_invalidate } from '@core/cache/account_details_cache'
 import { __rl_api_public }              from '@/lib/constants'
-import * as env                         from '@/lib/env'
+import { require_project_permission }   from '@core/security/workspace_access'
+import { workspace_error_response }     from '@/controller/v3/workspaces/v3.workspace_helpers'
 
 // - per-user action endpoints (delete, edit, reset-hwid) — scoped by (project_uuid, user_id). - \\
 // - all routes auth via session cookie and verify project ownership before mutation.            - \\
 
 // !!! SHARED HELPERS !!! \\
-
-/**
- * @description verify session cookie and return owner_id (sub claim) or null
- * @param {NextRequest} req
- * @returns {Promise<string | null>}
- */
-async function __verify_session(req: NextRequest): Promise<string | null> {
-
-  const token = req.cookies.get('__atmc__sess__')?.value
-  if (!token) return null
-
-  try {
-    const secret      = new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
-    const { payload } = await jose.jwtVerify(token, secret, { algorithms: ['HS256'] })
-    return payload.sub as string
-  } catch {
-    return null
-  }
-
-}
 
 interface __ctx_ok {
   ok      : true
@@ -81,15 +61,14 @@ async function __gate(
     return { ok: false, response: NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs }) }
   }
 
-  const owner_id = await __verify_session(req)
-  if (!owner_id) {
-    return { ok: false, response: NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401, headers: hdrs }) }
+  let access
+  try {
+    access = await require_project_permission(req, project_uuid, 'users_manage')
+  } catch (error) {
+    return { ok: false, response: workspace_error_response(error, hdrs) }
   }
-
-  const project = await projects.project_by_id(project_uuid, owner_id).catch(() => null)
-  if (!project) {
-    return { ok: false, response: NextResponse.json(models.err_response('Project not found', 'NOT_FOUND'), { status: 404, headers: hdrs }) }
-  }
+  const project  = access.project
+  const owner_id = access.context.owner_id
 
   const user = await users_dal.user_by_id(user_id).catch(() => null)
   if (!user || user.project_id !== project.id) {

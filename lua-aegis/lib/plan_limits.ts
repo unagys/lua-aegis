@@ -13,6 +13,7 @@ export interface plan_limit_row {
   api_access         : boolean  // - can mint + use developer API tokens. false for free/starter. - \\
   api_rate_per_window: number   // - per-account REST API ceiling per 20s window. 0 = no access; Infinity = max. - \\
   max_script_versions: number   // - version-history snapshots kept per script (ring buffer). 0 for free. - \\
+  collaborators      : number   // - active members plus unexpired pending invitations. Infinity for max. - \\
 }
 
 export const PLAN_LIMITS: Record<account_plan, plan_limit_row> = {
@@ -30,6 +31,7 @@ export const PLAN_LIMITS: Record<account_plan, plan_limit_row> = {
     api_access         : false,
     api_rate_per_window: 0,
     max_script_versions: 3,
+    collaborators      : 0,
   },
   starter: {
     active_keys        : 500,
@@ -42,6 +44,7 @@ export const PLAN_LIMITS: Record<account_plan, plan_limit_row> = {
     api_access         : false,
     api_rate_per_window: 0,
     max_script_versions: 3,
+    collaborators      : 1,
   },
   pro: {
     active_keys        : 2_000,
@@ -54,6 +57,7 @@ export const PLAN_LIMITS: Record<account_plan, plan_limit_row> = {
     api_access         : true,
     api_rate_per_window: 60,
     max_script_versions: 5,
+    collaborators      : 5,
   },
   pro_plus: {
     active_keys        : 15_000,
@@ -66,6 +70,7 @@ export const PLAN_LIMITS: Record<account_plan, plan_limit_row> = {
     api_access         : true,
     api_rate_per_window: 120,
     max_script_versions: 7,
+    collaborators      : 15,
   },
   max: {
     active_keys        : 150_000,
@@ -78,6 +83,7 @@ export const PLAN_LIMITS: Record<account_plan, plan_limit_row> = {
     api_access         : true,
     api_rate_per_window: Infinity,
     max_script_versions: 15,
+    collaborators      : Infinity,
   },
 }
 
@@ -224,6 +230,17 @@ export function plan_api_rate_per_window(plan: account_plan): number {
 export function plan_max_script_versions(plan: account_plan): number {
 
   return PLAN_LIMITS[plan].max_script_versions
+
+}
+
+/**
+ * @description collaborator seat cap for a workspace owner. Infinity means unlimited.
+ * @param {account_plan} plan
+ * @returns {number}
+ */
+export function plan_collaborators_cap(plan: account_plan): number {
+
+  return PLAN_LIMITS[plan].collaborators
 
 }
 

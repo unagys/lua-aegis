@@ -31,6 +31,8 @@ import type { project_script_item } from '@/models'
 import { ScriptRestartModal }         from './script_restart_modal'
 import { ScriptScheduleRestartModal } from './script_schedule_restart_modal'
 import { ScriptBroadcastModal }       from './script_broadcast_modal'
+import { ExecutionResetDialog }       from '@/components/executions/execution_reset_dialog'
+import { useWorkspace }               from '@/components/layout/workspace_provider'
 
 // !!! TYPES !!! \\
 
@@ -156,6 +158,9 @@ function StatValue({ value, error }: { value: number | null; error: boolean }) {
  * @returns {JSX.Element}
  */
 export function ScriptDetailModal({ script, project_uuid, state }: script_detail_modal_props) {
+
+  const { can } = useWorkspace()
+  const can_manage_scripts = can('scripts_manage')
 
   const [view_tab,    set_view_tab]    = useState<'overview' | 'manage'>('overview')
 
@@ -287,22 +292,22 @@ export function ScriptDetailModal({ script, project_uuid, state }: script_detail
   return (
     <>
       {/* - confirm + schedule modals — own their form state, handlers, and API calls. - */}
-      <ScriptRestartModal
+      {can_manage_scripts && <ScriptRestartModal
         state          ={restart_state}
         script_uuid    ={script?.uuid       ?? null}
         project_uuid   ={project_uuid}
         script_name    ={script?.name}
         active_sessions={stats.active_sessions}
         on_done        ={fetch_stats}
-      />
-      <ScriptScheduleRestartModal
+      />}
+      {can_manage_scripts && <ScriptScheduleRestartModal
         state       ={schedule_restart_state}
         script_uuid ={script?.uuid     ?? null}
         project_uuid={project_uuid}
         script_name ={script?.name}
         on_done     ={fetch_stats}
-      />
-      {script?.uuid && project_uuid && (
+      />}
+      {can_manage_scripts && script?.uuid && project_uuid && (
         <ScriptBroadcastModal
           state          ={broadcast_state}
           project_uuid   ={project_uuid}
@@ -370,7 +375,7 @@ export function ScriptDetailModal({ script, project_uuid, state }: script_detail
                     <div className="flex overflow-x-auto overflow-y-hidden scrollbar-hide px-4 gap-0.5">
                       {([
                         { id: 'overview' as const, label: 'Overview' },
-                        { id: 'manage'   as const, label: 'Manage'   },
+                        ...(can_manage_scripts ? [{ id: 'manage' as const, label: 'Manage' }] : []),
                       ]).map(({ id, label }) => (
                         <button
                           key      ={id}
@@ -481,11 +486,25 @@ export function ScriptDetailModal({ script, project_uuid, state }: script_detail
                           </button>
                         </div>
 
+                        <div className="flex items-center justify-between gap-4 px-5 py-3">
+                          <div>
+                            <p className="text-[13px] text-foreground/55">Execution statistics</p>
+                            <p className="text-[11px] text-foreground/30">Raw activity remains in Audit.</p>
+                          </div>
+                          <ExecutionResetDialog
+                            scope_type ="script"
+                            target_name={script.name}
+                            project_id ={project_uuid ?? undefined}
+                            script_id  ={script.uuid}
+                            on_complete={() => fetch_stats()}
+                          />
+                        </div>
+
                       </div>
                     )}
 
                     {/* MANAGE tab */}
-                    {view_tab === 'manage' && (
+                    {view_tab === 'manage' && can_manage_scripts && (
                       <div className="px-5 pt-4 pb-5 space-y-5">
 
                         {/* SESSIONS — restart now + schedule restart */}

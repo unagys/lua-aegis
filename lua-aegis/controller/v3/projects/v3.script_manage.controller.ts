@@ -1,11 +1,9 @@
 import { NextRequest, NextResponse }  from 'next/server'
-import * as jose                      from 'jose'
 import * as rate_limit                from '@core/security/rateLimit'
 import * as middleware                from '@core/security/requestGuard'
 import * as models                    from '@/models'
 import { __rl_api_public,
          __auth_uuid_re }            from '@/lib/constants'
-import * as env                       from '@/lib/env'
 import * as projects                  from '@core/database/dal/projects'
 import * as account_registry          from '@core/database/dal/account_registry'
 import { plan_allows_ffa }            from '@/lib/plan_limits'
@@ -28,22 +26,10 @@ import { obfuscate_and_store,
          obfuscate_error_response }   from '@core/loader/luraph'
 import { invalidate_bootstrap_cache } from '@/controller/v4/v4.loader_serve.controller'
 import type { project_script_item }  from '@/models'
-
-// - shared session verify helper - \\
-async function verify_session(req: NextRequest): Promise<string | null> {
-
-  const token = req.cookies.get('__atmc__sess__')?.value
-  if (!token) return null
-
-  try {
-    const secret      = new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
-    const { payload } = await jose.jwtVerify(token, secret, { algorithms: ['HS256'] })
-    return payload.sub as string
-  } catch {
-    return null
-  }
-
-}
+import { require_project_permission } from '@core/security/workspace_access'
+import { workspace_error_response }   from '@/controller/v3/workspaces/v3.workspace_helpers'
+import { record_workspace_activity }  from '@core/database/dal/workspace_activity'
+import * as env                       from '@/lib/env'
 
 // - map db script_row to project_script_item UI model - \\
 function _to_script_item(row: any, project_uuid_raw: string): project_script_item {
@@ -87,12 +73,14 @@ export async function handle_delete_script(
     return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })
   }
 
-  const owner_id = await verify_session(req)
-  if (!owner_id) {
-    return NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
-  }
-
   const { project_uuid, script_uuid } = params
+  let access
+  try {
+    access = await require_project_permission(req, project_uuid, 'scripts_manage')
+  } catch (error) {
+    return workspace_error_response(error, hdrs)
+  }
+  const owner_id = access.context.owner_id
 
   // - defense-in-depth: validate UUID shape BEFORE building any R2 key. R2 delete is .catch(()=>{}) - \\
   // - so even a Postgres UUID validation reject still ran the unconstrained R2 delete on a path the - \\
@@ -103,16 +91,10 @@ export async function handle_delete_script(
   }
 
   // - verify project ownership - \\
-  let project: Awaited<ReturnType<typeof projects.project_by_id>>
-  try {
-    project = await projects.project_by_id(project_uuid, owner_id)
-  } catch {
-    return NextResponse.json(models.err_response('Internal server error', 'INTERNAL'), { status: 500, headers: hdrs })
-  }
+  const project = access.project
 
-  if (!project) {
-    return NextResponse.json(models.err_response('Project not found', 'NOT_FOUND'), { status: 404, headers: hdrs })
-  }
+  // - captured inside the try for the post-delete activity log (hoisted so it survives the block). - \\
+  let __deleted_script_name: string | null = null
 
   try {
     // - DAL returns silently if the script doesn't exist for this project (tenant pre-flight        - \\
@@ -120,6 +102,7 @@ export async function handle_delete_script(
     // - re-checking the script existed under (id, project_id) — otherwise an attacker could pass a   - \\
     // - victim's UUID and (if R2 path validation ever weakens) trigger blob deletion.                  - \\
     const __was_present = await projects.script_by_id(script_uuid).catch(() => null)
+    if (__was_present && __was_present.project_id === project.id) __deleted_script_name = __was_present.name ?? null
     // - capture version-snapshot blob keys BEFORE the delete (rows cascade via FK) so the orphaned   - \\
     // - R2 blobs can be purged afterwards. only for a script that actually belongs to this project.   - \\
     const __version_blobs = (__was_present && __was_present.project_id === project.id)
@@ -143,6 +126,18 @@ export async function handle_delete_script(
     ])
   } catch {
     return NextResponse.json(models.err_response('Failed to delete script', 'INTERNAL'), { status: 500, headers: hdrs })
+  }
+
+  // - log collaborator mutations for the team-activity feed (owner actions are the common case → skipped). - \\
+  if (!access.context.is_owner) {
+    record_workspace_activity({
+      owner_id    : owner_id,
+      actor_id    : access.context.actor_id,
+      action      : 'script.deleted',
+      target_type : 'script',
+      target_label: __deleted_script_name,
+      metadata    : { script_id: script_uuid, project_id: project.id },
+    })
   }
 
   return NextResponse.json(models.ok_response({ deleted: true }), { headers: hdrs })
@@ -172,24 +167,17 @@ export async function handle_patch_script(
     return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })
   }
 
-  const owner_id = await verify_session(req)
-  if (!owner_id) {
-    return NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
-  }
-
   const { project_uuid, script_uuid } = params
+  let access
+  try {
+    access = await require_project_permission(req, project_uuid, 'scripts_manage')
+  } catch (error) {
+    return workspace_error_response(error, hdrs)
+  }
+  const owner_id = access.context.owner_id
 
   // - verify project ownership - \\
-  let project: Awaited<ReturnType<typeof projects.project_by_id>>
-  try {
-    project = await projects.project_by_id(project_uuid, owner_id)
-  } catch {
-    return NextResponse.json(models.err_response('Internal server error', 'INTERNAL'), { status: 500, headers: hdrs })
-  }
-
-  if (!project) {
-    return NextResponse.json(models.err_response('Project not found', 'NOT_FOUND'), { status: 404, headers: hdrs })
-  }
+  const project = access.project
 
   const ct = req.headers.get('content-type') ?? ''
 
@@ -409,6 +397,17 @@ export async function handle_patch_script(
     })
   }
 
+  if (!access.context.is_owner) {
+    record_workspace_activity({
+      owner_id    : owner_id,
+      actor_id    : access.context.actor_id,
+      action      : 'script.updated',
+      target_type : 'script',
+      target_label: row.name,
+      metadata    : { script_id: script_uuid, project_id: project.id, reobfuscated: __did_reobf },
+    })
+  }
+
   const script = _to_script_item(row, project_uuid)
   return NextResponse.json(models.ok_response({ script }), { headers: hdrs })
 
@@ -448,22 +447,21 @@ export async function handle_script_broadcast(
     return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })
   }
 
-  const owner_id = await verify_session(req)
-  if (!owner_id) {
-    return NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
-  }
-
   const { project_uuid, script_uuid } = params
+  let access
+  try {
+    access = await require_project_permission(req, project_uuid, 'scripts_manage')
+  } catch (error) {
+    return workspace_error_response(error, hdrs)
+  }
+  const owner_id = access.context.owner_id
   if (!__auth_uuid_re.test(project_uuid) || !__auth_uuid_re.test(script_uuid)) {
     return NextResponse.json(models.err_response('Bad request', 'BAD_REQUEST'), { status: 400, headers: hdrs })
   }
 
   // - verify project ownership + script belongs to project. mirrors the gate on other script    - \\
   // - mutations so the broadcast surface can't be abused to spam someone else's visitors.        - \\
-  const project = await projects.project_by_id(project_uuid, owner_id).catch(() => null)
-  if (!project) {
-    return NextResponse.json(models.err_response('Project not found', 'NOT_FOUND'), { status: 404, headers: hdrs })
-  }
+  const project = access.project
   const script = await projects.script_by_id(script_uuid).catch(() => null)
   if (!script || script.project_id !== project.id) {
     return NextResponse.json(models.err_response('Script not found', 'NOT_FOUND'), { status: 404, headers: hdrs })

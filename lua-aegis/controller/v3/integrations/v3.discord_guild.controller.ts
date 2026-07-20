@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse }          from 'next/server'
-import * as jose                              from 'jose'
 import { discord_guild_icon_url,
          discord_avatar_url,
          discord_user_banner_url,
@@ -8,7 +7,6 @@ import { discord_guild_icon_url,
 import * as rate_limit                        from '@core/security/rateLimit'
 import * as middleware                        from '@core/security/requestGuard'
 import * as models                            from '@/models'
-import * as env                               from '@/lib/env'
 import { __rl_api_public }                    from '@/lib/constants'
 import { bot_guild_config_get,
          bot_guild_config_upsert,
@@ -20,10 +18,12 @@ import { fetch_guild_channels,
          fetch_bot_member,
          fetch_bot_user,
          fetch_bot_application }             from '@core/integrations/discord_guild'
+import { require_account_scope_permission }  from '@core/security/workspace_access'
+import { workspace_error_response }          from '@/controller/v3/workspaces/v3.workspace_helpers'
 
 // - dashboard-facing per-guild Manage endpoints. all gated by session cookie + ownership check       - \\
 // - (current account must own the binding in bot_guild_configs). bot-bearer NEVER reaches here       - \\
-// - because routes ga match __bot_route_patterns.                                                    - \\
+// - because these routes do not match __bot_route_patterns.                                         - \\
 
 // !!! AUTH HELPER (session-only) !!! \\
 
@@ -32,16 +32,11 @@ type __session =
   | { ok: false; res: NextResponse }
 
 async function __auth_session(req: NextRequest, hdrs: Record<string, string>): Promise<__session> {
-  const token = req.cookies.get('__atmc__sess__')?.value
-  if (!token) {
-    return { ok: false, res: NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401, headers: hdrs }) }
-  }
   try {
-    const secret      = new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
-    const { payload } = await jose.jwtVerify(token, secret, { algorithms: ['HS256'] })
-    return { ok: true, account_id: payload.sub as string }
-  } catch {
-    return { ok: false, res: NextResponse.json(models.err_response('Invalid session', 'UNAUTHORIZED'), { status: 401, headers: hdrs }) }
+    const context = await require_account_scope_permission(req, req.method === 'GET' ? 'integrations_view' : 'integrations_manage')
+    return { ok: true, account_id: context.owner_id }
+  } catch (error) {
+    return { ok: false, res: workspace_error_response(error, hdrs) }
   }
 }
 
@@ -49,7 +44,7 @@ async function __auth_session(req: NextRequest, hdrs: Record<string, string>): P
 
 /**
  * @description full detail for the Manage page: binding row + panels + channels + roles + mod log.
- *   verifies ownership by account_id. returns 404 kalau guild ga di-bind ke current user.
+ *   verifies ownership by account_id. returns 404 when the guild is not bound to the current user.
  * @param {NextRequest} req
  * @param {string} guild_id
  * @returns {NextResponse} 200 { binding, panels, channels, roles } | 401 | 404

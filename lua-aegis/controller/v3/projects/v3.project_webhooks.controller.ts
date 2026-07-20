@@ -47,7 +47,7 @@ export async function handle_webhooks_get(
 
 ): Promise<NextResponse> {
 
-  const gate = await accept_either_auth(req, 'webhooks_get')
+  const gate = await accept_either_auth(req, 'webhooks_get', { permission: 'integrations_view', project_id: params.project_uuid })
   if (!gate.ok) return gate.response
   const { account_id, hdrs, via } = gate
 
@@ -87,7 +87,7 @@ export async function handle_webhooks_patch(
 
 ): Promise<NextResponse> {
 
-  const gate = await accept_either_auth(req, 'webhooks_patch')
+  const gate = await accept_either_auth(req, 'webhooks_patch', { permission: 'integrations_manage', project_id: params.project_uuid })
   if (!gate.ok) return gate.response
   const { account_id, hdrs, via } = gate
 

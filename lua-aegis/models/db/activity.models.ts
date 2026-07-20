@@ -8,7 +8,6 @@ export interface activity_row {
   project_id  ?: string | null
   script_id   ?: string | null
   user_id     ?: string | null
-  key_id      ?: string | null
 
   hwid_hash   ?: string | null
   ip_hash     ?: string | null
@@ -23,10 +22,10 @@ export interface activity_row {
 
 // - shape used by activity_log_event() to record an exec event - \\
 export interface activity_event_input {
+  execution_key: string
   project_id  ?: string | null
   script_id   ?: string | null
   user_id     ?: string | null
-  key_id      ?: string | null
   hwid_hash   ?: string | null
   ip_hash     ?: string | null
   place_id    ?: string | null

@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { z }                        from 'zod'
-import * as jose                    from 'jose'
 import * as rate_limit              from '@core/security/rateLimit'
 import * as middleware              from '@core/security/requestGuard'
 import * as models                  from '@/models'
@@ -9,7 +8,8 @@ import * as sessions_dal            from '@core/database/dal/sessions'
 import * as outbound                from '@core/database/dal/outbound_messages'
 import * as ws_registry             from '@core/realtime/ws_registry'
 import { __rl_api_public }          from '@/lib/constants'
-import * as env                     from '@/lib/env'
+import { require_project_permission } from '@core/security/workspace_access'
+import { workspace_error_response }   from '@/controller/v3/workspaces/v3.workspace_helpers'
 
 // - script restart endpoint — bulk-kicks every active session for a script.                          - \\
 // - body { at? }:                                                                                     - \\
@@ -26,26 +26,6 @@ const __body_schema = z.object({
 })
 
 const __kick_key = 'script_restarted'
-
-/**
- * @description session cookie verify → returns owner_id (sub) or null
- * @param {NextRequest} req
- * @returns {Promise<string | null>}
- */
-async function __verify_session(req: NextRequest): Promise<string | null> {
-
-  const token = req.cookies.get('__atmc__sess__')?.value
-  if (!token) return null
-
-  try {
-    const secret      = new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
-    const { payload } = await jose.jwtVerify(token, secret, { algorithms: ['HS256'] })
-    return payload.sub as string
-  } catch {
-    return null
-  }
-
-}
 
 /**
  * @description POST /api/v3/projects/:project_uuid/scripts/:script_uuid/restart
@@ -77,11 +57,6 @@ export async function handle_script_restart(
     return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })
   }
 
-  const owner_id = await __verify_session(req)
-  if (!owner_id) {
-    return NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
-  }
-
   const { project_uuid, script_uuid } = params
 
   // - parse + validate body (empty body is allowed = immediate restart) - \\
@@ -100,11 +75,13 @@ export async function handle_script_restart(
     return NextResponse.json(models.err_response('Invalid JSON body', 'BAD_REQUEST'), { status: 400, headers: hdrs })
   }
 
-  // - verify ownership + script belongs to project - \\
-  const project = await projects.project_by_id(project_uuid, owner_id).catch(() => null)
-  if (!project) {
-    return NextResponse.json(models.err_response('Project not found', 'NOT_FOUND'), { status: 404, headers: hdrs })
+  let access
+  try {
+    access = await require_project_permission(req, project_uuid, 'scripts_manage')
+  } catch (error) {
+    return workspace_error_response(error, hdrs)
   }
+  const project = access.project
 
   const __belongs = project.scripts?.some((s: { id: string }) => s.id === script_uuid)
   if (!__belongs) {

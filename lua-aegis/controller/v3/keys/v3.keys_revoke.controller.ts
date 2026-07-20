@@ -11,6 +11,9 @@ import * as projects_dal             from '@core/database/dal/projects'
 import * as unused_keys              from '@core/database/dal/unused_keys'
 import { __key_pattern }             from '@/lib/constants'
 import * as env                      from '@/lib/env'
+import { require_workspace_permission } from '@core/security/workspace_access'
+import { workspace_error_response }     from '@/controller/v3/workspaces/v3.workspace_helpers'
+import type { workspace_context }       from '@/models'
 
 const __schema = z.object({
   key   : z.string().regex(__key_pattern),
@@ -57,9 +60,18 @@ export async function handle_keys_revoke(req: NextRequest): Promise<NextResponse
   // - (or unauthenticated request entirely) could ban/delete any key in any project. require a   - \\
   // - verified session cookie OR Bearer session-JWT, then enforce ownership via project_by_id.   - \\
   let owner_id: string | null = null
+  let workspace: workspace_context | null = null
   const __cookie_token = req.cookies.get('__atmc__sess__')?.value
   const __bearer_token = req.headers.get('authorization')?.replace('Bearer ', '').trim()
-  const __jwt_token    = __cookie_token || __bearer_token
+  const __jwt_token    = __cookie_token ? null : __bearer_token
+  if (__cookie_token) {
+    try {
+      workspace = await require_workspace_permission(req, 'keys_manage')
+      owner_id  = workspace.owner_id
+    } catch (error) {
+      return workspace_error_response(error, hdrs)
+    }
+  }
   if (__jwt_token) {
     try {
       const secret      = new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
@@ -71,10 +83,15 @@ export async function handle_keys_revoke(req: NextRequest): Promise<NextResponse
     return NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
   }
 
+  const __project_allowed = async (project_id: string): Promise<boolean> => {
+    if (workspace) return workspace.scope_type === 'account' || workspace.project_ids.includes(project_id)
+    return Boolean(await projects_dal.project_by_id(project_id, owner_id!).catch(() => null))
+  }
+
   // - 1. try unused_keys (PK lookup) — verify caller owns the project. - \\
   const unclaimed = await unused_keys.unused_get_by_value(key).catch(() => null)
   if (unclaimed) {
-    const __owned = await projects_dal.project_by_id(unclaimed.project_id, owner_id).catch(() => null)
+    const __owned = await __project_allowed(unclaimed.project_id)
     if (!__owned) {
       // - return uniform not_found shape so attacker can't enumerate cross-tenant keys via this surface. - \\
       audit.audit_log({
@@ -96,7 +113,7 @@ export async function handle_keys_revoke(req: NextRequest): Promise<NextResponse
   // - 2. try claimed users (global lookup) — verify caller owns the project. - \\
   const u = await users_dal.user_by_key_global(key).catch(() => null)
   if (u) {
-    const __owned = await projects_dal.project_by_id(u.project_id, owner_id).catch(() => null)
+    const __owned = await __project_allowed(u.project_id)
     if (!__owned) {
       audit.audit_log({
         event   : 'key.revoke',

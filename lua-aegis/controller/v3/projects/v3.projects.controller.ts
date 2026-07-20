@@ -1,11 +1,9 @@
 import { NextRequest, NextResponse }   from 'next/server'
-import * as jose                       from 'jose'
 import * as rate_limit                 from '@core/security/rateLimit'
 import * as middleware                 from '@core/security/requestGuard'
 import * as models                     from '@/models'
 import { __rl_api_public }            from '@/lib/constants'
 import { clamp_int4 }                  from '@/lib/int4'
-import * as env                        from '@/lib/env'
 import { encrypt_webhook }             from '@core/crypto/webhook_cipher'
 import * as projects                   from '@core/database/dal/projects'
 import * as account_registry           from '@core/database/dal/account_registry'
@@ -16,6 +14,9 @@ import { proj_users_cache_invalidate } from '@core/cache/projects_users_cache'
 import { rewards_overview_cache_invalidate } from '@core/cache/rewards_overview_cache'
 import { account_details_cache_invalidate }  from '@core/cache/account_details_cache'
 import type { project_list_item }     from '@/models'
+import { require_workspace_permission } from '@core/security/workspace_access'
+import { record_workspace_activity }     from '@core/database/dal/workspace_activity'
+import { workspace_error_response }     from '@/controller/v3/workspaces/v3.workspace_helpers'
 
 // - cache project list by owner_id · 60s TTL · invalidated by every project mutation below. - \\
 const __projects_list_cache = make_endpoint_cache('projects:list:owner', 60)
@@ -60,23 +61,16 @@ export async function handle_projects(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })
   }
 
-  // - verify session - \\
-  const token = req.cookies.get('__atmc__sess__')?.value
-  if (!token) {
-    return NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
-  }
-
-  let owner_id: string
+  let context
   try {
-    const secret      = new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
-    const { payload } = await jose.jwtVerify(token, secret, { algorithms: ['HS256'] })
-    owner_id = payload.sub as string
-  } catch {
-    return NextResponse.json(models.err_response('Invalid session', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
+    context = await require_workspace_permission(req, 'projects_view')
+  } catch (error) {
+    return workspace_error_response(error, hdrs)
   }
+  const owner_id = context.owner_id
 
   // !!! cache lookup !!! \\
-  const __cached = await __projects_list_cache.get(owner_id)
+  const __cached = context.scope_type === 'account' ? await __projects_list_cache.get(owner_id) : null
   if (__cached) {
     return NextResponse.json(
       models.ok_response({ projects: __cached as project_list_item[] }),
@@ -85,7 +79,8 @@ export async function handle_projects(req: NextRequest): Promise<NextResponse> {
   }
 
   // - fetch all projects owned by this user from DB - \\
-  const rows         = await projects.projects_by_owner(owner_id)
+  const rows         = (await projects.projects_by_owner(owner_id))
+    .filter(row => context.scope_type === 'account' || context.project_ids.includes(row.id))
   const project_list = rows.map<project_list_item>(row => ({
     id        : row.id,
     name      : row.name,
@@ -109,7 +104,7 @@ export async function handle_projects(req: NextRequest): Promise<NextResponse> {
     })),
   }))
 
-  await __projects_list_cache.seed(owner_id, project_list)
+  if (context.scope_type === 'account') await __projects_list_cache.seed(owner_id, project_list)
 
   return NextResponse.json(
     models.ok_response({ projects: project_list }),
@@ -141,20 +136,16 @@ export async function handle_create_project(req: NextRequest): Promise<NextRespo
     return NextResponse.json(models.err_response('Bad request', guard.error), { status: 400, headers: hdrs })
   }
 
-  // - verify session - \\
-  const token = req.cookies.get('__atmc__sess__')?.value
-  if (!token) {
-    return NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
-  }
-
-  let owner_id: string
+  let context
   try {
-    const secret      = new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
-    const { payload } = await jose.jwtVerify(token, secret, { algorithms: ['HS256'] })
-    owner_id = payload.sub as string
-  } catch {
-    return NextResponse.json(models.err_response('Invalid session', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
+    context = await require_workspace_permission(req, 'projects_manage')
+  } catch (error) {
+    return workspace_error_response(error, hdrs)
   }
+  if (!context.is_owner && context.scope_type !== 'account') {
+    return NextResponse.json(models.err_response('Creating projects requires account-wide scope', 'FORBIDDEN'), { status: 403, headers: hdrs })
+  }
+  const owner_id = context.owner_id
 
   // - parse and validate body - \\
   let body: Record<string, unknown>
@@ -229,6 +220,17 @@ export async function handle_create_project(req: NextRequest): Promise<NextRespo
   }
 
   await __invalidate_owner_project_caches(owner_id)
+
+  if (!context.is_owner) {
+    record_workspace_activity({
+      owner_id    : owner_id,
+      actor_id    : context.actor_id,
+      action      : 'project.created',
+      target_type : 'project',
+      target_label: row.name,
+      metadata    : { project_id: row.id },
+    })
+  }
 
   return NextResponse.json(
     models.ok_response({ project }),

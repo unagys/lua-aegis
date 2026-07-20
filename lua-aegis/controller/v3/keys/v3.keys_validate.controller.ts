@@ -7,6 +7,7 @@ import * as models                   from '@/models'
 import * as audit                    from '@core/logger/audit'
 import * as hash                     from '@core/crypto/hash'
 import * as users_dal                from '@core/database/dal/users'
+import * as activity_dal             from '@core/database/dal/activity'
 import { resolve_key }               from '@core/auth/key_resolver'
 import { __rl_execute,
          __rl_execute_script,
@@ -128,9 +129,22 @@ export async function handle_keys_validate(req: NextRequest): Promise<NextRespon
   }
   // - 'unused_keys' source: HWID bound during claim inside resolve_key - \\
 
-  // - count this validation as an execution (atomic RPC) - \\
-  if (resolved.user_id) {
-    await users_dal.user_increment_exec(resolved.user_id).catch(() => {})
+  try {
+    await activity_dal.activity_log_event({
+      execution_key: `v3-validate:${nonce}`,
+      project_id   : key_row.project_id,
+      script_id,
+      user_id      : resolved.user_id ?? null,
+      hwid_hash,
+      ip_hash,
+      metadata     : { protocol: 'v3-validate', nonce },
+    })
+  } catch (error) {
+    console.log('[ - KEY_VALIDATE - ] execution metrics failed:', (error as Error).message)
+    return NextResponse.json(
+      models.err_response('Execution could not be recorded', 'EXECUTION_METRICS_UNAVAILABLE'),
+      { status: 503, headers: hdrs },
+    )
   }
 
   audit.audit_log({

@@ -8,7 +8,8 @@ import * as sessions_dal              from '@core/database/dal/sessions'
 import * as projects_dal              from '@core/database/dal/projects'
 import { derive_cdn_key,
          derive_ffa_cdn_key }         from '@core/crypto/derive_key'
-import { derive_envelope_key }        from '@core/crypto/envelope'
+import { derive_envelope_key,
+         hmac_hex }                   from '@core/crypto/envelope'
 import { _derive_cdn_marker }         from '@core/loader/wrap_script'
 import { rekey_core, weave_field, is_cache_enabled, loader_delivery_block } from './_v9_rekey'
 import { consume_resume_token }       from '@core/security/resume_token'
@@ -54,13 +55,15 @@ interface v9_rs_body {
   va : number             // - verifier_a                                                                - \\
   vb : number             // - verifier_b                                                                - \\
   h ?: string             // - canonical __hwid pin (64-hex), measured on the rejoining device           - \\
+  tr?: boolean            // - client supports a raw authenticated reblob trailer                         - \\
 }
 
 /**
  * @description GET /api/v9/auth/rs — resume a session after a teleport-rejoin without minting a new one.
  *   wire: ?t=<ak1(master-envelope({rt,sd,va,vb,h?}))>&k=<user_key>. validates the resume token, re-checks
  *   the live device against the session binding, refreshes the TTL (NOT session_start — no counter bump),
- *   and returns AK1+master-envelope-wrapped { k, w, m, ek, sid, s?, g? }. HWID mismatch → `! Undefined`.
+ *   and returns AK1+master-envelope-wrapped { k, w, m, ek, sid, s?, si?, sh?, g?, gi? }, optionally
+ *   moving `s` to a newline trailer when the client advertises support. HWID mismatch returns `! Undefined`.
  * @param {NextRequest} req
  * @returns {Promise<NextResponse>}
  */
@@ -193,12 +196,21 @@ export async function handle_v9_rs(req: NextRequest): Promise<NextResponse> {
   })
 
   const __body: Record<string, unknown> = { k: cdn_key, w: __ws_token, m: __marker, ek: __ek, sid: session_id }
-  if (__reblob)  __body.s = __reblob
-  if (__weave_g) __body.g = __weave_g
+  const __use_trailer = Boolean(__reblob && body.tr === true && process.env.LUA_AEGIS_BODY_TRAILER === '1')
+  if (__reblob && !__use_trailer) __body.s = __reblob
+  if (__weave_g) {
+    __body.g  = __weave_g
+    __body.gi = hmac_hex(__ek, __weave_g)
+  }
   if (__script?.obf_weave && __script?.weave_local_uw) __body.wpl = false
 
-  // - inline seal (NOT the trailer variant): the loader opens /rs via _bs_init_get which does not split  - \\
-  // - a '\n' trailer. master envelope key so the fresh VM (which lacks the session key) can open it.      - \\
+  if (__reblob && __use_trailer) {
+    __body.si = hmac_hex(__ek, __reblob)
+    __body.sh = createHash('sha256').update(__reblob).digest('hex')
+    return v9.seal_v9_response_with_trailer(__body, __reblob, k, envelope_key, hdrs)
+  }
+
+  // - Master envelope key lets the fresh VM open inline responses without the prior session key. - \\
   return v9.seal_v9_response(__body, k, envelope_key, hdrs)
 
 }

@@ -1,18 +1,18 @@
 import { NextRequest, NextResponse }          from 'next/server'
-import * as jose                              from 'jose'
 import * as rate_limit                        from '@core/security/rateLimit'
 import * as middleware                        from '@core/security/requestGuard'
 import * as models                            from '@/models'
-import * as env                               from '@/lib/env'
 import { __rl_api_public }                    from '@/lib/constants'
 import { bot_guild_config_get,
          bot_guild_config_upsert }           from '@core/database/dal/bot_guild_configs'
 import { account_by_id }                      from '@core/database/dal/accounts'
 import { invalidate_bot_member_cache }       from '@core/integrations/discord_guild'
+import { require_account_scope_permission }  from '@core/security/workspace_access'
+import { workspace_error_response }          from '@/controller/v3/workspaces/v3.workspace_helpers'
 
 // - Phase 5: per-guild bot appearance. Max plan only. Customizes the bot's member profile in ONE - \\
 // - specific guild (avatar / banner / nickname). NOT persisted in our DB — Discord stores it.     - \\
-// - shared bot model: changing here ga affect other customers' servers. delivered via             - \\
+// - shared bot model: changes here do not affect other customers' servers. delivered via          - \\
 // - PATCH https://discord.com/api/v10/guilds/{guild.id}/members/@me with bot token.               - \\
 
 const __discord_member_url = (guild_id: string) => `https://discord.com/api/v10/guilds/${guild_id}/members/@me`
@@ -90,19 +90,11 @@ export async function handle_bot_appearance(req: NextRequest, guild_id: string):
     return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })
   }
 
-  // - session auth - \\
-  const token = req.cookies.get('__atmc__sess__')?.value
-  if (!token) {
-    return NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
-  }
-
   let account_id: string
   try {
-    const secret      = new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
-    const { payload } = await jose.jwtVerify(token, secret, { algorithms: ['HS256'] })
-    account_id        = payload.sub as string
-  } catch {
-    return NextResponse.json(models.err_response('Invalid session', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
+    account_id = (await require_account_scope_permission(req, 'integrations_manage')).owner_id
+  } catch (error) {
+    return workspace_error_response(error, hdrs)
   }
 
   // - ownership check: account must own the guild binding - \\

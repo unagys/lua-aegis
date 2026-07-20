@@ -1,11 +1,9 @@
 import { NextRequest, NextResponse }      from 'next/server'
-import * as jose                          from 'jose'
 import * as rate_limit                    from '@core/security/rateLimit'
 import * as middleware                    from '@core/security/requestGuard'
 import * as models                        from '@/models'
 import { __rl_api_public }               from '@/lib/constants'
 import { clamp_int4 }                     from '@/lib/int4'
-import * as env                           from '@/lib/env'
 import { encrypt_webhook, decrypt_webhook } from '@core/crypto/webhook_cipher'
 import * as projects                      from '@core/database/dal/projects'
 import { weave_enabled, weave_local_uw_enabled } from '@core/loader/weave_flag'
@@ -14,6 +12,10 @@ import { __default_settings }            from '@/models/db'
 import type { account_project }          from '@/models'
 import type { project_settings }         from '@/models/db'
 import { is_valid_discord_webhook }       from '@core/webhooks/discord_exec_webhook'
+import { require_project_permission,
+         workspace_has_permission }       from '@core/security/workspace_access'
+import { workspace_error_response }       from '@/controller/v3/workspaces/v3.workspace_helpers'
+import { record_workspace_activity }       from '@core/database/dal/workspace_activity'
 
 // - reject any non-Discord / non-empty webhook URL at save time (defense in depth vs SSRF). - \\
 // - LOG-POISONING NOTE: SSRF is closed (host allowlist + redirect:'manual' on the fetch call), - \\
@@ -42,22 +44,6 @@ function __sanitize_wh(value: unknown, current: string | null): __wh_result {
   return { ok: true, value: trimmed }
 }
 
-// !!! SHARED AUTH !!! \\
-
-async function verify_session(req: NextRequest): Promise<{ ok: true; owner_id: string } | { ok: false }> {
-
-  const token = req.cookies.get('__atmc__sess__')?.value
-  if (!token) return { ok: false }
-  try {
-    const secret      = new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
-    const { payload } = await jose.jwtVerify(token, secret, { algorithms: ['HS256'] })
-    return { ok: true, owner_id: payload.sub as string }
-  } catch {
-    return { ok: false }
-  }
-
-}
-
 // !!! GET single project !!! \\
 
 /**
@@ -76,15 +62,13 @@ export async function handle_get_project(req: NextRequest, params: { project_uui
     return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })
   }
 
-  const auth = await verify_session(req)
-  if (!auth.ok) {
-    return NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
+  let access
+  try {
+    access = await require_project_permission(req, params.project_uuid, 'projects_view')
+  } catch (error) {
+    return workspace_error_response(error, hdrs)
   }
-
-  const row = await projects.project_by_id(params.project_uuid, auth.owner_id)
-  if (!row) {
-    return NextResponse.json(models.err_response('Project not found', 'NOT_FOUND'), { status: 404, headers: hdrs })
-  }
+  const row = access.project
 
   const s = row.settings ?? __default_settings
 
@@ -147,13 +131,26 @@ export async function handle_delete_project(req: NextRequest, params: { project_
     return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })
   }
 
-  const auth = await verify_session(req)
-  if (!auth.ok) {
-    return NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
+  let access
+  try {
+    access = await require_project_permission(req, params.project_uuid, 'projects_manage')
+  } catch (error) {
+    return workspace_error_response(error, hdrs)
   }
 
-  await projects.project_delete(params.project_uuid, auth.owner_id)
-  await __invalidate_owner_project_caches(auth.owner_id)
+  await projects.project_delete(params.project_uuid, access.context.owner_id)
+  await __invalidate_owner_project_caches(access.context.owner_id)
+
+  if (!access.context.is_owner) {
+    record_workspace_activity({
+      owner_id    : access.context.owner_id,
+      actor_id    : access.context.actor_id,
+      action      : 'project.deleted',
+      target_type : 'project',
+      target_label: access.project.name,
+      metadata    : { project_id: params.project_uuid },
+    })
+  }
 
   return NextResponse.json(models.msg_response('Project deleted!'), { headers: hdrs })
 
@@ -182,16 +179,13 @@ export async function handle_patch_project(req: NextRequest, params: { project_u
     return NextResponse.json(models.err_response('Bad request', guard.error), { status: 400, headers: hdrs })
   }
 
-  const auth = await verify_session(req)
-  if (!auth.ok) {
-    return NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
+  let access
+  try {
+    access = await require_project_permission(req, params.project_uuid, 'projects_manage')
+  } catch (error) {
+    return workspace_error_response(error, hdrs)
   }
-
-  // - confirm project belongs to owner before touching it - \\
-  const existing = await projects.project_by_id(params.project_uuid, auth.owner_id)
-  if (!existing) {
-    return NextResponse.json(models.err_response('Project not found', 'NOT_FOUND'), { status: 404, headers: hdrs })
-  }
+  const existing = access.project
 
   let body: Record<string, unknown>
   try {
@@ -203,6 +197,10 @@ export async function handle_patch_project(req: NextRequest, params: { project_u
   // - update project row (only if name/desc provided) - \\
   const name = typeof body.name === 'string' ? body.name.trim() : null
   const desc = typeof body.description === 'string' ? body.description.trim() : null
+  const __touches_integrations = ['exec_logs_wh', 'alert_logs_wh', 'deploy_logs_wh'].some(field => field in body)
+  if (__touches_integrations && !workspace_has_permission(access.context, 'integrations_manage')) {
+    return NextResponse.json(models.err_response('You do not have permission to manage integrations', 'FORBIDDEN'), { status: 403, headers: hdrs })
+  }
 
   // - validate webhook fields first so a bad URL surfaces as 422 (with the offending field's UI    - \\
   // - label) instead of silently falling back to the previous stored value. each error string maps - \\
@@ -245,12 +243,12 @@ export async function handle_patch_project(req: NextRequest, params: { project_u
     deploy_logs_wh        : __deploy_r.value ? encrypt_webhook(__deploy_r.value) : null,
   }
 
-  await projects.project_update(params.project_uuid, auth.owner_id, {
+  await projects.project_update(params.project_uuid, access.context.owner_id, {
     ...(name !== null ? { name }                    : {}),
     ...(desc !== null ? { description: desc || null } : {}),
     settings: merged,
   })
-  await __invalidate_owner_project_caches(auth.owner_id)
+  await __invalidate_owner_project_caches(access.context.owner_id)
 
   return NextResponse.json(models.msg_response('Project updated'), { headers: hdrs })
 

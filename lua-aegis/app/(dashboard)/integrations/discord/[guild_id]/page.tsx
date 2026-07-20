@@ -33,6 +33,7 @@ import { AppModal,
          useOverlayState }              from '@hui-component/modal'
 import { toast }                        from '@hui-component/toast'
 import { useSession }                   from '@/components/layout/layout_components'
+import { useWorkspace }                 from '@/components/layout/workspace_provider'
 
 // - lazy-load the Luau loader editor (Shiki client highlighter) so its bundle stays off other routes. - \\
 const LoaderScriptEditor = dynamic(
@@ -201,6 +202,8 @@ export default function ManageServerPage({ params }: { params: Promise<{ guild_i
   const { guild_id }       = use(params)
   const router             = useRouter()
   const { user }           = useSession()
+  const { can }            = useWorkspace()
+  const can_manage         = can('integrations_manage')
   const is_max_plan        = user?.role === 'max' || user?.role === 'enterprise'  // - legacy enterprise = max - \\
 
   const [state, set_state] = useState<fetch_state>('loading')
@@ -246,7 +249,7 @@ export default function ManageServerPage({ params }: { params: Promise<{ guild_i
     try {
       const res = await fetch(`/api/v3/integrations/discord/guilds/${guild_id}`, {
         method     : 'GET',
-        // - 'include' biar cookie session ikut kebawa cross-origin ke api.luaegis.net. - \\
+        // - include keeps the session cookie when the interceptor targets the API subdomain. - \\
         credentials: 'include',
         cache      : 'no-store',
       })
@@ -489,6 +492,36 @@ export default function ManageServerPage({ params }: { params: Promise<{ guild_i
   }
 
   if (!detail) return null
+
+  if (!can_manage) {
+    return (
+      <div className="w-full space-y-6">
+        <div>
+          <h1 className="text-lg font-semibold text-foreground" style={{ letterSpacing: '-0.3px' }}>Server details</h1>
+          <p className="mt-1 text-[13px] text-foreground/55">You have read-only access to {detail.guild?.name ?? 'this server'}.</p>
+        </div>
+        <Card>
+          <Card.Header>
+            <Card.Title>Linked projects</Card.Title>
+            <Card.Description>Integration management permission is required to edit panels or bot settings.</Card.Description>
+          </Card.Header>
+          <Card.Content className="space-y-2">
+            {detail.panels.length === 0 ? (
+              <p className="py-4 text-[12px] text-foreground/35">No projects are linked.</p>
+            ) : detail.panels.map(panel => {
+              const channel = detail.channels.find(item => item.id === panel.channel_id)
+              return (
+                <div key={panel.id} className="rounded-2xl bg-foreground/[0.035] px-4 py-3">
+                  <p className="text-[13px] text-foreground/75">{panel.panel_title || 'Discord panel'}</p>
+                  <p className="mt-0.5 text-[11px] text-foreground/35">{channel ? __format_channel(channel) : `#${panel.channel_id}`}</p>
+                </div>
+              )
+            })}
+          </Card.Content>
+        </Card>
+      </div>
+    )
+  }
 
   // - LOADED - \\
   return (

@@ -20,6 +20,7 @@ import { UsersGroupTwoRounded,
 import { Xmark, Check }            from '@gravity-ui/icons'
 import { cn }                      from '@/lib/utils'
 import type { project_list_item }  from '@/models'
+import { ExecutionResetDialog }    from '@/components/executions/execution_reset_dialog'
 
 // !!! TYPES !!! \\
 
@@ -272,6 +273,19 @@ export function ProjectDetailModal({ project, state }: project_detail_modal_prop
                           : <Copy        size={13} color="currentColor" className="shrink-0" />
                         }
                       </button>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4 px-5 py-3">
+                      <div>
+                        <p className="text-[13px] text-danger/80">Project danger zone</p>
+                        <p className="text-[11px] text-foreground/30">Reset all script and user execution statistics.</p>
+                      </div>
+                      <ExecutionResetDialog
+                        scope_type ="project"
+                        target_name={project.name}
+                        project_id ={project.uuid}
+                        on_complete={() => fetch_stats()}
+                      />
                     </div>
 
                   </div>

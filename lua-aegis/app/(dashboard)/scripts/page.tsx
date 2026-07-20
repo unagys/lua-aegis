@@ -12,6 +12,7 @@ import { cn }                              from '@/lib/utils'
 import { csrf_fetch }                      from '@/lib/utils'
 import { PLAN_LIMITS }                     from '@/lib/plan_limits'
 import { useSession }                      from '@/components/layout/layout_components'
+import { useWorkspace }                    from '@/components/layout/workspace_provider'
 import { usePreviewSeed }                  from '@/components/marketing/preview_seed'
 import { EditScriptModal }                 from '@/components/features/edit_script_modal'
 import { AddScriptModal }                  from '@/components/features/add_script_modal'
@@ -222,6 +223,9 @@ function PageSkeleton() {
  * @returns {JSX.Element}
  */
 export default function ScriptsPage() {
+  const { can } = useWorkspace()
+  const can_manage_projects = can('projects_manage')
+  const can_manage_scripts  = can('scripts_manage')
   const [projects,       set_projects]       = useState<project_list_item[]>([])
   const [loading,        set_loading]        = useState(true)
   const [delete_script,    set_delete_script]    = useState<{ script: project_script_item; project_uuid: string } | null>(null)
@@ -617,10 +621,10 @@ export default function ScriptsPage() {
               <p className="text-sm font-medium text-foreground/50">No projects yet</p>
               <p className="text-xs text-foreground/25 mt-1">Create a project to start managing your scripts</p>
             </div>
-            <Button variant="primary" size="sm" onPress={() => router.push('/project')}>
+            {can_manage_projects && <Button variant="primary" size="sm" onPress={() => router.push('/project')}>
               <Plus width={13} height={13} />
               Add Project
-            </Button>
+            </Button>}
           </Card.Content>
         </Card>
       )}
@@ -642,10 +646,10 @@ export default function ScriptsPage() {
                   )}
                 </div>
                 <div className="flex items-center gap-2">
-                  <Button variant="primary" size="sm" onPress={() => { set_add_project_uuid(project.uuid); add_script_state.open() }}>
+                  {can_manage_scripts && <Button variant="primary" size="sm" onPress={() => { set_add_project_uuid(project.uuid); add_script_state.open() }}>
                     <Plus width={13} height={13} />
                     Add Script
-                  </Button>
+                  </Button>}
                   <Dropdown>
                     <Button isIconOnly variant="ghost" size="sm" aria-label="Project actions">
                       <svg width="15" height="15" viewBox="0 0 15 15" fill="none">
@@ -662,10 +666,10 @@ export default function ScriptsPage() {
                         if (key === 'delete')   { set_delete_project(project); delete_project_state.open() }
                       }}>
                         <Dropdown.Item id="detail"   textValue="Project Detail"><Label>Project Detail</Label></Dropdown.Item>
-                        <Dropdown.Item id="edit"     textValue="Edit Project">  <Label>Edit Project</Label>  </Dropdown.Item>
+                        {can_manage_projects && <Dropdown.Item id="edit" textValue="Edit Project"><Label>Edit Project</Label></Dropdown.Item>}
                         <Dropdown.Section>
                           <Dropdown.Item id="copy-uuid" textValue="Copy Project ID">           <Label>Copy Project ID</Label>           </Dropdown.Item>
-                          <Dropdown.Item id="delete"    textValue="Delete Project" variant="danger"><Label>Delete Project</Label></Dropdown.Item>
+                          {can_manage_projects && <Dropdown.Item id="delete" textValue="Delete Project" variant="danger"><Label>Delete Project</Label></Dropdown.Item>}
                         </Dropdown.Section>
                       </Dropdown.Menu>
                     </Dropdown.Popover>
@@ -700,7 +704,7 @@ export default function ScriptsPage() {
                               <div className="flex items-center gap-3">
                                 <Switch
                                   isSelected={script.status === 'active'}
-                                  isDisabled={toggling_ids.has(script.uuid)}
+                                  isDisabled={!can_manage_scripts || toggling_ids.has(script.uuid)}
                                   onChange  ={() => handle_toggle(project.uuid, script)}
                                 >
                                   <Switch.Control>
@@ -783,12 +787,12 @@ export default function ScriptsPage() {
                                     if (key === 'download')  handle_download(project.uuid, script)
                                   }}>
                                     <Dropdown.Item id="detail"   textValue="Script Detail">  <Label>Script Detail</Label>  </Dropdown.Item>
-                                    <Dropdown.Item id="edit"     textValue="Edit Script">    <Label>Edit Script</Label>    </Dropdown.Item>
+                                    {can_manage_scripts && <Dropdown.Item id="edit" textValue="Edit Script"><Label>Edit Script</Label></Dropdown.Item>}
                                     <Dropdown.Item id="versions" textValue="Version History"><Label>Version History</Label></Dropdown.Item>
                                     <Dropdown.Item id="download" textValue="Download Loader"><Label>Download Loader</Label></Dropdown.Item>
                                     <Dropdown.Section>
                                       <Dropdown.Item id="copy-uuid" textValue="Copy Script ID">             <Label>Copy Script ID</Label>             </Dropdown.Item>
-                                      <Dropdown.Item id="delete"    textValue="Delete Script" variant="danger"><Label>Delete Script</Label></Dropdown.Item>
+                                      {can_manage_scripts && <Dropdown.Item id="delete" textValue="Delete Script" variant="danger"><Label>Delete Script</Label></Dropdown.Item>}
                                     </Dropdown.Section>
                                   </Dropdown.Menu>
                                 </Dropdown.Popover>
@@ -808,7 +812,7 @@ export default function ScriptsPage() {
       ))}
 
       {/* - add project button — only when projects exist, empty state handles the zero case - */}
-      {projects.length > 0 && (
+      {projects.length > 0 && can_manage_projects && (
         <div className="flex justify-center pt-1">
           <Button variant="primary" onPress={() => router.push('/project')} >
             <Plus width={13} height={13} />
@@ -932,4 +936,3 @@ export default function ScriptsPage() {
     </div>
   )
 }
-

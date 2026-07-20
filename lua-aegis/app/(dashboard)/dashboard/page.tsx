@@ -5,8 +5,11 @@
 // - <DashboardOverview/>, the shared presentational view (components/dashboard/dashboard_overview).  - \\
 // - the same view is reused by the marketing hero preview with mock data — keep ALL rendering there. - \\
 import { useState, useEffect }          from 'react'
+import { useRouter }                    from 'next/navigation'
 import { DashboardOverview }            from '@/components/dashboard/dashboard_overview'
 import { useSession }                    from '@/components/layout/layout_components'
+import { useWorkspace }                  from '@/components/layout/workspace_provider'
+import { workspace_home_path }           from '@/lib/workspace_permissions'
 import type { analytics_overview_response,
               account_project,
               account_details_response,
@@ -26,7 +29,15 @@ export default function DashboardPage() {
   const [game_icons,    set_game_icons]    = useState<Record<string, string>>({})
   const [announcements, set_announcements] = useState<announcement_item[]>([])
 
-  const { user } = useSession()
+  const router     = useRouter()
+  const { user }   = useSession()
+  const { active } = useWorkspace()
+
+  useEffect(() => {
+    if (!active) return
+    const target = workspace_home_path(active.is_owner, active.permissions)
+    if (target !== '/dashboard') router.replace(target)
+  }, [active, router])
 
   // - single effect: initial fetch + 60s poll. AbortController cancels in-flight on unmount/StrictMode rerun, - \\
   // - so only one /details request actually completes per mount cycle - \\

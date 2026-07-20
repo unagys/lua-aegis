@@ -5,7 +5,9 @@ import { Widget, FolderWithFiles,
          LinkCircle, Settings,
          Notebook, PenNewSquare,
          History, Pulse2,
-         CodeSquare, ServerSquare } from '@solar-icons/react'
+         CodeSquare, ServerSquare,
+         UsersGroupRounded }        from '@solar-icons/react'
+import type { workspace_permission } from '@/models'
 
 export interface nav_item {
   href          : string
@@ -15,6 +17,7 @@ export interface nav_item {
   exact        ?: boolean
   // - operator-only items are filtered out unless the logged-in discord_id === __OPERATOR_DISCORD_ID. - \\
   operator_only?: boolean
+  permission   ?: workspace_permission
 }
 
 export const __nav_items: nav_item[] = [
@@ -23,24 +26,28 @@ export const __nav_items: nav_item[] = [
     label: 'Overview',
     exact: true,
     icon : () => <Widget         size={16} color="currentColor" weight="Bold" />,
+    permission: 'analytics_view',
   },
   {
     href : '/scripts',
     label: 'Projects',
     exact: false,
     icon : () => <FolderWithFiles size={16} color="currentColor" weight="Bold" />,
+    permission: 'projects_view',
   },
   {
     href : '/users',
     label: 'Users',
     exact: false,
     icon : () => <UserRounded     size={16} color="currentColor" weight="Bold" />,
+    permission: 'users_view',
   },
   {
     href : '/rewards',
     label: 'Rewards',
     exact: false,
     icon : () => <Gift            size={16} color="currentColor" weight="Bold" />,
+    permission: 'rewards_view',
   },
   {
     href         : '/integrations/discord',
@@ -48,6 +55,13 @@ export const __nav_items: nav_item[] = [
     section_title: 'Integrations',
     exact        : false,
     icon         : () => <LinkCircle    size={16} color="currentColor" weight="Bold" />,
+    permission   : 'integrations_view',
+  },
+  {
+    href         : '/integrations/collaboration',
+    label        : 'Collaboration',
+    exact        : false,
+    icon         : () => <UsersGroupRounded size={16} color="currentColor" weight="Bold" />,
   },
   {
     href         : '/settings/profile',
@@ -108,4 +122,3 @@ export const __resource_items: nav_item[] = [
     icon : () => <History         size={16} color="currentColor" weight="Bold" />,
   },
 ]
-

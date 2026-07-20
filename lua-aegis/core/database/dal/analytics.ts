@@ -7,6 +7,9 @@ import type { exec_chart_point,
               reward_region_stat }      from '@/models/idx/analytics.models'
 import { resolve_place_names,
          resolve_place_universes }      from '@core/database/dal/roblox_places'
+import { activity_exec_counts_by_scripts } from '@core/database/dal/activity'
+import { execution_resets_for_projects } from '@core/database/dal/execution_resets'
+import type { execution_reset_row }       from '@/models/db'
 
 // - analytics DAL — reads from pre-aggregated analytics rollup table - \\
 // - activity table is append-only raw log; only scanned for 24h hourly chart - \\
@@ -49,9 +52,28 @@ interface __analytics_row {
 // - activity row shape for 24h hourly query - \\
 interface __activity_hour_row {
   created_at: string
+  project_id: string | null
   script_id : string | null
   device    : string | null
   metadata  : Record<string, unknown> | null
+}
+
+interface __reset_snapshot_row extends __analytics_row {}
+
+function __reset_day(reset: execution_reset_row): string {
+  return new Date(reset.reset_at).toISOString().slice(0, 10)
+}
+
+function __snapshot_for_project(reset: execution_reset_row, project_id: string): __reset_snapshot_row | null {
+  const rows = Array.isArray(reset.analytics_snapshot) ? reset.analytics_snapshot : []
+  return (rows.find(row => row.project_id === project_id) as unknown as __reset_snapshot_row | undefined) ?? null
+}
+
+function __subtract_map(
+  source  : Record<string, number>,
+  snapshot: Record<string, number>,
+): Record<string, number> {
+  return Object.fromEntries(Object.entries(source).map(([key, value]) => [key, Math.max(0, value - (snapshot[key] ?? 0))]))
 }
 
 // - classify a device string as mobile or desktop - \\
@@ -67,11 +89,13 @@ function __is_mobile_device(device: string | null): boolean {
  *   total_exec is all-time; daily charts are zero-filled to 30 days.
  *   hourly charts cover the last 24 rolling hours from activity table.
  * @param {string} owner_id
+ * @param {string[]} allowed_project_ids
  * @returns {Promise<analytics_overview_result>}
  */
 export async function analytics_for_owner(
 
-  owner_id: string,
+  owner_id           : string,
+  allowed_project_ids?: string[],
 
 ): Promise<analytics_overview_result> {
 
@@ -97,11 +121,13 @@ export async function analytics_for_owner(
     .select('id, scripts(id)')
     .eq('owner_id', owner_id)
 
-  const project_ids: string[] = (project_rows ?? []).map((r: { id: string }) => r.id)
+  const project_ids: string[] = (project_rows ?? [])
+    .map((r: { id: string }) => r.id)
+    .filter(id => !allowed_project_ids || allowed_project_ids.includes(id))
   if (project_ids.length === 0) return __empty
 
   const script_ids: string[] = (project_rows ?? []).flatMap(
-    (r: { scripts?: { id: string }[] }) => (r.scripts ?? []).map(s => s.id)
+    (r: { id: string; scripts?: { id: string }[] }) => project_ids.includes(r.id) ? (r.scripts ?? []).map(s => s.id) : [],
   )
 
   const __thirty_days_ago = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
@@ -109,26 +135,12 @@ export async function analytics_for_owner(
   const __today    = new Date().toISOString().slice(0, 10)
   const __from_24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
 
-  // - step 2: parallel queries - \\
-  // - daily totals (last 30 days) + monthly archive totals (>30 days, post-migration 030) + 24h activity - \\
+  // - step 2: parallel chart, activity, and reset-boundary queries - \\
   const [
-    { data: recent_totals },
-    { data: archive_totals },
     { data: chart_rows },
     { data: hour_rows, error: hour_error },
+    reset_rows,
   ] = await Promise.all([
-
-    // - last 30 days totals from daily analytics - \\
-    get_supabase()
-      .from('analytics')
-      .select('exec_count, ffa_count, day')
-      .in('project_id', project_ids),
-
-    // - older than 30 days: monthly archive (compacted; no jsonb breakdowns, just totals) - \\
-    get_supabase()
-      .from('analytics_monthly')
-      .select('exec_count')
-      .in('project_id', project_ids),
 
     // - last 30 days: full row for chart + dimension breakdown - \\
     get_supabase()
@@ -142,29 +154,50 @@ export async function analytics_for_owner(
     script_ids.length
       ? get_supabase()
           .from('activity')
-          .select('created_at, script_id, device, metadata')
+          .select('created_at, project_id, script_id, device, metadata')
           .in('script_id', script_ids)
           .eq('kind', 'exec')
           .gte('created_at', __from_24h)
       : Promise.resolve({ data: [], error: null }),
 
-  ])
+    // - reset boundaries reconcile counts against "Clear executions". the execution_resets table +   - \\
+    // - its RPCs ship in migration 116; if that migration isn't applied yet the query errors, so treat - \\
+    // - it as "no resets" (matches how every other 116 caller does `.catch(fallback)`) instead of      - \\
+    // - throwing and 500-ing the whole analytics overview.                                              - \\
+    execution_resets_for_projects(owner_id, project_ids).catch(() => [] as execution_reset_row[]),
 
-  // - all-time total = recent (last 30d) + archived (monthly rollup) - \\
-  const total_rows = [
-    ...((recent_totals  ?? []) as { exec_count: number; day?: string }[]),
-    ...((archive_totals ?? []) as { exec_count: number }[]),
-  ]
+  ])
 
   if (hour_error) console.log('[ - ANALYTICS - ] hourly query error:', hour_error.message)
   else            console.log('[ - ANALYTICS - ] hourly rows found:', (hour_rows ?? []).length, '| scripts:', script_ids.length)
 
   // - all-time total_exec (recent + archived) and active_today (today's daily row) - \\
-  let total_exec   = 0
+  const __script_counts = await activity_exec_counts_by_scripts(script_ids)
+  const total_exec      = Array.from(__script_counts.values()).reduce((sum, count) => sum + count, 0)
   let active_today = 0
-  for (const r of total_rows) {
-    total_exec += r.exec_count ?? 0
-    if ((r as { day?: string }).day === __today) active_today += r.exec_count ?? 0
+
+  const __script_projects = new Map<string, string>()
+  for (const project of (project_rows ?? []) as { id: string; scripts?: { id: string }[] }[]) {
+    for (const script of project.scripts ?? []) __script_projects.set(script.id, project.id)
+  }
+
+  const __project_resets = new Map<string, execution_reset_row>()
+  const __script_resets  = new Map<string, execution_reset_row>()
+  for (const reset of reset_rows) {
+    if (reset.scope_type !== 'script') {
+      for (const project_id of project_ids) {
+        if (!__project_resets.has(project_id) && (reset.scope_type === 'workspace' || reset.project_id === project_id)) {
+          __project_resets.set(project_id, reset)
+        }
+      }
+    }
+    for (const script_id of script_ids) {
+      const project_id = __script_projects.get(script_id)
+      if (!project_id || __script_resets.has(script_id)) continue
+      if (reset.scope_type === 'workspace' || reset.project_id === project_id && (reset.scope_type === 'project' || reset.script_id === script_id)) {
+        __script_resets.set(script_id, reset)
+      }
+    }
   }
 
   // - build day_map from 30-day chart rows - \\
@@ -183,28 +216,62 @@ export async function analytics_for_owner(
 
   for (const row of (chart_rows ?? []) as __analytics_row[]) {
 
+    const project_reset = __project_resets.get(row.project_id)
+    const snapshot      = project_reset ? __snapshot_for_project(project_reset, row.project_id) : null
+    const before_reset  = project_reset ? row.day < __reset_day(project_reset) : false
+    const on_reset_day  = project_reset ? row.day === __reset_day(project_reset) : false
+
+    const exec_count_raw = before_reset ? 0 : Math.max(0, row.exec_count - (on_reset_day ? snapshot?.exec_count ?? 0 : 0))
+    const ffa_count_raw  = before_reset ? 0 : Math.max(0, row.ffa_count  - (on_reset_day ? snapshot?.ffa_count  ?? 0 : 0))
+    const by_place    = before_reset ? {} : __subtract_map(row.by_place    ?? {}, on_reset_day ? snapshot?.by_place    ?? {} : {})
+    const by_region   = before_reset ? {} : __subtract_map(row.by_region   ?? {}, on_reset_day ? snapshot?.by_region   ?? {} : {})
+    const by_device   = before_reset ? {} : __subtract_map(row.by_device   ?? {}, on_reset_day ? snapshot?.by_device   ?? {} : {})
+    const by_executor = before_reset ? {} : __subtract_map(row.by_executor ?? {}, on_reset_day ? snapshot?.by_executor ?? {} : {})
+    const by_script: Record<string, number> = {}
+
+    // - script-scope resets adjust by_script but are excluded from __project_resets, so they never - \\
+    // - move the day total (exec_count). accumulate the script-scope delta and fold it into the    - \\
+    // - total below, so the stacked-by-script chart and the total line stay reconciled. every       - \\
+    // - execution increments exec_count and by_script by 1 alike, so they share the same unit.       - \\
+    let __script_scope_delta = 0
+    for (const [script_id, count] of Object.entries(row.by_script ?? {})) {
+      const reset           = __script_resets.get(script_id)
+      const reset_snapshot  = reset ? __snapshot_for_project(reset, row.project_id) : null
+      const script_before   = reset ? row.day < __reset_day(reset) : false
+      const script_same_day = reset ? row.day === __reset_day(reset) : false
+      const adjusted        = script_before ? 0 : Math.max(0, count - (script_same_day ? reset_snapshot?.by_script?.[script_id] ?? 0 : 0))
+      by_script[script_id]  = adjusted
+      if (reset?.scope_type === 'script') __script_scope_delta += (count - adjusted)
+    }
+
+    const exec_count = Math.max(0, exec_count_raw - __script_scope_delta)
+    // - ffa is a subset of exec_count with no per-script split; clamp so a script reset can never - \\
+    // - leave the ffa line above the (now lower) total line.                                       - \\
+    const ffa_count  = Math.min(ffa_count_raw, exec_count)
+
     if (!day_map.has(row.day)) {
       day_map.set(row.day, { total: 0, ffa: 0, dk: 0, mbl: 0, by_script: new Map() })
     }
     const bucket = day_map.get(row.day)!
-    bucket.total += row.exec_count
-    bucket.ffa   += row.ffa_count
+    bucket.total += exec_count
+    bucket.ffa   += ffa_count
+    if (row.day === __today) active_today += exec_count
 
     // - split desktop vs mobile from by_device; fall back to exec_count as desktop if no device data - \\
     let row_dk = 0, row_mbl = 0
-    for (const [dev, cnt] of Object.entries(row.by_device ?? {})) {
+    for (const [dev, cnt] of Object.entries(by_device)) {
       if (__is_mobile_device(dev)) row_mbl += cnt
       else                         row_dk  += cnt
     }
-    if (row_dk + row_mbl === 0 && row.exec_count > 0) row_dk = row.exec_count
+    if (row_dk + row_mbl === 0 && exec_count > 0) row_dk = exec_count
     bucket.dk  += row_dk
     bucket.mbl += row_mbl
 
-    for (const [k, v] of Object.entries(row.by_script   ?? {})) bucket.by_script.set(k, (bucket.by_script.get(k) ?? 0) + v)
-    for (const [k, v] of Object.entries(row.by_place    ?? {})) place_map.set(k,    (place_map.get(k)    ?? 0) + v)
-    for (const [k, v] of Object.entries(row.by_region   ?? {})) region_map.set(k,   (region_map.get(k)   ?? 0) + v)
-    for (const [k, v] of Object.entries(row.by_device   ?? {})) device_map.set(k,   (device_map.get(k)   ?? 0) + v)
-    for (const [k, v] of Object.entries(row.by_executor ?? {})) executor_map.set(k, (executor_map.get(k) ?? 0) + v)
+    for (const [k, v] of Object.entries(by_script))   bucket.by_script.set(k, (bucket.by_script.get(k) ?? 0) + v)
+    for (const [k, v] of Object.entries(by_place))    place_map.set(k,    (place_map.get(k)    ?? 0) + v)
+    for (const [k, v] of Object.entries(by_region))   region_map.set(k,   (region_map.get(k)   ?? 0) + v)
+    for (const [k, v] of Object.entries(by_device))   device_map.set(k,   (device_map.get(k)   ?? 0) + v)
+    for (const [k, v] of Object.entries(by_executor)) executor_map.set(k, (executor_map.get(k) ?? 0) + v)
 
   }
 
@@ -243,7 +310,11 @@ export async function analytics_for_owner(
 
   // - build 24-hourly charts from raw activity rows - \\
   const { hourly_exec_chart, hourly_script_chart, hourly_daily_chart } =
-    __build_hourly_charts((hour_rows ?? []) as __activity_hour_row[])
+    __build_hourly_charts(((hour_rows ?? []) as __activity_hour_row[]).filter(row => {
+      if (!row.script_id) return true
+      const reset = __script_resets.get(row.script_id)
+      return !reset || new Date(row.created_at).getTime() >= new Date(reset.reset_at).getTime()
+    }))
 
   // - top_games: dedupe by Roblox UNIVERSE (game), not place. one universe has many places —          - \\
   // - e.g. CDID = "Jawa Timur" + "Car Driving Indonesia" + "Seasonal Map", and "Grow a Garden 2" runs  - \\

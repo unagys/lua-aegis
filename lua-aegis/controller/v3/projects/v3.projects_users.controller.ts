@@ -1,10 +1,8 @@
 import { NextRequest, NextResponse }  from 'next/server'
-import * as jose                      from 'jose'
 import * as rate_limit                from '@core/security/rateLimit'
 import * as middleware                from '@core/security/requestGuard'
 import * as models                    from '@/models'
 import { __rl_api_public }           from '@/lib/constants'
-import * as env                       from '@/lib/env'
 import * as projects                  from '@core/database/dal/projects'
 import * as users_dal                 from '@core/database/dal/users'
 import * as unused_keys               from '@core/database/dal/unused_keys'
@@ -16,6 +14,9 @@ import type { session_row }            from '@/models/db'
 import type { proj_users_response,
               proj_user_entry,
               proj_user_status }      from '@/models'
+import { require_workspace_permission } from '@core/security/workspace_access'
+import { workspace_error_response }     from '@/controller/v3/workspaces/v3.workspace_helpers'
+import * as execution_resets_dal        from '@core/database/dal/execution_resets'
 
 // - cache payload shape · one entry per owned project, full unsliced entries[]. shared between the - \\
 // - cache module + this controller. JSON-stringified for Redis storage.                              - \\
@@ -152,26 +153,13 @@ export async function handle_projects_users(req: NextRequest): Promise<NextRespo
     )
   }
 
-  // - verify session - \\
-  const token = req.cookies.get('__atmc__sess__')?.value
-  if (!token) {
-    return NextResponse.json(
-      models.err_response('Unauthorized', 'UNAUTHORIZED'),
-      { status: 401, headers: hdrs },
-    )
-  }
-
-  let owner_id: string
+  let context
   try {
-    const secret      = new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
-    const { payload } = await jose.jwtVerify(token, secret, { algorithms: ['HS256'] })
-    owner_id          = payload.sub as string
-  } catch {
-    return NextResponse.json(
-      models.err_response('Invalid session', 'UNAUTHORIZED'),
-      { status: 401, headers: hdrs },
-    )
+    context = await require_workspace_permission(req, 'users_view')
+  } catch (error) {
+    return workspace_error_response(error, hdrs)
   }
+  const owner_id = context.owner_id
 
   // - parse query params - \\
   const url             = new URL(req.url)
@@ -179,10 +167,13 @@ export async function handle_projects_users(req: NextRequest): Promise<NextRespo
   const __project_scope = url.searchParams.get('project')
   const __search_raw    = (url.searchParams.get('_search') ?? '').replace(/^"|"$/g, '').trim().toLowerCase()
   const __search        = __search_raw.length >= 2 ? __search_raw : null
+  if (__project_scope && context.scope_type === 'projects' && !context.project_ids.includes(__project_scope)) {
+    return NextResponse.json(models.err_response('Project not found', 'NOT_FOUND'), { status: 404, headers: hdrs })
+  }
 
   // - cache only when listing ALL projects for the owner. scoped (?project=UUID) calls keep their - \\
   // - existing fast path (filter rows before enrichment) since they're cheaper anyway.            - \\
-  const __can_cache = !__project_scope
+  const __can_cache = !__project_scope && context.scope_type === 'account'
 
   let __full_projects: __cached_proj[] | null = null
 
@@ -197,7 +188,8 @@ export async function handle_projects_users(req: NextRequest): Promise<NextRespo
 
     let rows: Awaited<ReturnType<typeof projects.projects_by_owner>>
     try {
-      rows = await projects.projects_by_owner(owner_id)
+      rows = (await projects.projects_by_owner(owner_id))
+        .filter(row => context.scope_type === 'account' || context.project_ids.includes(row.id))
     } catch {
       return NextResponse.json(
         models.err_response('Internal server error', 'INTERNAL'),
@@ -243,9 +235,11 @@ export async function handle_projects_users(req: NextRequest): Promise<NextRespo
         : new Map<string, string>()
 
       const __claimed_keys = new Set(claimed_rows.map(u => u.user_key))
+      const __effective_counts = await execution_resets_dal.execution_effective_user_counts(claimed_rows)
       const __all_entries: proj_user_entry[] = [
         ...claimed_rows.map(u => {
           const __entry = __map_claimed(u)
+          __entry.total_exec = __effective_counts.get(u.id) ?? 0
           const __live  = __sessions_by_user.get(u.id) ?? []
           __entry.instance = __live.map(s => ({
             i_uuid   : s.session_id,

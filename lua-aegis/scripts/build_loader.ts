@@ -27,6 +27,7 @@
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs'
 import { createHmac }                                                       from 'node:crypto'
+import { execFileSync }                                                     from 'node:child_process'
 import { resolve, join, dirname }                                           from 'node:path'
 
 // !!! ENV LOADING !!! \\
@@ -133,6 +134,17 @@ async function main() {
     process.exit(1)
   }
 
+  // - Every CLI and operator-triggered build must pass the strict source/contract guard before Luraph. - \\
+  try {
+    execFileSync(
+      process.execPath,
+      ['--import', 'tsx', resolve(process.cwd(), 'scripts', 'assert_loader_safe.ts')],
+      { cwd: process.cwd(), env: { ...process.env, LOADER_SAFE_STRICT: '1' }, stdio: 'inherit' },
+    )
+  } catch {
+    __fail('loader safety guard failed')
+  }
+
   if (!is_luraph_enabled()) {
     __fail('Luraph not configured (set LURAPH_API_KEY + LURAPH_ENABLED=1)')
   }
@@ -180,7 +192,7 @@ async function main() {
   console.log('')
   console.log('[ - BUILD-LOADER - ] step 2: launching Luraph (this can take 30-60s)...')
   const __luraph_started = Date.now()
-  const __obf = await obfuscate_lua(__src, 'loader.template.lua')
+  const __obf = await obfuscate_lua(__src, 'loader.template.lua', 'loader')
   const __luraph_elapsed = Date.now() - __luraph_started
 
   if (!__obf.ok) {
@@ -216,7 +228,12 @@ async function main() {
   mkdirSync(dirname(__cache_path), { recursive: true })
   writeFileSync(__cache_path, __final, 'utf-8')
 
-  const __build = record_build(__loader_version, __final, `build ${new Date(__loader_version * 1000).toISOString()}`)
+  const __build = record_build(
+    __loader_version,
+    __final,
+    'balanced-v1',
+    `build ${new Date(__loader_version * 1000).toISOString()}`,
+  )
 
   console.log('')
   console.log(`[ - BUILD-LOADER - ] DONE → pending build v${__build.version} recorded (${(__final.length / 1024).toFixed(1)} KB)`)

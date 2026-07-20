@@ -70,6 +70,7 @@ export interface DashboardOverviewProps {
   // - preview-only: auto-cycle the chart period + script-execution tabs on a timer, so the marketing - \\
   // -  hero shows the dashboard "playing" itself. default off = the real dashboard never self-drives.  - \\
   demo?         : boolean
+  header_action?: React.ReactNode
 }
 
 // !!! TYPES !!! \\
@@ -235,6 +236,7 @@ export function DashboardOverview({
   loading,
   force_desktop = false,
   demo = false,
+  header_action,
 }: DashboardOverviewProps) {
 
   const [chart_inner,  set_chart_inner]  = useState<'chart' | 'scripts'>('chart')
@@ -487,11 +489,14 @@ export function DashboardOverview({
       )}
 
       {/* - header - */}
-      <div className="flex items-center gap-2.5">
-        <GraphNewUp size={18} color="currentColor" className="text-foreground/50" />
-        <span className="text-base font-medium text-foreground/80" style={{ letterSpacing: '-0.3px' }}>
-          Analytics
-        </span>
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <GraphNewUp size={18} color="currentColor" className="text-foreground/50" />
+          <span className="text-base font-medium text-foreground/80" style={{ letterSpacing: '-0.3px' }}>
+            Analytics
+          </span>
+        </div>
+        {header_action}
       </div>
 
       {/* - stat cards: today's hourly sparkline + day-over-day trend - */}
@@ -602,7 +607,7 @@ export function DashboardOverview({
                 <Tabs.ListContainer>
                   <Tabs.List
                     aria-label="Period"
-                    className="w-fit *:h-6 *:w-fit *:px-3 *:text-sm *:font-normal *:data-[selected=true]:text-accent-foreground"
+                    className="w-fit overflow-hidden *:h-6 *:w-fit *:px-3 *:text-sm *:font-normal *:data-[selected=true]:text-accent-foreground"
                   >
                     <Tabs.Tab id="24h">24h<Tabs.Indicator className="bg-accent" /></Tabs.Tab>
                     <Tabs.Tab id="7d">7d<Tabs.Indicator className="bg-accent" /></Tabs.Tab>
@@ -617,7 +622,7 @@ export function DashboardOverview({
                 <Tabs.ListContainer>
                   <Tabs.List
                     aria-label="Chart type"
-                    className="w-fit *:h-6 *:w-fit *:px-3 *:text-sm *:font-normal *:data-[selected=true]:text-accent-foreground"
+                    className="w-fit overflow-hidden *:h-6 *:w-fit *:px-3 *:text-sm *:font-normal *:data-[selected=true]:text-accent-foreground"
                   >
                     <Tabs.Tab id="chart">Execution<Tabs.Indicator className="bg-accent" /></Tabs.Tab>
                     <Tabs.Tab id="scripts">Script Execution<Tabs.Indicator className="bg-accent" /></Tabs.Tab>
@@ -732,7 +737,7 @@ export function DashboardOverview({
                   <Tabs.ListContainer>
                     <Tabs.List
                       aria-label="Daily period"
-                      className="w-fit *:h-6 *:w-fit *:px-3 *:text-sm *:font-normal *:data-[selected=true]:text-accent-foreground"
+                      className="w-fit overflow-hidden *:h-6 *:w-fit *:px-3 *:text-sm *:font-normal *:data-[selected=true]:text-accent-foreground"
                     >
                       <Tabs.Tab id="24h">24h<Tabs.Indicator className="bg-accent" /></Tabs.Tab>
                       <Tabs.Tab id="7d">7d<Tabs.Indicator className="bg-accent" /></Tabs.Tab>

@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse }    from 'next/server'
-import * as jose                        from 'jose'
 import { z }                            from 'zod'
 import * as models                      from '@/models'
 import * as env                         from '@/lib/env'
@@ -23,6 +22,8 @@ import { reward_cache_invalidate,
          blacklist_cache_invalidate,
          credential_cache_invalidate }  from '@core/cache/reward_cache'
 import type { reward_row }              from '@/models/db'
+import type { workspace_context }       from '@/models'
+import { require_workspace_permission } from '@core/security/workspace_access'
 
 // - cache single reward detail (rewards row + checkpoints + project shell). composite key includes  - \\
 // - owner uuid so ownership check at lookup time is still gated by auth (cache value is identical    - \\
@@ -73,7 +74,7 @@ import { __reward_provider_ids,
 
 // !!! AUTH HELPER !!! \\
 
-interface auth_ok { ok: true; sub: string }
+interface auth_ok { ok: true; sub: string; context: workspace_context }
 interface auth_err { ok: false; status: number; error: string; code: string }
 
 /**
@@ -93,19 +94,27 @@ async function verify_owner(req: NextRequest, uuid: string): Promise<auth_ok | a
   const __rl = rate_limit.check_rate_limit(`rwd_crud:${__ip}`, __rl_api_public.window_ms, __rl_api_public.max)
   if (!__rl.allowed) return { ok: false, status: 429, error: 'Rate limit exceeded', code: 'RATE_LIMIT' }
 
-  const token = req.cookies.get('__atmc__sess__')?.value
-  if (!token) return { ok: false, status: 401, error: 'Unauthorized', code: 'UNAUTHORIZED' }
-
   try {
-    const secret      = new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
-    const { payload } = await jose.jwtVerify(token, secret, { algorithms: ['HS256'] })
-    const sub         = payload.sub as string
-    if (sub !== uuid) return { ok: false, status: 403, error: 'Forbidden', code: 'FORBIDDEN' }
-    return { ok: true, sub }
-  } catch {
-    return { ok: false, status: 401, error: 'Invalid session', code: 'UNAUTHORIZED' }
+    const context = await require_workspace_permission(req, req.method === 'GET' ? 'rewards_view' : 'rewards_manage')
+    if (context.actor_id !== uuid) return { ok: false, status: 403, error: 'Forbidden', code: 'FORBIDDEN' }
+    return { ok: true, sub: context.owner_id, context }
+  } catch (error) {
+    const status = typeof error === 'object' && error && 'status' in error ? Number(error.status) : 401
+    return { ok: false, status, error: status === 403 ? 'Forbidden' : 'Unauthorized', code: status === 403 ? 'FORBIDDEN' : 'UNAUTHORIZED' }
   }
 
+}
+
+function __reward_in_scope(auth: auth_ok, reward: reward_row | null): reward is reward_row {
+  return Boolean(
+    reward &&
+    reward.owner_id === auth.sub &&
+    (auth.context.scope_type === 'account' || auth.context.project_ids.includes(reward.project_id)),
+  )
+}
+
+function __project_in_scope(auth: auth_ok, project_id: string): boolean {
+  return auth.context.scope_type === 'account' || auth.context.project_ids.includes(project_id)
 }
 
 function deny(a: auth_err): NextResponse {
@@ -321,7 +330,9 @@ export async function handle_reward_create(req: NextRequest, params: { uuid: str
   catch (e) { return NextResponse.json(models.err_response(unwrap_zod_err(e), 'BAD_REQUEST'), { status: 400 }) }
 
   // - verify the target project belongs to the caller - \\
-  const proj = await projects.project_by_id(body.project_id, auth.sub).catch(() => null)
+  const proj = __project_in_scope(auth, body.project_id)
+    ? await projects.project_by_id(body.project_id, auth.sub).catch(() => null)
+    : null
   if (!proj) return NextResponse.json(models.err_response('Project not found', 'NOT_FOUND'), { status: 404 })
 
   const slug        = build_slug(body.name)
@@ -397,7 +408,7 @@ export async function handle_reward_get(
   }
 
   const r = await rewards.reward_by_id(params.reward_id).catch(() => null)
-  if (!r || r.owner_id !== auth.sub) return NextResponse.json(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 })
+  if (!__reward_in_scope(auth, r)) return NextResponse.json(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 })
 
   const [cps, proj, cp_stats] = await Promise.all([
     reward_checkpoints.checkpoints_by_reward(r.id),
@@ -429,7 +440,7 @@ export async function handle_reward_update(
   if (!auth.ok) return deny(auth)
 
   const r = await rewards.reward_by_id(params.reward_id).catch(() => null)
-  if (!r || r.owner_id !== auth.sub) return NextResponse.json(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 })
+  if (!__reward_in_scope(auth, r)) return NextResponse.json(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 })
 
   let body: z.infer<typeof __reward_update_body>
   try { body = __reward_update_body.parse(await req.json()) }
@@ -439,7 +450,9 @@ export async function handle_reward_update(
   if (body.name           !== undefined) patch.name       = body.name
   if (body.link           !== undefined) patch.link       = body.link
   if (body.target_project !== undefined) {
-    const new_proj = await projects.project_by_id(body.target_project.uuid, auth.sub).catch(() => null)
+    const new_proj = __project_in_scope(auth, body.target_project.uuid)
+      ? await projects.project_by_id(body.target_project.uuid, auth.sub).catch(() => null)
+      : null
     if (!new_proj) return NextResponse.json(models.err_response('Target project not found', 'NOT_FOUND'), { status: 404 })
     patch.project_id = new_proj.id
   }
@@ -535,7 +548,7 @@ export async function handle_reward_delete(
   if (!auth.ok) return deny(auth)
 
   const r = await rewards.reward_by_id(params.reward_id).catch(() => null)
-  if (!r || r.owner_id !== auth.sub) return NextResponse.json(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 })
+  if (!__reward_in_scope(auth, r)) return NextResponse.json(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 })
 
   await rewards.reward_delete(r.id)
   await __invalidate_reward_caches(auth.sub, r, { checkpoints: true })
@@ -555,7 +568,7 @@ export async function handle_reward_activate(
   if (!auth.ok) return deny(auth)
 
   const r = await rewards.reward_by_id(params.reward_id).catch(() => null)
-  if (!r || r.owner_id !== auth.sub) return NextResponse.json(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 })
+  if (!__reward_in_scope(auth, r)) return NextResponse.json(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 })
 
   const activated = await rewards.reward_activate(r.id)
   if (!activated) return NextResponse.json(models.err_response('Activate failed', 'INTERNAL'), { status: 500 })
@@ -701,7 +714,7 @@ export async function handle_checkpoint_create(
   if (!auth.ok) return deny(auth)
 
   const r = await rewards.reward_by_id(params.reward_id).catch(() => null)
-  if (!r || r.owner_id !== auth.sub) return NextResponse.json(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 })
+  if (!__reward_in_scope(auth, r)) return NextResponse.json(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 })
 
   // - plan-based checkpoint cap. cap=0 means feature locked (free); cap=Infinity for max. - \\
   const acct = await account_registry.registry_by_uuid(auth.sub)
@@ -784,7 +797,7 @@ export async function handle_checkpoint_update(
     return NextResponse.json(models.err_response('Checkpoint not found', 'NOT_FOUND'), { status: 404 })
   }
   const r = await rewards.reward_by_id(cp.reward_id).catch(() => null)
-  if (!r || r.owner_id !== auth.sub) return NextResponse.json(models.err_response('Forbidden', 'FORBIDDEN'), { status: 403 })
+  if (!__reward_in_scope(auth, r)) return NextResponse.json(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 })
 
   let body: z.infer<typeof __checkpoint_update_body>
   try { body = __checkpoint_update_body.parse(await req.json()) }
@@ -869,7 +882,7 @@ export async function handle_checkpoint_delete(
     return NextResponse.json(models.err_response('Checkpoint not found', 'NOT_FOUND'), { status: 404 })
   }
   const r = await rewards.reward_by_id(cp.reward_id).catch(() => null)
-  if (!r || r.owner_id !== auth.sub) return NextResponse.json(models.err_response('Forbidden', 'FORBIDDEN'), { status: 403 })
+  if (!__reward_in_scope(auth, r)) return NextResponse.json(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 })
 
   await reward_checkpoints.checkpoint_delete(cp.id)
   await __invalidate_reward_caches(auth.sub, r, { checkpoints: true })
@@ -889,7 +902,7 @@ export async function handle_checkpoint_reorder(
   if (!auth.ok) return deny(auth)
 
   const r = await rewards.reward_by_id(params.reward_id).catch(() => null)
-  if (!r || r.owner_id !== auth.sub) return NextResponse.json(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 })
+  if (!__reward_in_scope(auth, r)) return NextResponse.json(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 })
 
   let body: z.infer<typeof __reorder_body>
   try { body = __reorder_body.parse(await req.json()) }
@@ -923,6 +936,7 @@ export async function handle_credentials_list(
 
   const auth = await verify_owner(req, params.uuid)
   if (!auth.ok) return deny(auth)
+  if (auth.context.scope_type !== 'account') return NextResponse.json(models.err_response('Account-wide scope is required', 'FORBIDDEN'), { status: 403 })
 
   const rows = await reward_credentials.credentials_by_owner(auth.sub).catch(() => [])
   return NextResponse.json(models.ok_response(rows.map(shape.shape_credential)))
@@ -939,6 +953,7 @@ export async function handle_credential_create(
 
   const auth = await verify_owner(req, params.uuid)
   if (!auth.ok) return deny(auth)
+  if (auth.context.scope_type !== 'account') return NextResponse.json(models.err_response('Account-wide scope is required', 'FORBIDDEN'), { status: 403 })
 
   let body: z.infer<typeof __credential_create_body>
   try { body = __credential_create_body.parse(await req.json()) }
@@ -971,6 +986,7 @@ export async function handle_credential_update(
 
   const auth = await verify_owner(req, params.uuid)
   if (!auth.ok) return deny(auth)
+  if (auth.context.scope_type !== 'account') return NextResponse.json(models.err_response('Account-wide scope is required', 'FORBIDDEN'), { status: 403 })
 
   const c = await reward_credentials.credential_by_id(params.cred_id).catch(() => null)
   if (!c || c.owner_id !== auth.sub) return NextResponse.json(models.err_response('Credential not found', 'NOT_FOUND'), { status: 404 })
@@ -1011,6 +1027,7 @@ export async function handle_credential_delete(
 
   const auth = await verify_owner(req, params.uuid)
   if (!auth.ok) return deny(auth)
+  if (auth.context.scope_type !== 'account') return NextResponse.json(models.err_response('Account-wide scope is required', 'FORBIDDEN'), { status: 403 })
 
   const c = await reward_credentials.credential_by_id(params.cred_id).catch(() => null)
   if (!c || c.owner_id !== auth.sub) return NextResponse.json(models.err_response('Credential not found', 'NOT_FOUND'), { status: 404 })
@@ -1040,7 +1057,7 @@ export async function handle_blacklist_list(
   if (!auth.ok) return deny(auth)
 
   const r = await rewards.reward_by_id(params.reward_id).catch(() => null)
-  if (!r || r.owner_id !== auth.sub) return NextResponse.json(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 })
+  if (!__reward_in_scope(auth, r)) return NextResponse.json(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 })
 
   const rows = await reward_blacklist.blacklist_by_reward(r.id).catch(() => [])
   return NextResponse.json(models.ok_response(rows.map(shape.shape_blacklist_entry)))
@@ -1059,7 +1076,7 @@ export async function handle_blacklist_create(
   if (!auth.ok) return deny(auth)
 
   const r = await rewards.reward_by_id(params.reward_id).catch(() => null)
-  if (!r || r.owner_id !== auth.sub) return NextResponse.json(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 })
+  if (!__reward_in_scope(auth, r)) return NextResponse.json(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 })
 
   let body: z.infer<typeof __blacklist_create_body>
   try { body = __blacklist_create_body.parse(await req.json()) }
@@ -1093,7 +1110,7 @@ export async function handle_blacklist_delete(
   if (!auth.ok) return deny(auth)
 
   const r = await rewards.reward_by_id(params.reward_id).catch(() => null)
-  if (!r || r.owner_id !== auth.sub) return NextResponse.json(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 })
+  if (!__reward_in_scope(auth, r)) return NextResponse.json(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 })
 
   await reward_blacklist.blacklist_delete(params.id)
   // - the row's `kind` isn't on params; cheaper to bust every kind than refetch the row first.   - \\
@@ -1119,6 +1136,7 @@ export async function handle_postbacks_recent(
 
   const auth = await verify_owner(req, params.uuid)
   if (!auth.ok) return deny(auth)
+  if (auth.context.scope_type !== 'account') return NextResponse.json(models.err_response('Account-wide scope is required', 'FORBIDDEN'), { status: 403 })
 
   const rows = await reward_postbacks.postbacks_recent_by_owner(auth.sub, 20).catch(() => [])
   return NextResponse.json(models.ok_response({

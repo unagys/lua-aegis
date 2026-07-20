@@ -4,6 +4,8 @@
 import { useState, useEffect }       from 'react'
 import { cn, csrf_fetch, api_url }   from '@/lib/utils'
 import { useSettingsContext }         from '../_context'
+import { useWorkspace }               from '@/components/layout/workspace_provider'
+import { ExecutionResetDialog }       from '@/components/executions/execution_reset_dialog'
 import { fmt_date, get_plan_chip_color } from '../_shared'
 // - avatar card hidden (backup — uncomment this import + the <AvatarCard/> below to restore) - \\
 // import { AvatarCard }                  from './_avatar_card'
@@ -65,7 +67,11 @@ function ProfileRow({ Icon, label, value, mono }: {
  */
 export default function ProfilePage() {
   const { user, account, account_loading } = useSettingsContext()
+  const { active, can }                    = useWorkspace()
   const member_since                       = fmt_date(account?.reg_date_unix)
+
+  // - moved here from the Analytics header. workspace-wide execution reset — owner / account-scope only. - \\
+  const can_clear_executions = can('executions_clear') && (active?.is_owner || active?.scope_type === 'account')
 
   const __ROTATE_COOLDOWN_MS = 12 * 60 * 60 * 1000
 
@@ -309,6 +315,33 @@ export default function ProfilePage() {
       <p className="text-[12px] text-foreground/20">
         The Login Key signs you in to the dashboard and the Discord bot (<code>/login</code>) — keep it secret, regenerating revokes the old one immediately. For HTTP API calls, use an <a href="/settings/api_tokens" className="underline hover:text-foreground/45">API Token</a> instead.
       </p>
+
+      {/* - executions — workspace-wide logical reset, moved here from the Analytics header - */}
+      {can_clear_executions && (
+        <>
+          <div className="flex items-center gap-2.5 pt-3">
+            <Restart size={16} color="currentColor" weight="Bold" className="text-foreground/45" />
+            <span className="text-[15px] font-medium text-foreground/80" style={{ letterSpacing: '-0.3px' }}>
+              Executions
+            </span>
+          </div>
+
+          <Card>
+            <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+              <div className="min-w-0">
+                <p className="text-[13px] text-foreground/80">Clear executions</p>
+                <p className="mt-0.5 text-[12px] text-foreground/40 leading-relaxed">
+                  Reset the execution counter for your whole workspace to zero. Users, keys, and scripts are untouched; raw activity stays in Audit.
+                </p>
+              </div>
+              <ExecutionResetDialog
+                scope_type ="workspace"
+                target_name={active?.owner_name ?? user?.username ?? 'your workspace'}
+              />
+            </div>
+          </Card>
+        </>
+      )}
 
       {/* - regenerate api key confirm dialog - */}
       <AlertDialog isOpen={regenerate_state.isOpen} onOpenChange={regenerate_state.setOpen}>

@@ -1,37 +1,21 @@
 import { NextRequest, NextResponse }   from 'next/server'
-import * as jose                       from 'jose'
 import * as rate_limit                 from '@core/security/rateLimit'
 import * as middleware                 from '@core/security/requestGuard'
 import * as models                     from '@/models'
 import { __rl_api_public,
          __rl_ver_restore,
          __auth_uuid_re }             from '@/lib/constants'
-import * as env                        from '@/lib/env'
 import * as projects                   from '@core/database/dal/projects'
 import * as versions_dal               from '@core/database/dal/script_versions'
 import { restore_version }             from '@core/scripts/versioning'
 import { invalidate_bootstrap_cache }  from '@/controller/v4/v4.loader_serve.controller'
 import type { script_version_item }    from '@/models'
+import { require_project_permission }  from '@core/security/workspace_access'
+import { workspace_error_response }    from '@/controller/v3/workspaces/v3.workspace_helpers'
 
 // - script versioning controller — dashboard "Version History" surface. cookie-session auth + CSRF   - \\
 // - (enforced by middleware on the POST). every read/restore is owner-scoped; restore is 4-way scoped - \\
 // - down to the version row so it can never act on another tenant's snapshot (IDOR guard).            - \\
-
-// - shared session verify helper (mirrors the one in v3.script_manage.controller). - \\
-async function verify_session(req: NextRequest): Promise<string | null> {
-
-  const token = req.cookies.get('__atmc__sess__')?.value
-  if (!token) return null
-
-  try {
-    const secret      = new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
-    const { payload } = await jose.jwtVerify(token, secret, { algorithms: ['HS256'] })
-    return payload.sub as string
-  } catch {
-    return null
-  }
-
-}
 
 // - shared gate for both version endpoints: session + uuid shape + project ownership + script-in-    - \\
 // - project. resolves the ids or returns a ready error response.                                     - \\
@@ -42,20 +26,18 @@ async function __authorize_script(
   hdrs        : Record<string, string>,
 ): Promise<{ ok: true; owner_id: string; project_id: string } | { ok: false; res: NextResponse }> {
 
-  const owner_id = await verify_session(req)
-  if (!owner_id) {
-    return { ok: false, res: NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401, headers: hdrs }) }
-  }
-
   if (!__auth_uuid_re.test(project_uuid) || !__auth_uuid_re.test(script_uuid)) {
     return { ok: false, res: NextResponse.json(models.err_response('Bad request', 'BAD_REQUEST'), { status: 400, headers: hdrs }) }
   }
 
-  // - ownership: project_by_id is owner-scoped (id + owner_id WHERE). - \\
-  const project = await projects.project_by_id(project_uuid, owner_id).catch(() => null)
-  if (!project) {
-    return { ok: false, res: NextResponse.json(models.err_response('Project not found', 'NOT_FOUND'), { status: 404, headers: hdrs }) }
+  let access
+  try {
+    access = await require_project_permission(req, project_uuid, req.method === 'GET' ? 'scripts_view' : 'scripts_manage')
+  } catch (error) {
+    return { ok: false, res: workspace_error_response(error, hdrs) }
   }
+  const project  = access.project
+  const owner_id = access.context.owner_id
 
   // - script must belong to THIS project (defense-in-depth vs a cross-project script_uuid). - \\
   const script = await projects.script_by_id(script_uuid).catch(() => null)

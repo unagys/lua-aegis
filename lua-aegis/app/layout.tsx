@@ -64,8 +64,14 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 
   return (
     <html lang="en" className={`${__html_class} ${GeistMono.variable}`} suppressHydrationWarning>
-      <body className="font-sans antialiased bg-background text-foreground">
+      <head>
+        {/* - no-flash theme boot — inline script in <head> runs synchronously during parse, before the - */}
+        {/* - <body> paints (so no theme flash). placed in <head> (not <body>) so React doesn't hydrate  - */}
+        {/* - it as a body child — that's what fired React 19's "inline <script> won't execute on client - */}
+        {/* - render" warning. this is Next.js's official preventing-flash-before-hydration pattern.       - */}
         <script dangerouslySetInnerHTML={{ __html: __theme_boot }} />
+      </head>
+      <body className="font-sans antialiased bg-background text-foreground">
         <ConsoleSilencer />
         <ChunkRecoveryListener />
         <SystemGuard>

@@ -19,6 +19,7 @@ import { Button }                      from '@hui-component/button'
 import { Card }                        from '@hui-component/card'
 import { Skeleton }                    from '@hui-component/skeleton'
 import { toast }                       from '@hui-component/toast'
+import { useWorkspace }                from '@/components/layout/workspace_provider'
 
 // !!! TYPES !!! \\
 
@@ -28,7 +29,7 @@ interface guild_entry {
   guild_id      : string
   guild_name    : string
   guild_icon_url: string | null
-  status        : 'bound' | 'conflict'
+  status        : 'bound' | 'conflict' | 'unbound'
   project_uuid  : string | null
   panel_set     : boolean
   connected_at  : string | null
@@ -84,9 +85,17 @@ function build_invite_url(client_id: string): string {
  * @param {{ bot_app_id: string | null; variant?: 'hero' | 'inline' }} props
  * @returns {JSX.Element}
  */
-function ConnectServerCard({ bot_app_id, variant = 'hero' }: { bot_app_id: string | null; variant?: 'hero' | 'inline' }) {
+function ConnectServerCard({
+  bot_app_id,
+  can_manage,
+  variant = 'hero',
+}: {
+  bot_app_id : string | null
+  can_manage : boolean
+  variant?   : 'hero' | 'inline'
+}) {
 
-  const disabled = bot_app_id == null
+  const disabled = bot_app_id == null || !can_manage
 
   const handle_click = () => {
     if (disabled || bot_app_id == null) return
@@ -119,7 +128,7 @@ function ConnectServerCard({ bot_app_id, variant = 'hero' }: { bot_app_id: strin
           )}
         >
           <DiscordLogo size={18} />
-          Add to Discord
+          {can_manage ? 'Add to Discord' : 'View only'}
         </button>
       </div>
     </Card>
@@ -137,6 +146,7 @@ function ConnectServerCard({ bot_app_id, variant = 'hero' }: { bot_app_id: strin
 export default function DiscordBotPage() {
 
   const router                          = useRouter()
+  const { can }                         = useWorkspace()
   const [state, set_state]              = useState<fetch_state>('loading')
   const [guilds, set_guilds]            = useState<guild_entry[]>([])
   const [error, set_error]              = useState<string | null>(null)
@@ -144,6 +154,7 @@ export default function DiscordBotPage() {
   const [regrant_required, set_regrant] = useState<boolean>(false)
 
   const has_guilds = guilds.length > 0
+  const can_manage = can('integrations_manage')
 
   const fetch_bots = useCallback(async (force_fresh = false) => {
 
@@ -156,8 +167,8 @@ export default function DiscordBotPage() {
         : '/api/v3/integrations/discord/bots'
       const res = await fetch(__url, {
         method     : 'GET',
-        // - 'include' biar cookie session ikut kebawa cross-origin ke api.luaegis.net. - \\
-        // - 'same-origin' nge-strip cookie pas fetch interceptor rewrite ke api subdomain → 401. - \\
+        // - include keeps the session cookie when the interceptor targets the API subdomain. - \\
+        // - same-origin would strip it during the cross-origin rewrite and produce a 401. - \\
         credentials: 'include',
         cache      : 'no-store',
       })
@@ -211,12 +222,14 @@ export default function DiscordBotPage() {
   }, [router])
 
   const open_manage = useCallback((g: guild_entry) => {
-    if (g.status === 'conflict') {
-      toast.danger(`${g.guild_name} is owned by another account. Ask support to release it.`)
+    if (g.status !== 'bound') {
+      toast.danger(g.status === 'conflict'
+        ? `${g.guild_name} is owned by another account. Ask support to release it.`
+        : 'Integration management permission is required to connect this server.')
       return
     }
     // - Manage page lives at /integrations/discord/[guild_id] — Phase 4 ships the actual view. - \\
-    // - until then, the route 404s; surface a toast hint so the click ga ngerasa broken.        - \\
+    // - until then, the route 404s; surface a toast hint so the click does not feel broken.     - \\
     router.push(`/integrations/discord/${g.guild_id}`)
   }, [router])
 
@@ -355,10 +368,18 @@ export default function DiscordBotPage() {
                                 Owned by another account
                               </span>
                             )}
+                            {g.status === 'unbound' && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-medium text-foreground/50 bg-foreground/5 ring-1 ring-foreground/10 px-1.5 py-0.5 rounded">
+                                <Lock size={10} color="currentColor" weight="Bold" />
+                                View only
+                              </span>
+                            )}
                           </p>
                           <p className="text-[12px] text-foreground/40 truncate">
                             {g.status === 'conflict'
                               ? 'Ask support to release this binding.'
+                              : g.status === 'unbound'
+                                ? 'Integration management permission is required to connect it.'
                               : g.project_uuid
                                 ? (g.panel_set ? 'Panel posted · project linked' : 'Project linked')
                                 : 'No project linked'}
@@ -368,7 +389,7 @@ export default function DiscordBotPage() {
                           variant   ="ghost"
                           size      ="sm"
                           onPress   ={() => open_manage(g)}
-                          isDisabled={g.status === 'conflict'}
+                          isDisabled={g.status !== 'bound'}
                           className ="!text-foreground/85 hover:!text-foreground"
                         >
                           Manage
@@ -382,13 +403,13 @@ export default function DiscordBotPage() {
             </div>
           </div>
 
-          <ConnectServerCard bot_app_id={bot_app_id} variant="inline" />
+          <ConnectServerCard bot_app_id={bot_app_id} can_manage={can_manage} variant="inline" />
         </>
       )}
 
       {/* - LOADED + EMPTY — hero "Connect a Discord server" CTA - */}
       {state === 'loaded' && !regrant_required && !has_guilds && (
-        <ConnectServerCard bot_app_id={bot_app_id} variant="hero" />
+        <ConnectServerCard bot_app_id={bot_app_id} can_manage={can_manage} variant="hero" />
       )}
 
     </div>

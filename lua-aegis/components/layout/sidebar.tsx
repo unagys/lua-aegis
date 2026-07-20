@@ -4,8 +4,9 @@
 // - so adding a new parented item is a single registry edit there, no row code to change here.                - \\
 import Link                           from 'next/link'
 import { usePathname }                from 'next/navigation'
-import { Suspense }                   from 'react'
-import { HamburgerMenu, Camera }      from '@solar-icons/react'
+import { Suspense, useState }         from 'react'
+import { HamburgerMenu, Camera,
+         AltArrowDown }               from '@solar-icons/react'
 import { cn }                         from '@/lib/utils'
 import { __nav_items,
          type nav_item }              from '@/lib/nav_items'
@@ -15,6 +16,8 @@ import { useResolvedNav,
 import { useSession,
          get_plan }                   from '@/components/layout/layout_components'
 import type { session_user }          from '@/components/layout/layout_components'
+import type { workspace_context,
+              workspace_summary }     from '@/models'
 import { useAvatarEditor }            from '@/components/avatar/avatar_editor'
 import { on_glow_move,
          CursorGlowLayers }           from '@/components/layout/cursor_glow'
@@ -22,7 +25,9 @@ import { on_glow_move,
 import { Button }                     from '@hui-component/button'
 import { Chip }                       from '@hui-component/chip'
 import { Skeleton }                   from '@hui-component/skeleton'
+import { Popover }                    from '@hui-component/popover'
 import { Drawer, useOverlayState }    from '@hui-component/drawer'
+import { useWorkspace }               from '@/components/layout/workspace_provider'
 
 // !!! TYPE RE-EXPORT !!! \\
 
@@ -172,6 +177,7 @@ export function SidebarView({
   isActive,
   subItemsFor,
   force_visible = false,
+  workspace_switcher,
 }: {
   user         : session_user | null
   items        : nav_item[]
@@ -180,12 +186,15 @@ export function SidebarView({
   // - preview-only: keep the sidebar shown below the sm breakpoint (the hero renders a desktop-width - \\
   // -  layout scaled down). default off = real sidebar stays hidden on mobile (drawer takes over).    - \\
   force_visible?: boolean
+  workspace_switcher?: React.ReactNode
 }) {
 
   return (
     <aside className={cn('flex-col w-52 shrink-0 sticky top-24 gap-0.5', force_visible ? 'flex' : 'hidden sm:flex')}>
 
-      <ProfileHero user={user} />
+      {/* - multi-workspace users get the workspace switcher IN the hero slot (it shows the active     - */}
+      {/* - workspace + switches). single-workspace users get the normal profile hero. never both.      - */}
+      {workspace_switcher ?? <ProfileHero user={user} />}
 
       {items.map((item, idx) => {
         const active = isActive(item)
@@ -238,6 +247,96 @@ export function SidebarView({
 
 }
 
+// !!! WORKSPACE SWITCHER (hero-style) !!! \\
+
+/**
+ * @description format a plan slug for the chip (pro_plus → "Pro+", else capitalised).
+ */
+function __plan_label(plan: string): string {
+
+  return plan === 'pro_plus' ? 'Pro+' : plan.charAt(0).toUpperCase() + plan.slice(1)
+
+}
+
+/**
+ * @description hero-style workspace switcher — shows the ACTIVE workspace as an avatar + owner name +
+ *   plan chip (mirrors ProfileHero), opening a popover to switch between the user's own + shared
+ *   workspaces. own workspace uses the signed-in avatar; shared ones fall back to a letter tile
+ *   (the workspaces list carries no avatar).
+ * @param {{ active, workspaces, is_switching, switch_to, user }} props
+ * @returns {JSX.Element | null}
+ */
+function WorkspaceHeroSwitcher({ active, workspaces, is_switching, switch_to }: {
+  active      : workspace_context | null
+  workspaces  : workspace_summary[]
+  is_switching: boolean
+  switch_to   : (owner_id: string) => void | Promise<void>
+}) {
+
+  const [open, set_open] = useState(false)
+  if (!active) return null
+
+  // - avatar_url comes RESOLVED from the workspaces API (owner's custom → discord → default template),   - \\
+  // - so the client just renders the string; a letter tile is only a fallback if it's somehow missing.    - \\
+  // - do NOT resolve here — account_avatar.ts pulls in the server-only env module (crashes on client).    - \\
+  const render_avatar = (src: string | null, name: string, box_cls: string, text_cls: string): React.ReactNode =>
+    src
+      ? <img src={src} alt="" className={cn(box_cls, 'object-cover bg-foreground/[0.06]')} />
+      : <div className={cn(box_cls, 'grid place-items-center bg-foreground/[0.08] font-medium text-foreground/55', text_cls)}>{name.charAt(0).toUpperCase() || '?'}</div>
+
+  const active_avatar = workspaces.find(workspace => workspace.owner_id === active.owner_id)?.avatar_url ?? null
+
+  return (
+    <Popover isOpen={open} onOpenChange={set_open}>
+      <Popover.Trigger>
+        {/* - occupies the profile-hero slot: shows the ACTIVE workspace (avatar + owner + plan) and    - */}
+        {/* - opens the switch popover. it REPLACES ProfileHero — it is NOT a second card below it.       - */}
+        <button
+          type     ="button"
+          disabled ={is_switching}
+          className="group/ws flex w-full items-center gap-4 pb-5 mb-1 text-left disabled:opacity-60"
+        >
+          {render_avatar(active_avatar, active.owner_name, 'w-16 h-16 shrink-0 rounded-2xl', 'text-2xl')}
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[20px] font-medium text-foreground/90" style={{ letterSpacing: '-0.25px' }}>{active.owner_name}</p>
+            <div className="mt-1.5 flex items-center gap-2">
+              <Chip variant="soft" size="sm">{__plan_label(active.plan)}</Chip>
+            </div>
+          </div>
+          <AltArrowDown size={16} color="currentColor" className="shrink-0 text-foreground/30 transition-colors group-hover/ws:text-foreground/60" />
+        </button>
+      </Popover.Trigger>
+      <Popover.Content placement="right top" aria-label="Switch workspace" className="w-56 !rounded-3xl">
+        <div className="p-1.5 space-y-0.5">
+          {workspaces.map(workspace => {
+            const selected = workspace.owner_id === active.owner_id
+            return (
+              <button
+                key      ={workspace.owner_id}
+                type     ="button"
+                disabled ={is_switching}
+                onClick  ={() => { set_open(false); if (!selected) void switch_to(workspace.owner_id) }}
+                className={cn(
+                  'flex w-full items-center gap-2.5 rounded-2xl px-2.5 py-2 text-left transition-colors',
+                  selected ? 'bg-foreground/[0.06]' : 'hover:bg-foreground/[0.04]',
+                )}
+              >
+                {render_avatar(workspace.avatar_url, workspace.owner_name, 'size-9 shrink-0 rounded-xl', 'text-[13px]')}
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[13px] text-foreground/85">{workspace.owner_name}</p>
+                  <p className="text-[11px] text-foreground/35">{workspace.is_owner ? 'Your workspace' : 'Shared with you'}</p>
+                </div>
+                {selected && <span className="size-1.5 shrink-0 rounded-full bg-success" />}
+              </button>
+            )
+          })}
+        </div>
+      </Popover.Content>
+    </Popover>
+  )
+
+}
+
 /**
  * @description sticky desktop sidebar — wires live session + route nav into the presentational
  *   <SidebarView/>. all "is this a parent?" logic comes from useResolvedNav, so this just walks
@@ -252,10 +351,26 @@ export function SidebarView({
  */
 function SidebarInner() {
 
-  const nav      = useResolvedNav()
-  const { user } = useSession()
+  const nav                                  = useResolvedNav()
+  const { user }                             = useSession()
+  const { active, workspaces, is_switching,
+          permission_ready, can, switch_to }  = useWorkspace()
   // - hide operator-only items (e.g. exec-logs) from everyone but the operator discord_id. - \\
-  const __items  = __nav_items.filter(i => !i.operator_only || user?.discord_id === __OPERATOR_DISCORD_ID)
+  // - permission gating stays permissive until the workspace context settles, so a slow or - \\
+  // - failed load never blanks the owner's own nav (the API still enforces access).         - \\
+  const __items  = __nav_items.filter(item =>
+    (!item.operator_only || user?.discord_id === __OPERATOR_DISCORD_ID) &&
+    (!item.permission || !permission_ready || can(item.permission)),
+  )
+
+  const workspace_switcher = workspaces.length > 1 ? (
+    <WorkspaceHeroSwitcher
+      active      ={active}
+      workspaces  ={workspaces}
+      is_switching={is_switching}
+      switch_to   ={switch_to}
+    />
+  ) : null
 
   return (
     <SidebarView
@@ -263,6 +378,7 @@ function SidebarInner() {
       items       ={__items}
       isActive    ={(item) => nav.is_active(item)}
       subItemsFor ={(href) => nav.sub_items(href)}
+      workspace_switcher={workspace_switcher}
     />
   )
 

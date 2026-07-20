@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse }          from 'next/server'
-import * as jose                              from 'jose'
 import * as rate_limit                        from '@core/security/rateLimit'
 import * as middleware                        from '@core/security/requestGuard'
 import * as models                            from '@/models'
-import * as env                               from '@/lib/env'
 import { __rl_api_public }                    from '@/lib/constants'
 import { bot_guild_config_get }              from '@core/database/dal/bot_guild_configs'
 import { bot_guild_panel_get,
@@ -11,6 +9,8 @@ import { bot_guild_panel_get,
          bot_guild_panel_delete,
          type bot_guild_panel_patch }        from '@core/database/dal/bot_guild_panels'
 import { delete_discord_message }             from '@core/integrations/discord_guild'
+import { require_account_scope_permission }   from '@core/security/workspace_access'
+import { workspace_error_response }           from '@/controller/v3/workspaces/v3.workspace_helpers'
 
 // - dashboard panel ops: edit (title/description/roles/loader) + delete (DB row + Discord message). - \\
 // - PATCH is the meat of "Edit Message" / "Manage" inline editing on the Manage page.                - \\
@@ -32,18 +32,11 @@ async function __auth_owns_panel(
   panel_id  : string,
 ): Promise<__auth_panel> {
 
-  const token = req.cookies.get('__atmc__sess__')?.value
-  if (!token) {
-    return { ok: false, res: NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401, headers: hdrs }) }
-  }
-
   let account_id: string
   try {
-    const secret      = new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
-    const { payload } = await jose.jwtVerify(token, secret, { algorithms: ['HS256'] })
-    account_id        = payload.sub as string
-  } catch {
-    return { ok: false, res: NextResponse.json(models.err_response('Invalid session', 'UNAUTHORIZED'), { status: 401, headers: hdrs }) }
+    account_id = (await require_account_scope_permission(req, 'integrations_manage')).owner_id
+  } catch (error) {
+    return { ok: false, res: workspace_error_response(error, hdrs) }
   }
 
   // - the guild must be bound to this user - \\

@@ -22,6 +22,7 @@ import { Avatar }                    from '@hui-component/avatar'
 import { Popover }                   from '@hui-component/popover'
 import { Chip }                      from '@hui-component/chip'
 import { get_plan }                  from '@/components/layout/layout_components'
+import { useWorkspace }              from '@/components/layout/workspace_provider'
 
 // - the menu has no reveal animation of its own — it sits statically inside the panel. the only      - \\
 // - motion is the page content card sliding right + scaling to expose it (driven by DashboardShell). - \\
@@ -62,7 +63,9 @@ function DashboardMobileDrawerInner({
   on_close,
 }: drawer_props) {
 
-  const nav        = useResolvedNav()
+  const nav = useResolvedNav()
+  const { active, workspaces, is_switching,
+          permission_ready, can, switch_to } = useWorkspace()
   // - pre-resolved by /auth/me: custom upload → discord avatar → default template. - \\
   const avatar_url = user?.avatar_url ?? null
 
@@ -148,7 +151,33 @@ function DashboardMobileDrawerInner({
       {/* - BODY — scrollable nav + resources. Settings is now a regular nav row with its 5 sub-tabs - */}
       {/* - expanded inline when active (mirrors the desktop sidebar's parented layout).              - */}
       <div className="flex-1 min-h-0 overflow-y-auto scrollbar-hide mt-7 flex flex-col gap-0.5">
-        {__nav_items.filter(i => !i.operator_only || user?.discord_id === __OPERATOR_DISCORD_ID).map((item, idx) => (
+        {workspaces.length > 1 && (
+          <div className="mb-5 rounded-2xl bg-foreground/[0.035] p-2">
+            <p className="px-2 pb-1.5 text-[10px] font-medium uppercase tracking-wide text-foreground/30">Workspace</p>
+            {workspaces.map(workspace => (
+              <button
+                key      ={workspace.owner_id}
+                type     ="button"
+                disabled ={is_switching}
+                onClick  ={() => { on_close(); void switch_to(workspace.owner_id) }}
+                className={cn(
+                  'flex w-full items-center rounded-xl px-2 py-2 text-left text-[13px] transition-colors',
+                  active?.owner_id === workspace.owner_id
+                    ? 'bg-foreground/[0.08] text-foreground/85'
+                    : 'text-foreground/45 hover:bg-foreground/[0.05] hover:text-foreground/70',
+                )}
+              >
+                <img src={workspace.avatar_url} alt="" className="size-6 shrink-0 rounded-lg object-cover bg-foreground/[0.06] mr-2.5" />
+                <span className="truncate">{workspace.owner_name}</span>
+                {active?.owner_id === workspace.owner_id && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-success" />}
+              </button>
+            ))}
+          </div>
+        )}
+        {__nav_items.filter(item =>
+          (!item.operator_only || user?.discord_id === __OPERATOR_DISCORD_ID) &&
+          (!item.permission || !permission_ready || can(item.permission)),
+        ).map((item, idx) => (
           <Fragment key={item.href}>
             {item.section_title && (
               <p

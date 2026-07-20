@@ -7,6 +7,8 @@ import type { whitelist_init_response } from '@/models'
 import * as projects_dal              from '@core/database/dal/projects'
 import * as users_dal                 from '@core/database/dal/users'
 import * as sessions_dal              from '@core/database/dal/sessions'
+import * as activity_dal              from '@core/database/dal/activity'
+import * as execution_resets_dal      from '@core/database/dal/execution_resets'
 import { banned_hwid_check }          from '@core/database/dal/banned_hwids'
 import { resolve_key }                from '@core/auth/key_resolver'
 import { resolve_or_fetch_discord_profile } from '@/controller/v3/discord/v3.discord_user.controller'
@@ -338,6 +340,7 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
       // - operator testing-mode: FFA has no user_id (operator scope N/A) — matches only a marked script_id. - \\
       const __testing_ffa = await loader_testing.should_emit_testing({ discord_id: null, script_id: script_uuid, key_id: null })
 
+      const __script_executions_ffa = await activity_dal.activity_exec_count_by_script(script_row.id)
       const ffa_payload: whitelist_init_response & { __envelope_key: string; __dev_mode: boolean } = {
         __status          : 'ok',
         __session_token   : session_id,
@@ -362,7 +365,7 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
         __user_note        : '',
         __is_whitelisted   : false,
         __total_sessions   : 0,
-        __script_executions: (script_row as { total_executions?: number }).total_executions ?? 0,
+        __script_executions: __script_executions_ffa,
         __testing_mode     : __testing_ffa,
         __dev_mode         : false,   // - dev mode is operator-only; FFA has no operator discord → never dev - \\
         // - v9: per-session envelope key. NEVER logged. loader stores in upvalue + drops global ref. - \\
@@ -654,6 +657,11 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
   ])
   const __dev_wl = loader_dev.is_dev_session_allowed(__dev_cfg, { discord_id: __discord_id || null, script_id: script_uuid, key_id: key_row.id, roblox_id: __roblox_userid })
 
+  const [__effective_user_executions, __effective_script_executions] = await Promise.all([
+    resolved.user_id ? execution_resets_dal.execution_effective_user_count(resolved.user_id).catch(() => key_row.total_exec) : Promise.resolve(0),
+    activity_dal.activity_exec_count_by_script(script_uuid),
+  ])
+
   const payload: whitelist_init_response & { __envelope_key: string; __dev_mode: boolean } = {
     __status          : 'ok',
     __session_token   : session_id,
@@ -661,7 +669,7 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
     __key_label       : key_row.label,
     __key_status      : key_row.status,
     __key_expire      : key_row.key_expire,
-    __total_executions: key_row.total_exec,
+    __total_executions: __effective_user_executions,
     __script_name     : key_row.script_name,
     __script_version  : key_row.script_version,
     __expires_at      : expires_at,
@@ -678,7 +686,7 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
     __user_note        : __user_note,
     __is_whitelisted   : resolved.source === 'users',
     __total_sessions   : __total_sessions,
-    __script_executions: (script_row as { total_executions?: number } | null)?.total_executions ?? 0,
+    __script_executions: __effective_script_executions,
     __testing_mode     : __testing_wl,
     __dev_mode         : __dev_wl,
     // - v9: per-session envelope key. loader uses this for /v9/start onwards. NEVER logged. - \\

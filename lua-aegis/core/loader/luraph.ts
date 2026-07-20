@@ -5,7 +5,7 @@
 // - flow:                                                                                             - \\
 // -   getNodes() → pick recommended (or LURAPH_NODE_ID override)                                       - \\
 // -     ↓                                                                                                - \\
-// -   createNewJob(node, script, file_name, options=__default_options, useTokens=false, enforceSettings=false) - \\
+// -   createNewJob(node, script, file_name, options=profile_options, useTokens=false, enforceSettings=loader_only) - \\
 // -     ↓                                                                                                       - \\
 // -   getJobStatus(jobId) — blocks up to 60s, retried up to 2× (total ≤ 2 min)                                   - \\
 // -     ↓                                                                                                         - \\
@@ -94,12 +94,11 @@ async function __get_dal_mod(): Promise<DAL_module> {
 // -     TARGET_VERSION='Luau' Luraph silently drops it (the "unmet setting dependencies" warning above), so this just  - \\
 // -     makes the disabled state explicit. flip back via LURAPH_OPTIONS if a future executor needs the compat guards.   - \\
 // -                                                                                                                        - \\
-// -   ENABLE_GC_FIXES = true — safer GC behavior across executor variants.                                                  - \\
+// -   ENABLE_GC_FIXES = false — keep the verified cross-executor baseline; opt in only after canarying.                    - \\
 // -                                                                                                                          - \\
-// -   INTENSE_VM_STRUCTURE = false — was the ~13s exec-freeze biang (bigger blob → slower pure-Lua decrypt + loadstring).   - \\
-// -     off now for load speed; weave covers strings + format-2 + VM basics remain. flip back via LURAPH_OPTIONS if needed.  - \\
+// -   INTENSE_VM_STRUCTURE = true — preserve the stronger customer-script default. The loader-only profile disables it.     - \\
 // -                                                                                                                            - \\
-// -   VM_COMPRESSION = true — compresses bytecode tables; smaller wire size.                                                   - \\
+// -   VM_COMPRESSION = false — avoids a runtime decompression step; network size is not the dominant cost.                    - \\
 // -                                                                                                                              - \\
 // -   DISABLE_LINE_INFORMATION = true — strip line numbers from bytecode. anti-debug. small size win.                            - \\
 // -                                                                                                                                - \\
@@ -109,9 +108,7 @@ async function __get_dal_mod(): Promise<DAL_module> {
 // -   SMALL_INTEGERS = false — Roblox uses doubles for all numbers (no separate int type). enabling would cause                      - \\
 // -     mis-representation of large constants.                                                                                        - \\
 // -                                                                                                                                    - \\
-// -   OPTIMIZATION_LEVEL = OMITTED — node-default applies because we pass enforceSettings=false. v14 nodes use a DROPDOWN with         - \\
-// -     mixed numeric/text labels that vary by revision; hardcoding any specific value risks API rejection. override via               - \\
-// -     LURAPH_OPTIONS env if a specific level is desired.                                                                              - \\
+// -   OPTIMIZATION_LEVEL = 'Level 3' — verified Luau-target runtime profile with dynamic-env safeguards kept off.                      - \\
 const __default_options: LuraphOptionList = {
 
   TARGET_VERSION           : 'Luau',
@@ -126,17 +123,11 @@ const __default_options: LuraphOptionList = {
   ENABLE_GC_FIXES          : false,
 
   // - obfuscation strength - \\
-  // - INTENSE re-enabled (2026-06-10): owner picked stronger logic protection (harder to devirtualize)  - \\
-  // - over load time, for the security-hardening pass. trade: bigger VM blob → more pure-Lua decrypt +  - \\
-  // - loadstring = exec-freeze re-inflates on weak devices (partly absorbed by the /start body-trailer  - \\
-  // - single-decrypt + buffer/native-base64). takes effect on the NEXT (re)obfuscation ONLY — existing  - \\
-  // - scripts untouched until re-obf, so the freeze lands only on scripts you choose to re-obfuscate.   - \\
-  // - instant revert: LURAPH_OPTIONS={"INTENSE_VM_STRUCTURE":false} (env wins over this default).        - \\
+  // - Customer scripts keep the stronger historical VM shape. The shared bootstrap uses a separate - \\
+  // - balanced profile below because every user pays its startup cost on every loader execution.    - \\
   INTENSE_VM_STRUCTURE     : true,
-  // - compression off (2026-06-09): purely shrinks the output blob (download size), not a protection - \\
-  // - layer. with INTENSE already off, the load-time cost is the pure-Lua decompress + loadstring of  - \\
-  // - the blob — dropping compression skips one runtime decompress step. trade: bigger blob on the    - \\
-  // - wire (network was never the bottleneck). flip back via LURAPH_OPTIONS if wire size matters more. - \\
+  // - Compression only changes wire size, not protection strength. Keeping it off avoids a runtime - \\
+  // - decompression step for both profiles; the tradeoff is a larger encrypted blob on the wire.    - \\
   VM_COMPRESSION           : false,
 
   // - anti-debug - \\
@@ -156,30 +147,54 @@ const __default_options: LuraphOptionList = {
 
 }
 
+// - Loader-only profile: exact values were verified against the live main and beta node surfaces. - \\
+// - Intense is disabled to remove the measured bootstrap freeze; all customer-script jobs continue - \\
+// - using __default_options unchanged. The strict build guard attests every field below.             - \\
+const __loader_options: LuraphOptionList = {
+
+  TARGET_VERSION           : 'Luau',
+  STATIC_ENVIRONMENT       : false,
+  HARDCODE_GLOBALS         : false,
+  ENABLE_FFI_LIBRARY       : false,
+  ENABLE_COMPATIBILITY_MODE: false,
+  ENABLE_GC_FIXES          : false,
+  INTENSE_VM_STRUCTURE     : false,
+  VM_COMPRESSION           : false,
+  DISABLE_LINE_INFORMATION : true,
+  USE_DEBUG_LIBRARY        : true,
+  SMALL_INTEGERS           : false,
+  OPTIMIZATION_LEVEL       : 'Level 3',
+
+}
+
+export type luraph_job_profile = 'script' | 'loader'
+
 /**
- * @description merge __default_options with the LURAPH_OPTIONS env var (if set, JSON object).
+ * @description merge the selected job profile with the LURAPH_OPTIONS env var (if set, JSON object).
  *   env var values WIN over defaults — lets ops override without code change.
+ * @param {luraph_job_profile} profile
  * @returns {LuraphOptionList} effective options dict for createNewJob
  */
-function __resolve_options(): LuraphOptionList {
+function __resolve_options(profile: luraph_job_profile): LuraphOptionList {
 
-  const raw = process.env.LURAPH_OPTIONS
-  if (!raw) return { ...__default_options }
+  const profile_options = profile === 'loader' ? __loader_options : __default_options
+  const raw             = process.env.LURAPH_OPTIONS
+  if (!raw) return { ...profile_options }
 
   let parsed: Record<string, unknown>
   try {
     parsed = JSON.parse(raw)
   } catch {
     console.log('[ - LURAPH - ] LURAPH_OPTIONS is not valid JSON, using defaults only')
-    return { ...__default_options }
+    return { ...profile_options }
   }
 
   if (typeof parsed !== 'object' || parsed === null) {
     console.log('[ - LURAPH - ] LURAPH_OPTIONS must be a JSON object, using defaults only')
-    return { ...__default_options }
+    return { ...profile_options }
   }
 
-  const merged: LuraphOptionList = { ...__default_options }
+  const merged: LuraphOptionList = { ...profile_options }
   for (const [k, v] of Object.entries(parsed)) {
     if (typeof v === 'string' || typeof v === 'boolean') {
       merged[k] = v as LuraphOptionValue
@@ -249,7 +264,7 @@ export async function get_luraph_node_options(): Promise<luraph_nodes_result> {
     const node_id = process.env.LURAPH_NODE_ID || recommendedId
     if (!node_id || !nodes[node_id]) return { ok: false, error: 'luraph_no_node' }
     const __node = nodes[node_id] as unknown as { options: Record<string, luraph_node_option> }
-    return { ok: true, recommendedId: node_id, options: __node.options, defaults: { ...__default_options } }
+    return { ok: true, recommendedId: node_id, options: __node.options, defaults: { ...__loader_options } }
   } catch (e) {
     return { ok: false, error: (e as Error).message || 'luraph_exception' }
   }
@@ -330,9 +345,14 @@ export function obfuscate_error_response(error: string, context: 'create' | 'pat
  *
  * @param {string} source     - lua source to obfuscate (typically wrap_script_static output)
  * @param {string} file_name  - up to 255 chars, used by luraph for log/diagnostic purposes
+ * @param {luraph_job_profile} profile - loader jobs use the attested low-latency bootstrap profile
  * @returns {Promise<obfuscate_result>} obfuscated source on success, error string on failure
  */
-export async function obfuscate_lua(source: string, file_name: string): Promise<obfuscate_result> {
+export async function obfuscate_lua(
+  source   : string,
+  file_name: string,
+  profile  : luraph_job_profile = 'script',
+): Promise<obfuscate_result> {
 
   if (!is_luraph_enabled()) {
     return { ok: false, error: 'luraph_disabled' }
@@ -349,7 +369,8 @@ export async function obfuscate_lua(source: string, file_name: string): Promise<
       return { ok: false, error: 'luraph_no_node' }
     }
 
-    const options = __resolve_options()
+    const options          = __resolve_options(profile)
+    const enforce_settings = profile === 'loader'
 
     const { jobId } = await client.createNewJob(
       node_id,
@@ -357,7 +378,7 @@ export async function obfuscate_lua(source: string, file_name: string): Promise<
       file_name,
       options,
       false,   // - useTokens — bill against subscription, not tokens - \\
-      false,   // - enforceSettings — let node fill missing options with defaults; we still pass our preferred set - \\
+      enforce_settings, // - loader jobs fail closed; customer-script jobs preserve node-default compatibility - \\
     )
 
     // - poll up to 2× (each getJobStatus blocks server-side until the job finishes, up to ~60s). a  - \\

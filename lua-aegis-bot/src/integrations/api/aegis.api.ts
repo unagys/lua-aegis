@@ -9,6 +9,7 @@ export * from './_http'
 
 // !!! invite codes !!! \\
 export * from './invite/invite.generate'
+export * from './invite/invite.generate_batch'
 
 // !!! license keys !!! \\
 export * from './keys/key.generate'
