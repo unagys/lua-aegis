@@ -1,3 +1,0 @@
-{
-  "/api/v4/admin/accounts/[discord_id]/unban/route": "app/api/v4/admin/accounts/[discord_id]/unban/route.js"
-}

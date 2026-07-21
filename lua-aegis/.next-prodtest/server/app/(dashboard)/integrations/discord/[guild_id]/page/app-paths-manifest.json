@@ -1,3 +1,0 @@
-{
-  "/(dashboard)/integrations/discord/[guild_id]/page": "app/(dashboard)/integrations/discord/[guild_id]/page.js"
-}

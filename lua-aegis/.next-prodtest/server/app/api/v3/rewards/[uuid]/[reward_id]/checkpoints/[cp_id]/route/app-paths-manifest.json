@@ -1,3 +1,0 @@
-{
-  "/api/v3/rewards/[uuid]/[reward_id]/checkpoints/[cp_id]/route": "app/api/v3/rewards/[uuid]/[reward_id]/checkpoints/[cp_id]/route.js"
-}
