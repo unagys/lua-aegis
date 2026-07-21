@@ -421,6 +421,11 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
   // - don't enforce equality and never write a binding.                                              - \\
   const __hwidless = __settings?.hwidless === true
 
+  // - ffa script + keyed user: hwid lock is pure friction — keyless users get in via the ffa      - \\
+  // - fallback anyway, so a device change would lock out exactly the users who whitelisted.        - \\
+  // - skip the mismatch kick (+ per-key concurrency gates); /start rebinds to the new device.       - \\
+  const __ffa_keyed = script_row?.ffa_mode === true
+
   // - HWID binding gate. v8 logic preserved, augmented with hwidless skip. - \\
   // - __binding_proven=true iff key already had a bound HWID AND it matches probed HWID. tamper - \\
   // - branch below requires this proof, otherwise stolen-key attacker could DoS the owner.       - \\
@@ -443,10 +448,13 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
           key_id     : key_row.id,
         }))
       }
-      return v9.v9_user_kick('hwid_mismatch', opts, ip_hash,
-        'HWID Mismatch, this key is bound to a different device.',
-        { key_id: key_row.id, script_uuid, source: resolved.source,
-          prev_hwid_hash: key_row.hwid, new_hwid_hash: hwid })
+      if (!__ffa_keyed) {
+        return v9.v9_user_kick('hwid_mismatch', opts, ip_hash,
+          'HWID Mismatch, this key is bound to a different device.',
+          { key_id: key_row.id, script_uuid, source: resolved.source,
+            prev_hwid_hash: key_row.hwid, new_hwid_hash: hwid })
+      }
+      // - ffa: stale bind from an old device — no kick, binding just stays unproven - \\
     } else {
       // - key.hwid was non-null AND matches probed hwid: binding proven, tamper signals trusted. - \\
       __binding_proven = true
@@ -496,7 +504,8 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
 
   // - per-key concurrency gates. both checks require resolved.user_id (whitelist path); FFA already - \\
   // - returned earlier without a user_id so this block is a no-op for FFA.                          - \\
-  if (resolved.user_id && __settings) {
+  // - __ffa_keyed also skips: keyless users have no per-key cap, so capping keyed ones is absurd.   - \\
+  if (resolved.user_id && __settings && !__ffa_keyed) {
 
     // - O3: the two per-key concurrency reads are independent —                                       - \\
     // -   allow_hwid_cloned_keys = false (default): key may only run on one physical machine at a time; - \\
