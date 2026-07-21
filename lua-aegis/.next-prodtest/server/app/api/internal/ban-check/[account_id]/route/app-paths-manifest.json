@@ -1,3 +1,0 @@
-{
-  "/api/internal/ban-check/[account_id]/route": "app/api/internal/ban-check/[account_id]/route.js"
-}

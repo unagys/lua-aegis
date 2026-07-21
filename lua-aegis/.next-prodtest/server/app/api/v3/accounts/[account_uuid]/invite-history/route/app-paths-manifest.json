@@ -1,3 +1,0 @@
-{
-  "/api/v3/accounts/[account_uuid]/invite-history/route": "app/api/v3/accounts/[account_uuid]/invite-history/route.js"
-}

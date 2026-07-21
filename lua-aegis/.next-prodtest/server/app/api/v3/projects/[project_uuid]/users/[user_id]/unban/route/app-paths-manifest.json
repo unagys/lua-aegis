@@ -1,3 +1,0 @@
-{
-  "/api/v3/projects/[project_uuid]/users/[user_id]/unban/route": "app/api/v3/projects/[project_uuid]/users/[user_id]/unban/route.js"
-}

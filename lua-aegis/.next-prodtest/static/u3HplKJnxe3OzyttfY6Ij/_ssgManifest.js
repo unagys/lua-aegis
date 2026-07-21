@@ -1,1 +1,0 @@
-self.__SSG_MANIFEST=new Set(["\u002Fad-reward\u002F[slug]","\u002Fad-reward\u002F[slug]\u002Fdone","\u002Fintegrations\u002Fdiscord\u002F[guild_id]","\u002Fproject\u002F[uuid]","\u002Fproject\u002F[uuid]\u002F[section]","\u002Fversions\u002F[project_uuid]\u002F[script_uuid]"]);self.__SSG_MANIFEST_CB&&self.__SSG_MANIFEST_CB()

@@ -1,3 +1,0 @@
-{
-  "/api/v3/integrations/discord/guilds/[guild_id]/bot-appearance/route": "app/api/v3/integrations/discord/guilds/[guild_id]/bot-appearance/route.js"
-}

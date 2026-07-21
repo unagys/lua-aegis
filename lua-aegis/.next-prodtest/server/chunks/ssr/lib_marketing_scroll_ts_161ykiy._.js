@@ -1,3 +1,0 @@
-module.exports=[122119,a=>{"use strict";function b(){return window.matchMedia("(prefers-reduced-motion: reduce)").matches}a.s(["scroll_to_section",0,function(a){let c=document.getElementById(a);if(!c)return;let d=window.__lenis,e=b();d?d.scrollTo(c,{offset:-88,immediate:e}):c.scrollIntoView({behavior:e?"auto":"smooth",block:"start"})},"scroll_to_top",0,function(){let a=window.__lenis,c=b();a?a.scrollTo(0,{immediate:c}):window.scrollTo({top:0,behavior:c?"auto":"smooth"})}])}];
-
-//# sourceMappingURL=lib_marketing_scroll_ts_161ykiy._.js.map

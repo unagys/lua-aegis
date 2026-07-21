@@ -1,3 +1,0 @@
-module.exports=[291150,a=>{"use strict";a.s(["default",()=>b]);let b=(0,a.i(211857).registerClientReference)(function(){throw Error("Attempted to call the default export of [project]/app/(dashboard)/settings/layout.tsx from the server, but it's on the client. It's not possible to invoke a client function from the server, it can only be rendered as a Component or passed to props of a Client Component.")},"[project]/app/(dashboard)/settings/layout.tsx","default")},367217,a=>{"use strict";var b=a.i(291150);a.n(b)},644025,function(a){a.n(a.i(367217))}];
-
-//# sourceMappingURL=app_%28dashboard%29_settings_layout_tsx_00irycj._.js.map

@@ -1,3 +1,0 @@
-{
-  "/api/cron/signal-log-purge/route": "app/api/cron/signal-log-purge/route.js"
-}

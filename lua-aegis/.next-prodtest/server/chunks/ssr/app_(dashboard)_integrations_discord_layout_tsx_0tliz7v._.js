@@ -1,3 +1,0 @@
-module.exports=[223099,a=>{"use strict";a.s(["default",()=>b]);let b=(0,a.i(211857).registerClientReference)(function(){throw Error("Attempted to call the default export of [project]/app/(dashboard)/integrations/discord/layout.tsx from the server, but it's on the client. It's not possible to invoke a client function from the server, it can only be rendered as a Component or passed to props of a Client Component.")},"[project]/app/(dashboard)/integrations/discord/layout.tsx","default")},917730,a=>{"use strict";var b=a.i(223099);a.n(b)},654036,function(a){a.n(a.i(917730))}];
-
-//# sourceMappingURL=app_%28dashboard%29_integrations_discord_layout_tsx_0tliz7v._.js.map
