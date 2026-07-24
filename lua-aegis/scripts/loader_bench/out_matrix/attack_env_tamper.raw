@@ -1,0 +1,6 @@
+[debug_run] assembled -> /var/folders/p1/xd3q3n195y721whmbxj726g40000gn/T/bench_run.XXXXXX.JQ7EM34wTc.luau (scenario=env_tamper bytes=120000 timeout=12s)
+^D#EMIT flow/bsdata validated
+#EMIT flow/user key resolved
+#ATREASON meta_hook:os
+/Users/hillaryabigail/Downloads/lua-aegis-stack/lua-aegis/scripts/loader_bench/debug_run.sh: line 34: 87490 Killed: 9               script -q /dev/null "$LUAU" "$OUT"
+[debug_run] exit_rc=137 out_file=/var/folders/p1/xd3q3n195y721whmbxj726g40000gn/T/bench_run.XXXXXX.JQ7EM34wTc.luau

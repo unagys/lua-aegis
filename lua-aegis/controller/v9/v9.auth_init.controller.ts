@@ -26,6 +26,7 @@ import * as blacklist                 from '@core/blacklist/blacklist_config'
 import * as exec_log                  from '@core/cache/exec_log'
 import * as loader_testing            from '@core/cache/loader_testing'
 import * as loader_dev                from '@core/cache/loader_dev'
+import * as loader_debug              from '@core/database/dal/loader_debug_daily'
 
 // - v9 nonce TTLs. >= 5min so a captured envelope cannot be replayed during the timestamp tolerance - \\
 // - window even if the original request's session has long since expired.                            - \\
@@ -341,6 +342,12 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
       const __testing_ffa = await loader_testing.should_emit_testing({ discord_id: null, script_id: script_uuid, key_id: null })
 
       const __script_executions_ffa = await activity_dal.activity_exec_count_by_script(script_row.id)
+      // - prod daily-debug eligibility: arm the post-handoff /api/v9/dbg beacon only for the first  - \\
+      // - session of this device today (server dedups ~1x/day). errors → off so we never over-beacon. - \\
+      const __dd_subject_ffa  = `d:${script_uuid}:${hwid_ffa}`
+      const __daily_debug_ffa = await loader_debug.debug_beacon_exists_today(__dd_subject_ffa, loader_debug.wib_day())
+        .then((__exists) => !__exists)
+        .catch(() => false)
       const ffa_payload: whitelist_init_response & { __envelope_key: string; __dev_mode: boolean } = {
         __status          : 'ok',
         __session_token   : session_id,
@@ -367,6 +374,7 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
         __total_sessions   : 0,
         __script_executions: __script_executions_ffa,
         __testing_mode     : __testing_ffa,
+        __daily_debug      : __daily_debug_ffa,
         __dev_mode         : false,   // - dev mode is operator-only; FFA has no operator discord → never dev - \\
         // - v9: per-session envelope key. NEVER logged. loader stores in upvalue + drops global ref. - \\
         __envelope_key    : __session_env_key_ffa,
@@ -401,6 +409,11 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
     // - credential to rotate to bypass the ban; both legitimate cases show the same message.         - \\
     return v9.v9_user_kick('key_banned', opts, ip_hash,
       `You have been blacklisted. Reason: ${__ban_reason}. Blacklisted for ${__ban_dur}.`,
+      { key_id: key_row.id, script_uuid })
+  }
+  if (key_row.status === 'frozen') {
+    return v9.v9_user_kick('key_frozen', opts, ip_hash,
+      'Key Frozen.',
       { key_id: key_row.id, script_uuid })
   }
   if (key_row.status === 'expired') {
@@ -671,6 +684,13 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
     activity_dal.activity_exec_count_by_script(script_uuid),
   ])
 
+  // - prod daily-debug eligibility (whitelist path): key by user_id when present, else device. arm  - \\
+  // - only for the first session today; errors → off so a DB blip never spams the report.           - \\
+  const __dd_subject_wl  = resolved.user_id ? `u:${resolved.user_id}` : `d:${script_uuid}:${hwid}`
+  const __daily_debug_wl = await loader_debug.debug_beacon_exists_today(__dd_subject_wl, loader_debug.wib_day())
+    .then((__exists) => !__exists)
+    .catch(() => false)
+
   const payload: whitelist_init_response & { __envelope_key: string; __dev_mode: boolean } = {
     __status          : 'ok',
     __session_token   : session_id,
@@ -697,6 +717,7 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
     __total_sessions   : __total_sessions,
     __script_executions: __effective_script_executions,
     __testing_mode     : __testing_wl,
+    __daily_debug      : __daily_debug_wl,
     __dev_mode         : __dev_wl,
     // - v9: per-session envelope key. loader uses this for /v9/start onwards. NEVER logged. - \\
     __envelope_key    : __session_env_key,

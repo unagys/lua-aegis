@@ -179,6 +179,35 @@ lua_aegis.config = {
     -- - regardless of this flag. needs rebuild loader.                                          - \
     strict_compiler_probe = true,
 
+    -- - SECURITY 2026-07-24: continuous post-handoff anti-tamper re-verification watchdog. the Step 3 - \\
+    -- - preflight is ONE-SHOT — an attacker who ref-swaps the hook detector AFTER the handoff slips     - \\
+    -- - past it. this saklar spawns a watchdog on its OWN thread AFTER the user script is handed off, so - \\
+    -- - it adds ZERO to the load window (no freeze). it re-hashes the sealed isfunctionhooked every      - \\
+    -- - runtime_reverify_interval_s. true (default) = watchdog runs in REPORT mode (a confirmed mid-      - \\
+    -- - session detector ref-swap only fires a tamper report → server bans on next auth; NO client kick, - \\
+    -- - so zero false-kick risk). set FALSE to disable entirely. needs rebuild loader.                   - \\
+    runtime_reverify = true,
+
+    -- - runtime_reverify ENFORCE: true = after runtime_reverify_strikes CONSECUTIVE confirmations the   - \\
+    -- - watchdog ALSO hard-kicks the session (on top of the report). default FALSE — flip true only after - \\
+    -- - canarying on the target executors, same rule as heavy_preexec_scan / strict_compiler_probe.       - \\
+    runtime_reverify_enforce = false,
+
+    -- - watchdog cadence + stability. interval = seconds between re-checks; strikes = consecutive        - \\
+    -- - confirmations required before acting (any clean pass resets to 0, so a transient blip never       - \\
+    -- - punishes a legit user). only a DEFINITE hash mismatch counts as a strike; a pcall wobble is       - \\
+    -- - ignored, keeping stability above coverage.                                                        - \\
+    runtime_reverify_interval_s = 15,
+    runtime_reverify_strikes    = 3,
+
+    -- - LAYER-2 hardening (2026-07-24). jitter randomizes the watchdog cadence so an attacker can't  - \\
+    -- - time a detector swap to land between two fixed checks; guardian spawns a second thread that    - \\
+    -- - only watches whether the primary watchdog beat is still advancing and reports (report-mode)    - \\
+    -- - if the watchdog itself was silently killed. both are pure additions on the post-handoff        - \\
+    -- - thread — zero load-window cost, no freeze. set FALSE to disable either. needs rebuild loader.  - \\
+    runtime_reverify_jitter   = true,
+    runtime_reverify_guardian = true,
+
     -- - heartbeat / keep-alive tunables (step 9 / __setup_heartbeat) - \\
     ws_silence_threshold_s = 60,   -- - kick if no server frame within N seconds - \\
     ws_watchdog_tick_s     = 5,    -- - watchdog poll interval - \\
@@ -203,6 +232,15 @@ local __sealed_heavy_preexec = (lua_aegis.config.heavy_preexec_scan == true)
 
 -- !!! sealed self-heal signature enforcement — upvalue; runtime flip can't disable it. default off. !!! \
 local __sealed_require_bootstrap_sig = (lua_aegis.config.require_bootstrap_sig == true)
+
+-- !!! sealed runtime-reverify saklar — upvalues so a mid-session flip can't disable the watchdog or   !!! \
+-- !!! silently downgrade enforce. same sealing pattern as dev_mode / heavy_preexec / strict_probe.     !!! \
+local __sealed_reverify_enabled  = (lua_aegis.config.runtime_reverify ~= false)
+local __sealed_reverify_enforce  = (lua_aegis.config.runtime_reverify_enforce == true)
+local __sealed_reverify_interval = lua_aegis.config.runtime_reverify_interval_s or 15
+local __sealed_reverify_strikes  = lua_aegis.config.runtime_reverify_strikes or 3
+local __sealed_reverify_jitter   = (lua_aegis.config.runtime_reverify_jitter ~= false)
+local __sealed_reverify_guardian = (lua_aegis.config.runtime_reverify_guardian ~= false)
 
 -- !!! sealed base_url — upvalue trick closes in-process MITM. public field wiped right after. !!! \
 local __sealed_base_url = lua_aegis.config.base_url
@@ -573,6 +611,21 @@ do
             if type(__v) == 'function' then __sealed_restorefunction = __v end
         end
     end
+end
+
+-- - LAYER-2 detector-SET integrity: snapshot the hookfunction / restorefunction hashes too, not just - \\
+-- - isfunctionhooked. an attacker who ref-swaps the SET-side of the probe (hookfunction → no-op) would - \\
+-- - make the liveness probe read clean; a hash drift on either function catches that where the         - \\
+-- - executor can hash a C-closure. nil (unhashable) simply skips, same graceful pattern as VULN-002.   - \\
+local __sealed_hookfunction_hash
+if __sealed_getfunctionhash and __sealed_hookfunction then
+    local __ok, __h = pcall(__sealed_getfunctionhash, __sealed_hookfunction)
+    if __ok and type(__h) == 'string' then __sealed_hookfunction_hash = __h end
+end
+local __sealed_restorefunction_hash
+if __sealed_getfunctionhash and __sealed_restorefunction then
+    local __ok, __h = pcall(__sealed_getfunctionhash, __sealed_restorefunction)
+    if __ok and type(__h) == 'string' then __sealed_restorefunction_hash = __h end
 end
 
 --#endregion ═══════════════════════════════════════════════════════════════════════════════
@@ -1940,6 +1993,24 @@ lua_aegis.http = {}
 -- - buat nilai yang dikirim ke server biar tahan clock skew. offset 0 sampai __sync_nodes jalan.  - \\
 lua_aegis.server_time = function() return os.time() + __clock_offset end
 
+-- - 24/7 FIX (2026-07-24): re-anchor __clock_offset while a session is live. __sync_nodes fills - \\
+-- - the offset ONCE at startup; a multi-hour session whose device clock drifts or gets NTP-      - \\
+-- - stepped then pushes server_time() outside the envelope's +-60s freshness window, so every    - \\
+-- - heartbeat envelope is rejected → false kick around the ~12h mark. this is clock-only: it re-  - \\
+-- - reads /server/sync `st` and updates the offset (same +-3600 clamp as __sync_nodes), with NO  - \\
+-- - node re-race and NO base_url swap. pcall-sealed; any failure leaves the offset untouched.    - \\
+lua_aegis.__resync_clock = function()
+    local __ok, __body = pcall(lua_aegis.http.get_raw, __resolved_base_url .. '/server/sync')
+    if not __ok or type(__body) ~= 'string' then return false end
+    local __dok, __data = pcall(lua_aegis.json.decode, __body)
+    if not __dok or type(__data) ~= 'table' then return false end
+    local __st = tonumber(__data.st)
+    if not __st then return false end
+    local __off = __st - os.time()
+    if __off > -3600 and __off < 3600 then __clock_offset = __off end
+    return true
+end
+
 -- - operator testing-mode (server-gated): stream loader-flow lines to /api/v9/tlog. fire-and-forget + - \\
 -- - gated on __testing_emit → a normal session does zero extra work. uses http_request directly so   - \\
 -- - anti_tamper's member scan is unaffected.                                                          - \\
@@ -1947,6 +2018,37 @@ local __testing_emit    = false
 local __testing_session = ''
 local __testing_buf     = {}
 local __TESTING_BUF_MAX = 60
+
+-- - daily-debug beacon (prod): server-gated once-per-day snapshot. state lives on the lua_aegis - \\
+-- - table (not new chunk locals) to avoid growing this chunk's upvalue count. report-only, fired - \\
+-- - AFTER the user script has executed → zero load-time cost, no freeze, anti-tamper untouched.  - \\
+lua_aegis.__ldr_t0 = tick()
+lua_aegis.__dbg    = { on = false, session = '', fps_min = nil, fps_sum = 0, fps_n = 0, done = false }
+
+-- - passive FPS sampler for the prod daily-debug beacon. reads Heartbeat dt (one division per frame, no - \\
+-- - compute) from chunk load until user-script execute, tracking the min + a running mean. cost is       - \\
+-- - negligible and a hard frame cap guarantees it self-stops even if `done` is never flagged → no freeze. - \\
+-- - runs regardless of eligibility; only __dbg_send (gated by __dbg.on) ever transmits the numbers.       - \\
+task.spawn(function()
+    lua_aegis.stdlib.pcall(function()
+        local __rs = lua_aegis.services and lua_aegis.services.run
+        local __hb = __rs and __rs.Heartbeat
+        if not __hb then return end
+        local __d = lua_aegis.__dbg
+        for __i = 1, 900 do
+            if __d.done then break end
+            local __dt = __hb:Wait()
+            if type(__dt) == 'number' and __dt > 0 then
+                local __fps = 1 / __dt
+                if __fps > 0 and __fps < 1000 then
+                    if not __d.fps_min or __fps < __d.fps_min then __d.fps_min = __fps end
+                    __d.fps_sum = __d.fps_sum + __fps
+                    __d.fps_n   = __d.fps_n + 1
+                end
+            end
+        end
+    end)
+end)
 
 local function __tlog_post(lines)
     task.spawn(function()
@@ -1982,6 +2084,36 @@ local function __arm_testing(session_id, on)
         __testing_buf = {}
         __tlog_post(__batch)
     end
+end
+
+-- - send one daily-debug snapshot to /api/v9/dbg. fire-and-forget on a side thread + pcall-sealed - \\
+-- - so a slow/failed POST never blocks or errors the session. server decides eligibility (1x/day - \\
+-- - per user) via the __daily_debug flag on /init, so the client stays dumb. load_s is wall-clock - \\
+-- - from loader start (tick() at chunk load) to now = right after user-script execute.            - \\
+lua_aegis.__dbg_send = function(ctx)
+    task.spawn(function()
+        lua_aegis.stdlib.pcall(function()
+            local __load_s = tick() - (lua_aegis.__ldr_t0 or tick())
+            -- - freeze the FPS sampler + fold its min / running-mean into the beacon (nil when unsampled). - \\
+            local __d       = lua_aegis.__dbg
+            __d.done        = true
+            local __fps_min = __d.fps_min
+            local __fps_avg = (__d.fps_n and __d.fps_n > 0) and (__d.fps_sum / __d.fps_n) or nil
+            lua_aegis.http_request({
+                Url     = __resolved_base_url .. '/api/v9/dbg',
+                Method  = 'POST',
+                Headers = { ['Content-Type'] = 'application/json' },
+                Body    = lua_aegis.json.encode({
+                    session_id = lua_aegis.__dbg.session,
+                    executor   = ctx and ctx.executor_label or 'Unknown',
+                    load_s     = tonumber(string.format('%.3f', __load_s)) or 0,
+                    fps_min    = __fps_min and (tonumber(string.format('%.2f', __fps_min)) or nil) or nil,
+                    fps_avg    = __fps_avg and (tonumber(string.format('%.2f', __fps_avg)) or nil) or nil,
+                    script     = ctx and ctx.script_name or nil,
+                }),
+            })
+        end)
+    end)
 end
 
 -- - blocking http_request with a deadline. some executors (Delta iOS) hang forever on `request`; run - \\
@@ -4160,8 +4292,12 @@ lua_aegis.bootstrapper.init_macros = function(ctx)
     __m.LGS_Keynote           = init_response.__user_note          or 'Not specified'
     -- - server contract emits `__key_expire` (see models/idx/whitelist.models.ts). historical bug:  - \\
     -- - this read `__auth_expire` which the server has never emitted, so every user saw math.huge.  - \\
+    -- - anchor to __server_time (SAME response) not os.time(): a skewed client clock made TimeLeft   - \\
+    -- - read "masih ada waktu" while the server (jam bener) sudah lewat key_expire → kick key_expired. - \\
+    -- - keduanya dari server yang sama, jadi kebal skew jam device. fallback ke server_time() offset.  - \\
+    local __srv_now           = init_response.__server_time or lua_aegis.server_time()
     __m.LGS_TimeLeft          = init_response.__key_expire
-        and stdlib.math.max(0, init_response.__key_expire - stdlib.os.time())
+        and stdlib.math.max(0, init_response.__key_expire - __srv_now)
         or math.huge
     __m.LGS_PREMIUM           = init_response.__is_whitelisted     == true
 
@@ -4183,6 +4319,9 @@ lua_aegis.bootstrapper.init_macros = function(ctx)
     -- - (testing OR dev). dev mode = operator + AND-allowlist; arms the same verbose stream as testing.  - \
     local __dev_on = init_response.__dev_mode
     __arm_testing(ctx.session_id, init_response.__testing_mode == true or __dev_on == true)
+    -- - arm the prod daily-debug beacon from the server flag (independent of testing/dev mode). - \\
+    lua_aegis.__dbg.session = ctx.session_id or ''
+    lua_aegis.__dbg.on      = (init_response.__daily_debug == true)
     if __dev_on == true then __emit_test('info', 'dev', 'development mode armed · custom-obf dev loader · verbose telemetry on') end
     __emit_test('info', 'init', 'auth complete · ' .. stdlib.tostring(__m.LGS_ScriptName or '') .. ' · region=' .. stdlib.tostring(init_response.__region or '?'))
 
@@ -5757,6 +5896,139 @@ lua_aegis.bootstrapper.steps = {
         -- - pre-exec note above). loadstring/decrypt hooks stay covered by the light sweep + the wrapper   - \\
         -- - rawequal identity battery + gated_unhook_loaders + the frame-gap check; no getgc heap walk.    - \\
 
+        -- - EXTRA ANTI-TAMPER 2026-07-24: continuous post-handoff re-verification watchdog. Step 3 is    - \\
+        -- - ONE-SHOT; an attacker who ref-swaps / hooks the hook detector AFTER handoff (to make later    - \\
+        -- - hook checks LIE) slips past it. this watchdog re-verifies the detector on its OWN spawned      - \\
+        -- - thread AFTER handoff, so it never touches the load window (no freeze). TWO near-zero-false-    - \\
+        -- - positive signals, either one confirms: (A) LIVENESS — hook a throwaway target, ask the sealed  - \\
+        -- - isfunctionhooked, expect true; a false answer means the detector is lying = tamper (portable,  - \\
+        -- - works on C-closure executors). (B) HASH — getfunctionhash(isfunctionhooked) drifted from the   - \\
+        -- - load snapshot (where hashable). a legit user script never touches the loader private hook      - \\
+        -- - detector, so neither signal fires on clean sessions. multi-strike: needs __sealed_reverify_     - \\
+        -- - strikes CONSECUTIVE confirmations, any clean pass resets, so a transient wobble never punishes  - \\
+        -- - a legit user. report-mode always reports (server bans next auth); enforce-mode also hard-kicks. - \\
+        if __sealed_reverify_enabled and not __sealed_dev_mode then
+            local __rv_user_key = ctx.user_key
+            -- - shared heartbeat so the layer-2 guardian can tell whether the primary watchdog thread - \\
+            -- - is still ticking; jittered cadence keeps the check clock unpredictable to an attacker.  - \\
+            local __rv_beat = 0
+            local function __rv_wait()
+                local __base = __sealed_reverify_interval
+                if __sealed_reverify_jitter then
+                    local __okr, __r = stdlib.pcall(stdlib.math.random)
+                    if __okr and stdlib.type(__r) == 'number' then __base = __base + __base * 0.5 * __r end
+                end
+                stdlib.pcall(task.wait, __base)
+            end
+            task.spawn(__ncl_wrap(function()
+
+                -- - (A) portable liveness: true=tamper (detector lied), false=clean, nil=unprobeable. - \\
+                local function __rv_liveness()
+                    if stdlib.type(__sealed_hookfunction) ~= 'function'
+                        or stdlib.type(__sealed_isfunctionhooked) ~= 'function'
+                        or stdlib.type(__sealed_restorefunction) ~= 'function' then return nil end
+                    local __mk = (stdlib.type(__sealed_newcclosure) == 'function') and __sealed_newcclosure or function(__f) return __f end
+                    local __okt, __target = stdlib.pcall(__mk, function() return 0 end)
+                    local __okd, __dummy  = stdlib.pcall(__mk, function() return 1 end)
+                    if not (__okt and __okd) then return nil end
+                    local __okh = stdlib.pcall(__sealed_hookfunction, __target, __dummy)
+                    if not __okh then return nil end
+                    local __okq, __hooked = stdlib.pcall(__sealed_isfunctionhooked, __target)
+                    stdlib.pcall(__sealed_restorefunction, __target)
+                    if not __okq or stdlib.type(__hooked) ~= 'boolean' then return nil end
+                    return (__hooked == false)
+                end
+
+                -- - (B) detector-SET hash drift: isfunctionhooked + hookfunction + restorefunction,   - \\
+                -- - wherever the executor can hash a C-closure. returns a reason string or nil.        - \\
+                local function __rv_hash_drift()
+                    if not __sealed_getfunctionhash then return nil end
+                    local function __drift(__fn, __snap)
+                        if not (__fn and __snap) then return false end
+                        local __okh, __h = stdlib.pcall(__sealed_getfunctionhash, __fn)
+                        return __okh and stdlib.type(__h) == 'string' and __h ~= __snap
+                    end
+                    if __drift(__sealed_isfunctionhooked, __sealed_isfunctionhooked_hash) then return 'reverify_ifh_hash_mismatch' end
+                    if __drift(__sealed_hookfunction,     __sealed_hookfunction_hash)     then return 'reverify_hookfn_hash_mismatch' end
+                    if __drift(__sealed_restorefunction,  __sealed_restorefunction_hash)  then return 'reverify_restorefn_hash_mismatch' end
+                    return nil
+                end
+
+                local __rv_strikes     = 0
+                local __rv_unprobeable = 0
+                local __rv_has_hash    = (__sealed_getfunctionhash and (__sealed_isfunctionhooked_hash or __sealed_hookfunction_hash or __sealed_restorefunction_hash)) and true or false
+                __rv_wait()
+                while true do
+                    __rv_beat = __rv_beat + 1
+                    local __live   = __rv_liveness()
+                    local __reason = nil
+                    if __live == true then
+                        __reason = 'reverify_ifh_liveness_lie'
+                    else
+                        __reason = __rv_hash_drift()
+                    end
+                    -- - if neither signal can run at all, don't spin a useless thread forever. - \\
+                    if __live == nil and not __rv_has_hash then
+                        __rv_unprobeable = __rv_unprobeable + 1
+                        if __rv_unprobeable >= 3 then return end
+                    else
+                        __rv_unprobeable = 0
+                    end
+                    if __reason then
+                        __rv_strikes = __rv_strikes + 1
+                        lua_aegis.dev.log('security', stdlib.string.format(
+                            'runtime-reverify strike %d/%d reason=%s enforce=%s',
+                            __rv_strikes, __sealed_reverify_strikes, __reason, stdlib.tostring(__sealed_reverify_enforce)))
+                        if __rv_strikes >= __sealed_reverify_strikes then
+                            stdlib.pcall(function() lua_aegis.security.feed_troll_if_loadstring(__reason) end)
+                            stdlib.pcall(function()
+                                lua_aegis.bootstrapper.__send_tamper_report(5, __rv_user_key, __reason)
+                            end)
+                            if __sealed_reverify_enforce then
+                                stdlib.pcall(function() lua_aegis.security.crash_after(1.5) end)
+                                __sealed_kick_by_key('anti_tamper')
+                                return
+                            end
+                            -- - report-mode: telemetry sent; throttle before re-arming to avoid spam. - \\
+                            __rv_strikes = 0
+                            stdlib.pcall(task.wait, __sealed_reverify_interval * 4)
+                        end
+                    else
+                        __rv_strikes = 0
+                    end
+                    __rv_wait()
+                end
+            end))
+
+            -- - LAYER-2 guardian: a second thread that watches ONLY whether the primary watchdog beat  - \\
+            -- - keeps advancing. if an attacker silently kills the watchdog thread, the beat freezes and - \\
+            -- - the guardian reports once (report-only, never kicks — a frozen VM freezes the guardian   - \\
+            -- - too, so a merely descheduled thread can never be false-punished).                        - \\
+            if __sealed_reverify_guardian then
+                task.spawn(__ncl_wrap(function()
+                    local __g_last  = -1
+                    local __g_stall = 0
+                    stdlib.pcall(task.wait, __sealed_reverify_interval * 3)
+                    while true do
+                        if __rv_beat == __g_last then
+                            __g_stall = __g_stall + 1
+                            if __g_stall >= 3 then
+                                stdlib.pcall(function() lua_aegis.security.feed_troll_if_loadstring('reverify_watchdog_killed') end)
+                                stdlib.pcall(function()
+                                    lua_aegis.bootstrapper.__send_tamper_report(5, __rv_user_key, 'reverify_watchdog_killed')
+                                end)
+                                return
+                            end
+                        else
+                            __g_last  = __rv_beat
+                            __g_stall = 0
+                        end
+                        stdlib.pcall(task.wait, __sealed_reverify_interval * 2)
+                    end
+                end))
+            end
+        end
+
         return true
 
     end,
@@ -5781,6 +6053,20 @@ lua_aegis.bootstrapper.steps = {
         local __hwid_string           = ctx.hwid_string
 
         lua_aegis.dev.section('STEP 4.5 — heartbeat channel (ws + http fallback)')
+
+        -- - 24/7 FIX (2026-07-24): background clock re-anchor. isolated spawned loop, NEVER on the - \\
+        -- - envelope send path; re-syncs the server-time offset every ~30 min so multi-hour        - \\
+        -- - sessions survive device clock drift / NTP steps without tripping the +-60s freshness    - \\
+        -- - gate → fixes the ~12h false kick. pcall-sealed; yields each cycle (no freeze); ends       - \\
+        -- - naturally when the session does.                                                          - \\
+        if __heartbeat_enabled then
+            task.spawn(function()
+                while true do
+                    stdlib.pcall(task.wait, 1800)
+                    stdlib.pcall(lua_aegis.__resync_clock)
+                end
+            end)
+        end
 
         -- - lazy-load the in-game message dialog UI from the server. fetched once per session, then - \
         -- - cached. on fetch / loadstring / call failure, fall back to StarterGui SendNotification.   - \
@@ -6530,6 +6816,9 @@ lua_aegis.bootstrapper.run = function()
     end
     __emit_test('info', 'flow', '/start ok · session active')
     if not __sealed_execute_script(ctx)     then return end
+    -- - post-handoff: user script already running. fire the daily-debug beacon (server-gated) so it - \\
+    -- - never costs load time and can't freeze the handoff. pcall-sealed, fully best-effort.         - \\
+    if lua_aegis.__dbg and lua_aegis.__dbg.on then lua_aegis.stdlib.pcall(lua_aegis.__dbg_send, ctx) end
     __sealed_setup_heartbeat(ctx)
     __emit_test('info', 'flow', 'heartbeat started · run complete')
 

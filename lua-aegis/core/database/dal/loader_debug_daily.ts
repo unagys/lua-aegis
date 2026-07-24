@@ -1,0 +1,105 @@
+import { get_supabase } from '@core/database/supabase'
+
+// - loader daily-debug DAL. one telemetry beacon per prod-user per WIB day (see migration 127). the   - \\
+// - loader POSTs /api/v9/dbg once, post-handoff, when /init returned __daily_debug=true; the server    - \\
+// - decides eligibility here so the client stays dumb. all writes go through the service-role client.  - \\
+
+export interface debug_beacon_row {
+  id          : string
+  day         : string
+  subject_key : string
+  session_id  : string
+  project_id  : string | null
+  script_id   : string | null
+  user_id     : string | null
+  executor    : string
+  load_s      : number
+  fps_min     : number | null
+  fps_avg     : number | null
+  script_name : string | null
+  created_at  : string
+}
+
+export interface debug_beacon_input {
+  day         : string
+  subject_key : string
+  session_id  : string
+  project_id  : string | null
+  script_id   : string | null
+  user_id     : string | null
+  executor    : string
+  load_s      : number
+  fps_min     : number | null
+  fps_avg     : number | null
+  script_name : string | null
+}
+
+/**
+ * @description the WIB (Asia/Jakarta) calendar day as `YYYY-MM-DD`. all daily-debug dedup + the 08:00
+ *   report window key off this so a beacon, its /init eligibility check, and the report agree on "today".
+ * @param {Date} [at] - instant to resolve; defaults to now.
+ * @returns {string}
+ */
+export function wib_day(at: Date = new Date()): string {
+
+  // - en-CA gives ISO YYYY-MM-DD; the timeZone shifts the instant into Asia/Jakarta first. - \\
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(at)
+
+}
+
+/**
+ * @description true when a beacon already exists for this subject on the given WIB day. the /init flag
+ *   is set only when this returns false, so each subject beacons at most once per day.
+ * @param {string} subject_key - stable per-user (or per FFA device) key.
+ * @param {string} day - WIB `YYYY-MM-DD`.
+ * @returns {Promise<boolean>}
+ */
+export async function debug_beacon_exists_today(subject_key: string, day: string): Promise<boolean> {
+
+  const { data, error } = await get_supabase()
+    .from('loader_debug_daily')
+    .select('id')
+    .eq('day', day)
+    .eq('subject_key', subject_key)
+    .maybeSingle()
+
+  if (error) throw error
+  return data != null
+
+}
+
+/**
+ * @description record one daily-debug beacon. upsert on (day, subject_key) with ignoreDuplicates so a
+ *   race of first-of-day sessions collapses to a single row. never throws to the caller's hot path.
+ * @param {debug_beacon_input} input
+ * @returns {Promise<void>}
+ */
+export async function record_debug_beacon(input: debug_beacon_input): Promise<void> {
+
+  const { error } = await get_supabase()
+    .from('loader_debug_daily')
+    .upsert(input, { onConflict: 'day,subject_key', ignoreDuplicates: true })
+
+  if (error) throw error
+
+}
+
+/**
+ * @description all beacons for a WIB day, oldest first. the 08:00 report aggregates these into executor
+ *   / load-time / volume charts. capped defensively so a pathological day can't OOM the report job.
+ * @param {string} day - WIB `YYYY-MM-DD`.
+ * @returns {Promise<debug_beacon_row[]>}
+ */
+export async function aggregate_debug_day(day: string): Promise<debug_beacon_row[]> {
+
+  const { data, error } = await get_supabase()
+    .from('loader_debug_daily')
+    .select('*')
+    .eq('day', day)
+    .order('created_at', { ascending: true })
+    .limit(100000)
+
+  if (error) throw error
+  return (data as debug_beacon_row[] | null) ?? []
+
+}

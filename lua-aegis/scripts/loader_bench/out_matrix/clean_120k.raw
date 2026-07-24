@@ -1,0 +1,19 @@
+[debug_run] assembled -> /var/folders/p1/xd3q3n195y721whmbxj726g40000gn/T/bench_run.XXXXXX.Ti1uLg7TiX.luau (scenario=clean bytes=120000 timeout=15s)
+^D#EMIT flow/bsdata validated
+#EMIT flow/user key resolved
+#EMIT tamper/anti-tamper passed
+#EMIT timing/read_pin +0ms
+#EMIT flow/node sync done · base=https://bench.luaegis.local
+#EMIT flow/cdn preload fetched
+#EMIT init/auth complete · Bench Hub · region=ID
+#EMIT flow//start ok · session active
+#EMIT timing/cdn_join +0ms
+#EMIT timing/anti_tamper_full +0ms
+#EMIT timing/decrypt_loadstring +35ms
+#EMIT execute/script compiled (120011 bytes) · executing
+#HANDOFF fenv=table: 0x0000000bd73d8d00
+#USERHEAD k=55a0322b77c54e6aed62c7fe53a998a5
+#USEREXEC set genv=table: 0x0000000bd7260310
+#EMIT flow/heartbeat started · run complete
+{"driver_fps_min":60,"scenario":"clean","driver_fps_avg":60,"handoff_frame":1,"load_s":0.0451,"ok":true,"frames_total":121,"frames_below_60":0,"fps_series":[60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60],"beacon_load_s":0.038,"executed":true,"beacon_sent":true,"events":[{"t":0.0075,"kind":"http","detail":"GET /server/sync"},{"t":0.0079,"kind":"http","detail":"GET /api/v9/pl"},{"t":0.0083,"kind":"http","detail":"GET /api/v9/auth/init"},{"t":0.0096,"kind":"http","detail":"GET /api/v9/auth/start/1f3c3be9-d07c-b86c-b55a-056288b71cc5"},{"t":0.0451,"kind":"http","detail":"POST /api/v9/dbg"},{"t":0.0451,"kind":"beacon","detail":"daily-debug beacon sent"},{"t":0.0623,"kind":"handoff","detail":"user script executed / beacon fired"}],"key_len_seen":32,"script_bytes":120000}
+[debug_run] exit_rc=0 out_file=/var/folders/p1/xd3q3n195y721whmbxj726g40000gn/T/bench_run.XXXXXX.Ti1uLg7TiX.luau
