@@ -33,6 +33,19 @@ const __default_assets_prefix = 'https://assets.luaegis.net'
 const __assets_raw            = (process.env.NEXT_PUBLIC_ASSETS_URL ?? __default_assets_prefix).trim()
 const __assets_prefix         = (__assets_raw || __default_assets_prefix).replace(/\/+$/, '')
 
+// - deploymentId: stamp every build with a unique id so Next appends `?dpl=<id>` to all           - \\
+// - /_next/static asset URLs. Turbopack chunk filenames are module-id based, NOT content-hashed,   - \\
+// - so the SAME name can hold DIFFERENT bytes across builds. with /_next/static cached at the CDN   - \\
+// - (max-age=3600), a redeploy left Cloudflare serving STALE chunks under reused names → the client - \\
+// - entry never resolved → silent no-hydrate (black landing, no XHR). the per-build dpl query gives - \\
+// - every deploy a fresh cache key at both the CDN and the browser, so stale chunks can't collide.  - \\
+// - prod only: dev already sends no-store on /_next/static.                                          - \\
+const __deployment_id = (
+  process.env.NEXT_DEPLOYMENT_ID
+  || process.env.GITHUB_SHA
+  || Date.now().toString(36)
+).slice(0, 32)
+
 /**
  * @description collect root-relative image/font paths under public/assets for encoded CDN rewrites
  * @param {string} dir_abs - absolute directory to scan
@@ -69,6 +82,8 @@ const config: NextConfig = {
   // - cross-origin asset host (when set): emit absolute /_s/static URLs at static.luaegis.net.        - \\
   // - crossOrigin keeps <script>/<link>/font CORS mode consistent so the cross-origin fetches resolve. - \\
   ...(__static_prefix ? { assetPrefix: __static_prefix, crossOrigin: 'anonymous' as const } : {}),
+  // - per-build cache-buster for /_next/static (see __deployment_id above). prod only. - \\
+  ...(process.env.NODE_ENV === 'production' ? { deploymentId: __deployment_id } : {}),
   // - output: 'standalone' DELIBERATELY OMITTED. we run via custom server.ts (npm start:ws → tsx     - \\
   // - server.ts) which uses Next.js programmatic API; standalone mode produces a separate bundle     - \\
   // - at .next/standalone/server.js that nothing in this repo invokes. having it set ALSO triggered   - \\
