@@ -4,7 +4,17 @@
 # - postinstall patch on node_modules. this second pass catches build output.                      - \\
 # - only targets .js files (not binary, not .map). safe because /_next/ in build output is ALWAYS  - \\
 # - a URL prefix, never a file system path (file system uses .next/ with a dot).                   - \\
+# - OPT-IN ONLY (STEALTH_PATCH_BUILD=1). default = skip. with cacheComponents/PPR the prerendered   - \\
+# - shell (.html/.rsc/.segments) + build-manifest.json are NOT .js so they keep /_next/ while the    - \\
+# - patched client-reference-manifest.js emits /_s/ + crossorigin — mixed prefixes in one document    - \\
+# - silently kill hydrateRoot under the strict-dynamic CSP (prod outage 2026-07-22). re-enabling       - \\
+# - requires patching ALL emitters (json manifests + prerender output) and verifying hydration first.   - \\
 set -euo pipefail
+
+if [ "${STEALTH_PATCH_BUILD:-0}" != "1" ]; then
+  echo "[ - STEALTH - ] post-build patch skipped (set STEALTH_PATCH_BUILD=1 to force — breaks PPR hydration, see 2026-07-22)"
+  exit 0
+fi
 
 BUILD_DIR="${NEXT_DIST_DIR:-.next}"
 if [ ! -d "$BUILD_DIR" ]; then
