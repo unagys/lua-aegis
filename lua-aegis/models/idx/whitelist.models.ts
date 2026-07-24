@@ -39,6 +39,7 @@ export interface whitelist_init_response {
   __total_sessions   : number          // - per-user session counter; 0 for FFA (no user_id)       - \\
   __script_executions: number          // - per-script execution counter from scripts table        - \\
   __testing_mode    ?: boolean         // - operator testing-mode: when true the loader streams verbose flow to /api/v9/tlog - \\
+  __daily_debug     ?: boolean         // - prod daily-debug: when true the loader fires one post-handoff /api/v9/dbg beacon - \\
 }
 
 export interface whitelist_start_response {
