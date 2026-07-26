@@ -195,13 +195,15 @@ export function build_close_thread(type: ticket_type, closed_by: string, reason?
  * @param {string} closed_by
  * @param {string} [reason]
  * @param {boolean} [has_transcript]
+ * @param {string} [transcript_file] - attachment filename to render as a V2 file component
  * @returns {component.message_payload}
  */
 export function build_closed_log(
-  meta          : ticket_meta,
-  closed_by     : string,
-  reason?       : string,
-  has_transcript?: boolean,
+  meta            : ticket_meta,
+  closed_by       : string,
+  reason?         : string,
+  has_transcript? : boolean,
+  transcript_file?: string,
 ): component.message_payload {
 
   const c     = get_ticket_config(meta.type)
@@ -219,7 +221,11 @@ export function build_closed_log(
 
   return component.build_message({
     components: [
-      component.container([component.text(lines)], { accent_color: theme.err }),
+      component.container([
+        component.text(lines),
+        // - V2 renders only declared components, so the attachment needs an explicit file ref - \\
+        ...(transcript_file ? [component.file(transcript_file)] : []),
+      ], { accent_color: theme.err }),
     ],
   })
 
@@ -230,9 +236,10 @@ export function build_closed_log(
  * @param {ticket_meta} meta
  * @param {string} closed_by
  * @param {string} [reason]
+ * @param {string} [transcript_file] - attachment filename to render as a V2 file component
  * @returns {component.message_payload}
  */
-export function build_dm_closed(meta: ticket_meta, closed_by: string, reason?: string): component.message_payload {
+export function build_dm_closed(meta: ticket_meta, closed_by: string, reason?: string, transcript_file?: string): component.message_payload {
 
   const c     = get_ticket_config(meta.type)
   const lines = [
@@ -245,7 +252,10 @@ export function build_dm_closed(meta: ticket_meta, closed_by: string, reason?: s
 
   return component.build_message({
     components: [
-      component.container([component.text(lines)], { accent_color: theme.warn }),
+      component.container([
+        component.text(lines),
+        ...(transcript_file ? [component.file(transcript_file)] : []),
+      ], { accent_color: theme.warn }),
     ],
   })
 

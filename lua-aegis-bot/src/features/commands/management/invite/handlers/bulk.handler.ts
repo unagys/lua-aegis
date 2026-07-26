@@ -26,7 +26,7 @@ function build_codes_txt(codes: string[], name: string, plan_type: string, durat
 }
 
 // - shared success panel — reused for the DM-ok reply and the DM-failed inline-attachment fallback. - \\
-function build_result_panel(name: string, plan_type: string, count: number, duration_days: number, dm_sent: boolean): component.message_payload {
+function build_result_panel(name: string, plan_type: string, count: number, duration_days: number, dm_sent: boolean, filename: string): component.message_payload {
 
   return component.build_message({
     components: [
@@ -41,6 +41,8 @@ function build_result_panel(name: string, plan_type: string, count: number, dura
             ? '- Delivery: `sent to your DMs`'
             : '- Delivery: `DMs closed — codes attached below`',
         ]),
+        // - the fallback carries the file inline, so it needs its own file component to render - \\
+        ...(dm_sent ? [] : [component.file(filename)]),
       ], { accent_color: dm_sent ? theme.ok : theme.warn }),
     ],
   })
@@ -73,9 +75,10 @@ export async function handle_bulk(interaction: ChatInputCommandInteraction): Pro
       duration_days,
     })
 
+    const filename   = build_codes_filename(name)
     const attachment = new AttachmentBuilder(
       build_codes_txt(result.invite_codes, name, plan_type, result.duration_days),
-      { name: build_codes_filename(name) },
+      { name: filename },
     )
 
     // - deliver the codes file to the caller's DMs - \\
@@ -93,6 +96,7 @@ export async function handle_bulk(interaction: ChatInputCommandInteraction): Pro
                 `- Duration: ${result.duration_days} day${result.duration_days === 1 ? '' : 's'} (after redemption)`,
                 'Codes are attached as a .txt file — one per line. Each code redeems the plan once.',
               ]),
+              component.file(filename),
             ]),
           ],
         }),
@@ -106,10 +110,10 @@ export async function handle_bulk(interaction: ChatInputCommandInteraction): Pro
 
     // - confirmation. on DM failure, re-attach the file inline so the codes are never lost - \\
     if (dm_sent) {
-      await edit_panel(interaction, build_result_panel(name, plan_type, result.count, result.duration_days, true))
+      await edit_panel(interaction, build_result_panel(name, plan_type, result.count, result.duration_days, true, filename))
     } else {
       await interaction.editReply({
-        ...build_result_panel(name, plan_type, result.count, result.duration_days, false),
+        ...build_result_panel(name, plan_type, result.count, result.duration_days, false, filename),
         files: [attachment],
       })
     }

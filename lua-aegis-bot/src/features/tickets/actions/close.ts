@@ -47,17 +47,19 @@ export async function close_ticket(
     const closed_by = interaction.user.id
 
     // - transcript (gated behind the MessageContent intent). encode once, reused for log + DM. - \\
-    const html        = ticket_settings.transcripts ? await build_transcript_html(thread, meta) : null
-    const buffer      = html ? Buffer.from(html, 'utf-8') : null
+    const html             = ticket_settings.transcripts ? await build_transcript_html(thread, meta) : null
+    const buffer           = html ? Buffer.from(html, 'utf-8') : null
+    const transcript_name  = `transcript-${thread.id}.html`
+    const transcript_ref   = buffer ? transcript_name : undefined
     const transcript_files = (): AttachmentBuilder[] =>
-      buffer ? [new AttachmentBuilder(buffer, { name: `transcript-${thread.id}.html` })] : []
+      buffer ? [new AttachmentBuilder(buffer, { name: transcript_name })] : []
 
     // - closed-log notice + transcript file - \\
     if (ticket_settings.closed_log_channel_id) {
       const log_ch = await client.channels.fetch(ticket_settings.closed_log_channel_id).catch(() => null)
       if (log_ch && log_ch.isTextBased() && 'send' in log_ch) {
         await log_ch.send({
-          ...msgs.build_closed_log(meta, closed_by, reason, ticket_settings.transcripts ? !!html : undefined),
+          ...msgs.build_closed_log(meta, closed_by, reason, ticket_settings.transcripts ? !!html : undefined, transcript_ref),
           files: transcript_files(),
         }).catch(() => {})
       }
@@ -69,7 +71,7 @@ export async function close_ticket(
         const owner = await client.users.fetch(meta.owner_id)
         const dm    = await owner.createDM()
         await dm.send({
-          ...msgs.build_dm_closed(meta, closed_by, reason),
+          ...msgs.build_dm_closed(meta, closed_by, reason, transcript_ref),
           files: transcript_files(),
         })
       } catch {

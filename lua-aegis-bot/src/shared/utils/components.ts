@@ -11,6 +11,7 @@ const __type = {
   string_select:  3,
   user_select  :  5,
   section      :  9,
+  file         : 13,
 }
 
 // - button style constants - \\
@@ -31,6 +32,12 @@ export interface divider_component {
   type   : number
   spacing: number
   divider: boolean
+}
+
+export interface file_component {
+  type   : number
+  file   : { url: string }
+  spoiler: boolean
 }
 
 export interface button_component {
@@ -72,7 +79,7 @@ export interface action_row_component {
   components: row_child[]
 }
 
-export type container_child = text_component | divider_component | action_row_component
+export type container_child = text_component | divider_component | action_row_component | file_component
 
 export interface container_component {
   type        : number
@@ -80,7 +87,7 @@ export interface container_component {
   accent_color: number | null
 }
 
-export type top_level = container_component | text_component
+export type top_level = container_component | text_component | file_component
 
 export interface message_payload {
   flags           : number
@@ -107,6 +114,24 @@ export function text(lines: string | string[]): text_component {
 export function divider(): divider_component {
 
   return { type: __type.divider, spacing: 2, divider: true }
+
+}
+
+/**
+ * @description reference an uploaded attachment from inside a Component V2 payload. under
+ *   flags 32768 Discord renders ONLY declared components, so an attachment passed via `files`
+ *   stays invisible unless a file component points at it with the `attachment://` scheme.
+ * @param {string} filename - must match the AttachmentBuilder name exactly
+ * @param {{ spoiler?: boolean }} [opts]
+ * @returns {file_component}
+ */
+export function file(filename: string, opts?: { spoiler?: boolean }): file_component {
+
+  return {
+    type   : __type.file,
+    file   : { url: `attachment://${filename}` },
+    spoiler: opts?.spoiler ?? false,
+  }
 
 }
 
