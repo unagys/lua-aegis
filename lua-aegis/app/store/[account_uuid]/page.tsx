@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useParams, useSearchParams }       from 'next/navigation'
 import { createPortal }                     from 'react-dom'
 import { Input }                            from '@heroui/react'
+import { TestTubeMinimalistic }             from '@solar-icons/react'
 import { AuthHeading, AuthPill,
          __t_sub, __t_faint }               from '@/app/(auth)/_auth_shell'
 import { DiscordLogo }                      from '@/components/icons/discord_logo'
@@ -333,8 +334,9 @@ function Banner({ tone, text }: { tone: 'warn' | 'err' | 'test'; text: string })
 }
 
 /**
- * @description test-mode footnote — plain text pinned to the page's bottom-left corner. it states a fact
- *   about the checkout rather than blocking it, so it stays out of the plan picker's flow.
+ * @description test-mode footnote — icon + text pinned to the page's bottom-left corner. it states a fact
+ *   about the checkout rather than blocking it, so it stays out of the plan picker's flow. the sky tone
+ *   matches the 'test' Banner variant so both test-mode surfaces read as the same signal.
  * @param {{ text: string }} props
  * @returns {JSX.Element | null}
  */
@@ -349,8 +351,9 @@ function TestModeNote({ text }: { text: string }) {
   if (!mounted) return null
 
   return createPortal(
-    <p className={`pointer-events-none fixed bottom-4 left-5 z-20 max-w-[min(340px,60vw)] text-[11.5px] leading-snug sm:bottom-5 sm:left-7 lg:left-9 ${__t_faint}`}>
-      {text}
+    <p className="pointer-events-none fixed bottom-4 left-5 z-20 flex max-w-[min(340px,60vw)] items-start gap-1.5 text-[11.5px] leading-snug text-sky-700 sm:bottom-5 sm:left-7 lg:left-9 rdark:text-sky-300/90">
+      <TestTubeMinimalistic weight="Linear" className="mt-px size-3.5 shrink-0" aria-hidden />
+      <span>{text}</span>
     </p>,
     document.body,
   )
