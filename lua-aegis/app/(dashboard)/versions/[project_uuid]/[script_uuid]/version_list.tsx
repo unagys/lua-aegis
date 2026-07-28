@@ -84,7 +84,7 @@ export function VersionList({ versions, loading, on_restore }: VersionListProps)
   return (
     <Table className="[&_td]:py-2 [&_th]:py-2 [&_th]:font-normal">
       <Table.ScrollContainer>
-        <Table.Content>
+        <Table.Content aria-label="Script versions">
           <Table.Header>
             <Table.Column id="version" isRowHeader>Version</Table.Column>
             <Table.Column id="size"               >Size</Table.Column>

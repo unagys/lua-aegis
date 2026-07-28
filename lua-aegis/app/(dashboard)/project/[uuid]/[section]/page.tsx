@@ -247,6 +247,12 @@ export default function ProjectSectionPage() {
                 onChange={v => set_script_cfg(p => ({ ...p, hwidless_keys: v }))}
                 badge   ="Not Recommended"
               />
+              <ToggleRow
+                label   ="Delete Keys After They Expire"
+                desc    ="Automatically remove expired keys from this project. Frozen keys are never deleted."
+                value   ={script_cfg.delete_expired_keys}
+                onChange={v => set_script_cfg(p => ({ ...p, delete_expired_keys: v }))}
+              />
             </div>
           </Card>
         </div>

@@ -1129,7 +1129,7 @@ export function DashboardOverview({
         <Card.Content className="p-0 pb-2">
           <Table className="[&_th]:text-[11px] [&_td]:py-3">
             <Table.ScrollContainer>
-              <Table.Content>
+              <Table.Content aria-label="Regions">
 
                 <Table.Header>
                   <Table.Column id="region"  isRowHeader>Region</Table.Column>

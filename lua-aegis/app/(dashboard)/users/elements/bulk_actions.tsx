@@ -15,12 +15,14 @@ import { Gift,
          PenNewSquare,
          TrashBinTrash,
          Power,
-         Letter }              from '@solar-icons/react'
+         Letter,
+         Snowflake,
+         Play }                from '@solar-icons/react'
 import { Xmark }               from '@gravity-ui/icons'
 
 // !!! TYPES !!! \\
 
-export type bulk_kind = 'compensate' | 'note' | 'delete' | 'shutdown' | 'message'
+export type bulk_kind = 'compensate' | 'note' | 'freeze' | 'unfreeze' | 'delete' | 'shutdown' | 'message'
 
 // - collected input per action; the page reads only the fields relevant to `kind` - \\
 export interface bulk_params {
@@ -34,6 +36,8 @@ export interface bulk_params {
 const __actions: { kind: bulk_kind; label: string; tip: string; Icon: typeof Gift; danger?: boolean }[] = [
   { kind: 'compensate', label: 'Compensate', tip: 'Add days to the selected users’ keys',     Icon: Gift          },
   { kind: 'note',       label: 'Note',       tip: 'Overwrite the note on the selected users',  Icon: PenNewSquare  },
+  { kind: 'freeze',     label: 'Freeze',     tip: 'Pause time + block execution on the selected keys', Icon: Snowflake },
+  { kind: 'unfreeze',   label: 'Unfreeze',   tip: 'Resume the selected frozen keys',           Icon: Play          },
   { kind: 'message',    label: 'Message',    tip: 'Send a message to the online selected users', Icon: Letter      },
   { kind: 'shutdown',   label: 'Shutdown',   tip: 'Shut down the online selected users',       Icon: Power         },
   { kind: 'delete',     label: 'Delete',     tip: 'Permanently delete the selected users',     Icon: TrashBinTrash, danger: true },
@@ -184,6 +188,8 @@ export function BulkActionModal({ state, kind, count, online_count, loading, on_
   const __meta: Record<bulk_kind, { title: string; icon: React.ReactNode; icon_class: string; cta: string; variant: 'primary' | 'danger' }> = {
     compensate: { title: 'Compensate Selected', icon: <Gift className="size-5" />,          icon_class: 'bg-primary/10 text-primary', cta: 'Add days',  variant: 'primary' },
     note:       { title: 'Note Selected',        icon: <PenNewSquare className="size-5" />,  icon_class: 'bg-primary/10 text-primary', cta: 'Save note', variant: 'primary' },
+    freeze:     { title: 'Freeze Selected',      icon: <Snowflake className="size-5" />,     icon_class: 'bg-primary/10 text-primary', cta: 'Freeze',    variant: 'primary' },
+    unfreeze:   { title: 'Unfreeze Selected',    icon: <Play className="size-5" />,          icon_class: 'bg-primary/10 text-primary', cta: 'Unfreeze',  variant: 'primary' },
     message:    { title: 'Message Selected',     icon: <Letter className="size-5" />,        icon_class: 'bg-primary/10 text-primary', cta: 'Send',      variant: 'primary' },
     shutdown:   { title: 'Shutdown Selected',    icon: <Power className="size-5" />,          icon_class: 'bg-danger/10 text-danger',   cta: 'Shutdown',  variant: 'danger'  },
     delete:     { title: 'Delete Selected',      icon: <TrashBinTrash className="size-5" />, icon_class: 'bg-danger/10 text-danger',   cta: 'Delete',    variant: 'danger'  },
@@ -284,6 +290,18 @@ export function BulkActionModal({ state, kind, count, online_count, loading, on_
               className  ="bg-default/50 resize-none"
             />
           </div>
+        )}
+
+        {kind === 'freeze' && (
+          <p className="text-sm text-foreground/40 leading-relaxed">
+            The selected keys will be paused — their remaining time stops and they can’t execute until unfrozen. Any live session is kicked.
+          </p>
+        )}
+
+        {kind === 'unfreeze' && (
+          <p className="text-sm text-foreground/40 leading-relaxed">
+            The selected keys resume — their remaining time continues from where it stopped.
+          </p>
         )}
 
         {kind === 'delete' && (

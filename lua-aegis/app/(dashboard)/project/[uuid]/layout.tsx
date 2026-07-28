@@ -32,6 +32,7 @@ export interface script_config {
   allow_multiple_keys  : boolean
   hwid_reset_cooldown  : number
   hwidless_keys        : boolean
+  delete_expired_keys  : boolean
 }
 
 export interface webhook_config {
@@ -89,6 +90,7 @@ export default function ProjectLayout({ children }: { children: ReactNode }) {
     allow_multiple_keys : false,
     hwid_reset_cooldown : 24,
     hwidless_keys       : false,
+    delete_expired_keys : false,
   })
 
   const [webhooks, set_webhooks] = useState<webhook_config>({
@@ -117,6 +119,7 @@ export default function ProjectLayout({ children }: { children: ReactNode }) {
           allow_multiple_keys : s.allow_multiple_keys,
           hwid_reset_cooldown : s.hwid_reset_cd,
           hwidless_keys       : s.hwidless,
+          delete_expired_keys : s.delete_expired_keys,
         })
         set_webhooks({
           execution_logs: s.exec_logs_wh      ?? '',
@@ -144,6 +147,7 @@ export default function ProjectLayout({ children }: { children: ReactNode }) {
           allow_hwid_cloned_keys: script_cfg.allow_hwid_sharing,
           allow_multiple_keys   : script_cfg.allow_multiple_keys,
           hwidless              : script_cfg.hwidless_keys,
+          delete_expired_keys   : script_cfg.delete_expired_keys,
           exec_logs_wh          : webhooks.execution_logs,
           alert_logs_wh         : webhooks.alert_logs,
           deploy_logs_wh        : webhooks.script_deploy,

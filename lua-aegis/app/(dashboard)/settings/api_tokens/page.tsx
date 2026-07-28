@@ -249,7 +249,7 @@ export default function ApiTokensPage() {
           <Card.Content className="p-0">
             <Table>
               <Table.ScrollContainer>
-                <Table.Content>
+                <Table.Content aria-label="API tokens">
                   <Table.Header>
                     <Table.Column id="name"        isRowHeader className="whitespace-nowrap">Name</Table.Column>
                     <Table.Column id="permissions"             className="whitespace-nowrap">Permissions</Table.Column>

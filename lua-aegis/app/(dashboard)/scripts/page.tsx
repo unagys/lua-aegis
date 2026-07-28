@@ -687,7 +687,7 @@ export default function ScriptsPage() {
               <Card.Content className="p-0">
                 <Table className="[&_td]:py-2 [&_th]:py-2 [&_th]:font-normal">
                   <Table.ScrollContainer>
-                    <Table.Content>
+                    <Table.Content aria-label="Scripts">
                       <Table.Header>
                         <Table.Column id="script" isRowHeader>Script</Table.Column>
                         <Table.Column id="status"            >Status</Table.Column>

@@ -22,7 +22,8 @@ import { Chip }                         from '@hui-component/chip'
 import { AlertDialog, useOverlayState } from '@hui-component/alert-dialog'
 
 import { UserRounded, WalletMoney,
-         Key, Palette, Logout, Camera } from '@solar-icons/react'
+         Key, Palette, Logout, Camera,
+         UsersGroupTwoRounded }         from '@solar-icons/react'
 
 // - sidebar items — used ONLY for the mobile topbar drawer config now (desktop nav lives in the    - \\
 // - shared dashboard Sidebar, which expands Settings into these same sub-tabs via useResolvedNav).  - \\
@@ -41,10 +42,11 @@ interface sidebar_item {
 }
 
 const __sidebar_items: sidebar_item[] = [
-  { id: 'profile',    label: 'Profile',    href: '/settings/profile',    Icon: UserRounded },
-  { id: 'billing',    label: 'Billing',    href: '/settings/billing',    Icon: WalletMoney },
-  { id: 'api_tokens', label: 'API tokens', href: '/settings/api_tokens', Icon: Key         },
-  { id: 'theme',      label: 'Theme',      href: '/settings/theme',      Icon: Palette     },
+  { id: 'profile',    label: 'Profile',    href: '/settings/profile',    Icon: UserRounded          },
+  { id: 'billing',    label: 'Billing',    href: '/settings/billing',    Icon: WalletMoney          },
+  { id: 'referral',   label: 'Referral',   href: '/settings/referral',   Icon: UsersGroupTwoRounded },
+  { id: 'api_tokens', label: 'API tokens', href: '/settings/api_tokens', Icon: Key                  },
+  { id: 'theme',      label: 'Theme',      href: '/settings/theme',      Icon: Palette              },
 ]
 
 // - LAYOUT - \\

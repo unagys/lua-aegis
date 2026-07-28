@@ -20,6 +20,8 @@ import { AddCircle,
          Key,
          PenNewSquare,
          RefreshCircle,
+         Snowflake,
+         Play,
          UserRounded }                    from '@solar-icons/react'
 import { Select, ListBox }                from '@hui-component/select'
 import { cn,
@@ -156,6 +158,7 @@ export function ManageUsersModal({ state, project, on_completed }: manage_users_
   const [comp_days,          set_comp_days]          = useState('')
   const [comp_loading,       set_comp_loading]       = useState(false)
   const [reset_hwid_loading, set_reset_hwid_loading] = useState(false)
+  const [freeze_loading,     set_freeze_loading]     = useState<'freeze' | 'unfreeze' | null>(null)
 
   // - reset every form back to blank when the modal reopens. wizard mapping state also resets so a   - \\
   // - second open on a different project doesn't accidentally apply the previous file's field map.   - \\
@@ -411,12 +414,36 @@ export function ManageUsersModal({ state, project, on_completed }: manage_users_
 
   }
 
+  // - project-wide freeze / unfreeze every key - \\
+  const handle_freeze_all = async (frozen: boolean) => {
+
+    if (!project) return
+    set_freeze_loading(frozen ? 'freeze' : 'unfreeze')
+    try {
+      const res  = await csrf_fetch(`/api/v3/projects/${project.uuid}/users/freeze`, {
+        method : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body   : JSON.stringify({ all_in_project: true, frozen }),
+      })
+      const json = await res.json()
+      if (!json.success) { toast.danger(json.error ?? `Failed to ${frozen ? 'freeze' : 'unfreeze'} keys`); return }
+      const __n = json.data?.affected ?? 0
+      toast.success(`${__n} key${__n === 1 ? '' : 's'} ${frozen ? 'frozen' : 'unfrozen'}`)
+      on_completed?.()
+    } catch {
+      toast.danger('Network error')
+    } finally {
+      set_freeze_loading(null)
+    }
+
+  }
+
   // - tabs config used by the underline-style nav bar - \\
   const __tabs: { id: manage_tab; label: string }[] = [
     { id: 'generate', label: 'Generate' },
     { id: 'export',   label: 'Export'   },
     { id: 'import',   label: 'Import'   },
-    { id: 'tools',    label: 'Compensate'    },
+    { id: 'tools',    label: 'Tools'         },
   ]
 
   return (
@@ -893,6 +920,38 @@ export function ManageUsersModal({ state, project, on_completed }: manage_users_
                           >
                             {reset_hwid_loading ? 'Resetting...' : 'Reset'}
                           </Button>
+                        </div>
+                      </div>
+
+                      <div className="rounded-2xl bg-default/30 border border-separator overflow-hidden">
+                        <div className="px-4 py-3 flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <Snowflake size={15} color="currentColor" weight="Bold" className="text-primary/70 shrink-0" />
+                            <div className="min-w-0">
+                              <p className="text-[13px] text-foreground/85">Freeze all keys</p>
+                              <p className="text-[11px] text-foreground/40 truncate">Pause time + block execution on every key</p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <Button
+                              variant   ="secondary"
+                              size      ="sm"
+                              isDisabled={freeze_loading !== null}
+                              onPress   ={() => handle_freeze_all(false)}
+                            >
+                              <Play size={13} color="currentColor" weight="Bold" />
+                              {freeze_loading === 'unfreeze' ? 'Unfreezing...' : 'Unfreeze'}
+                            </Button>
+                            <Button
+                              variant   ="primary"
+                              size      ="sm"
+                              isDisabled={freeze_loading !== null}
+                              onPress   ={() => handle_freeze_all(true)}
+                            >
+                              <Snowflake size={13} color="currentColor" weight="Bold" />
+                              {freeze_loading === 'freeze' ? 'Freezing...' : 'Freeze'}
+                            </Button>
+                          </div>
                         </div>
                       </div>
 

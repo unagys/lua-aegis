@@ -300,6 +300,27 @@ function PieLegend({ items }: { items: { name: string; value: number; color: str
   )
 }
 
+// - pie payloads always ship their category rows, so "no data" means every value is zero. - \\
+const __pie_total = (rows: reward_pie_stat[]) => rows.reduce((s, r) => s + r.value, 0)
+
+/**
+ * @description placeholder shown in place of a chart when its dataset carries no values
+ * @param {{ height: number }} props
+ * @returns {JSX.Element}
+ */
+function ChartEmpty({ height }: { height: number }) {
+
+  return (
+    <div
+      className="flex items-center justify-center text-xs text-foreground/25"
+      style    ={{ height }}
+    >
+      no data yet
+    </div>
+  )
+
+}
+
 // !!! PAGE !!! \\
 
 /**
@@ -675,6 +696,9 @@ export default function RewardsPage() {
   const total_canceled = charts.pie_result[1]?.value ?? 0
   const region_total   = charts.top_region.reduce((s, r) => s + r.count, 0)
 
+  // - the activity chart always has date buckets, so emptiness is measured on the values. - \\
+  const bar_total = bar_data.reduce((s, d) => s + d.finished + d.canceled, 0)
+
   // - move checkpoint order within its reward group only - \\
   const move_cp = async (id: string, dir: 'up' | 'down') => {
     if (!user?.sub) return
@@ -758,12 +782,6 @@ export default function RewardsPage() {
           <div className={cn('grid gap-3', __preview_seed ? 'grid-cols-4' : 'grid-cols-2 xl:grid-cols-4')}>
             {__cards.map(card => (
               <Card key={card.label} className={cn('relative overflow-hidden', card.accent && 'border-violet-500/20')}>
-                {card.accent && (
-                  <div
-                    className="absolute -top-8 -right-8 w-24 h-24 rounded-full pointer-events-none"
-                    style={{ background: 'radial-gradient(circle, rgba(139,92,246,0.15) 0%, transparent 70%)' }}
-                  />
-                )}
                 <Card.Content className="flex flex-col gap-2 px-3 py-3">
                   <div className="flex items-center gap-1.5">
                     {card.icon}
@@ -828,6 +846,7 @@ export default function RewardsPage() {
             </div>
           </Card.Header>
           <Card.Content>
+            {bar_total === 0 ? <ChartEmpty height={220} /> : (
             <ChartContainer config={__bar_config} className="h-[220px] w-full">
               <BarChart
                 data={bar_data}
@@ -877,6 +896,7 @@ export default function RewardsPage() {
                 </Bar>
               </BarChart>
             </ChartContainer>
+            )}
 
             {/* - legend - */}
             <div className="flex items-center gap-5 mt-3 px-1 text-xs text-foreground/50">
@@ -904,6 +924,7 @@ export default function RewardsPage() {
             <Card.Description className="mt-0.5">Finished vs Canceled</Card.Description>
           </Card.Header>
           <Card.Content>
+            {__pie_total(charts.pie_result) === 0 ? <ChartEmpty height={180} /> : (
             <div className="flex justify-center">
               <ResponsiveContainer width="100%" height={180}>
                 <PieChart>
@@ -926,6 +947,7 @@ export default function RewardsPage() {
                 </PieChart>
               </ResponsiveContainer>
             </div>
+            )}
             <PieLegend items={charts.pie_result.map((d, i) => ({ name: d.name, value: d.value, color: __pie_result_colors[i] }))} />
           </Card.Content>
         </Card>
@@ -935,7 +957,8 @@ export default function RewardsPage() {
       {/* - row 2: top region (choropleth world map) + browser tab type - */}
       <div className={cn('grid gap-4', __preview_seed ? 'grid-cols-3' : 'grid-cols-1 xl:grid-cols-3')}>
 
-        {/* - top region world map (2/3) — react-simple-maps choropleth keyed on country code.   - */}
+        {/* - top region world map (2/3) — shared choropleth chart keyed on ISO alpha-2, same as - */}
+        {/* - the overview page.                                                                   - */}
         {/* - RegionMap renders its own Card.Header (so its title aligns vertically with the Tab    - */}
         {/* - Type / Normal vs Incognito card next to it) + Card.Content. parent only supplies the  - */}
         {/* - <Card> shell.                                                                          - */}
@@ -950,6 +973,7 @@ export default function RewardsPage() {
             <Card.Description className="mt-0.5">Normal vs Incognito</Card.Description>
           </Card.Header>
           <Card.Content>
+            {__pie_total(charts.tab_type) === 0 ? <ChartEmpty height={160} /> : (
             <div className="flex justify-center">
               <ResponsiveContainer width="100%" height={160}>
                 <PieChart>
@@ -972,6 +996,7 @@ export default function RewardsPage() {
                 </PieChart>
               </ResponsiveContainer>
             </div>
+            )}
             <PieLegend items={charts.tab_type.map((d, i) => ({ name: d.name, value: d.value, color: __pie_tab_colors[i] }))} />
           </Card.Content>
         </Card>
@@ -988,6 +1013,7 @@ export default function RewardsPage() {
             <Card.Description className="mt-0.5">Clean traffic vs VPN / Proxy</Card.Description>
           </Card.Header>
           <Card.Content>
+            {__pie_total(charts.vpn) === 0 ? <ChartEmpty height={160} /> : (
             <div className="flex justify-center">
               <ResponsiveContainer width="100%" height={160}>
                 <PieChart>
@@ -1010,6 +1036,7 @@ export default function RewardsPage() {
                 </PieChart>
               </ResponsiveContainer>
             </div>
+            )}
             <PieLegend items={charts.vpn.map((d, i) => ({ name: d.name, value: d.value, color: __pie_vpn_colors[i] }))} />
           </Card.Content>
         </Card>
@@ -1021,6 +1048,7 @@ export default function RewardsPage() {
             <Card.Description className="mt-0.5">Browser distribution</Card.Description>
           </Card.Header>
           <Card.Content>
+            {__pie_total(charts.browser) === 0 ? <ChartEmpty height={160} /> : (
             <div className="flex justify-center">
               <ResponsiveContainer width="100%" height={160}>
                 <PieChart>
@@ -1043,6 +1071,7 @@ export default function RewardsPage() {
                 </PieChart>
               </ResponsiveContainer>
             </div>
+            )}
             <PieLegend items={charts.browser.map((d, i) => ({ name: d.name, value: d.value, color: __pie_browser_colors[i] }))} />
           </Card.Content>
         </Card>
@@ -1116,7 +1145,7 @@ export default function RewardsPage() {
               <Card.Content className="p-0">
                 <Table className="[&_td]:py-0 [&_th]:py-3 [&_td]:align-middle">
                   <Table.ScrollContainer>
-                    <Table.Content>
+                    <Table.Content aria-label="Checkpoints">
                       <Table.Header>
                         <Table.Column id="order" isRowHeader>Order</Table.Column>
                         <Table.Column id="checkpoint"       >Checkpoint</Table.Column>

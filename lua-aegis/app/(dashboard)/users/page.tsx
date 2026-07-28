@@ -85,14 +85,18 @@ const __sort_key: Record<string, keyof user_view> = {
  * @returns {user_view}
  */
 function map_user(u: proj_user_entry, project_uuid: string): user_view {
-  const now_s     = Math.floor(Date.now() / 1000)
-  const days_left = u.key_expire != null
-    ? Math.max(0, Math.floor((u.key_expire - now_s) / 86400))
-    : null
+  const now_s      = Math.floor(Date.now() / 1000)
+  const is_frozen  = u.status === 'frozen'
+  // - frozen rows show the PAUSED remaining time (snapshot at freeze), not a live key_expire-now that - \\
+  // - keeps ticking. non-frozen rows derive days-left from the absolute key_expire as before.          - \\
+  const days_left = is_frozen
+    ? (u.frozen_remaining_s != null ? Math.max(0, Math.floor(u.frozen_remaining_s / 86400)) : null)
+    : (u.key_expire != null ? Math.max(0, Math.floor((u.key_expire - now_s) / 86400)) : null)
   // - the HWID Reset badge requires a prior reset and a still-unbound fingerprint. this excludes - \\
   // - initial unclaimed keys and clears the badge after /v9/init commits a replacement fingerprint. - \\
   const status: user_status =
     u.banned                                       ? 'banned'     :
+    is_frozen                                      ? 'frozen'     :
     u.total_resets > 0 && u.status === 'no_hwid'   ? 'hwid_reset' :
                                                      'whitelisted'
   return {
@@ -109,6 +113,7 @@ function map_user(u: proj_user_entry, project_uuid: string): user_view {
     total_hwid_resets: u.total_resets,
     days_left,
     key_expire       : u.key_expire          ?? null,
+    frozen_remaining_s: u.frozen_remaining_s ?? null,
     whitelisted_at   : u.user_whitelisted_at ?? null,
     ban_reason       : u.ban_reason          ?? '',
     is_online        : u.instance.length > 0,
@@ -455,11 +460,13 @@ const UserRow = memo(function UserRow({
         </span>
       </Table.Cell>
 
-      {/* - days left - */}
+      {/* - days left · frozen rows show the PAUSED remaining in a neutral primary tone (not the - */}
+      {/* - danger/warning expiry ramp) so a paused key doesn't read as "about to expire".        - */}
       <Table.Cell>
         <span className={cn(
           'text-sm',
-          user.days_left === null ? 'text-muted'
+          user.status === 'frozen' ? 'text-primary'
+          : user.days_left === null ? 'text-muted'
           : user.days_left <= 7   ? 'text-danger'
           : user.days_left <= 14  ? 'text-warning'
           :                         'text-muted',
@@ -979,6 +986,8 @@ export default function UsersPage() {
   const bulk_verb: Record<bulk_kind, string> = {
     compensate: 'compensated',
     note      : 'updated',
+    freeze    : 'frozen',
+    unfreeze  : 'unfrozen',
     delete    : 'deleted',
     shutdown  : 'shut down',
     message   : 'messaged',
@@ -1012,6 +1021,33 @@ export default function UsersPage() {
 
     if (ids.length === 0) {
       toast.danger(kind === 'shutdown' || kind === 'message' ? 'No selected users are online' : 'No users selected')
+      return
+    }
+
+    // - freeze / unfreeze go through ONE batch endpoint (not the per-user pool below) — the server    - \\
+    // - RPC-updates every id in a single query and force-expires their live sessions server-side.     - \\
+    if (kind === 'freeze' || kind === 'unfreeze') {
+      set_bulk_loading(true)
+      let ok = 0
+      try {
+        const res = await csrf_fetch(`/api/v3/projects/${uuid}/users/freeze`, {
+          method : 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body   : JSON.stringify({ user_ids: ids, frozen: kind === 'freeze' }),
+        })
+        const j = await res.json()
+        if (j.success) ok = j.data?.affected ?? ids.length
+        else           toast.danger(j.error ?? `Failed to ${kind} keys`)
+      } catch {
+        toast.danger(`Failed to ${kind} keys`)
+      }
+      set_bulk_loading(false)
+      bulk_state.close()
+      set_selected(prev => ({ ...prev, [uuid]: new Set() }))
+      if (ok > 0) toast.success(`${ok} ${bulk_verb[kind]}`)
+      const cur = get_page(uuid)
+      const ps  = get_page_size(uuid)
+      void refetch_project(uuid, (cur - 1) * ps + 1, cur * ps)
       return
     }
 
@@ -1407,6 +1443,7 @@ export default function UsersPage() {
                     <ListBox>
                       <ListBox.Item id="all"         textValue="All Status" >All Status  <ListBox.ItemIndicator /></ListBox.Item>
                       <ListBox.Item id="whitelisted" textValue="Whitelisted">Whitelisted <ListBox.ItemIndicator /></ListBox.Item>
+                      <ListBox.Item id="frozen"      textValue="Frozen"     >Frozen      <ListBox.ItemIndicator /></ListBox.Item>
                       <ListBox.Item id="hwid_reset"  textValue="HWID Reset" >HWID Reset  <ListBox.ItemIndicator /></ListBox.Item>
                       <ListBox.Item id="banned"      textValue="Banned"     >Banned      <ListBox.ItemIndicator /></ListBox.Item>
                     </ListBox>
@@ -1457,6 +1494,7 @@ export default function UsersPage() {
                 <Table>
                   <Table.ScrollContainer>
                     <Table.Content
+                    aria-label       ="Users"
                     selectionMode    ="multiple"
                     selectedKeys     ={selected[uuid]  ?? new Set()}
                     sortDescriptor   ={sort_desc[uuid] ?? { column: 'username', direction: 'ascending' }}

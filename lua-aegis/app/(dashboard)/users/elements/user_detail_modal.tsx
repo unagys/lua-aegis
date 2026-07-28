@@ -46,7 +46,7 @@ import { useWorkspace }          from '@/components/layout/workspace_provider'
 
 // !!! TYPES !!! \\
 
-export type user_status = 'whitelisted' | 'hwid_reset' | 'banned'
+export type user_status = 'whitelisted' | 'hwid_reset' | 'banned' | 'frozen'
 
 export interface discord_profile {
   id          : string
@@ -114,6 +114,8 @@ export interface user_view {
   total_hwid_resets    : number
   days_left            : number | null
   key_expire           : number | null
+  // - paused seconds left when status='frozen' (snapshot at freeze); null when not frozen. - \\
+  frozen_remaining_s   : number | null
   whitelisted_at       : number | null
   ban_reason           : string
   is_online            : boolean
@@ -807,7 +809,7 @@ export function UserDetailModal({ state, user, set_user, set_users }: UserDetail
                 ) : (
                   <Table aria-label="Active sessions" className="rounded-none border-x-0">
                     <Table.ScrollContainer>
-                      <Table.Content>
+                      <Table.Content aria-label="Active sessions">
                         <Table.Header>
                           <Table.Column id="member"    isRowHeader className="whitespace-nowrap">Member</Table.Column>
                           <Table.Column id="started"               className="whitespace-nowrap">Active Since</Table.Column>
