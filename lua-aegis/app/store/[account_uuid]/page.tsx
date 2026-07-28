@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { useParams, useSearchParams }       from 'next/navigation'
+import { createPortal }                     from 'react-dom'
 import { Input }                            from '@heroui/react'
 import { AuthHeading, AuthPill,
          __t_sub, __t_faint }               from '@/app/(auth)/_auth_shell'
@@ -196,8 +197,7 @@ export default function StorefrontPage() {
       <AuthHeading title="Purchase" subtitle="Pick a plan and check out — your key is issued the moment payment clears." />
 
       {test_run && (
-        <Banner
-          tone="test"
+        <TestModeNote
           text={data.preview
             ? 'Test mode — this store isn’t published yet. No real payment is taken and the order won’t count as a sale.'
             : `Test mode — ${picked?.label ?? 'this payment method'} is running in sandbox. No real payment is taken.`}
@@ -329,5 +329,30 @@ function Banner({ tone, text }: { tone: 'warn' | 'err' | 'test'; text: string })
       ? 'border-sky-500/25 bg-sky-500/[0.08] text-sky-700 rdark:text-sky-300/90'
       : 'border-red-500/25 bg-red-500/[0.08] text-red-600 rdark:text-red-300/90'
   return <div className={`mt-4 rounded-2xl border px-3.5 py-2.5 text-[12px] ${cls}`}>{text}</div>
+
+}
+
+/**
+ * @description test-mode footnote — plain text pinned to the page's bottom-left corner. it states a fact
+ *   about the checkout rather than blocking it, so it stays out of the plan picker's flow.
+ * @param {{ text: string }} props
+ * @returns {JSX.Element | null}
+ */
+function TestModeNote({ text }: { text: string }) {
+
+  const [mounted, set_mounted] = useState(false)
+
+  // - portalled to <body>: the shell wraps the panel in a transformed motion.div, which would otherwise - \\
+  // - anchor a fixed child to the panel instead of the viewport. - \\
+  useEffect(() => { set_mounted(true) }, [])
+
+  if (!mounted) return null
+
+  return createPortal(
+    <p className={`pointer-events-none fixed bottom-4 left-5 z-20 max-w-[min(340px,60vw)] text-[11.5px] leading-snug sm:bottom-5 sm:left-7 lg:left-9 ${__t_faint}`}>
+      {text}
+    </p>,
+    document.body,
+  )
 
 }

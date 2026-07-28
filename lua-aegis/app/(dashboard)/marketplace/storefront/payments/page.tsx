@@ -151,9 +151,14 @@ export default function PaymentsSection() {
                   <p className="text-sm text-foreground/85 font-medium">{gw.label}</p>
                   {gw.creds_state === 'ok'
                     ? <span className="inline-flex flex-wrap items-center gap-1 mt-0.5">
-                        {/* - the badge follows the CREDENTIALS: an sk_test_ key is sandbox no matter which - */}
-                        {/* - switch position the owner saved. - */}
-                        <Chip color="success" variant="soft" size="sm" className="whitespace-nowrap">Connected · {gw.effective_mode === 'live' ? 'Live' : 'Sandbox'}</Chip>
+                        {/* - two separate chips: connection state and charging mode answer different - */}
+                        {/* - questions, so they read as their own facts instead of one run-on label.  - */}
+                        <Chip color="success" variant="soft" size="sm">Connected</Chip>
+                        {/* - the mode chip follows the CREDENTIALS: an sk_test_ key is sandbox no matter - */}
+                        {/* - which switch position the owner saved. - */}
+                        <Chip color={gw.effective_mode === 'live' ? 'accent' : 'default'} variant="soft" size="sm">
+                          {gw.effective_mode === 'live' ? 'Live' : 'Sandbox'}
+                        </Chip>
                         {gw.mode_mismatch && (
                           <Chip color="warning" variant="soft" size="sm">Saved as {gw.mode === 'live' ? 'Live' : 'Sandbox'} — the key says otherwise</Chip>
                         )}

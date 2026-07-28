@@ -63,8 +63,11 @@ function TestModeCard({ preview_url, live_with_sandbox, reload }: { preview_url:
           <Alert status="warning">
             <Alert.Indicator />
             <Alert.Content>
+              {/* - HeroUI aligns the indicator against the TITLE line. a description-only alert leaves the - */}
+              {/* - icon floating beside a wrapped paragraph, which is what read as untidy here.           - */}
+              <Alert.Title>No money is reaching you</Alert.Title>
               <Alert.Description>
-                Your store is live but every enabled payment method is in sandbox. Buyers can complete a checkout without any money reaching you.
+                Your store is live, but every enabled payment method is still in sandbox — buyers can complete a checkout that charges nothing.
               </Alert.Description>
             </Alert.Content>
           </Alert>
