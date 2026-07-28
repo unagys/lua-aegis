@@ -15,6 +15,7 @@ export interface store_config_row {
   brand_name     : string | null   // - hub name shown on the storefront painting - \\
   brand_product  : string | null   // - what the hub sells, shown under the name - \\
   brand_logo_url : string | null   // - serve url for store-logos/{account_id} (?v= stamped) - \\
+  brand_banner_url: string | null  // - serve url for store-banners/{account_id}; null = default painting - \\
   preview_token  : string | null   // - opens the storefront while enabled is false; null = no preview link - \\
   created_at     : string
   updated_at     : string

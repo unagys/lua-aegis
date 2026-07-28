@@ -407,6 +407,83 @@ export async function delete_store_logo(account_id: string): Promise<void> {
 
 }
 
+// !!! storefront hub banners !!! \\
+// - the owner-set painting behind the lockup on the public /store page. own key namespace, same bucket   - \\
+// - and serve pattern as the hub logo — only the size ceiling differs (a banner is a wide backdrop, so   - \\
+// - the controller allows more bytes than a square logo).                                                - \\
+
+/**
+ * @description deterministic R2 object key for an account's storefront banner.
+ * @param {string} account_id - account UUID
+ * @returns {string} the object key
+ */
+function __store_banner_key(account_id: string): string {
+
+  return `store-banners/${account_id}`
+
+}
+
+/**
+ * @description upload (or overwrite) an account's storefront banner. mime + size validated by the caller.
+ * @param {string} account_id - account UUID (deterministic key segment)
+ * @param {Buffer} body       - image bytes
+ * @param {string} mime       - content type (image/webp | image/png | image/jpeg)
+ * @returns {Promise<string>} the stored object key
+ */
+export async function upload_store_banner(account_id: string, body: Buffer, mime: string): Promise<string> {
+
+  const key = __store_banner_key(account_id)
+
+  await get_r2().send(new PutObjectCommand({
+    Bucket      : __avatar_bucket(),
+    Key         : key,
+    Body        : body,
+    ContentType : mime,
+    CacheControl: 'public, max-age=31536000, immutable',
+  }))
+
+  return key
+
+}
+
+/**
+ * @description fetch an account's banner bytes + content type for the public serve route. null when the
+ *   object is missing so the route can 404 and the store falls back to the default painting.
+ * @param {string} account_id - account UUID
+ * @returns {Promise<{ body: Buffer; mime: string } | null>}
+ */
+export async function get_store_banner(account_id: string): Promise<{ body: Buffer; mime: string } | null> {
+
+  try {
+    const res = await get_r2().send(new GetObjectCommand({
+      Bucket: __avatar_bucket(),
+      Key   : __store_banner_key(account_id),
+    }))
+    if (!res.Body) return null
+
+    const chunks: Uint8Array[] = []
+    for await (const chunk of res.Body as AsyncIterable<Uint8Array>) chunks.push(chunk)
+    return { body: Buffer.concat(chunks), mime: res.ContentType ?? 'image/webp' }
+  } catch {
+    return null
+  }
+
+}
+
+/**
+ * @description delete an account's banner object (best-effort) when the owner reverts to the default art.
+ * @param {string} account_id - account UUID
+ * @returns {Promise<void>}
+ */
+export async function delete_store_banner(account_id: string): Promise<void> {
+
+  await get_r2().send(new DeleteObjectCommand({
+    Bucket: __avatar_bucket(),
+    Key   : __store_banner_key(account_id),
+  }))
+
+}
+
 /**
  * @description build the deterministic R2 key for a stored version-snapshot blob. all segments are
  *   server-validated UUIDs so the key can never carry user-controlled path traversal.

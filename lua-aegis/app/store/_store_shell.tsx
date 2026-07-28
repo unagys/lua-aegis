@@ -19,7 +19,7 @@ import { public_asset_path }                from '@/lib/public_asset_url'
 type doc_kind = 'tos' | 'privacy'
 
 interface legal_copy { tos: string | null; privacy: string | null }
-interface brand_copy { name: string | null; product: string | null; logo_url: string | null }
+interface brand_copy { name: string | null; product: string | null; logo_url: string | null; banner_url: string | null }
 
 const __ease_cls = 'ease-[cubic-bezier(0.32,0.72,0,1)]'
 // - shown when the owner named their hub but hasn't uploaded a logo, so the lockup never reads as a bare - \\
@@ -46,7 +46,7 @@ export function StoreShell({ children }: { children: React.ReactNode }) {
   const preview = search?.get('preview') ?? ''
 
   const [copy,  set_copy]  = useState<legal_copy>({ tos: null, privacy: null })
-  const [brand, set_brand] = useState<brand_copy>({ name: null, product: null, logo_url: null })
+  const [brand, set_brand] = useState<brand_copy>({ name: null, product: null, logo_url: null, banner_url: null })
   const [doc,   set_doc]   = useState<doc_kind | null>(null)
 
   useEffect(() => {
@@ -57,9 +57,10 @@ export function StoreShell({ children }: { children: React.ReactNode }) {
         if (!json?.success) return
         set_copy({ tos: json.data.legal?.tos ?? null, privacy: json.data.legal?.privacy ?? null })
         set_brand({
-          name    : json.data.brand?.name ?? null,
-          product : json.data.brand?.product ?? null,
-          logo_url: json.data.brand?.logo_url ?? null,
+          name      : json.data.brand?.name ?? null,
+          product   : json.data.brand?.product ?? null,
+          logo_url  : json.data.brand?.logo_url ?? null,
+          banner_url: json.data.brand?.banner_url ?? null,
         })
       })
       .catch(() => {})
@@ -116,6 +117,7 @@ export function StoreShell({ children }: { children: React.ReactNode }) {
   return (
     <AuthShell
       headline={lockup}
+      painting={brand.banner_url}
       legal={
         <>
           {legal_link('tos', '/terms')}

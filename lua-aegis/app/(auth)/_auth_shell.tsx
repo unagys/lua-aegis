@@ -49,12 +49,12 @@ const __default_legal = (
 /**
  * @description the painting + panel split. fixed painting hero (right on desktop / top on mobile);
  *   `children` are rendered in the left panel inside the same max-w column the login uses.
- * @param {{ children: React.ReactNode; headline?: React.ReactNode | null; legal?: React.ReactNode }} props -
+ * @param {{ children: React.ReactNode; headline?: React.ReactNode | null; legal?: React.ReactNode; painting?: string | null }} props -
  *   `headline` omitted keeps the default copy, `null` renders no headline at all. `legal` replaces the
- *   Terms / Privacy links on the painting.
+ *   Terms / Privacy links on the painting. `painting` swaps the hero art for a seller-supplied url.
  * @returns {JSX.Element}
  */
-export function AuthShell({ children, headline, legal }: { children: React.ReactNode; headline?: React.ReactNode | null; legal?: React.ReactNode }) {
+export function AuthShell({ children, headline, legal, painting }: { children: React.ReactNode; headline?: React.ReactNode | null; legal?: React.ReactNode; painting?: string | null }) {
 
   const reduce_motion = useReducedMotion()
   const __headline    = headline === undefined ? __default_headline : headline
@@ -77,7 +77,12 @@ export function AuthShell({ children, headline, legal }: { children: React.React
       <div className="flex h-full w-full flex-col lg:flex-row-reverse">
 
         <section style={__squircle} className="relative isolate shrink-0 w-full h-[32dvh] lg:h-auto lg:w-1/2 rounded-b-[40px] lg:rounded-b-none lg:rounded-tl-[52px] lg:rounded-bl-[52px] overflow-hidden select-none">
-          <Image src={public_asset_path('/assets/content/reward.bg.png')} alt="" fill priority quality={85} sizes="(min-width: 1024px) 50vw, 100vw" className="object-cover pointer-events-none" />
+          {painting
+            // - a seller banner is user-supplied and served off the R2 domain — plain <img> for the same - \\
+            // - reason as the lockup logo: no remotePatterns entry for a per-seller host path.           - \\
+            // eslint-disable-next-line @next/next/no-img-element
+            ? <img src={painting} alt="" className="absolute inset-0 h-full w-full object-cover pointer-events-none" />
+            : <Image src={public_asset_path('/assets/content/reward.bg.png')} alt="" fill priority quality={85} sizes="(min-width: 1024px) 50vw, 100vw" className="object-cover pointer-events-none" />}
           <div className="absolute inset-0 bg-transparent rdark:bg-black/15 pointer-events-none" />
           <div className="relative z-10 flex h-full flex-col p-7 sm:p-9 lg:p-12">
             <motion.div {...rise(0.1)} className="flex items-center gap-3" style={__photo_shadow}>

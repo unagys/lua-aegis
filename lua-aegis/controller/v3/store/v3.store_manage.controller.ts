@@ -129,6 +129,7 @@ export async function handle_store_manage_get(req: NextRequest): Promise<NextRes
     brand_name       : config?.brand_name ?? '',
     brand_product    : config?.brand_product ?? '',
     brand_logo_url   : config?.brand_logo_url ?? null,
+    brand_banner_url : config?.brand_banner_url ?? null,
     store_url        : __store_url(owner_id),
     preview_url      : config?.preview_token ? __preview_url(owner_id, config.preview_token) : null,
     live_with_sandbox: live_sandbox,

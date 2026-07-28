@@ -228,7 +228,7 @@ export async function handle_store_shell(req: NextRequest, params: { account_uui
   if (!cfg || !open) return NextResponse.json(models.ok_response(__empty_shell))
 
   return NextResponse.json(models.ok_response({
-    brand: { name: cfg.brand_name, product: cfg.brand_product, logo_url: cfg.brand_logo_url },
+    brand: { name: cfg.brand_name, product: cfg.brand_product, logo_url: cfg.brand_logo_url, banner_url: cfg.brand_banner_url },
     legal: { tos : cfg.tos_text,   privacy: cfg.privacy_text },
   }))
 

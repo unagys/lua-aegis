@@ -36,7 +36,7 @@ export async function store_config_get(account_id: string): Promise<store_config
 /**
  * @description upsert an account's store config (enabled / require_discord / legal copy / branding).
  * @param {string} account_id
- * @param {{ enabled?, require_discord?, tos_text?, privacy_text?, brand_name?, brand_product?, brand_logo_url?, preview_token? }} patch
+ * @param {{ enabled?, require_discord?, tos_text?, privacy_text?, brand_name?, brand_product?, brand_logo_url?, brand_banner_url?, preview_token? }} patch
  * @returns {Promise<store_config_row>}
  */
 export async function store_config_upsert(
@@ -48,8 +48,9 @@ export async function store_config_upsert(
     privacy_text   ?: string | null
     brand_name     ?: string | null
     brand_product  ?: string | null
-    brand_logo_url ?: string | null
-    preview_token  ?: string | null
+    brand_logo_url  ?: string | null
+    brand_banner_url?: string | null
+    preview_token   ?: string | null
   },
 ): Promise<store_config_row> {
 

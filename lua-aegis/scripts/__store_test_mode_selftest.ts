@@ -21,7 +21,7 @@ function check(name: string, cond: boolean): void {
 
 function cfg(preview_token: string | null, enabled = false): store_config {
 
-  return { enabled, require_discord: false, tos_text: null, privacy_text: null, brand_name: null, brand_product: null, brand_logo_url: null, preview_token }
+  return { enabled, require_discord: false, tos_text: null, privacy_text: null, brand_name: null, brand_product: null, brand_logo_url: null, brand_banner_url: null, preview_token }
 
 }
 

@@ -30,6 +30,7 @@ export interface manage_data {
   brand_name       : string
   brand_product    : string
   brand_logo_url   : string | null
+  brand_banner_url : string | null
   store_url        : string
   /** - null until the owner creates one; opens the store while enabled is false. - */
   preview_url      : string | null

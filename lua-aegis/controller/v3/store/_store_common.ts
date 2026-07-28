@@ -40,6 +40,7 @@ export interface store_config {
   brand_name     : string | null
   brand_product  : string | null
   brand_logo_url : string | null
+  brand_banner_url: string | null
   preview_token  : string | null
 }
 
@@ -53,7 +54,7 @@ export async function get_store_config(account_id: string): Promise<store_config
 
   const row = await store_config_get(account_id)
   if (!row) {
-    return { enabled: false, require_discord: false, tos_text: null, privacy_text: null, brand_name: null, brand_product: null, brand_logo_url: null, preview_token: null }
+    return { enabled: false, require_discord: false, tos_text: null, privacy_text: null, brand_name: null, brand_product: null, brand_logo_url: null, brand_banner_url: null, preview_token: null }
   }
 
   return {
@@ -64,6 +65,7 @@ export async function get_store_config(account_id: string): Promise<store_config
     brand_name     : row.brand_name || null,
     brand_product  : row.brand_product || null,
     brand_logo_url : row.brand_logo_url || null,
+    brand_banner_url: row.brand_banner_url || null,
     preview_token  : row.preview_token || null,
   }
 
