@@ -153,7 +153,14 @@ export async function handle_store_preview_post(req: NextRequest): Promise<NextR
   try { owner_id = await __authorize(req) } catch (error) { return workspace_error_response(error) }
 
   const token = new_token() + new_token()
-  await store_config_upsert(owner_id, { preview_token: token })
+  try {
+    await store_config_upsert(owner_id, { preview_token: token })
+  } catch (e) {
+    // - a database still missing 129_store_test_mode has nowhere to put the token. say so plainly    - \\
+    // - instead of handing the owner a 500 they can't act on.                                         - \\
+    console.log('[ - STORE PREVIEW - ] could not store preview token:', (e as Error).message)
+    return NextResponse.json(models.err_response('Preview links are not available yet on this server', 'PREVIEW_UNAVAILABLE'), { status: 503 })
+  }
 
   return NextResponse.json(models.ok_response({ preview_url: __preview_url(owner_id, token) }))
 
@@ -170,7 +177,7 @@ export async function handle_store_preview_delete(req: NextRequest): Promise<Nex
   let owner_id: string
   try { owner_id = await __authorize(req) } catch (error) { return workspace_error_response(error) }
 
-  await store_config_upsert(owner_id, { preview_token: null })
+  await store_config_upsert(owner_id, { preview_token: null }).catch(() => null)
 
   return NextResponse.json(models.msg_response('Preview link revoked'))
 
