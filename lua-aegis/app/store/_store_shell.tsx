@@ -6,7 +6,7 @@
 // - stay pointed at the platform /terms + /privacy-policy.                                                 - \\
 
 import { useCallback, useEffect, useState } from 'react'
-import { useParams }                        from 'next/navigation'
+import { useParams, useSearchParams }       from 'next/navigation'
 import { motion, AnimatePresence,
          useReducedMotion }                 from 'motion/react'
 import { ArrowLeft }                        from '@solar-icons/react'
@@ -36,10 +36,14 @@ const __titles: Record<doc_kind, string> = { tos: 'Terms of Service', privacy: '
 export function StoreShell({ children }: { children: React.ReactNode }) {
 
   const params        = useParams()
+  const search        = useSearchParams()
   const reduce_motion = useReducedMotion()
   // - only the /store/[account_uuid] routes know which seller this is; /store/claim/[token] doesn't, so - \\
   // - it keeps the platform links. - \\
   const account = typeof params?.account_uuid === 'string' ? params.account_uuid : ''
+  // - the owner's preview link opens a store that isn't published yet; the branding call needs the same - \\
+  // - token or the panel renders around an empty shell. - \\
+  const preview = search?.get('preview') ?? ''
 
   const [copy,  set_copy]  = useState<legal_copy>({ tos: null, privacy: null })
   const [brand, set_brand] = useState<brand_copy>({ name: null, product: null, logo_url: null })
@@ -47,7 +51,7 @@ export function StoreShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!account) return
-    fetch(`/api/v3/store/s/${account}/shell`)
+    fetch(`/api/v3/store/s/${account}/shell${preview ? `?preview=${encodeURIComponent(preview)}` : ''}`)
       .then(r => r.json())
       .then(json => {
         if (!json?.success) return
@@ -59,7 +63,7 @@ export function StoreShell({ children }: { children: React.ReactNode }) {
         })
       })
       .catch(() => {})
-  }, [account])
+  }, [account, preview])
 
   const close = useCallback(() => set_doc(null), [])
 

@@ -4,17 +4,19 @@
 // - code, choose a payment method, then hand off to the gateway. Discord is gated when the seller asks. - \\
 
 import { useCallback, useEffect, useState } from 'react'
-import { useParams }                        from 'next/navigation'
+import { useParams, useSearchParams }       from 'next/navigation'
 import { Input }                            from '@heroui/react'
 import { AuthHeading, AuthPill,
          __t_sub, __t_faint }               from '@/app/(auth)/_auth_shell'
 import { DiscordLogo }                      from '@/components/icons/discord_logo'
 
 interface product { id: string; label: string; duration_days: number | null; amount_cents: number; currency: string }
-interface gateway { id: string; label: string; currencies: string[] | null }
+interface gateway { id: string; label: string; currencies: string[] | null; mode: 'sandbox' | 'live' }
 interface availability {
   enabled: boolean; require_discord: boolean; available: boolean
   products: product[]; gateways: gateway[]; discord: { connected: boolean; username: string | null }
+  // - true when this page was opened with the owner's preview token, i.e. the store isn't published yet. - \\
+  preview: boolean
 }
 interface applied { code: string; kind: 'free' | 'percent' | 'flat'; amount: number }
 
@@ -76,7 +78,12 @@ function usable_gateways(gateways: gateway[], products: product[]): gateway[] {
 export default function StorefrontPage() {
 
   const params  = useParams()
+  const search  = useSearchParams()
   const account = typeof params.account_uuid === 'string' ? params.account_uuid : ''
+  // - the owner's preview token rides along on every call, otherwise a store that isn't published yet - \\
+  // - answers "closed" to the very person testing it. - \\
+  const preview = search?.get('preview') ?? ''
+  const q       = preview ? `?preview=${encodeURIComponent(preview)}` : ''
 
   const [loading,  set_loading]  = useState(true)
   const [data,     set_data]     = useState<availability | null>(null)
@@ -89,7 +96,7 @@ export default function StorefrontPage() {
 
   useEffect(() => {
     if (!account) return
-    fetch(`/api/v3/store/s/${account}/availability`)
+    fetch(`/api/v3/store/s/${account}/availability${q}`)
       .then(r => r.json())
       .then(json => {
         if (!json.success) return
@@ -101,18 +108,18 @@ export default function StorefrontPage() {
       })
       .catch(() => {})
       .finally(() => set_loading(false))
-  }, [account])
+  }, [account, q])
 
   const apply_code = useCallback(async () => {
     set_error(null)
     if (!code.trim()) return
     try {
-      const res  = await fetch(`/api/v3/store/s/${account}/discount`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: code.trim() }) })
+      const res  = await fetch(`/api/v3/store/s/${account}/discount${q}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: code.trim() }) })
       const json = await res.json()
       if (!res.ok || !json.success) { set_applied(null); set_error(json.error ?? 'Invalid code'); return }
       set_applied({ code: code.trim().toUpperCase(), kind: json.data.kind, amount: json.data.amount ?? 0 })
     } catch { set_error('Something went wrong') }
-  }, [account, code])
+  }, [account, code, q])
 
   const act = useCallback(async () => {
     if (!selected) return
@@ -121,7 +128,7 @@ export default function StorefrontPage() {
       const free = applied?.kind === 'free'
       const path = free ? 'redeem' : 'intent'
       const body = free ? { product_id: selected, code: applied?.code } : { product_id: selected, gateway, code: applied?.code }
-      const res  = await fetch(`/api/v3/store/s/${account}/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      const res  = await fetch(`/api/v3/store/s/${account}/${path}${q}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       const json = await res.json()
       if (res.status === 401 && json.code === 'DISCORD_REQUIRED') { window.location.href = `/api/v3/store/s/${account}/oauth/start`; return }
       if (!res.ok || !json.success) { set_error(json.error ?? 'Something went wrong'); return }
@@ -130,7 +137,7 @@ export default function StorefrontPage() {
       window.location.href = json.data.redirect_url as string
     } catch { set_error('Something went wrong. Please try again.') }
     finally { set_busy(false) }
-  }, [account, applied, gateway, selected])
+  }, [account, applied, gateway, q, selected])
 
   if (loading) return (
     <div className="animate-pulse space-y-3">
@@ -150,6 +157,10 @@ export default function StorefrontPage() {
   const gateways   = usable_gateways(data.gateways, data.products)
   const no_gateway = gateways.length === 0
   const blocked    = (!data.available && !free) || (data.require_discord && !data.discord.connected) || (!free && no_gateway)
+  // - a purchase is a rehearsal when the store isn't published yet, or when the chosen method charges a - \\
+  // - sandbox account. saying so up front stops anyone mistaking a test key for a bought one.            - \\
+  const picked     = gateways.find(g => g.id === gateway) ?? null
+  const test_run   = data.preview || (!free && picked?.mode === 'sandbox')
 
   // - DISCORD GATE — when the seller requires it, connecting comes FIRST as its own panel step, the same - \\
   // - way the ad-reward landing gates behind sign-in. showing plans the buyer can't act on just teases    - \\
@@ -183,6 +194,15 @@ export default function StorefrontPage() {
   return (
     <div>
       <AuthHeading title="Purchase" subtitle="Pick a plan and check out — your key is issued the moment payment clears." />
+
+      {test_run && (
+        <Banner
+          tone="test"
+          text={data.preview
+            ? 'Test mode — this store isn’t published yet. No real payment is taken and the order won’t count as a sale.'
+            : `Test mode — ${picked?.label ?? 'this payment method'} is running in sandbox. No real payment is taken.`}
+        />
+      )}
 
       {data.require_discord && (
         <div className={`mb-4 rounded-2xl px-4 py-3 ${__inset}`}>
@@ -298,14 +318,16 @@ function GateStep({ n, label, active }: { n: number; label: string; active?: boo
 
 /**
  * @description inline status banner — same shape/scale as the login banners.
- * @param {{ tone: 'warn' | 'err'; text: string }} props
+ * @param {{ tone: 'warn' | 'err' | 'test'; text: string }} props
  * @returns {JSX.Element}
  */
-function Banner({ tone, text }: { tone: 'warn' | 'err'; text: string }) {
+function Banner({ tone, text }: { tone: 'warn' | 'err' | 'test'; text: string }) {
 
   const cls = tone === 'warn'
     ? 'border-amber-500/25 bg-amber-500/[0.08] text-amber-700 rdark:text-amber-300/90'
-    : 'border-red-500/25 bg-red-500/[0.08] text-red-600 rdark:text-red-300/90'
+    : tone === 'test'
+      ? 'border-sky-500/25 bg-sky-500/[0.08] text-sky-700 rdark:text-sky-300/90'
+      : 'border-red-500/25 bg-red-500/[0.08] text-red-600 rdark:text-red-300/90'
   return <div className={`mt-4 rounded-2xl border px-3.5 py-2.5 text-[12px] ${cls}`}>{text}</div>
 
 }

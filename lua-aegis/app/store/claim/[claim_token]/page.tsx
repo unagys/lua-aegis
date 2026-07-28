@@ -23,13 +23,18 @@ export default function ClaimPage() {
 
   const [loading, set_loading] = useState(true)
   const [key,     set_key]     = useState<string | null>(null)
+  const [is_test, set_is_test] = useState(false)
   const [copied,  set_copied]  = useState(false)
 
   useEffect(() => {
     if (!token) return
     fetch(`/api/v3/store/claim/${token}`)
       .then(r => r.json())
-      .then(json => { if (json.success) set_key(json.data.key as string) })
+      .then(json => {
+        if (!json.success) return
+        set_key(json.data.key as string)
+        set_is_test(json.data.test === true)
+      })
       .catch(() => {})
       .finally(() => set_loading(false))
   }, [token])
@@ -57,6 +62,14 @@ export default function ClaimPage() {
   return (
     <div>
       <AuthHeading title="Your key is ready" subtitle="Copy it and paste it into the script when prompted." />
+
+      {/* - a key from a rehearsal works, but it came from a test purchase — the buyer should never - */}
+      {/* - discover that later. - */}
+      {is_test && (
+        <div className="mb-4 rounded-2xl border border-sky-500/25 bg-sky-500/[0.08] px-3.5 py-2.5 text-[12px] text-sky-700 rdark:text-sky-300/90">
+          Test order — this key came from a test purchase, not a real payment.
+        </div>
+      )}
 
       <div className={`rounded-3xl p-5 ${__inset}`}>
         <div className="mb-2 flex items-center gap-2.5">

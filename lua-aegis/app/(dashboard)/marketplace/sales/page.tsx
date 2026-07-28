@@ -21,11 +21,12 @@ type status = 'pending' | 'completed' | 'pending_capacity' | 'refunded' | 'faile
 interface order {
   id: string; order_ref: string; gateway: string | null; label: string | null; buyer_discord_id: string | null
   amount_cents: number | null; currency: string | null; status: status; source: 'checkout' | 'promo'
+  is_test: boolean
   created_at: string; updated_at: string
 }
 
 interface overview {
-  stats : { sales: number; pending: number; failed: number; revenue_cents: number; revenue_by_currency?: Record<string, number> }
+  stats : { sales: number; pending: number; failed: number; revenue_cents: number; revenue_by_currency?: Record<string, number>; test_sales?: number }
   orders: order[]
 }
 
@@ -56,20 +57,25 @@ const __label: Record<status, string> = {
 }
 
 // - the owner's log filters. keeps a busy store from being a wall of noise. - \\
-type filter = 'all' | 'paid' | 'pending' | 'issues'
+type filter = 'all' | 'paid' | 'pending' | 'issues' | 'test'
 const __filters: { key: filter; label: string }[] = [
   { key: 'all',     label: 'All' },
   { key: 'paid',    label: 'Paid' },
   { key: 'pending', label: 'Pending' },
   { key: 'issues',  label: 'Issues' },
+  { key: 'test',    label: 'Test' },
 ]
 // - pending_capacity belongs with the issues, not with pending: the buyer already paid and got no key    - \\
 // - because the plan's key cap was full. it needs the owner to act, so it must not read as 'just waiting'. - \\
-function in_filter(f: filter, s: status): boolean {
+// - the headline counters and the revenue figure ignore test orders, so the status filters do too:       - \\
+// - a rehearsal appearing under 'Paid' would contradict the number right above it.                        - \\
+function in_filter(f: filter, o: order): boolean {
+  if (f === 'test')    return o.is_test
   if (f === 'all')     return true
-  if (f === 'paid')    return s === 'completed'
-  if (f === 'pending') return s === 'pending'
-  return s === 'failed' || s === 'refunded' || s === 'pending_capacity'
+  if (o.is_test)       return false
+  if (f === 'paid')    return o.status === 'completed'
+  if (f === 'pending') return o.status === 'pending'
+  return o.status === 'failed' || o.status === 'refunded' || o.status === 'pending_capacity'
 }
 
 function fmt_when(iso: string): string {
@@ -166,7 +172,8 @@ export default function SalesTab() {
 
   const stats  = data?.stats  ?? { sales: 0, pending: 0, failed: 0, revenue_cents: 0 }
   const orders = data?.orders ?? []
-  const shown  = useMemo(() => orders.filter(o => in_filter(filter, o.status)), [orders, filter])
+  const shown  = useMemo(() => orders.filter(o => in_filter(filter, o)), [orders, filter])
+  const tests  = stats.test_sales ?? 0
 
   if (loading) return <SalesSkeleton />
 
@@ -180,6 +187,14 @@ export default function SalesTab() {
         <Stat label="Issues"  value={String(stats.failed)}  icon={<DangerTriangle size={18} color="currentColor" weight="Bold" />} tone={stats.failed > 0 ? 'danger' : undefined} />
         <Stat label="Revenue" value={fmt_revenue(stats.revenue_by_currency, stats.revenue_cents)} icon={<Wallet size={18} color="currentColor" weight="Bold" />} />
       </div>
+
+      {/* - the counters above exclude test orders; saying so beats an owner wondering why their sandbox - */}
+      {/* - purchase never moved the revenue figure. - */}
+      {tests > 0 && (
+        <p className="text-[12px] text-foreground/40">
+          {tests} test {tests === 1 ? 'order is' : 'orders are'} excluded from these counts — open the Test filter to see them.
+        </p>
+      )}
 
       {/* - status filter — always horizontal - */}
       <div className="flex items-center gap-1.5">
@@ -218,6 +233,7 @@ export default function SalesTab() {
                         <Table.Cell>
                           <div className="flex items-center gap-2">
                             <span className="text-[13.5px] font-medium text-foreground">{o.label ?? 'Tier'}</span>
+                            {o.is_test && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-sky-500/15 text-sky-400 shrink-0">Test</span>}
                             {o.source === 'promo' && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-violet-500/15 text-violet-400 shrink-0">Promo</span>}
                           </div>
                         </Table.Cell>

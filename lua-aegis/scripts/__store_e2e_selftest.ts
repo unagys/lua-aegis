@@ -109,6 +109,7 @@ async function main(): Promise<void> {
       account_id: account, product_id: product.id, discount_id: null, gateway: 'midtrans',
       script_id: script, project_id: project, duration_days: 30, label: '30 Days',
       order_ref, buyer_discord_id: null, amount_cents: 15000, currency: 'IDR', source: 'checkout',
+      is_test: false,
     })
 
     const bad_sig = await webhook(account, JSON.stringify({ order_id: order_ref, status_code: '200', gross_amount: '15000.00', signature_key: 'ff'.repeat(64), transaction_status: 'settlement' }))

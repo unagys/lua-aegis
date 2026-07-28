@@ -149,7 +149,14 @@ export default function PaymentsSection() {
                 <div className="min-w-0">
                   <p className="text-sm text-foreground/85 font-medium">{gw.label}</p>
                   {gw.creds_state === 'ok'
-                    ? <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-400 bg-emerald-500/10 ring-1 ring-emerald-500/25 px-1.5 py-0.5 rounded mt-0.5">Connected · {gw.mode === 'live' ? 'Live' : 'Sandbox'}</span>
+                    ? <span className="inline-flex flex-wrap items-center gap-1 mt-0.5">
+                        {/* - the badge follows the CREDENTIALS: an sk_test_ key is sandbox no matter which - */}
+                        {/* - switch position the owner saved. - */}
+                        <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-400 bg-emerald-500/10 ring-1 ring-emerald-500/25 px-1.5 py-0.5 rounded">Connected · {gw.effective_mode === 'live' ? 'Live' : 'Sandbox'}</span>
+                        {gw.mode_mismatch && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-medium text-amber-400 bg-amber-500/10 ring-1 ring-amber-500/25 px-1.5 py-0.5 rounded">Saved as {gw.mode === 'live' ? 'Live' : 'Sandbox'} — the key says otherwise</span>
+                        )}
+                      </span>
                     : gw.creds_state === 'unreadable'
                       ? <span className="inline-flex items-center gap-1 text-[10px] font-medium text-amber-400 bg-amber-500/10 ring-1 ring-amber-500/25 px-1.5 py-0.5 rounded mt-0.5">Needs reconnect</span>
                       : <span className="text-[11.5px] text-foreground/35 block mt-0.5">Not connected</span>}

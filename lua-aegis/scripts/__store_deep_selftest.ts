@@ -95,12 +95,13 @@ async function cleanup(sb: ReturnType<typeof get_supabase>, account: string): Pr
   await sb.from('accounts').delete().eq('id', account)
 }
 
-async function make_pending(ctx: Ctx, gateway: string, order_ref: string, amount_cents: number, currency: string, extra: Partial<{ duration_days: number | null; buyer_discord_id: string | null; label: string }> = {}): Promise<void> {
+async function make_pending(ctx: Ctx, gateway: string, order_ref: string, amount_cents: number, currency: string, extra: Partial<{ duration_days: number | null; buyer_discord_id: string | null; label: string; is_test: boolean }> = {}): Promise<void> {
   await store_order_create_pending({
     account_id: ctx.account, product_id: null, discount_id: null, gateway: gateway as never,
     script_id: ctx.script, project_id: ctx.project,
     duration_days: extra.duration_days ?? 30, label: extra.label ?? 'Tier',
     order_ref, buyer_discord_id: extra.buyer_discord_id ?? null, amount_cents, currency, source: 'checkout',
+    is_test: extra.is_test ?? false,
   })
 }
 

@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { csrf_fetch }                       from '@/lib/utils'
 import { Card }                             from '@hui-component/card'
+import { Button }                           from '@hui-component/button'
 import { Skeleton }                         from '@hui-component/skeleton'
 import { toast }                            from '@hui-component/toast'
 import { ToggleRow, CopyField, SectionHeader,
@@ -18,6 +19,73 @@ import type { manage_data }                 from './_context'
 
 const __title    = 'Storefront'
 const __subtitle = 'Connect your own payment gateway — money goes straight to you. A verified webhook mints the key automatically.'
+
+// !!! TEST MODE !!! \\
+
+/**
+ * @description test-mode card — mint / copy / revoke the private preview link that opens the storefront
+ *   while "Store live" is still off, and warn when a published store can only take sandbox payments.
+ * @param {{ preview_url: string | null; live_with_sandbox: boolean; reload: () => void }} props
+ * @returns {JSX.Element}
+ */
+function TestModeCard({ preview_url, live_with_sandbox, reload }: { preview_url: string | null; live_with_sandbox: boolean; reload: () => void }) {
+
+  const [working, set_working] = useState(false)
+
+  const call = useCallback(async (method: 'POST' | 'DELETE', done: string) => {
+    set_working(true)
+    try {
+      const res  = await csrf_fetch('/api/v3/store/manage/preview', { method })
+      const json = await res.json()
+      if (!res.ok || !json.success) { toast.danger(json.error ?? 'Failed'); return }
+      toast.success(done)
+      reload()
+    } catch { toast.danger('Something went wrong') }
+    finally { set_working(false) }
+  }, [reload])
+
+  return (
+    <Card>
+      <div className="px-4 py-4 space-y-3.5">
+
+        <div>
+          <p className="text-sm font-medium text-foreground/75">Test mode</p>
+          <p className="text-[12.5px] text-foreground/40 leading-relaxed mt-0.5">
+            Walk your own checkout before anyone else can. The preview link opens your store while it&apos;s still switched off,
+            and any order placed through it — or through a sandbox payment method — is marked as a test and never counts as revenue.
+          </p>
+        </div>
+
+        {/* - a published store with nothing but sandbox methods takes buyers to a checkout that moves no - */}
+        {/* - real money. it stays a warning: a live store can legitimately have a sandbox gateway on the side. - */}
+        {live_with_sandbox && (
+          <div className="rounded-xl border border-amber-500/25 bg-amber-500/[0.08] px-3.5 py-2.5">
+            <p className="text-[12px] text-amber-300/90">
+              Your store is live but every enabled payment method is in sandbox. Buyers can complete a checkout without any money reaching you.
+            </p>
+          </div>
+        )}
+
+        {preview_url ? (
+          <div className="space-y-2.5">
+            <CopyField label="Preview link" value={preview_url} hint="works even while the store is off" />
+            <div className="flex gap-2">
+              <Button variant="secondary" size="sm" onPress={() => window.open(preview_url, '_blank', 'noopener')}>Open preview</Button>
+              <Button variant="secondary" size="sm" isDisabled={working} onPress={() => call('POST', 'New preview link created')}>Regenerate</Button>
+              <Button variant="ghost"     size="sm" isDisabled={working} onPress={() => call('DELETE', 'Preview link revoked')}>Revoke</Button>
+            </div>
+          </div>
+        ) : (
+          <Button variant="secondary" size="sm" isDisabled={working} onPress={() => call('POST', 'Preview link created')}>
+            {working ? 'Creating…' : 'Create preview link'}
+          </Button>
+        )}
+
+      </div>
+    </Card>
+  )
+
+}
 
 /**
  * @description loading view for the storefront shell — the header, the store-wide switches, a stand-in
@@ -122,6 +190,8 @@ export default function StorefrontLayout({ children }: { children: React.ReactNo
         </Card>
 
         {children}
+
+        <TestModeCard preview_url={data.preview_url} live_with_sandbox={data.live_with_sandbox} reload={reload} />
 
         <Card>
           <div className="px-4 py-4">
