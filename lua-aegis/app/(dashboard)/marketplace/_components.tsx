@@ -58,19 +58,16 @@ export function CopyField({ label, value, hint }: CopyFieldProps) {
   )
 }
 
-// - the icon is the same glyph the sidebar uses for that tab, so the header confirms where you are. - \\
+// - the icon is the same glyph the sidebar uses for that tab, laid out like every other page header - \\
+// - in the dashboard (settings/theme, settings/billing): bare 16px glyph, subtitle indented past it. - \\
 export function SectionHeader({ icon, title, subtitle }: { icon?: React.ReactNode; title: string; subtitle: string }) {
   return (
-    <div className="flex items-start gap-3">
-      {icon && (
-        <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-foreground/[0.05] text-foreground/55">
-          {icon}
-        </span>
-      )}
-      <div className="min-w-0">
+    <div className="min-w-0">
+      <div className="flex items-center gap-2.5">
+        {icon && <span className="shrink-0 text-foreground/45">{icon}</span>}
         <h2 className="text-[15px] font-medium text-foreground/80" style={{ letterSpacing: '-0.3px' }}>{title}</h2>
-        <p className="text-[13px] text-foreground/40 leading-relaxed mt-1">{subtitle}</p>
       </div>
+      <p className={`text-[13px] text-foreground/40 leading-relaxed mt-1 ${icon ? 'pl-6.5' : ''}`}>{subtitle}</p>
     </div>
   )
 }
