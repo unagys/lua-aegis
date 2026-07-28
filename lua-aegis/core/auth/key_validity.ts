@@ -11,20 +11,20 @@ import { unused_get_by_value } from '@core/database/dal/unused_keys'
 // -                                                                                                    - \\
 // - reuses the existing global DALs (user_by_key_global, unused_get_by_value) — no new SQL.            - \\
 
-const __KEY        = (h: string) => `pf:keyok:${h}`
-const __POS_TTL_S  = 5 * 60                              // - valid key cached 5 min                   - \\
-const __NEG_TTL_S  = 60                                  // - invalid key cached 60s (anti-spam floor) - \\
+const __key        = (h: string) => `pf:keyok:${h}`
+const __pos_ttl_s  = 5 * 60                              // - valid key cached 5 min                   - \\
+const __neg_ttl_s  = 60                                  // - invalid key cached 60s (anti-spam floor) - \\
 
-// - egress circuit breaker. an attacker rotating the `k` param sends a DISTINCT 32-char key each      - \\
-// - request — every one is a cache MISS (defeating the negative cache) AND lands in its own per-key    - \\
+// - egress circuit breaker. an attacker rotating the `k` param sends a distinct 32-char key each      - \\
+// - request — every one is a cache miss (defeating the negative cache) and lands in its own per-key    - \\
 // - rate-limit bucket (defeating that too), so without a global cap each junk key would cost a Supabase - \\
-// - read. this bounds the number of cache-miss DB validations per window across ALL callers. when the   - \\
-// - window budget is spent, further UNCACHED keys are rejected (fail-closed) — already-cached valid     - \\
-// - keys keep working untouched, so steady-state legit traffic is unaffected. tune __BUDGET_MAX up if   - \\
+// - read. this bounds the number of cache-miss DB validations per window across all callers. when the   - \\
+// - window budget is spent, further uncached keys are rejected (fail-closed) — already-cached valid     - \\
+// - keys keep working untouched, so steady-state legit traffic is unaffected. tune __budget_max up if   - \\
 // - organic growth ever pushes the legit first-seen-key rate past it.                                   - \\
-const __BUDGET_KEY   = 'pf:keyck:budget'
-const __BUDGET_MAX   = 6000                              // - cache-miss DB validations per window     - \\
-const __BUDGET_WIN_S = 60
+const __budget_key   = 'pf:keyck:budget'
+const __budget_max   = 6000                              // - cache-miss DB validations per window     - \\
+const __budget_win_s = 60
 
 /**
  * @description check whether a script_key is a real, non-banned, non-expired key in ANY project.
@@ -42,24 +42,24 @@ export async function pf_key_is_valid(k: string): Promise<boolean> {
 
   if (redis) {
     try {
-      const __cached = await redis.get(__KEY(__h))
+      const __cached = await redis.get(__key(__h))
       if (__cached === '1') return true
       if (__cached === '0') return false
     } catch { /* fall through to DB */ }
 
-    // - cache MISS → charge the per-window egress budget BEFORE hitting Supabase. over budget = treat - \\
-    // - as invalid without a DB round-trip (caps a `k`-rotation read flood at __BUDGET_MAX/window).    - \\
+    // - cache miss → charge the per-window egress budget before hitting Supabase. over budget = treat - \\
+    // - as invalid without a DB round-trip (caps a `k`-rotation read flood at __budget_max/window).    - \\
     try {
-      const __used = await redis.incr(__BUDGET_KEY)
-      if (__used === 1) await redis.expire(__BUDGET_KEY, __BUDGET_WIN_S)
-      if (__used > __BUDGET_MAX) return false
+      const __used = await redis.incr(__budget_key)
+      if (__used === 1) await redis.expire(__budget_key, __budget_win_s)
+      if (__used > __budget_max) return false
     } catch { /* budget best-effort — fall through to DB */ }
   }
 
   const __ok = await __check_db(k)
 
   if (redis) {
-    try { await redis.set(__KEY(__h), __ok ? '1' : '0', 'EX', __ok ? __POS_TTL_S : __NEG_TTL_S) }
+    try { await redis.set(__key(__h), __ok ? '1' : '0', 'EX', __ok ? __pos_ttl_s : __neg_ttl_s) }
     catch { /* swallow — cache seed is best-effort */ }
   }
 

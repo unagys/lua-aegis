@@ -6,7 +6,8 @@ import { Widget, FolderWithFiles,
          Notebook, PenNewSquare,
          History, Pulse2,
          CodeSquare, ServerSquare,
-         UsersGroupRounded }        from '@solar-icons/react'
+         UsersGroupRounded, Shop,
+         Box, TagPrice, Bill }     from '@solar-icons/react'
 import type { workspace_permission } from '@/models'
 
 export interface nav_item {
@@ -48,6 +49,35 @@ export const __nav_items: nav_item[] = [
     exact: false,
     icon : () => <Gift            size={16} color="currentColor" weight="Bold" />,
     permission: 'rewards_view',
+  },
+  {
+    href         : '/marketplace/storefront',
+    label        : 'Storefront',
+    section_title: 'Marketplace',
+    exact        : false,
+    icon         : () => <Shop            size={16} color="currentColor" weight="Bold" />,
+    permission   : 'projects_view',
+  },
+  {
+    href         : '/marketplace/products',
+    label        : 'Products',
+    exact        : false,
+    icon         : () => <Box             size={16} color="currentColor" weight="Bold" />,
+    permission   : 'projects_view',
+  },
+  {
+    href         : '/marketplace/discounts',
+    label        : 'Discounts',
+    exact        : false,
+    icon         : () => <TagPrice        size={16} color="currentColor" weight="Bold" />,
+    permission   : 'projects_view',
+  },
+  {
+    href         : '/marketplace/sales',
+    label        : 'Sales',
+    exact        : false,
+    icon         : () => <Bill            size={16} color="currentColor" weight="Bold" />,
+    permission   : 'projects_view',
   },
   {
     href         : '/integrations/discord',

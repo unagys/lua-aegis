@@ -22,6 +22,7 @@ export type audit_event_type =
   | 'anomaly.detected'
   | 'user.delete'
   | 'user.update'
+  | 'store.sale'           // - self-serve storefront: a paid webhook minted a key (stdout-only) - \\
 
 export interface audit_entry {
   event     : audit_event_type
@@ -82,6 +83,7 @@ export type auth_failure_reason =
   | 'key_invalid'         // - key_resolver returned null                                           - \\
   | 'key_banned'          // - key resolved but status='banned'                                     - \\
   | 'key_expired'         // - key resolved but key_expire < now                                    - \\
+  | 'key_frozen'          // - key resolved but frozen (paused by admin)                            - \\
   | 'hwid_mismatch'       // - bound hwid differs from inbound                                      - \\
   | 'rate_limit_key'      // - per-key bucket exhausted                                             - \\
   | 'rate_limit_script'   // - per-script bucket exhausted                                          - \\

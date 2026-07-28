@@ -74,6 +74,29 @@ export const MARKETING_AD_REWARD = {
   subhead       : 'Visitors unlock a key by watching an ad, and you earn from the traffic. Set the duration, cooldown, and exactly who qualifies, right down to country and browser.',
 }
 
+// !!! STOREFRONT (section 4.6) !!! \\
+
+// - sits between Ad Reward and Invite Rewards, forming the monetisation cluster. pitch: sell keys - \\
+// -  directly from a hosted storefront — the buyer picks a tier and pays, the owner defines the      - \\
+// -  tiers in the New product modal. the visual is a LIVE auto-cycling deck built in                  - \\
+// -  components/marketing/storefront_* — so there's no baked `preview` asset here.                    - \\
+export const MARKETING_STOREFRONT = {
+  headline_line1: 'Sell your scripts.',
+  headline_line2: 'Straight from your own store.',
+  subhead       : 'A hosted storefront with your branding, your prices, your gateway. Buyers pick a tier, pay, and get a key the moment it clears — no tickets, no manual whitelisting.',
+}
+
+// !!! INVITE REWARDS (section 4.7) !!! \\
+
+// - closes the monetisation cluster. pitch: members bring members and earn what the owner sets — - \\
+// -  the public invite page (link + progress + leaderboard) plus the owner's config modal. LIVE    - \\
+// -  deck in components/marketing/invite_* — no baked `preview` asset here either.                  - \\
+export const MARKETING_INVITE = {
+  headline_line1: 'Your users bring users.',
+  headline_line2: 'You decide what they earn.',
+  subhead       : 'Every member gets an invite link and earns on each qualified invite — whitelist days, free keys, Discord roles, points, or cash. Budget caps and fraud checks are built in.',
+}
+
 // !!! ANALYTICS (section 5) !!! \\
 
 // - one logo/flag entry inside an icon-row stat cell. `src` is a public-path asset. - \\
@@ -326,6 +349,14 @@ export const MARKETING_FAQ = {
       question: 'Where are your servers?',
       answer  : 'Singapore, US East, and Europe. Your requests go to whichever one is closest.',
     },
+    {
+      question: 'Can I sell keys directly?',
+      answer  : 'Yes. Your storefront takes payments through Stripe, PayPal, Midtrans, or Xendit, and hands the buyer a key the moment the payment clears.',
+    },
+    {
+      question: 'Can my users earn rewards for inviting people?',
+      answer  : 'Yes. Every member gets an invite link, and you set what a qualified invite pays — whitelist days, a free key, a Discord role, points, or cash.',
+    },
   ] satisfies MarketingFAQItem[],
 }
 
@@ -385,9 +416,11 @@ export const MARKETING_FOOTER = {
     {
       heading: 'Product',
       links  : [
-        { label: 'Pricing',     href: '/#pricing'          },
-        { label: 'FAQ',         href: '/#faq'              },
-        { label: 'Get started', href: '/login?tab=signup'  },
+        { label: 'Pricing',        href: '/#pricing'         },
+        { label: 'Store',          href: '/#store'           },
+        { label: 'Invite Rewards', href: '/#invite-rewards'  },
+        { label: 'FAQ',            href: '/#faq'             },
+        { label: 'Get started',    href: '/login?tab=signup' },
       ],
     },
     {

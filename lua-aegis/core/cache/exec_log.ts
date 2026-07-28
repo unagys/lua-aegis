@@ -1,4 +1,5 @@
-import { get_redis } from '@core/cache/redis'
+import { get_redis }         from '@core/cache/redis'
+import * as dbg_cache        from '@core/cache/loader_debug_cache'
 
 // - executor-fingerprint execution log. a capped rolling log of every /v9/auth_init attempt        - \\
 // - (success + failure), grouped by the executor's `<name>-fingerprint` header, for the operator   - \\
@@ -188,6 +189,10 @@ export function record_loader_error(e: Omit<loader_error_entry, 'ts'>): void {
 
   const __entry: loader_error_entry = { ts: Date.now(), ...e }
   const __payload = JSON.stringify(__entry)
+
+  // - day-scoped hourly failure tally for the 08:00 report. the capped list above is chronological and - \\
+  // - evicts, so it can't answer "how many failures on 2026-07-28" — this counter can.                 - \\
+  dbg_cache.record_failure(new Date(__entry.ts))
 
   void (async () => {
     try {

@@ -3,14 +3,14 @@ import type { reward_click_row,
               reward_row,
               reward_checkpoint_row,
               reward_signal_mode }  from '@/models/db'
-import { hmac_verify, sha256 }     from '@core/crypto/hash'
-import * as env                     from '@/lib/env'
+import { sha256 }                   from '@core/crypto/hash'
 import { normalize_browser,
          detect_device_type }       from '@core/integrations/rewards/ua_detect'
+import { step_nonce_peek }          from '@core/security/reward_step_nonce'
 import { __bypass_referer_hosts,
          __provider_referer_allow } from '@/lib/constants'
 
-// - userscript-bypass defense (server-side half). 8 probes evaluated at /ads/callback time. - \\
+// - userscript-bypass defense (server-side half). 10 probes evaluated at /ads/callback time. - \\
 // - matches /learned/planned/06-anti-bypass.md §"Server-side probes". the 10 CLIENT-side      - \\
 // - probes need a bundled client SDK and are tracked separately as v1.2 work.                  - \\
 // -                                                                                              - \\
@@ -52,6 +52,11 @@ const __session_max_ms = 70 * 60 * 1000
 // - ad watch. lower-bound only so legit users who close the tab quickly still pass other probes. - \\
 const __time_on_provider_min_ms = 2 * 1000
 
+// - sv-step-issued floor. the gap between our 302 out to the provider and the callback coming back. - \\
+// - kept at the same 2s as time-on-provider: this probe's job is proving the dispatch happened, not - \\
+// - policing watch duration (the velocity floor in /finish owns that).                              - \\
+const __step_issued_min_age_ms = 2 * 1000
+
 /**
  * @description parse the host out of a Referer header, lowercased. returns '' when the header is
  *   absent or not a valid absolute URL — callers treat '' as "no provenance evidence" (never a
@@ -85,7 +90,7 @@ function __host_matches(host: string, list: readonly string[]): boolean {
 }
 
 /**
- * @description run all 9 server-side probes and return an aggregated verdict.
+ * @description run all 10 server-side probes and return an aggregated verdict.
  *   the controller persists every `probes[]` row to reward_signal_log regardless of shadow mode.
  * @param {object} input
  * @returns {Promise<defense_verdict>}
@@ -105,7 +110,9 @@ export async function evaluate_signals(input: {
 
 }): Promise<defense_verdict> {
 
-  const { req, reward, checkpoint, click, request_ip_hash, request_ip_prefix_hash, expected_sig, callback_sig, enforce, is_trust_redirect } = input
+  // - `reward` stays on the input interface for call-site compatibility but is no longer read: the - \\
+  // - only consumer was the retired sv-hmac signature check.                                        - \\
+  const { req, checkpoint, click, request_ip_hash, request_ip_prefix_hash, expected_sig, callback_sig, enforce, is_trust_redirect } = input
   const probes: probe_result[] = []
 
   // - shadow_mode: every probe runs + logs, but block is forced false in shadow. the CALLER owns - \\
@@ -115,34 +122,66 @@ export async function evaluate_signals(input: {
   // - when the caller doesn't specify, fall back to the global env default for back-compat.          - \\
   const shadow_mode = enforce !== undefined
     ? !enforce
-    : process.env.REWARDS_USERSCRIPT_DEFENSE !== 'enforce'
+    : process.env.REWARDS_USERSCRIPT_DEFENSE === 'shadow'
+
+  // - UA family + device class hash for the current request. computed once: both sv-step-issued and - \\
+  // - sv-header-consistency compare against it.                                                      - \\
+  const __ua_now      = req.headers.get('user-agent') ?? ''
+  const __ua_hash_now = 'v2:' + (await sha256(`${normalize_browser(__ua_now) ?? 'unknown'}|${detect_device_type(__ua_now)}`)).slice(0, 16)
 
   // ============================================================================
-  // sv-hmac — callback URL signature check
+  // sv-hmac — RETIRED, informational only
   // ============================================================================
-  // - depends on P2.12 (HMAC signing). when callers pass expected_sig + callback_sig we   - \\
-  // - compare via timing-safe HMAC verify. when either is undefined (e.g. owners with old   - \\
-  // - URLs without ?sig=) we treat as a soft signal at low weight rather than hard block —    - \\
-  // - lets us roll out HMAC signing without breaking pre-signed checkpoints.                   - \\
+  // - never fired: the destination URL handed to providers is built without ?sig=, so callback_sig  - \\
+  // - was always undefined and this probe always took the no_sig_provided branch. it is not worth   - \\
+  // - fixing — the signature would be STATIC per checkpoint on a STATIC URL, so anyone holding the  - \\
+  // - callback URL holds a valid signature too. sv-step-issued replaces it with state we own.        - \\
+  // - the row stays so reward_signal_log's per-probe dashboard column keeps its history.             - \\
   {
+    probes.push({
+      probe_id     : 'sv-hmac',
+      mode         : 'hard',
+      triggered    : false,
+      score_contrib: 0,
+      raw          : { reason: 'retired', had_sig: callback_sig != null, had_expected: expected_sig != null },
+    })
+  }
+
+  // ============================================================================
+  // sv-step-issued — we must have dispatched this visitor to the provider ourselves
+  // ============================================================================
+  // - /p/[idx] writes a per-(click, checkpoint) record immediately before the 302 to the provider.   - \\
+  // - a callback with no record means the visitor never passed through our step handler on THIS      - \\
+  // - click — the exact shape of a capture-replay that fires recorded /ads/callback tuples. the      - \\
+  // - record also pins the dispatch-time network prefix + UA class, so a proxied or re-hosted        - \\
+  // - callback fails even when the tuple is fresh. consumed by the controller after the completion   - \\
+  // - row lands, so an honest refresh takes the idempotent replay path and never reaches this probe. - \\
+  {
+    const rec = await step_nonce_peek(click.click_token, checkpoint.id)
     let triggered = false
     let raw: Record<string, unknown> = {}
-    if (expected_sig != null && callback_sig != null) {
-      const secret = env.req_secret('REWARDS_HMAC_SECRET', 'dev-rewards-hmac-secret-change-me-0000000000000000')
-      try {
-        const ok = await hmac_verify(`${reward.start_token}:${checkpoint.finish_token}`, callback_sig, secret)
-        triggered = !ok
-        raw       = { reason: ok ? 'ok' : 'mismatch' }
-      } catch {
-        triggered = true
-        raw       = { reason: 'verify_threw' }
+    if (rec === 'unavailable') {
+      // - store down. trust-only checkpoints have NO other completion evidence, so fail closed there. - \\
+      // - verified providers still gate on the provider hash, so failing open keeps an infrastructure - \\
+      // - blip from taking the whole funnel down.                                                      - \\
+      triggered = is_trust_redirect === true
+      raw       = { reason: 'store_unavailable', posture: triggered ? 'fail_closed' : 'fail_open' }
+      if (!triggered) {
+        console.error('[ - REWARDS - ] sv-step-issued store unavailable · failing OPEN on verified checkpoint')
       }
+    } else if (rec === null) {
+      triggered = true
+      raw       = { reason: 'no_dispatch_record' }
     } else {
-      // - missing sig from older clients; surface but don't block - \\
-      triggered = false
-      raw       = { reason: 'no_sig_provided' }
+      const age_ms = Date.now() - rec.issued_at_ms
+      // - empty stored value = record written by an older build; skip that leg instead of false-blocking. - \\
+      const ip_ok  = rec.ip_prefix_hash === '' || request_ip_prefix_hash == null || rec.ip_prefix_hash === request_ip_prefix_hash
+      const ua_ok  = rec.ua_hash        === '' || rec.ua_hash === __ua_hash_now
+      const age_ok = age_ms >= __step_issued_min_age_ms
+      triggered    = !age_ok || !ip_ok || !ua_ok
+      raw          = { age_ms, age_ok, ip_ok, ua_ok, min_age_ms: __step_issued_min_age_ms }
     }
-    probes.push({ probe_id: 'sv-hmac', mode: 'hard', triggered, score_contrib: 0, raw })
+    probes.push({ probe_id: 'sv-step-issued', mode: 'hard', triggered, score_contrib: 0, raw })
   }
 
   // ============================================================================
@@ -187,7 +226,10 @@ export async function evaluate_signals(input: {
     // - runs shadow_mode=false (enforce=true), so folding Tier-2 into `triggered` unconditionally would - \\
     // - hard-block Lockr on the UNVALIDATED allowlist immediately. the env flag keeps Tier-1 enforced   - \\
     // - while Tier-2 stays log-only (ref_unknown still rides `raw` for SIGNAL_LOG_VERBOSE review).      - \\
-    const __t2_on     = process.env.REWARDS_PROVIDER_REFERER_ENFORCE === '1'
+    // - default ON (fail-closed). a provider with no __provider_referer_allow entry is never flagged, - \\
+    // - so enabling this cannot touch providers whose allowlist has not been validated yet. set the   - \\
+    // - env to '0' to fall back to log-only.                                                           - \\
+    const __t2_on     = process.env.REWARDS_PROVIDER_REFERER_ENFORCE !== '0'
     // - Array.isArray guard, not `?? null`: checkpoint.provider is a dynamic key, so a non-own/proto - \\
     // - key ('__proto__') would resolve to a non-array and throw on .some(). isArray collapses both   - \\
     // - "no entry" and "weird key" to null safely.                                                    - \\
@@ -291,10 +333,7 @@ export async function evaluate_signals(input: {
   // - tolerance: missing ua_hash on the click row (legacy or unflagged path) = probe passes —      - \\
   // -   no false positive when feature was rolled out post-row.                                     - \\
   {
-    const ua_now           = req.headers.get('user-agent') ?? ''
-    const fam_now          = normalize_browser(ua_now) ?? 'unknown'
-    const dev_now          = detect_device_type(ua_now)
-    const ua_hash_now      = 'v2:' + (await sha256(`${fam_now}|${dev_now}`)).slice(0, 16)
+    const ua_hash_now      = __ua_hash_now
     const ua_hash_then     = click.ua_hash ?? ''
     // - only compare normalized ('v2:') hashes. rows stamped with the pre-normalization raw-UA hash   - \\
     // - (no prefix, legacy or in-flight at deploy) are skipped so the format change doesn't FP them.  - \\

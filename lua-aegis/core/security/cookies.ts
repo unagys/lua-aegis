@@ -146,6 +146,44 @@ export function set_auth_cookies(res: NextResponse, opts: auth_cookie_opts): voi
   })
 }
 
+// - referral attribution cookie TTL (30 days). set at /join?ref=<code>, read once at signup. - \\
+const __referral_cookie_ttl_s = 60 * 60 * 24 * 30
+
+/**
+ * @description stash a referral share code so it survives the Discord OAuth round-trip and is read at
+ *   signup-complete. httpOnly (server-only), Lax, Domain=.luaegis.net so the /join landing on
+ *   luaegis.net and the signup finalise on any subdomain share it.
+ * @param {NextResponse} res
+ * @param {string} code
+ * @returns {void}
+ */
+export function set_referral_cookie(res: NextResponse, code: string): void {
+  res.cookies.set('__atmc__ref', code, {
+    httpOnly: true,
+    secure  : __is_prod,
+    sameSite: 'lax',
+    path    : '/',
+    domain  : __cookie_domain(),
+    maxAge  : __referral_cookie_ttl_s,
+  })
+}
+
+/**
+ * @description drop the referral cookie once it's been consumed at signup (or is no longer needed).
+ * @param {NextResponse} res
+ * @returns {void}
+ */
+export function clear_referral_cookie(res: NextResponse): void {
+  res.cookies.set('__atmc__ref', '', {
+    httpOnly: true,
+    secure  : __is_prod,
+    sameSite: 'lax',
+    path    : '/',
+    domain  : __cookie_domain(),
+    maxAge  : 0,
+  })
+}
+
 /**
  * @description re-issue ONLY the access + refresh session tokens (leaving device/flags as-is).
  *   used when re-minting a session in place — e.g. after a plan renewal, so the JWT's exp_unix claim
@@ -197,7 +235,7 @@ export function set_session_cookies(res: NextResponse, access_token: string, ref
  */
 export function clear_auth_cookies(res: NextResponse): void {
   const __domain = __cookie_domain()
-  const __names = ['__atmc__sess__', '__atmc__ref__', '__device_id__', '__flags__', '__csrf_token__', '__atmc__dc_signup__', '__atmc__signup_ctx__', '__atmc__signup_ui__', '__atmc__oauth_state__']
+  const __names = ['__atmc__sess__', '__atmc__ref__', '__device_id__', '__flags__', '__csrf_token__', '__atmc__dc_signup__', '__atmc__signup_ctx__', '__atmc__signup_ui__', '__atmc__oauth_state__', '__atmc__ref']
 
   const __mk = (name: string, with_domain: boolean): string => {
     const parts = [`${name}=`, 'Path=/', 'Max-Age=0', 'SameSite=Lax']

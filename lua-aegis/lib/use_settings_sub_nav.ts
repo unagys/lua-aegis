@@ -6,14 +6,15 @@
 
 import { usePathname } from 'next/navigation'
 
-export type settings_tab = 'profile' | 'billing' | 'api_tokens' | 'theme'
+export type settings_tab = 'profile' | 'billing' | 'referral' | 'api_tokens' | 'theme'
 
-const __valid_tabs: settings_tab[] = ['profile', 'billing', 'api_tokens', 'theme']
+const __valid_tabs: settings_tab[] = ['profile', 'billing', 'referral', 'api_tokens', 'theme']
 const __default_tab: settings_tab  = 'profile'
 
 const __tab_labels: Record<settings_tab, string> = {
   profile     : 'Profile',
   billing     : 'Billing',
+  referral    : 'Referral',
   api_tokens  : 'API tokens',
   theme       : 'Theme',
 }

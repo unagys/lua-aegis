@@ -330,6 +330,83 @@ export async function delete_membership_avatar(membership_id: string): Promise<v
 
 }
 
+// !!! storefront hub logos !!! \\
+// - the owner-set hub logo shown on the public /store page. lives under a DISTINCT key namespace so it     - \\
+// - can never collide with an account/membership avatar. same public-or-private bucket + streaming serve   - \\
+// - via GET /store-logos/[account_id]. account_id is a server-validated UUID, so no path traversal.        - \\
+
+/**
+ * @description deterministic R2 object key for an account's storefront hub logo.
+ * @param {string} account_id - account UUID
+ * @returns {string} the object key
+ */
+function __store_logo_key(account_id: string): string {
+
+  return `store-logos/${account_id}`
+
+}
+
+/**
+ * @description upload (or overwrite) an account's storefront hub logo. mime + size validated by the caller.
+ * @param {string} account_id - account UUID (deterministic key segment)
+ * @param {Buffer} body       - image bytes
+ * @param {string} mime       - content type (image/webp | image/png | image/jpeg)
+ * @returns {Promise<string>} the stored object key
+ */
+export async function upload_store_logo(account_id: string, body: Buffer, mime: string): Promise<string> {
+
+  const key = __store_logo_key(account_id)
+
+  await get_r2().send(new PutObjectCommand({
+    Bucket      : __avatar_bucket(),
+    Key         : key,
+    Body        : body,
+    ContentType : mime,
+    CacheControl: 'public, max-age=31536000, immutable',
+  }))
+
+  return key
+
+}
+
+/**
+ * @description fetch an account's hub logo bytes + content type for the public serve route. null when the
+ *   object is missing (never uploaded / deleted) so the route can 404 and the page falls back.
+ * @param {string} account_id - account UUID
+ * @returns {Promise<{ body: Buffer; mime: string } | null>}
+ */
+export async function get_store_logo(account_id: string): Promise<{ body: Buffer; mime: string } | null> {
+
+  try {
+    const res = await get_r2().send(new GetObjectCommand({
+      Bucket: __avatar_bucket(),
+      Key   : __store_logo_key(account_id),
+    }))
+    if (!res.Body) return null
+
+    const chunks: Uint8Array[] = []
+    for await (const chunk of res.Body as AsyncIterable<Uint8Array>) chunks.push(chunk)
+    return { body: Buffer.concat(chunks), mime: res.ContentType ?? 'image/webp' }
+  } catch {
+    return null
+  }
+
+}
+
+/**
+ * @description delete an account's hub logo object (best-effort) when the owner reverts it.
+ * @param {string} account_id - account UUID
+ * @returns {Promise<void>}
+ */
+export async function delete_store_logo(account_id: string): Promise<void> {
+
+  await get_r2().send(new DeleteObjectCommand({
+    Bucket: __avatar_bucket(),
+    Key   : __store_logo_key(account_id),
+  }))
+
+}
+
 /**
  * @description build the deterministic R2 key for a stored version-snapshot blob. all segments are
  *   server-validated UUIDs so the key can never carry user-controlled path traversal.

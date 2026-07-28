@@ -131,7 +131,10 @@ const __unlimited_obf_cap = 2_147_483_647
  */
 export async function try_consume_obfuscation(owner_id: string): Promise<boolean> {
 
-  const cap = plan_obfuscations_cap(await __resolve_plan(owner_id))
+  // - one account fetch resolves both the plan cap and any referral bonus slots (migration 120). - \\
+  const rec   = await account_registry.registry_by_uuid(owner_id)
+  const cap   = plan_obfuscations_cap(rec?.plan ?? 'free')
+  const bonus = Math.max(0, rec?.obf_bonus ?? 0)
 
   // - unlimited: never reject, but still bump obf_count via the same atomic RPC (effectively-infinite - \\
   // - cap so the reject branch can't fire). best-effort — a counter-write failure must NOT block an    - \\
@@ -143,7 +146,8 @@ export async function try_consume_obfuscation(owner_id: string): Promise<boolean
     return true
   }
 
-  return account_try_consume_obfuscation(owner_id, cap)
+  // - referral bonus obfuscations stack on top of the plan cap. - \\
+  return account_try_consume_obfuscation(owner_id, cap + bonus)
 
 }
 

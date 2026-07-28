@@ -66,6 +66,20 @@ export const __rl_admin_account  = { window_ms: 60_000, max: 60 }  // - 60 accou
 export const __rl_ads_callback   = { window_ms: 10_000, max: 5  }  // - 5 callbacks / 10s per ip — protects /ads/callback - \\
 export const __rl_ads_postback   = { window_ms: 10_000, max: 30 }  // - 30 postbacks / 10s per ip — Lootlabs can fire bursty - \\
 
+// - reward public funnel (/b, /i, /s, /f). these four ran with NO rate limit at all, which is what   - \\
+// - made a reused session token cheap to scale. ceilings sit far above a real visitor: a human loads  - \\
+// - the landing page once and starts one flow, while a farm needs volume to be worth running.         - \\
+// - NOTE: the limiter is in-memory per process (see core/security/rateLimit.ts). with one PM2 process - \\
+// - these are the real numbers; if the app is ever scaled to N instances the effective ceiling is     - \\
+// - N× these values until the limiter moves to Redis.                                                  - \\
+export const __rl_rwd_bootstrap  = { window_ms: 60_000,    max: 20 }  // - 20 bootstraps / min per ip - \\
+export const __rl_rwd_init       = { window_ms: 60_000,    max: 30 }  // - 30 inits / min per ip - \\
+export const __rl_rwd_start      = { window_ms: 60_000,    max: 10 }  // - 10 starts / min per ip - \\
+export const __rl_rwd_finish     = { window_ms: 60_000,    max: 10 }  // - 10 finishes / min per ip - \\
+// - the farm-hostile one: keyed on the SERVER-DERIVED network prefix + reward, so rotating cookies,   - \\
+// - visitor ids or fingerprints does not move the bucket. only changing network does.                  - \\
+export const __rl_rwd_start_pfx  = { window_ms: 3_600_000, max: 20 }  // - 20 starts / hour per ip-prefix + reward - \\
+
 // - link-unlocker / "bypass" services. a visitor routes a provider locker URL through one of these  - \\
 // - to resolve our STATIC /ads/callback destination and skip the ad entirely (e.g. izen.lol). a       - \\
 // - callback whose Referer host is one of these is 100%-confidence bypass — zero legit traffic ever    - \\

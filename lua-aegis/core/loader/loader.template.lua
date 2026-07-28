@@ -2023,7 +2023,10 @@ local __TESTING_BUF_MAX = 60
 -- - table (not new chunk locals) to avoid growing this chunk's upvalue count. report-only, fired - \\
 -- - AFTER the user script has executed → zero load-time cost, no freeze, anti-tamper untouched.  - \\
 lua_aegis.__ldr_t0 = tick()
-lua_aegis.__dbg    = { on = false, session = '', fps_min = nil, fps_sum = 0, fps_n = 0, done = false }
+-- - handoff_s = wall-clock from chunk start to the moment the user script is handed off. this is the  - \\
+-- - REAL loader cost; load_s below also contains the customer script's own startup and is not a        - \\
+-- - loader metric. keeping both lets the report separate "our fault" from "their script is heavy".      - \\
+lua_aegis.__dbg    = { on = false, session = '', fps_min = nil, fps_sum = 0, fps_n = 0, done = false, handoff_s = nil }
 
 -- - passive FPS sampler for the prod daily-debug beacon. reads Heartbeat dt (one division per frame, no - \\
 -- - compute) from chunk load until user-script execute, tracking the min + a running mean. cost is       - \\
@@ -2090,6 +2093,8 @@ end
 -- - so a slow/failed POST never blocks or errors the session. server decides eligibility (1x/day - \\
 -- - per user) via the __daily_debug flag on /init, so the client stays dumb. load_s is wall-clock - \\
 -- - from loader start (tick() at chunk load) to now = right after user-script execute.            - \\
+-- - loader_s is the same clock stopped at handoff, i.e. WITHOUT the customer script. report on     - \\
+-- - loader_s; load_s only tells you how long the whole thing took end to end.                       - \\
 lua_aegis.__dbg_send = function(ctx)
     task.spawn(function()
         lua_aegis.stdlib.pcall(function()
@@ -2099,6 +2104,8 @@ lua_aegis.__dbg_send = function(ctx)
             __d.done        = true
             local __fps_min = __d.fps_min
             local __fps_avg = (__d.fps_n and __d.fps_n > 0) and (__d.fps_sum / __d.fps_n) or nil
+            -- - fall back to the total when the handoff stamp is missing (older flow / early return). - \\
+            local __loader_s = __d.handoff_s or __load_s
             lua_aegis.http_request({
                 Url     = __resolved_base_url .. '/api/v9/dbg',
                 Method  = 'POST',
@@ -2107,6 +2114,7 @@ lua_aegis.__dbg_send = function(ctx)
                     session_id = lua_aegis.__dbg.session,
                     executor   = ctx and ctx.executor_label or 'Unknown',
                     load_s     = tonumber(string.format('%.3f', __load_s)) or 0,
+                    loader_s   = tonumber(string.format('%.3f', __loader_s)) or 0,
                     fps_min    = __fps_min and (tonumber(string.format('%.2f', __fps_min)) or nil) or nil,
                     fps_avg    = __fps_avg and (tonumber(string.format('%.2f', __fps_avg)) or nil) or nil,
                     script     = ctx and ctx.script_name or nil,
@@ -6815,6 +6823,14 @@ lua_aegis.bootstrapper.run = function()
         if not __sealed_auth_start(ctx)         then return end
     end
     __emit_test('info', 'flow', '/start ok · session active')
+    -- - stamp the handoff boundary BEFORE the user script runs, and freeze the FPS sampler here: both  - \\
+    -- - numbers must describe the loader window only. pcall-sealed, cannot affect the handoff.          - \\
+    lua_aegis.stdlib.pcall(function()
+        local __d = lua_aegis.__dbg
+        if not __d then return end
+        __d.handoff_s = tick() - (lua_aegis.__ldr_t0 or tick())
+        __d.done      = true
+    end)
     if not __sealed_execute_script(ctx)     then return end
     -- - post-handoff: user script already running. fire the daily-debug beacon (server-gated) so it - \\
     -- - never costs load time and can't freeze the handoff. pcall-sealed, fully best-effort.         - \\

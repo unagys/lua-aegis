@@ -150,8 +150,11 @@ interface __script_meta {
  * @description build a key_lookup_result from a users row + script meta.
  *   maps the new status enum into the legacy enum the auth controllers consume:
  *     - banned                                       → 'banned'
+ *     - frozen (frozen_at set)                       → 'frozen'   (paused key, blocked at auth)
  *     - key_expire in the past (non-null and < now)  → 'expired'
  *     - everything else (no_hwid/active/reset)       → 'active'
+ *   frozen is checked BEFORE expired: a frozen key's key_expire may be past (froze near expiry) but
+ *   it must report as frozen, not expired, so unfreeze can restore its remaining time.
  *   the time-based "expired" is computed here so every consumer (v8/auth_init,
  *   v3/keys/validate, future controllers) gets the same gate without re-implementing it.
  * @param {users_dal.user_row} u
@@ -162,9 +165,11 @@ function __from_user_row(u: users_dal.user_row, s: __script_meta): key_lookup_re
 
   const __now_s = Math.floor(Date.now() / 1000)
   const __is_expired = u.key_expire != null && u.key_expire < __now_s
+  const __is_frozen  = u.frozen_at != null
 
   const __mapped: key_status = (
     u.status === 'banned' ? 'banned' :
+    __is_frozen           ? 'frozen' :
     __is_expired          ? 'expired' :
                             'active'
   ) as key_status

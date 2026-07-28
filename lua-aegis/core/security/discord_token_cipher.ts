@@ -83,3 +83,15 @@ export function decrypt_discord_token(blob: string): string | null {
   }
 
 }
+
+/**
+ * @description true when BOT_API_KEY_SECRET resolved to a usable 32-byte master key. without it every
+ *   at-rest secret (Discord tokens, webhooks, gateway credentials) silently reads back as null, so
+ *   health checks and owner-facing surfaces need to be able to ask.
+ * @returns {boolean}
+ */
+export function has_master_key(): boolean {
+
+  return __master_key !== null
+
+}

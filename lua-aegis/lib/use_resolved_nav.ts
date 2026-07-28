@@ -15,7 +15,9 @@
 import { usePathname }         from 'next/navigation'
 import { useManageGuildLink }  from '@/lib/use_manage_guild_link'
 import { useProjectSubNav }    from '@/lib/use_project_sub_nav'
+import { useRewardsSubNav }    from '@/lib/use_rewards_sub_nav'
 import { useSettingsSubNav }   from '@/lib/use_settings_sub_nav'
+import { useStorefrontSubNav } from '@/lib/use_storefront_sub_nav'
 import { useVersionsSubNav }   from '@/lib/use_versions_sub_nav'
 
 export interface resolved_sub_item {
@@ -44,10 +46,12 @@ export interface resolved_nav {
 export function useResolvedNav(): resolved_nav {
 
   const pathname     = usePathname()
-  const manage_guild = useManageGuildLink()
-  const project_nav  = useProjectSubNav()
-  const settings_nav = useSettingsSubNav()
-  const versions_nav = useVersionsSubNav()
+  const manage_guild    = useManageGuildLink()
+  const project_nav     = useProjectSubNav()
+  const rewards_nav     = useRewardsSubNav()
+  const settings_nav    = useSettingsSubNav()
+  const storefront_nav  = useStorefrontSubNav()
+  const versions_nav    = useVersionsSubNav()
 
   // - PARENT REGISTRY — one entry per parented nav item. parent_href matches the nav_items entry that  - \\
   // - should expand; value is the resolved children (or null when this parent is not on-route).         - \\
@@ -86,6 +90,24 @@ export function useResolvedNav(): resolved_nav {
           label : t.label,
           href  : t.href,
           active: t.id === settings_nav.active_tab,
+        }))
+      : null,
+
+    '/rewards': rewards_nav
+      ? rewards_nav.tabs.map(t => ({
+          id    : t.id,
+          label : t.label,
+          href  : t.href,
+          active: t.id === rewards_nav.active_tab,
+        }))
+      : null,
+
+    '/marketplace/storefront': storefront_nav
+      ? storefront_nav.tabs.map(t => ({
+          id    : t.id,
+          label : t.label,
+          href  : t.href,
+          active: t.id === storefront_nav.active_tab,
         }))
       : null,
 
