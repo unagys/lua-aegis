@@ -7,8 +7,10 @@ import { useCallback, useEffect, useState } from 'react'
 import { csrf_fetch }                       from '@/lib/utils'
 import { public_asset_path }                from '@/lib/public_asset_encoding'
 import { downscale_image }                  from '@/lib/image_downscale'
+import { GalleryAdd, GalleryEdit, Restart } from '@solar-icons/react'
 import { Card }                             from '@hui-component/card'
 import { Button }                           from '@hui-component/button'
+import { Tooltip }                          from '@hui-component/tooltip'
 import { toast }                            from '@hui-component/toast'
 import { useStorefront }                    from '../_context'
 
@@ -64,21 +66,39 @@ function BrandCanvas({
       <img src={banner_url || __painting_art} alt="" className="absolute inset-0 h-full w-full object-cover" />
       <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-black/10 to-transparent" />
 
-      {/* - banner controls ride the top corner so they never sit over the lockup being edited. - */}
+      {/* - banner controls ride the top corner so they never sit over the lockup being edited. icon-only - */}
+      {/* - keeps the art readable; the tooltip carries the label a text button would have shown.          - */}
       <div className="absolute right-3 top-3 z-20 flex gap-2">
         <label>
           <input
             type="file" accept="image/png,image/jpeg,image/webp" className="hidden" disabled={busy}
             onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) on_banner(f) }}
           />
-          <Button
-            variant="secondary" size="sm" isDisabled={busy}
-            onPress={e => (e.target as HTMLElement).closest('label')?.querySelector('input')?.click()}
-          >
-            {banner_url ? 'Replace banner' : 'Upload banner'}
-          </Button>
+          <Tooltip>
+            <Tooltip.Trigger>
+              <Button
+                isIconOnly variant="secondary" size="sm" isDisabled={busy}
+                aria-label={banner_url ? 'Replace banner' : 'Upload banner'}
+                onPress={e => (e.target as HTMLElement).closest('label')?.querySelector('input')?.click()}
+              >
+                {banner_url
+                  ? <GalleryEdit size={15} color="currentColor" />
+                  : <GalleryAdd  size={15} color="currentColor" />}
+              </Button>
+            </Tooltip.Trigger>
+            <Tooltip.Content>{banner_url ? 'Replace banner' : 'Upload banner'}</Tooltip.Content>
+          </Tooltip>
         </label>
-        {banner_url && <Button variant="ghost" size="sm" isDisabled={busy} onPress={clear_banner}>Reset</Button>}
+        {banner_url && (
+          <Tooltip>
+            <Tooltip.Trigger>
+              <Button isIconOnly variant="ghost" size="sm" isDisabled={busy} aria-label="Reset banner" onPress={clear_banner}>
+                <Restart size={15} color="currentColor" />
+              </Button>
+            </Tooltip.Trigger>
+            <Tooltip.Content>Reset banner</Tooltip.Content>
+          </Tooltip>
+        )}
       </div>
 
       <div className="relative z-10 flex h-full flex-col justify-end p-4 sm:p-5 sm:pb-6">
