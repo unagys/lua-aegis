@@ -90,14 +90,9 @@ const config: NextConfig = {
   // - "next start does not work with output: standalone" warnings on every restart AND made the         - \\
   // - image-optimizer code path mis-resolve ./serve-static under tsx invocation (one-shot crash 2026-05-26). - \\
   // - outputFileTracingIncludes below is harmless without standalone — it just becomes a no-op.       - \\
-  // - Cache Components (16.3): dynamic-by-default, no implicit caching. enables Instant Navigations —  - \\
-  // - each route Streams (<Suspense>) / Caches ('use cache') / Blocks (export const instant = false). - \\
-  // - partialPrefetching makes <Link> prefetch one reusable shell per route instead of one per link.   - \\
+  // - Cache Components: dynamic-by-default, no implicit caching. required by the 'use cache' blocks  - \\
+  // - in components/docs. partialPrefetching + agentRules are 16.3-only keys and stay omitted.       - \\
   cacheComponents            : true,
-  partialPrefetching         : true,
-  // - 16.3 auto-writes AGENTS.md/CLAUDE.md into this package; we already maintain instructions at  - \\
-  // - the repo root, so keep it off to avoid generating stray duplicate files.                      - \\
-  agentRules                 : false,
   distDir                    : process.env.NEXT_DIST_DIR || '.next',
   poweredByHeader            : false,
   productionBrowserSourceMaps: false,

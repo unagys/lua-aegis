@@ -9,7 +9,7 @@ import { get_supabase }          from '@core/database/supabase'
 import InviteClient              from './invite.client'
 
 // TODO: Cache Components adoption. Refactor this route so this opt-out can be removed.
-export const instant = false
+export const unstable_instant = false
 
 export default async function Page({ params }: { params: Promise<{ slug: string }> }) {
 
