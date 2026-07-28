@@ -39,7 +39,9 @@
     "**/*.ts",
     "**/*.tsx",
     ".next/types/**/*.ts",
-    ".next/dev/types/**/*.ts"
+    ".next/dev/types/**/*.ts",
+    ".next-upgradecheck/types/**/*.ts",
+    ".next-upgradecheck/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",
