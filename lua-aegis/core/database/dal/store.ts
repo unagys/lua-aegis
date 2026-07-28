@@ -451,6 +451,30 @@ function __is_unknown_column(error: unknown): boolean {
 
 }
 
+// - a head-only count carries its error in headers, so supabase-js hands back an empty error with no - \\
+// - code: unusable for telling "column missing" apart from anything else. probe the column directly.  - \\
+// - only a positive result is cached, so the answer heals itself once migration 129 is applied.        - \\
+let __is_test_column_present = false
+
+/**
+ * @description whether store_orders.is_test exists in this database (migration 129).
+ * @returns {Promise<boolean>}
+ */
+async function __has_is_test_column(): Promise<boolean> {
+
+  if (__is_test_column_present) return true
+
+  const { error } = await get_supabase().from('store_orders').select('is_test').limit(1)
+  if (error) {
+    console.log('[ - STORE DAL - ] store_orders.is_test missing — apply migration 129_store_test_mode; test orders stay untagged')
+    return false
+  }
+
+  __is_test_column_present = true
+  return true
+
+}
+
 /**
  * @description record a pending order with the mint essentials + gateway + charged amount snapshotted.
  * @param {object} params
@@ -692,15 +716,18 @@ export async function store_revoke_minted_key(key: string): Promise<void> {
  */
 export async function store_orders_count_by_account(account_id: string, statuses: store_order_status[], is_test?: boolean): Promise<number> {
 
-  let query = get_supabase()
+  // - without the column there is nothing to separate: a test-only count is empty, and every other - \\
+  // - count reverts to counting all orders rather than reporting a false zero.                      - \\
+  const filter = is_test !== undefined && await __has_is_test_column()
+  if (is_test === true && !filter) return 0
+
+  const query = get_supabase()
     .from('store_orders')
     .select('id', { count: 'exact', head: true })
     .eq('account_id', account_id)
     .in('status', statuses)
 
-  if (is_test !== undefined) query = query.eq('is_test', is_test)
-
-  const { count, error } = await query
+  const { count, error } = filter ? await query.eq('is_test', is_test) : await query
 
   if (error) throw error
   return count ?? 0

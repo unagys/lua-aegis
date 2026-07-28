@@ -8,6 +8,7 @@ import { Xmark }                            from '@gravity-ui/icons'
 import { csrf_fetch }                       from '@/lib/utils'
 import { Card }                             from '@hui-component/card'
 import { Button }                           from '@hui-component/button'
+import { Chip }                             from '@hui-component/chip'
 import { Input }                            from '@hui-component/input'
 import { Switch }                           from '@hui-component/switch'
 import { toast }                            from '@hui-component/toast'
@@ -152,13 +153,13 @@ export default function PaymentsSection() {
                     ? <span className="inline-flex flex-wrap items-center gap-1 mt-0.5">
                         {/* - the badge follows the CREDENTIALS: an sk_test_ key is sandbox no matter which - */}
                         {/* - switch position the owner saved. - */}
-                        <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-400 bg-emerald-500/10 ring-1 ring-emerald-500/25 px-1.5 py-0.5 rounded">Connected · {gw.effective_mode === 'live' ? 'Live' : 'Sandbox'}</span>
+                        <Chip color="success" variant="soft" size="sm" className="whitespace-nowrap">Connected · {gw.effective_mode === 'live' ? 'Live' : 'Sandbox'}</Chip>
                         {gw.mode_mismatch && (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-medium text-amber-400 bg-amber-500/10 ring-1 ring-amber-500/25 px-1.5 py-0.5 rounded">Saved as {gw.mode === 'live' ? 'Live' : 'Sandbox'} — the key says otherwise</span>
+                          <Chip color="warning" variant="soft" size="sm">Saved as {gw.mode === 'live' ? 'Live' : 'Sandbox'} — the key says otherwise</Chip>
                         )}
                       </span>
                     : gw.creds_state === 'unreadable'
-                      ? <span className="inline-flex items-center gap-1 text-[10px] font-medium text-amber-400 bg-amber-500/10 ring-1 ring-amber-500/25 px-1.5 py-0.5 rounded mt-0.5">Needs reconnect</span>
+                      ? <Chip color="warning" variant="soft" size="sm" className="whitespace-nowrap mt-0.5">Needs reconnect</Chip>
                       : <span className="text-[11.5px] text-foreground/35 block mt-0.5">Not connected</span>}
                 </div>
               </div>

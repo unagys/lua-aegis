@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { csrf_fetch }                       from '@/lib/utils'
 import { Card }                             from '@hui-component/card'
+import { Alert }                            from '@hui-component/alert'
 import { Button }                           from '@hui-component/button'
 import { Skeleton }                         from '@hui-component/skeleton'
 import { toast }                            from '@hui-component/toast'
@@ -59,26 +60,31 @@ function TestModeCard({ preview_url, live_with_sandbox, reload }: { preview_url:
         {/* - a published store with nothing but sandbox methods takes buyers to a checkout that moves no - */}
         {/* - real money. it stays a warning: a live store can legitimately have a sandbox gateway on the side. - */}
         {live_with_sandbox && (
-          <div className="rounded-xl border border-amber-500/25 bg-amber-500/[0.08] px-3.5 py-2.5">
-            <p className="text-[12px] text-amber-300/90">
-              Your store is live but every enabled payment method is in sandbox. Buyers can complete a checkout without any money reaching you.
-            </p>
-          </div>
+          <Alert status="warning">
+            <Alert.Indicator />
+            <Alert.Content>
+              <Alert.Description>
+                Your store is live but every enabled payment method is in sandbox. Buyers can complete a checkout without any money reaching you.
+              </Alert.Description>
+            </Alert.Content>
+          </Alert>
         )}
 
         {preview_url ? (
           <div className="space-y-2.5">
             <CopyField label="Preview link" value={preview_url} hint="works even while the store is off" />
-            <div className="flex gap-2">
+            <div className="flex justify-end gap-2">
               <Button variant="secondary" size="sm" onPress={() => window.open(preview_url, '_blank', 'noopener')}>Open preview</Button>
               <Button variant="secondary" size="sm" isDisabled={working} onPress={() => call('POST', 'New preview link created')}>Regenerate</Button>
               <Button variant="ghost"     size="sm" isDisabled={working} onPress={() => call('DELETE', 'Preview link revoked')}>Revoke</Button>
             </div>
           </div>
         ) : (
-          <Button variant="secondary" size="sm" isDisabled={working} onPress={() => call('POST', 'Preview link created')}>
-            {working ? 'Creating…' : 'Create preview link'}
-          </Button>
+          <div className="flex justify-end">
+            <Button variant="secondary" size="sm" isDisabled={working} onPress={() => call('POST', 'Preview link created')}>
+              {working ? 'Creating…' : 'Create preview link'}
+            </Button>
+          </div>
         )}
 
       </div>
