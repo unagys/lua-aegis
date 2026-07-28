@@ -163,14 +163,11 @@ def build_cover(cover, styles):
     flow.append(Spacer(1, 24))
     flow.append(Paragraph(theme.markup(cover["eyebrow"]), styles["eyebrow"]))
     flow.append(Paragraph(theme.markup(cover["title"]), styles["title"]))
-    flow.append(theme.heading_rule(width=theme.content_width * 0.22))
     flow.append(Spacer(1, 12))
     flow.append(Paragraph(theme.markup(cover["subtitle"]), styles["subtitle"]))
     flow.append(theme.make_callout(
         cover["verdict"]["title"], cover["verdict"]["text"], styles, cover["verdict"]["tone"],
     ))
-    flow.append(Spacer(1, 20))
-    flow.append(theme.make_kpi_row(cover["kpis"], styles))
     flow.append(Spacer(1, 22))
     flow.append(theme.make_meta_block(cover["meta"], styles))
 
@@ -189,8 +186,10 @@ def build_signature(rows, styles):
     heads  = []
     values = []
     for label, value in rows:
-        heads.append(Paragraph(theme.markup(label.upper()), styles["meta_key"]))
-        values.append(Paragraph(theme.markup(value) if value else " ", styles["meta_value"]))
+        heads.append(Paragraph(theme.markup(label.lower()), styles["meta_key"]))
+        # - a filled name is rendered as a signature; empty slots stay as ruled blanks to sign. - \\
+        style = styles["sign_name"] if value else styles["meta_value"]
+        values.append(Paragraph(theme.markup(value) if value else " ", style))
 
     width = theme.content_width / len(rows)
     table = Table([heads, values], colWidths=[width] * len(rows), hAlign="LEFT")
@@ -289,9 +288,6 @@ def build_story(styles):
                 block.get("title"), block["text"], styles, block.get("tone", "info"),
             ))
             story.append(Spacer(1, 14))
-
-        elif kind == "kpis":
-            story.append(theme.make_kpi_row(block["items"], styles))
 
         elif kind == "figure":
             story.extend(theme.make_figure(

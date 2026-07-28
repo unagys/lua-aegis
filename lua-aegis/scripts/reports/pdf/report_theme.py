@@ -25,38 +25,39 @@ __margin_bottom  = 0.90 * inch
 __content_width  = __page_size[0] - (2 * __margin_x)
 __content_height = __page_size[1] - __margin_top - __margin_bottom
 
-# - colour tokens - \\
-__ink         = colors.HexColor("#111827")
-__ink_2       = colors.HexColor("#3F4A5A")
-__ink_3       = colors.HexColor("#6B7688")
-__accent      = colors.HexColor("#1B3A6B")
-__accent_soft = colors.HexColor("#EAF0F8")
-__rule        = colors.HexColor("#D5DBE5")
-__zebra       = colors.HexColor("#F5F7FA")
+# - colour tokens. the document is deliberately monochrome: meaning is carried by wording and - \\
+# - weight, never by hue, so it survives greyscale printing and photocopying unchanged.        - \\
+__ink         = colors.HexColor("#000000")
+__ink_2       = colors.HexColor("#3A3A3A")
+__ink_3       = colors.HexColor("#6E6E6E")
+__accent      = colors.HexColor("#000000")
+__accent_soft = colors.HexColor("#F2F2F2")
+__rule        = colors.HexColor("#BFBFBF")
+__zebra       = colors.HexColor("#F4F4F4")
 __paper       = colors.white
-__good        = colors.HexColor("#1F6B3F")
-__warn        = colors.HexColor("#8A5B12")
-__bad         = colors.HexColor("#9B2C2C")
+__good        = __ink
+__warn        = __ink_2
+__bad         = __ink
 
 __tone_map = {
-    "info": (__accent, colors.HexColor("#F1F5FB")),
-    "good": (__good,   colors.HexColor("#F0F7F2")),
-    "warn": (__warn,   colors.HexColor("#FBF6EC")),
-    "bad" : (__bad,    colors.HexColor("#FBF1F1")),
+    "info": (__ink, __paper),
+    "good": (__ink, __paper),
+    "warn": (__ink, __paper),
+    "bad" : (__ink, __paper),
 }
 
-# - verdict tokens coloured inside table cells - \\
+# - verdict tokens. all monochrome; the token text itself is the signal. - \\
 __state_colours = [
     ("UNVERIFIED", __ink_3),
-    ("RESOLVED",   __good),
-    ("PARTLY",     __warn),
-    ("PARTIAL",    __warn),
-    ("BLOCKER",    __bad),
-    ("PASS",       __good),
-    ("OPEN",       __bad),
-    ("NOT",        __bad),
-    ("YES",        __good),
-    ("NO",         __bad),
+    ("RESOLVED",   __ink),
+    ("PARTLY",     __ink_2),
+    ("PARTIAL",    __ink_2),
+    ("BLOCKER",    __ink),
+    ("PASS",       __ink),
+    ("OPEN",       __ink),
+    ("NOT",        __ink),
+    ("YES",        __ink),
+    ("NO",         __ink),
 ]
 
 # - the pdf skill bans exotic unicode punctuation - \\
@@ -115,12 +116,16 @@ def register_fonts(font_dir):
         "medium": ("Inter-Medium.ttf",   "inter_medium"),
         "bold"  : ("Inter-SemiBold.ttf", "inter_semibold"),
         "italic": ("Inter-Italic.ttf",   "inter_italic"),
+        # - signerica is personal-use licensed, so it is gitignored. absent copy falls back to - \\
+        # - inter italic and the signature block still renders. - \\
+        "script": ("Signerica_Medium.ttf", "signerica"),
     }
     fallback = {
         "body"  : "Helvetica",
         "medium": "Helvetica",
         "bold"  : "Helvetica-Bold",
         "italic": "Helvetica-Oblique",
+        "script": "Helvetica-Oblique",
     }
     resolved = {}
 
@@ -130,7 +135,7 @@ def register_fonts(font_dir):
             pdfmetrics.registerFont(TTFont(font_name, path))
             resolved[role] = font_name
         else:
-            resolved[role] = fallback[role]
+            resolved[role] = resolved.get("italic", fallback[role]) if role == "script" else fallback[role]
 
     return resolved
 
@@ -191,7 +196,7 @@ def build_styles(fonts):
         "cell_center", parent=styles["cell"], alignment=TA_CENTER,
     )
     styles["cell_head"] = ParagraphStyle(
-        "cell_head", fontName=bold_font, fontSize=8.4, leading=11.5, textColor=__paper,
+        "cell_head", fontName=bold_font, fontSize=8.4, leading=11.5, textColor=__ink,
     )
     styles["cell_head_center"] = ParagraphStyle(
         "cell_head_center", parent=styles["cell_head"], alignment=TA_CENTER,
@@ -232,6 +237,10 @@ def build_styles(fonts):
         "mono", fontName="Courier", fontSize=8.2, leading=12.4, textColor=__ink,
         leftIndent=12, spaceAfter=4,
     )
+    styles["sign_name"] = ParagraphStyle(
+        "sign_name", fontName=fonts["script"], fontSize=21, leading=24, textColor=__ink,
+        spaceAfter=0,
+    )
 
     return styles
 
@@ -260,9 +269,9 @@ def heading_rule(width=None):
     @returns a Table acting as a horizontal rule
     """
 
-    rule = Table([[""]], colWidths=[width or __content_width], rowHeights=[1.3])
+    rule = Table([[""]], colWidths=[width or __content_width], rowHeights=[0.5])
     rule.setStyle(TableStyle([
-        ("BACKGROUND",    (0, 0), (-1, -1), __accent),
+        ("BACKGROUND",    (0, 0), (-1, -1), __rule),
         ("TOPPADDING",    (0, 0), (-1, -1), 0),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
         ("LEFTPADDING",   (0, 0), (-1, -1), 0),
@@ -313,20 +322,20 @@ def make_table(header, rows, widths, styles, aligns=None, caption=None, colour_c
 
     table = Table([head_cells] + body_rows, colWidths=col_widths, repeatRows=1, hAlign="LEFT")
     commands = [
-        ("BACKGROUND",    (0, 0), (-1, 0), __accent),
         ("VALIGN",        (0, 0), (-1, -1), "MIDDLE"),
         ("TOPPADDING",    (0, 0), (-1, 0), 7),
         ("BOTTOMPADDING", (0, 0), (-1, 0), 7),
         ("TOPPADDING",    (0, 1), (-1, -1), 6.5),
         ("BOTTOMPADDING", (0, 1), (-1, -1), 6.5),
-        ("LEFTPADDING",   (0, 0), (-1, -1), 8),
+        ("LEFTPADDING",   (0, 0), (0, -1), 0),
+        ("LEFTPADDING",   (1, 0), (-1, -1), 8),
         ("RIGHTPADDING",  (0, 0), (-1, -1), 8),
-        ("LINEBELOW",     (0, 1), (-1, -2), 0.4, __rule),
-        ("BOX",           (0, 0), (-1, -1), 0.6, __rule),
+        # - hairline horizontal rules only. no outer box, no filled header band. - \\
+        ("LINEABOVE",     (0, 0), (-1, 0), 0.7, __ink),
+        ("LINEBELOW",     (0, 0), (-1, 0), 0.7, __ink),
+        ("LINEBELOW",     (0, 1), (-1, -2), 0.35, __rule),
+        ("LINEBELOW",     (0, -1), (-1, -1), 0.7, __ink),
     ]
-    for index in range(1, len(body_rows) + 1):
-        if index % 2 == 0:
-            commands.append(("BACKGROUND", (0, index), (-1, index), __zebra))
     table.setStyle(TableStyle(commands))
 
     flow = []
@@ -361,19 +370,16 @@ def make_callout(title, text, styles, tone="info"):
         )))
     inner.append(Paragraph(markup(text), styles["callout_body"]))
 
-    box = Table([["", inner]], colWidths=[3.5, __content_width - 3.5], hAlign="LEFT")
+    # - a plain hairline frame. no accent bar, no tinted fill: tone only picks the wording. - \\
+    box = Table([[inner]], colWidths=[__content_width], hAlign="LEFT")
     box.setStyle(TableStyle([
-        ("BACKGROUND",    (0, 0), (0, 0), accent),
-        ("BACKGROUND",    (1, 0), (1, 0), fill),
+        ("BACKGROUND",    (0, 0), (-1, -1), fill),
         ("VALIGN",        (0, 0), (-1, -1), "TOP"),
-        ("LEFTPADDING",   (0, 0), (0, 0), 0),
-        ("RIGHTPADDING",  (0, 0), (0, 0), 0),
-        ("TOPPADDING",    (0, 0), (0, 0), 0),
-        ("BOTTOMPADDING", (0, 0), (0, 0), 0),
-        ("LEFTPADDING",   (1, 0), (1, 0), 12),
-        ("RIGHTPADDING",  (1, 0), (1, 0), 12),
-        ("TOPPADDING",    (1, 0), (1, 0), 10),
-        ("BOTTOMPADDING", (1, 0), (1, 0), 10),
+        ("BOX",           (0, 0), (-1, -1), 0.5, __rule),
+        ("LEFTPADDING",   (0, 0), (-1, -1), 12),
+        ("RIGHTPADDING",  (0, 0), (-1, -1), 12),
+        ("TOPPADDING",    (0, 0), (-1, -1), 10),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 10),
     ]))
 
     return box
@@ -424,7 +430,7 @@ def make_meta_block(rows, styles):
     pairs = []
     for key, value in rows:
         pairs.append([
-            Paragraph(markup(key.upper()), styles["meta_key"]),
+            Paragraph(markup(key.lower()), styles["meta_key"]),
             Paragraph(markup(value), styles["meta_value"]),
         ])
 
@@ -505,5 +511,5 @@ ink_3          = __ink_3
 rule_colour    = __rule
 
 # - page furniture copy, kept here so the renderer holds no strings - \\
-footer_left    = "Lua Aegis / Invite Rewards and Storefront release readiness"
-header_right   = "28 July 2026 / Revision 3"
+footer_left    = "lua aegis / invite rewards and storefront release readiness"
+header_right   = "28 july 2026 / revision 4"

@@ -51,3 +51,6 @@ __pycache__/
 
 # - scratch - \\
 testee/
+
+# - signerica is licensed for personal use only and forbids redistribution - \\
+lua-aegis/scripts/reports/fonts/Signerica*

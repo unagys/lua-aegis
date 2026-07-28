@@ -10,17 +10,17 @@
   "datasets": {
     "headline": [
       {
-        "assertions_passed": 81,
+        "assertions_passed": 135,
         "assertions_failed": 0,
-        "suites_run": 3,
+        "suites_run": 5,
         "typescript_errors": 0,
-        "blockers_resolved": 4,
+        "blockers_resolved": 5,
         "blockers_total": 7,
         "blockers_partly_closed": 1,
-        "blockers_open": 2,
+        "blockers_open": 1,
         "systems_deployed": 0,
         "systems_total": 2,
-        "store_orders_completed": 1
+        "store_orders_completed": 3
       }
     ],
     "selftest_results": [
@@ -43,32 +43,50 @@
         "scenarios_covered": "Five gateways, forged signatures, double-mint race, capacity park and release, amount tampering, refund revoke, Tebex validation handshake"
       },
       {
-        "suite": "Stripe API contract",
+        "suite": "Gateway unit",
         "system": "Storefront",
-        "script": "scripts/__stripe_spec_verify.ts",
-        "assertions_passed": 8,
+        "script": "scripts/__store_gateway_selftest.ts",
+        "assertions_passed": 34,
         "assertions_failed": 0,
         "pass_rate": 1.0,
-        "scenarios_covered": "Credential validation, webhook endpoint list create and delete, event name validity, checkout session creation, all against Stripe's official OpenAPI spec"
+        "scenarios_covered": "Signature construction and verification per gateway, currency allowlists, amount normalisation, event mapping"
+      },
+      {
+        "suite": "Storefront end-to-end",
+        "system": "Storefront",
+        "script": "scripts/__store_e2e_selftest.ts",
+        "assertions_passed": 17,
+        "assertions_failed": 0,
+        "pass_rate": 1.0,
+        "scenarios_covered": "Intent, webhook, redeem and claim driven through the real controllers on a throwaway tenant"
+      },
+      {
+        "suite": "Referral reserve",
+        "system": "Invite Rewards",
+        "script": "scripts/__referral_reserve_selftest.ts",
+        "assertions_passed": 11,
+        "assertions_failed": 0,
+        "pass_rate": 1.0,
+        "scenarios_covered": "Reservation and release arithmetic under concurrent claims"
       }
     ],
     "gate_summary": [
       {
         "state": "Pass",
-        "gates": 9,
-        "share": 0.75,
+        "gates": 11,
+        "share": 0.8462,
         "state_rank": 1
       },
       {
         "state": "Blocked",
-        "gates": 2,
-        "share": 0.1667,
+        "gates": 1,
+        "share": 0.0769,
         "state_rank": 3
       },
       {
         "state": "Unverified",
         "gates": 1,
-        "share": 0.0833,
+        "share": 0.0769,
         "state_rank": 2
       }
     ],
@@ -91,7 +109,7 @@
       {
         "area": "Release process",
         "status": "Open",
-        "blockers": 1
+        "blockers": 0
       },
       {
         "area": "Release process",
@@ -101,7 +119,7 @@
       {
         "area": "Release process",
         "status": "Resolved",
-        "blockers": 0
+        "blockers": 1
       },
       {
         "area": "Storefront",
@@ -128,32 +146,32 @@
         "evidence": "Demo Discord identifiers in the 9000000000000001xx range are still present"
       },
       {
-        "gate": "Feature code tracked and deployable",
-        "system": "Both",
-        "state": "Blocked",
-        "state_rank": 3,
-        "evidence": "92 untracked paths; the deploy pipeline runs git reset --hard, so the code never ships"
-      },
-      {
-        "gate": "Stripe webhook auto-registration verified",
+        "gate": "Provider callback accepted through the production edge",
         "system": "Storefront",
         "state": "Unverified",
         "state_rank": 2,
-        "evidence": "Request shapes pass Stripe's official OpenAPI spec via stripe-mock, but never run against a real Stripe account behind the WAF"
+        "evidence": "Stripe callbacks are proven locally with a real signing secret, but api.luaegis.net cannot be observed until the branch is deployed"
       },
       {
         "gate": "A real sandbox payment completed end to end",
         "system": "Storefront",
         "state": "Pass",
         "state_rank": 1,
-        "evidence": "PayPal sandbox order 73V271021F305981B: approved, captured, webhook verified, key minted, claim page served"
+        "evidence": "Three completed orders: PayPal 73V271021F305981B, and Stripe sessions cs_test_a1NOfBCoxpN2ZVOl9SQP9Z and cs_test_a1AEHKv3hnvzGopxXnGA4x, every one minting and serving a key"
       },
       {
         "gate": "Controller deep self-tests green",
         "system": "Both",
         "state": "Pass",
         "state_rank": 1,
-        "evidence": "81 of 81 assertions passed across the three suites"
+        "evidence": "135 of 135 assertions passed across five suites: 34 gateway, 17 end-to-end, 36 storefront deep, 37 invite deep, 11 referral"
+      },
+      {
+        "gate": "Feature code tracked and deployable",
+        "system": "Both",
+        "state": "Pass",
+        "state_rank": 1,
+        "evidence": "11 thematic commits on branch codex/invite-rewards-storefront covering 261 files, clean working tree, no credential in version control"
       },
       {
         "gate": "Gateway credential failure is observable",
@@ -184,11 +202,18 @@
         "evidence": "Buyer store renders the platform-terms fallback note"
       },
       {
-        "gate": "Storefront product schema migrated",
+        "gate": "Storefront and invite schema migrated",
         "system": "Storefront",
         "state": "Pass",
         "state_rank": 1,
-        "evidence": "Migration 128_store_products_project applied to production; all three tiers render their project"
+        "evidence": "All 14 schema objects present in production, probed through the service-role client; migrations 122 and 123 were already applied despite the earlier note"
+      },
+      {
+        "gate": "Stripe signature verification on a real signing secret",
+        "system": "Storefront",
+        "state": "Pass",
+        "state_rank": 1,
+        "evidence": "Event evt_1Ty4kuQ7ht3sP6JtED4G7HtN passed constructEvent and minted a key; forged and missing signatures both returned 400 INVALID_SIGNATURE with zero keys"
       },
       {
         "gate": "TypeScript project check clean",
@@ -208,66 +233,66 @@
     "blocker_register": [
       {
         "blocker": "B2",
-        "title": "Feature code untracked while deploy resets the tree",
+        "title": "Entire feature set untracked in git",
         "area": "Release process",
-        "status": "Open",
+        "status": "Resolved",
         "severity_rank": 5,
-        "blocks_release": "Yes",
-        "next_action": "Owner decides what to commit; nothing was committed or pushed during this assessment"
+        "blocks_release": "No longer",
+        "next_action": "None. Committed as 11 thematic commits on branch codex/invite-rewards-storefront; push and merge await approval"
       },
       {
         "blocker": "B3",
-        "title": "No payment has ever completed",
+        "title": "No payment had ever completed",
         "area": "Storefront",
         "status": "Resolved",
         "severity_rank": 5,
         "blocks_release": "No longer",
-        "next_action": "None - a real PayPal sandbox payment completed and minted a key"
+        "next_action": "None. Three sandbox orders completed and delivered keys, two on Stripe and one on PayPal"
       },
       {
         "blocker": "B4",
-        "title": "Demo seed data present in the production database",
+        "title": "Demonstration data live in production",
         "area": "Production data",
         "status": "Open",
         "severity_rank": 4,
         "blocks_release": "Yes",
-        "next_action": "Explicit approval needed - the teardown is destructive and would remove the evidence tenant"
+        "next_action": "Back up, then run the purpose-built demo teardown; needs explicit approval"
       },
       {
         "blocker": "B6",
-        "title": "Stripe webhook auto-registration unverified behind the WAF",
+        "title": "Webhook edge configuration unverified",
         "area": "Storefront",
         "status": "Partly closed",
         "severity_rank": 4,
         "blocks_release": "Yes",
-        "next_action": "PayPal half proven live; Stripe needs a real test key and a WAF check on the callback route"
+        "next_action": "Obtain a Midtrans sandbox server key; deploy, then prove one callback through the production edge"
       },
       {
         "blocker": "B7",
-        "title": "Secret master key was absent so gateways could not decrypt",
+        "title": "Secret master key absent, credentials undecodable",
         "area": "Storefront",
         "status": "Resolved",
         "severity_rank": 4,
         "blocks_release": "No longer",
-        "next_action": "None - the master key is configured and every stored gateway row decrypts"
+        "next_action": "Confirm the key is present in production too after deployment"
       },
       {
         "blocker": "B1",
-        "title": "Storefront products missing their project link",
+        "title": "Migration 128 not applied to production",
         "area": "Storefront",
         "status": "Resolved",
         "severity_rank": 3,
         "blocks_release": "No longer",
-        "next_action": "None - migration applied and re-verified in the browser"
+        "next_action": "None. Applied to production and verified on all three tiers"
       },
       {
         "blocker": "B5",
-        "title": "Seller store showed platform legal terms as the seller's own",
+        "title": "Buyers shown platform terms as the seller's",
         "area": "Storefront",
         "status": "Resolved",
         "severity_rank": 3,
         "blocks_release": "No longer",
-        "next_action": "None - disclosure note added and captured in the report"
+        "next_action": "None. The substitution is now disclosed on seller routes"
       }
     ]
   }
