@@ -36,6 +36,13 @@ export interface account_record {
   // - same way the server-side RPC does (reset to 0 when stored period != current).                 - \\
   obf_count      ?: number | null
   obf_period     ?: string | null
+  // - migration 120: referral identity + reward balances. read here so the enforcement + checkout   - \\
+  // - paths resolve plan and referral state in one account fetch.                                     - \\
+  referral_code              ?: string | null
+  referred_by                ?: string | null
+  referral_credit_cents      ?: number
+  obf_bonus                  ?: number
+  first_purchase_discount_pct?: number
 }
 
 // - migration 072 left the legacy 'enterprise' value in the postgres enum (additive-only — pg can't  - \\
@@ -52,6 +59,9 @@ function _row_to_record(row: Awaited<ReturnType<typeof account_by_id>>): account
   const __r = row as typeof row & {
     obf_count?: number | null; obf_period?: string | null
     email_verified?: boolean; cred_epoch?: number; password_hash?: string | null
+    referral_code?: string | null; referred_by?: string | null
+    referral_credit_cents?: number | null; obf_bonus?: number | null
+    first_purchase_discount_pct?: number | null
   }
   return {
     uuid            : row.id,
@@ -70,6 +80,11 @@ function _row_to_record(row: Awaited<ReturnType<typeof account_by_id>>): account
     password_set    : !!__r.password_hash,
     obf_count       : __r.obf_count  ?? 0,
     obf_period      : __r.obf_period ?? null,
+    referral_code              : __r.referral_code ?? null,
+    referred_by                : __r.referred_by ?? null,
+    referral_credit_cents      : __r.referral_credit_cents ?? 0,
+    obf_bonus                  : __r.obf_bonus ?? 0,
+    first_purchase_discount_pct: __r.first_purchase_discount_pct ?? 0,
   }
 }
 

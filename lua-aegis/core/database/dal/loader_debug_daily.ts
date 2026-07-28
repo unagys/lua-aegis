@@ -1,4 +1,5 @@
 import { get_supabase } from '@core/database/supabase'
+import * as dbg_cache   from '@core/cache/loader_debug_cache'
 
 // - loader daily-debug DAL. one telemetry beacon per prod-user per WIB day (see migration 127). the   - \\
 // - loader POSTs /api/v9/dbg once, post-handoff, when /init returned __daily_debug=true; the server    - \\
@@ -65,6 +66,26 @@ export async function debug_beacon_exists_today(subject_key: string, day: string
 
   if (error) throw error
   return data != null
+
+}
+
+/**
+ * @description whether /v9/auth_init should arm the post-handoff beacon for this session. With Redis
+ *   live the budget is per-subject-per-day (several samples, so the report's percentiles describe real
+ *   spread); without Redis it degrades to the original once-per-day Postgres check. Errors → false so a
+ *   blip never over-beacons.
+ * @param {string} subject_key - `u:<user_id>` or `d:<script_id>:<hwid>`.
+ * @param {string} day - WIB `YYYY-MM-DD`.
+ * @returns {Promise<boolean>}
+ */
+export async function should_arm_beacon(subject_key: string, day: string): Promise<boolean> {
+
+  const __hot = await dbg_cache.peek_sample_slot(subject_key, day).catch(() => null)
+  if (__hot !== null) return __hot
+
+  return debug_beacon_exists_today(subject_key, day)
+    .then((__exists) => !__exists)
+    .catch(() => false)
 
 }
 

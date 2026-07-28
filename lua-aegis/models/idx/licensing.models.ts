@@ -1,6 +1,6 @@
 // - licensing key types - \\
 
-export type key_status = 'active' | 'expired' | 'banned' | 'paused'
+export type key_status = 'active' | 'expired' | 'banned' | 'paused' | 'frozen'
 
 export interface license_key {
   id         : string

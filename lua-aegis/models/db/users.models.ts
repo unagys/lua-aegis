@@ -45,6 +45,11 @@ export interface user_row {
   key_note  ?: string | null              // - locked at generate time - \\
   note      ?: string | null              // - admin-editable - \\
 
+  // - freeze state: frozen_at set = key is paused (blocked at auth via status='frozen'). frozen_remaining_s - \\
+  // - snapshots the seconds left at freeze time; unfreeze re-anchors key_expire = now + frozen_remaining_s.   - \\
+  frozen_at         ?: number | null       // - unix seconds; null = not frozen - \\
+  frozen_remaining_s?: number | null       // - seconds left at freeze; null = permanent key / not frozen - \\
+
   // - last-seen context (current value only, no history) - \\
   last_seen_at      ?: number | null      // - unix seconds - \\
   last_executor     ?: string | null

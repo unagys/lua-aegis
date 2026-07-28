@@ -95,6 +95,30 @@ export async function project_settings_by_id(project_id: string): Promise<projec
 }
 
 /**
+ * @description server-trusted store context for a project — owner_id + merged settings, NO owner check.
+ *   backs the public storefront + webhook paths (which prove authorization via the HMAC signature, not
+ *   a cookie). mirrors project_settings_by_id / project_exec_logs_wh (owner-less internal reads).
+ * @param {string} project_id
+ * @returns {Promise<{ owner_id: string; settings: project_settings } | null>}
+ */
+export async function project_store_context(project_id: string): Promise<{ owner_id: string; settings: project_settings } | null> {
+
+  const { data, error } = await get_supabase()
+    .from('projects')
+    .select('owner_id, settings')
+    .eq('id', project_id)
+    .maybeSingle()
+
+  if (error || !data) return null
+  const __raw = (data as { settings?: Partial<project_settings> }).settings ?? {}
+  return {
+    owner_id: (data as { owner_id: string }).owner_id,
+    settings: { ...__default_settings, ...__raw },
+  }
+
+}
+
+/**
  * @description count active (non-deleted) projects owned by the account. used by plan-limit gates
  *   in /projects POST to enforce the per-plan cap (PLAN_LIMITS[plan].projects). count-only query —
  *   PostgREST `head: true` + count: 'exact' fetches the row count without payload bytes.

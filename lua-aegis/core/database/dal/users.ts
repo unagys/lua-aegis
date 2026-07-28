@@ -1447,3 +1447,89 @@ export async function users_extend_expiry_by_project(
   return __updated
 
 }
+
+/**
+ * @description freeze a set of claimed keys: pause remaining time (snapshot into frozen_remaining_s)
+ *   and mark them blocked (status maps to 'frozen' at auth). scoped by project_id inside the RPC so a
+ *   cross-tenant id never matches. only rows not already frozen are affected.
+ * @param {string}   project_id
+ * @param {string[]} user_ids
+ * @returns {Promise<number>} rows frozen
+ */
+export async function users_freeze(project_id: string, user_ids: string[]): Promise<number> {
+
+  if (user_ids.length === 0) return 0
+
+  const { data, error } = await get_supabase().rpc('users_freeze_batch', {
+    p_ids       : user_ids,
+    p_project_id: project_id,
+  })
+  if (error) throw error
+
+  const __updated = typeof data === 'number' ? data : 0
+  if (__updated > 0) __invalidate_project(project_id)
+  return __updated
+
+}
+
+/**
+ * @description freeze EVERY claimed key in a project (project-wide). backs the Manage Users modal's
+ *   "Freeze All" action. same per-row snapshot semantics as users_freeze.
+ * @param {string} project_id
+ * @returns {Promise<number>} rows frozen
+ */
+export async function users_freeze_all(project_id: string): Promise<number> {
+
+  const { data, error } = await get_supabase().rpc('users_freeze_all_by_project', {
+    p_project_id: project_id,
+  })
+  if (error) throw error
+
+  const __updated = typeof data === 'number' ? data : 0
+  if (__updated > 0) __invalidate_project(project_id)
+  return __updated
+
+}
+
+/**
+ * @description unfreeze EVERY frozen key in a project (project-wide). same re-anchor semantics as
+ *   users_unfreeze.
+ * @param {string} project_id
+ * @returns {Promise<number>} rows unfrozen
+ */
+export async function users_unfreeze_all(project_id: string): Promise<number> {
+
+  const { data, error } = await get_supabase().rpc('users_unfreeze_all_by_project', {
+    p_project_id: project_id,
+  })
+  if (error) throw error
+
+  const __updated = typeof data === 'number' ? data : 0
+  if (__updated > 0) __invalidate_project(project_id)
+  return __updated
+
+}
+
+/**
+ * @description unfreeze a set of claimed keys: re-anchor key_expire = now + frozen_remaining_s so the
+ *   countdown resumes where it stopped, then clear the freeze flags. permanent keys stay permanent.
+ *   scoped by project_id inside the RPC. only rows currently frozen are affected.
+ * @param {string}   project_id
+ * @param {string[]} user_ids
+ * @returns {Promise<number>} rows unfrozen
+ */
+export async function users_unfreeze(project_id: string, user_ids: string[]): Promise<number> {
+
+  if (user_ids.length === 0) return 0
+
+  const { data, error } = await get_supabase().rpc('users_unfreeze_batch', {
+    p_ids       : user_ids,
+    p_project_id: project_id,
+  })
+  if (error) throw error
+
+  const __updated = typeof data === 'number' ? data : 0
+  if (__updated > 0) __invalidate_project(project_id)
+  return __updated
+
+}

@@ -13,32 +13,36 @@ import type { payment_row, payment_type,
  * @returns {Promise<payment_row>}
  */
 export async function payment_create_pending(params: {
-  account_id     : string
-  type           : payment_type
-  plan           : string
-  months         : number | null
-  duration_days  : number
-  amount_cents   : number
-  currency       : string
-  order_id      ?: string | null
-  subscription_id?: string | null
+  account_id          : string
+  type                : payment_type
+  plan                : string
+  months              : number | null
+  duration_days       : number
+  amount_cents        : number
+  currency            : string
+  order_id           ?: string | null
+  subscription_id    ?: string | null
+  credit_applied_cents?: number
+  discount_pct        ?: number
 }): Promise<payment_row> {
 
   const { data, error } = await get_supabase()
     .from('payments')
     .insert({
-      provider       : 'paypal',
-      type           : params.type,
-      order_id       : params.order_id ?? null,
-      subscription_id: params.subscription_id ?? null,
-      provider_txn_id: null,
-      account_id     : params.account_id,
-      plan           : params.plan,
-      months         : params.months,
-      duration_days  : params.duration_days,
-      amount_cents   : params.amount_cents,
-      currency       : params.currency,
-      status         : 'created',
+      provider            : 'paypal',
+      type                : params.type,
+      order_id            : params.order_id ?? null,
+      subscription_id     : params.subscription_id ?? null,
+      provider_txn_id     : null,
+      account_id          : params.account_id,
+      plan                : params.plan,
+      months              : params.months,
+      duration_days       : params.duration_days,
+      amount_cents        : params.amount_cents,
+      currency            : params.currency,
+      credit_applied_cents: params.credit_applied_cents ?? 0,
+      discount_pct        : params.discount_pct ?? 0,
+      status              : 'created',
     })
     .select()
     .single()

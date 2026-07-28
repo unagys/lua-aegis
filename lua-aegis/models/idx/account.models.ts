@@ -61,6 +61,7 @@ export interface account_project_settings {
   allow_hwid_cloned_keys : boolean
   allow_multiple_keys    : boolean
   hwidless               : boolean
+  delete_expired_keys    : boolean
   exec_logs_wh           : string
   alert_logs_wh          : string
   on_deploy_logs_wh      : string

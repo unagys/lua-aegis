@@ -772,6 +772,69 @@ export async function sessions_force_expire_by_script(
 }
 
 /**
+ * @description bulk force-expire every active session bound to any of the given user_ids within a
+ *   project. used by the freeze action so a frozen key's live loader is kicked within one heartbeat
+ *   instead of waiting for the next /init. mirrors sessions_force_expire_by_script (set expires_at to
+ *   past + invalidate each affected session's cache so heartbeating loaders observe the kick).
+ * @param {string[]} user_ids
+ * @param {string}   project_id - tenant scope guard
+ * @returns {Promise<number>} number of session rows expired
+ */
+export async function sessions_force_expire_by_users(
+
+  user_ids  : string[],
+  project_id: string,
+
+): Promise<number> {
+
+  if (user_ids.length === 0) return 0
+
+  const __past = Math.floor(Date.now() / 1000) - 1
+
+  const { data, error } = await get_supabase()
+    .from('sessions')
+    .update({ expires_at: __past })
+    .in('user_id',    user_ids)
+    .eq('project_id', project_id)
+    .gt('expires_at', __past)
+    .select('session_id')
+
+  if (error) throw error
+
+  const __rows = (data as { session_id: string }[] | null) ?? []
+  await Promise.all(__rows.map((r) => session_cache_invalidate(r.session_id)))
+  return __rows.length
+
+}
+
+/**
+ * @description force-expire every active session bound to a claimed key (user_id not null) in a
+ *   project. backs "Freeze All" — after freezing every key, kick their live loaders. FFA sessions
+ *   (no user_id) are left alone. best-effort like the per-user variant.
+ * @param {string} project_id
+ * @returns {Promise<number>} number of session rows expired
+ */
+export async function sessions_force_expire_by_project(project_id: string): Promise<number> {
+
+  const __past = Math.floor(Date.now() / 1000) - 1
+
+  const { data, error } = await get_supabase()
+    .from('sessions')
+    .update({ expires_at: __past })
+    .eq('project_id', project_id)
+    .not('user_id', 'is', null)
+    .gt('expires_at', __past)
+    .select('session_id')
+
+  if (error) throw error
+
+  const __rows = (data as { session_id: string }[] | null) ?? []
+  await Promise.all(__rows.map((r) => session_cache_invalidate(r.session_id)))
+  return __rows.length
+
+}
+
+/**
  * @description list active (started, not expired) session IDs for a single script. used by the
  *   dashboard's "Restart Script" action to enumerate targets — the controller then enqueues a kick
  *   toast for each ID and pushes via WS before bulk-expiring. small projection (id + user_id only)

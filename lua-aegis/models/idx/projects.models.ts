@@ -53,7 +53,7 @@ export interface project_list_item {
 // -    expired   — key_expire passed.                                                                 -\\
 // -    banned    — status='banned' OR ban_until in the future.                                         -\\
 // -  legacy `active` collapses into `assigned`, `paused` into `no_hwid`.                              -\\
-export type proj_user_status = 'no_hwid' | 'assigned' | 'expired' | 'banned'
+export type proj_user_status = 'no_hwid' | 'assigned' | 'expired' | 'banned' | 'frozen'
 
 export interface proj_user_instance {
   i_uuid   : string
@@ -83,6 +83,8 @@ export interface proj_user_entry {
   total_resets        : number
   status              : proj_user_status
   key_expire          : number | null
+  // - paused seconds left when status='frozen' (snapshot at freeze). null when not frozen / permanent. - \\
+  frozen_remaining_s  : number | null
   total_exec          : number
   whitelist_note      : string
   banned              : boolean

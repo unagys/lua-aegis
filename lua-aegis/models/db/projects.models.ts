@@ -8,6 +8,7 @@ export interface project_settings {
   allow_hwid_cloned_keys: boolean
   allow_multiple_keys   : boolean
   hwidless              : boolean
+  delete_expired_keys   : boolean
   exec_logs_wh          : string | null
   alert_logs_wh         : string | null
   deploy_logs_wh        : string | null
@@ -21,6 +22,7 @@ export const __default_settings: project_settings = {
   allow_hwid_cloned_keys: false,
   allow_multiple_keys   : false,
   hwidless              : false,
+  delete_expired_keys   : false,
   exec_logs_wh          : null,
   alert_logs_wh         : null,
   deploy_logs_wh        : null,

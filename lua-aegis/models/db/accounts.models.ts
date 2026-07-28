@@ -52,6 +52,16 @@ export interface account_record {
   // - mutated via account_try_consume_obfuscation / account_refund_obfuscation RPCs.               - \\
   obf_count      ?: number | null
   obf_period     ?: string | null
+  // - referral program (migration 120). referral_code = this account's own share code (null until    - \\
+  // - lazily generated); referred_by = the referrer's account uuid, set-once at signup. balances:      - \\
+  // - referral_credit_cents = store credit spendable at checkout; obf_bonus = extra monthly obfuscation - \\
+  // - slots stacked on top of the plan cap; first_purchase_discount_pct = one-time referred-user        - \\
+  // - discount (15 → 0 after the first purchase grants).                                                 - \\
+  referral_code              ?: string | null
+  referred_by                ?: string | null
+  referral_credit_cents      ?: number | null
+  obf_bonus                  ?: number | null
+  first_purchase_discount_pct?: number | null
   created_at      : string
   updated_at      : string
 }

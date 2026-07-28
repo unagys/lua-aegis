@@ -20,8 +20,12 @@ export interface payment_row {
   plan           : string          // - billable plan granted (pro | pro_plus | max) - \\
   months         : number | null   // - term length for one-time; null for a subscription cycle - \\
   duration_days  : number          // - days of plan time this payment grants - \\
-  amount_cents   : number          // - charged amount in integer cents (USD) - \\
+  amount_cents   : number          // - charged amount in integer cents (USD), AFTER referral discount + credit - \\
   currency       : string
+  // - referral adjustments applied to this order (migration 120). credit_applied_cents = store credit - \\
+  // - debited at grant; discount_pct = one-time referred-user discount used. both 0 when no referral.   - \\
+  credit_applied_cents?: number
+  discount_pct        ?: number
   status         : payment_status
   created_at     : string          // - timestamptz iso - \\
   updated_at     : string
