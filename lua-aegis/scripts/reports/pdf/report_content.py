@@ -30,21 +30,21 @@ cover = {
     "verdict" : {
         "title": "Overall verdict: money path proven on two gateways, not yet deployed",
         "tone" : "warn",
-        "text" : ("Revision 4. The storefront has now taken a real payment on two gateways. Three "
-                  "sandbox orders completed and minted keys, two on Stripe and one on PayPal, and "
-                  "the Stripe runs are the first to verify a genuinely signed provider callback "
+        "text" : ("Revision 5. The storefront has now taken a real payment on two gateways. Four "
+                  "sandbox orders completed and minted keys, three on Stripe and one on PayPal, and "
+        "the Stripe runs are the first to verify a genuinely signed provider callback "
                   "with the real signing secret, while forged signatures and a declined card each "
                   "minted nothing. "
-                  "Automated coverage stands at 135 of 135 assertions across five suites with "
+                  "Automated coverage stands at 157 of 157 assertions across six suites with "
                   "TypeScript clean, and the feature set is now committed on a branch. What remains "
                   "is not product logic: neither feature has ever been deployed, no callback has "
-                  "yet survived the production edge, Midtrans is still unproven for want of a "
-                  "sandbox key, and production still carries demonstration data."),
+                  "yet survived the production edge, Midtrans still carries a demonstration fixture "
+                  "key that the provider rejects, and production still carries demonstration data."),
     },
     "meta": [
         ("Report",              "Invite Rewards and Storefront go-live readiness"),
         ("Report date",         "28 July 2026"),
-        ("Revision",            "4, supersedes revisions 1 to 3"),
+        ("Revision",            "5, supersedes revisions 1 to 4"),
         ("Prepared by",         "Codex, automated release readiness assessment"),
         ("Audience",            "Product owner and release approver"),
         ("Scope",               "Invite Rewards, Marketplace Storefront"),
@@ -81,8 +81,8 @@ blocks = [
      "caption": "Every figure below is reproducible from a command in appendix A6.",
      "rows": [
          ["Type errors",              "0",       "npx tsc --noEmit -p tsconfig.json, exit 0, zero diagnostics"],
-         ["Assertions passed",        "135",     "34 gateway, 17 store end-to-end, 36 store deep, 37 invite deep, 11 referral; 0 failed"],
-         ["Sandbox orders completed", "3",       "Two Stripe and one PayPal, 500 cents usd each, every one minting a key"],
+         ["Assertions passed",        "157",     "34 gateway, 17 store end-to-end, 36 store deep, 22 test mode, 37 invite deep, 11 referral; 0 failed"],
+         ["Sandbox orders completed", "4",       "Three Stripe and one PayPal, 500 cents usd each, every one minting a key"],
          ["Signature rejections",     "3",       "Forged and missing Stripe signatures, and one declined PayPal instrument; zero keys minted"],
          ["Migrations present",        "14 of 14", "Probed directly against the production database through the service-role client"],
          ["Systems deployed",         "0 of 2",  "Both feature sets still return 404 from the production hosts"],
@@ -105,8 +105,9 @@ blocks = [
              "resolves its project. 36 of 36 deep assertions green across five gateways, including "
              "forged-signature rejection, the double-mint race, amount tampering and refund "
              "revocation. The money path has been observed end to end three times, against the "
-             "live Stripe and PayPal sandboxes. Still conditional: Midtrans has no sandbox key and "
-             "is unproven, and the production edge has not yet passed a real provider callback.")],
+             "live Stripe and PayPal sandboxes. Still conditional: the Midtrans record holds a demo "
+             "fixture key the provider rejects, and the production edge has not yet passed a real "
+             "provider callback.")],
         ["Shared release process", "partial", (
              "The feature set is now committed as 11 thematic commits on branch "
              "codex/invite-rewards-storefront with a clean working tree and no credential in "
@@ -422,9 +423,9 @@ blocks = [
      "aligns": ["l", "c", "l"],
      "colour_cols": [1],
      "rows": [
-         ["Stripe",   "pass",       "Two sandbox orders paid on the live Stripe API, each signature-verified by the real signing secret, key minted"],
+         ["Stripe",   "pass",       "Three sandbox orders paid on the live Stripe API, each signature-verified by the real signing secret, key minted"],
          ["PayPal",   "pass",       "One sandbox order created, approved, captured and delivered against the live provider API"],
-         ["Midtrans", "unverified", "Real sandbox host answered our exact request shape with a well-formed rejection, and nothing further"],
+         ["Midtrans", "blocked",    "The record holds a demo fixture key that the provider rejects with 401; the connect guard refuses it too, so no transaction is possible"],
      ]},
     {"type": "h3", "text": "Stripe, proven end to end on a real signed callback"},
     {"type": "p", "text": (
@@ -444,8 +445,11 @@ blocks = [
         "worked once. A fresh session was created through the intent endpoint, paid in the browser "
         "with the same test card, and the callback again reached the handler: the order moved to "
         "completed at 500 cents and key EzfSAVtaouDbScxYxFfCybWLZUTbkMeU appeared on the claim "
-        "page. Plates 3.7 and 3.8 are that second run. The order table now holds three completed "
-        "sandbox orders, two Stripe and one PayPal, each at 500 cents usd with a key delivered.")},
+        "page. Plates 3.7 and 3.8 are that second run. A third Stripe run was then driven for this "
+        "revision against a command-line forwarder holding a freshly issued signing secret, and it "
+        "behaved identically: five callbacks answered 200, order 6f1ff908 reached completed and "
+        "minted key xhxxJjVRWknqlZfovanEzTTIoRFpzXlC. The order table now holds four completed "
+        "sandbox orders, three Stripe and one PayPal, each at 500 cents usd with a key delivered.")},
     {"type": "p", "text": (
         "Two negative controls were run on the same endpoint. A forged Stripe-Signature header and "
         "a request with the header removed entirely were both rejected with HTTP 400 and "
@@ -464,20 +468,37 @@ blocks = [
         "4111111111111111 returned INSTRUMENT_DECLINED, the order did not advance and no key was "
         "issued. Not covered: live mode, and the production edge, because the callback arrived "
         "through a development tunnel.")},
-    {"type": "h3", "text": "Midtrans, reachability only"},
+    {"type": "h3", "text": "Midtrans, blocked by a fixture credential rather than by product code"},
     {"type": "p", "text": (
-        "A real request was sent to the sandbox Snap transactions endpoint with a dummy server key "
-        "and returned HTTP 401 with a well-formed Midtrans error body, which proves the host and "
-        "the request shape are right and nothing more. Signature handling is covered by the 36 "
-        "storefront assertions rather than by any live call. Not covered: every transaction, "
-        "because no sandbox credentials were registered.")},
+        "A real request was sent to the sandbox host using the server key actually stored in the "
+        "gateway record, not an invented one. Midtrans answered HTTP 401 with Unknown Merchant "
+        "server_key/id. Tracing that string to its origin explains it: the value is SB-Mid-server-x, "
+        "18 characters long, written by the demonstration fixture script rather than typed into the "
+        "dashboard by a seller. A genuine sandbox server key is far longer.")},
+    {"type": "p", "text": (
+        "This distinction decides whether the gateway is broken. The connect path already refuses "
+        "credentials the provider rejects: it calls the adapter's own validate_creds before storing "
+        "anything and answers 422 INVALID_CREDENTIALS on failure. Driving that same function "
+        "against the stored fixture value returns false, which is the behaviour a seller would meet "
+        "if they pasted this key into the interface. The fixture bypassed the check by writing "
+        "straight to the data layer, which is legitimate for a seed script but leaves the dashboard "
+        "showing Connected, Sandbox for a credential that no live call would accept.")},
+    {"type": "p", "text": (
+        "So the honest reading is narrower than it first appears. Midtrans product code is not "
+        "demonstrated broken, and it is not demonstrated working either. What is proven is that the "
+        "host and request shape are right, and that the connect-time guard correctly rejects the "
+        "credential now in the record. Not covered: every transaction, because no real sandbox "
+        "server key has ever been supplied. This also strengthens the case for the demonstration "
+        "teardown in B4, since the same seed data is what makes the dashboard read connected.")},
     {"type": "callout", "tone": "warn",
      "title": "Do not read this as three working gateways",
-     "text": ("Two gateways have each taken a sandbox payment and delivered a key. The third is "
-              "proven only to be reachable. Until Midtrans completes one sandbox order, the first "
-              "customer who picks Midtrans performs the first integration test of their own "
-              "payment path. Separately, no provider callback has yet reached the handler through "
-              "the production edge; every proven round-trip arrived over a development tunnel.")},
+     "text": ("Two gateways have each taken a sandbox payment and delivered a key. The third holds "
+              "a demonstration fixture credential that the provider refuses, so the dashboard reads "
+              "connected for a gateway that cannot transact. Until Midtrans completes one sandbox "
+              "order, the first customer who picks Midtrans performs the first integration test of "
+              "their own payment path. Separately, no provider callback has yet reached the handler "
+              "through the production edge; every proven round-trip arrived over a development "
+              "tunnel.")},
 
     {"type": "h2", "text": "3.5 Blocker register"},
     {"type": "p", "text": (
@@ -493,10 +514,10 @@ blocks = [
      "rows": [
          ["B1", "Migration 128 not applied to production",        "Storefront",      "resolved", "None. Applied to production and verified on all three tiers"],
          ["B2", "Entire feature set untracked in git",            "Release process", "resolved", "None. Committed as 11 thematic commits on branch codex/invite-rewards-storefront; push and merge await approval"],
-         ["B3", "No payment had ever completed",                  "Storefront",      "resolved", "None. Three sandbox orders completed and delivered keys, two on Stripe and one on PayPal"],
+         ["B3", "No payment had ever completed",                  "Storefront",      "resolved", "None. Four sandbox orders completed and delivered keys, three on Stripe and one on PayPal"],
          ["B4", "Demonstration data live in production",          "Production data", "open",     "Back up, then run the purpose-built demo teardown; needs explicit approval"],
          ["B5", "Buyers shown platform terms as the seller's",    "Storefront",      "resolved", "None. The substitution is now disclosed on seller routes"],
-         ["B6", "Webhook edge configuration unverified",          "Storefront",      "partly",   "Obtain a Midtrans sandbox server key; deploy, then prove one callback through the production edge"],
+         ["B6", "Webhook edge configuration unverified",          "Storefront",      "partly",   "Connect Midtrans with a real sandbox server key in place of the demo fixture; deploy, then prove one callback through the production edge"],
          ["B7", "Secret master key absent, credentials undecodable", "Storefront", "resolved", "Confirm the key is present in production too after deployment"],
      ]},
 
@@ -536,8 +557,10 @@ blocks = [
         "were both refused. That closes the part of this blocker that concerns our own code.")},
     {"type": "p", "text": (
         "Two things stay open, and they are different in kind. Midtrans has still never processed a "
-        "sandbox transaction, because no sandbox server key was supplied; its signature handling "
-        "rests on self-test assertions rather than a live call. Separately, no callback has yet "
+        "sandbox transaction, and the reason is now precise: the gateway record holds the "
+        "demonstration fixture key SB-Mid-server-x, which Midtrans rejects with 401 Unknown "
+        "Merchant and which the connect-time guard also refuses, so its signature handling rests on "
+        "self-test assertions rather than a live call. Separately, no callback has yet "
         "arrived through the production edge: both proven round-trips came over a development "
         "tunnel, so the CDN rule that must allow unchallenged POST to the storefront webhook paths "
         "is still unverified, and Stripe's automatic endpoint registration is still unexercised "
@@ -616,7 +639,7 @@ blocks = [
         "Run the provisioner's demo teardown to remove seed data from production. This clears B4.",
         "Release Invite Rewards, then confirm the owner console and the public invite page on production.",
         "Rotate the Stripe test key. It was supplied over chat, so it must be treated as disclosed regardless of being a test key, and the replacement must arrive through the production environment rather than a message.",
-        "Obtain a Midtrans sandbox server key and repeat the proven round-trip on that gateway, using a whole-number price in rupiah because gross_amount rejects decimals.",
+        "Connect Midtrans with a real sandbox server key, replacing the demo fixture value the provider rejects with 401 Unknown Merchant, then repeat the proven round-trip using a whole-number price in rupiah because gross_amount rejects decimals.",
         "Confirm the CDN allows unchallenged POST to the storefront webhook paths in production, proven by a provider callback that reaches the handler through the real edge rather than a tunnel.",
         "Complete one live-mode transaction and refund it, so real money is observed moving and reversing cleanly.",
         "Release the Storefront once all of the above is confirmed on production.",
@@ -712,7 +735,7 @@ blocks = [
          ["store_config",    "2",  "Demo account enabled with Discord not required; a second account exists with the store disabled"],
          ["store_products",  "5",  "7 days at 5000 IDR, 30 days at 15000 IDR, lifetime at 45000 IDR, PayPal Sandbox 30 days at 5.00 USD, and Release Verification 7 Days at 5.00 USD added for the Stripe run, all active with project_id populated after migration 128"],
          ["store_discounts", "1",  "HALFOFF, percent 50, unlimited redemptions, never expires, 0 used"],
-         ["store_orders",    "3",  "All completed at 500 cents usd with a key minted and claimed: paypal reference 73V271021F305981B, and stripe checkout sessions cs_test_a1NOfBCoxpN2ZVOl9SQP9Z and cs_test_a1AEHKv3hnvzGopxXnGA4x"],
+         ["store_orders",    "5",  "Four completed at 500 cents usd with a key minted and claimed: paypal reference 73V271021F305981B, and stripe checkout sessions cs_test_a1NOfBCoxpN2ZVOl9SQP9Z, cs_test_a1AEHKv3hnvzGopxXnGA4x and cs_test_a1w5Y3DK9ptb872m. The fifth is a paypal order left at pending, an abandoned checkout that correctly never minted a key"],
          ["store_gateways",  "3",  "PayPal, Midtrans and Stripe, all enabled, all sandbox, credentials stored encrypted and now decrypting"],
          ["payments",        "42", "Platform subscription billing, unrelated to the storefront; every row sits at status created"],
      ]},
@@ -749,15 +772,17 @@ blocks = [
          ["Gateway unit self-test",      "34", "0", "Signature construction and verification per gateway, currency allowlists, amount normalisation, event mapping"],
          ["Storefront end-to-end",       "17", "0", "Intent, webhook, redeem and claim driven through the real controllers on a throwaway tenant"],
          ["Storefront deep self-test",   "36", "0", "Five gateways, forged signatures, double-mint race, capacity park and release, amount tampering, refund revoke, Tebex validation handshake"],
+         ["Storefront test mode",        "22", "0", "Preview tokens, sandbox order marking, and the rule that a test order never counts as revenue"],
          ["Invite rewards deep self-test","37","0", "Tier resolution, claim eligibility, duplicate and self-invite guards, payout ledger arithmetic, settlement path"],
          ["Referral reserve self-test",  "11", "0", "Reservation and release arithmetic under concurrent claims"],
-         ["Total",                       "135","0", "Every suite exits 0. The deep suites run on throwaway accounts and clean up after themselves"],
+         ["Total",                       "157","0", "Every suite exits 0. The deep suites run on throwaway accounts and clean up after themselves"],
      ]},
     {"type": "p", "text": (
-        "Assertion counts are the exact figures printed by the five self-test scripts in the "
-        "scripts directory, re-run for this revision. Earlier revisions of this report quoted 81 "
-        "across three suites, which undercounted because the gateway unit suite, the end-to-end "
-        "suite and the referral suite were omitted. A green suite proves the controllers behave "
+        "Assertion counts are the exact figures printed by the six self-test scripts in the "
+        "scripts directory, re-run from scratch for this revision. Earlier revisions quoted 81 "
+        "across three suites and then 135 across five, both of which undercounted: the first "
+        "omitted the gateway unit, end-to-end and referral suites, and the second omitted the "
+        "test-mode suite. A green suite proves the controllers behave "
         "correctly on the paths it covers; it does not prove that a real customer has ever paid. "
         "That proof now exists for Stripe and PayPal, and not for Midtrans.")},
 
@@ -768,10 +793,10 @@ blocks = [
      "aligns": ["l", "l"],
      "rows": [
          ["Static verification",    "Full TypeScript check across the package after all changes, exit code 0"],
-         ["Controller self-tests",  "Five suites driving the real controllers with throwaway tenants: 34 gateway, 17 end-to-end, 36 storefront deep, 37 invite deep and 11 referral assertions, 135 of 135 passing, all fixtures cleaned up"],
-         ["Live sandbox payments",  "Three complete purchases against real provider APIs. PayPal: order created, buyer approved, webhook received, captured, key minted and claimed. Stripe: test charge proven first, then two checkout sessions paid in a browser, each signed event verified against the real signing secret, key minted and claimed"],
+         ["Controller self-tests",  "Six suites driving the real controllers with throwaway tenants: 34 gateway, 17 end-to-end, 36 storefront deep, 22 test mode, 37 invite deep and 11 referral assertions, 157 of 157 passing, all fixtures cleaned up"],
+         ["Live sandbox payments",  "Four complete purchases against real provider APIs. PayPal: order created, buyer approved, webhook received, captured, key minted and claimed. Stripe: test charge proven first, then three checkout sessions paid in a browser, each signed event verified against the real signing secret, key minted and claimed"],
          ["Negative controls",      "Forged Stripe signature and missing Stripe signature both rejected with 400 and INVALID_SIGNATURE; PayPal declined instrument returned INSTRUMENT_DECLINED. No key was minted in any of the three"],
-         ["Gateway reachability",   "Midtrans reachability confirmed by a well-formed 401 from its real sandbox host, with no transaction attempted because no sandbox server key exists"],
+         ["Gateway reachability",   "Midtrans probed with the server key actually stored in the gateway record. Its real sandbox host answered 401 Unknown Merchant server_key/id, and the adapter's own validate_creds returns false for the same value, so the credential is a demo fixture that the connect path would itself refuse"],
          ["Schema verification",    "All 14 tracked migration objects probed through the production Supabase service-role client, replacing the earlier shadow-database check that reported false negatives"],
          ["Database inspection",    "Direct reads of all 12 invite and store tables through the production Supabase service role"],
          ["Repository hygiene",     "Feature set committed as 11 thematic commits on a side branch, then verified: clean working tree, no env file tracked beyond the example, and a secret-pattern scan across the committed tree returning no matches"],
@@ -795,9 +820,9 @@ blocks = [
      "widths": [0.28, 0.72],
      "aligns": ["l", "l"],
      "rows": [
-         ["Revision",            "4, assessed and written on 28 July 2026"],
+         ["Revision",            "5, assessed and written on 28 July 2026"],
          ["Evidence window",     "All figures, screens and API responses were captured during this assessment; nothing is carried over unverified"],
-         ["Underlying dataset",  "135 assertions across 5 suites, 13 release gates, 7 blockers, 3 completed store orders"],
+         ["Underlying dataset",  "157 assertions across 6 suites, 13 release gates, 7 blockers, 4 completed store orders"],
          ["Evidence plates",     "9 browser captures, owner plates from an authenticated session and buyer plates from a cookie-free context"],
          ["Actions taken",       "The feature set was committed to branch codex/invite-rewards-storefront, which is local and reversible"],
          ["Actions not taken",   "Nothing was pushed, merged or deployed, no production row was deleted, and the Stripe key was not rotated"],

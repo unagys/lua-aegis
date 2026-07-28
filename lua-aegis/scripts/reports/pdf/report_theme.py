@@ -52,6 +52,7 @@ __state_colours = [
     ("RESOLVED",   __ink),
     ("PARTLY",     __ink_2),
     ("PARTIAL",    __ink_2),
+    ("BLOCKED",    __ink),
     ("BLOCKER",    __ink),
     ("PASS",       __ink),
     ("OPEN",       __ink),
@@ -512,4 +513,4 @@ rule_colour    = __rule
 
 # - page furniture copy, kept here so the renderer holds no strings - \\
 footer_left    = "lua aegis / invite rewards and storefront release readiness"
-header_right   = "28 july 2026 / revision 4"
+header_right   = "28 july 2026 / revision 5"
