@@ -7,6 +7,7 @@ import * as audit                       from '@core/logger/audit'
 import * as projects                    from '@core/database/dal/projects'
 import * as unused_keys                 from '@core/database/dal/unused_keys'
 import * as users_dal                   from '@core/database/dal/users'
+import * as sessions_dal                from '@core/database/dal/sessions'
 import * as plan_enforcement            from '@core/security/plan_enforcement'
 import { accept_either_auth }           from '@core/security/accept_either_auth'
 import type { user_row,
@@ -258,16 +259,26 @@ export async function handle_keys_export(
     return Math.max(0, Math.floor((expire_unix - __now_s) / 86400))
   }
 
+  // - human-readable expiry for the txt export: 'never' for permanent, else 'YYYY-MM-DD (Nd left)'. - \\
+  const __expire_str = (expire_unix: number | null | undefined): string => {
+    if (expire_unix == null) return 'never'
+    const __date = new Date(expire_unix * 1000).toISOString().slice(0, 10)
+    return `${__date} (${__days_left_unix(expire_unix)}d left)`
+  }
+
   if (format === 'txt') {
     const __lines: string[] = []
     __lines.push('--## UNUSED KEYS:')
-    for (const k of __all_unused) __lines.push(k.key)
+    for (const k of __all_unused) {
+      __lines.push(`${k.key} | note=${k.key_note || '-'} | expire=${__expire_str(k.key_expire)}`)
+    }
     __lines.push('')
     __lines.push('--## USED KEYS:')
     for (const u of __used) {
       if (!u.user_key) continue
-      const __did = u.discord_id ?? '-'
-      __lines.push(`${u.user_key} (Discord ID = ${__did})`)
+      const __did  = u.discord_id ?? '-'
+      const __note = u.note ?? u.key_note ?? ''
+      __lines.push(`${u.user_key} (Discord ID = ${__did}) | note=${__note || '-'} | expire=${__expire_str(u.key_expire)}`)
     }
     return new NextResponse(__lines.join('\n'), {
       status : 200,
@@ -594,6 +605,85 @@ export async function handle_users_compensate(
 
   return NextResponse.json(
     models.ok_response({ updated_unused, updated_users, total: updated_unused + updated_users }),
+    { status: 200, headers: hdrs },
+  )
+
+}
+
+// !!! 5. FREEZE / UNFREEZE KEYS !!! \\
+
+const __freeze_schema = z.object({
+  user_ids      : z.array(z.string().uuid()).min(1).max(__max_bulk).optional(),
+  all_in_project: z.boolean().optional(),
+  frozen        : z.boolean(),
+}).refine(d => d.all_in_project === true || (Array.isArray(d.user_ids) && d.user_ids.length > 0), {
+  message: 'Provide user_ids or set all_in_project',
+})
+
+/**
+ * @description POST /api/v3/projects/:project_uuid/users/freeze
+ *   freeze (pause remaining time + block execution) or unfreeze keys. two modes:
+ *     - selected: { user_ids, frozen } — the given claimed keys (single + bulk).
+ *     - project-wide: { all_in_project: true, frozen } — every claimed key in the project.
+ *   on freeze, live sessions bound to the affected keys are force-expired so execution stops within
+ *   one heartbeat.
+ * @param {NextRequest} req
+ * @param {{ project_uuid: string }} params
+ * @returns {NextResponse} 200 { affected, frozen } | 4xx
+ */
+export async function handle_users_freeze(
+  req   : NextRequest,
+  params: { project_uuid: string },
+): Promise<NextResponse> {
+
+  const gate = await __gate(req, params.project_uuid, 'users_freeze')
+  if (!gate.ok) return gate.response
+  const { owner_id, project, hdrs } = gate
+
+  const guard = middleware.guard_request(req, { require_json: true })
+  if (!guard.ok) {
+    return NextResponse.json(models.err_response(guard.error, 'BAD_REQUEST'), { status: 400, headers: hdrs })
+  }
+
+  let body: unknown
+  try { body = await req.json() }
+  catch { return NextResponse.json(models.err_response('Invalid JSON', 'BAD_REQUEST'), { status: 400, headers: hdrs }) }
+
+  const parsed = __freeze_schema.safeParse(body)
+  if (!parsed.success) {
+    return NextResponse.json(models.err_response(parsed.error.issues[0].message, 'VALIDATION'), { status: 422, headers: hdrs })
+  }
+
+  const { user_ids, all_in_project, frozen } = parsed.data
+
+  let affected = 0
+  try {
+    if (all_in_project) {
+      affected = frozen
+        ? await users_dal.users_freeze_all(project.id)
+        : await users_dal.users_unfreeze_all(project.id)
+      // - block live executions immediately across the whole project (claimed-key sessions only). - \\
+      if (frozen) await sessions_dal.sessions_force_expire_by_project(project.id).catch(() => {})
+    } else if (frozen) {
+      affected = await users_dal.users_freeze(project.id, user_ids!)
+      // - block live executions immediately: kick every session bound to a frozen key. best-effort — - \\
+      // - the state is already frozen, so a session-sweep hiccup just means the kick lands at next /init. - \\
+      await sessions_dal.sessions_force_expire_by_users(user_ids!, project.id).catch(() => {})
+    } else {
+      affected = await users_dal.users_unfreeze(project.id, user_ids!)
+    }
+  } catch (e) {
+    console.log(`[ - FREEZE - ] ${frozen ? 'freeze' : 'unfreeze'} failed:`, (e as Error).message)
+    return NextResponse.json(models.err_response(`Failed to ${frozen ? 'freeze' : 'unfreeze'} keys`, 'INTERNAL'), { status: 500, headers: hdrs })
+  }
+
+  audit.audit_log({
+    event   : 'user.update',
+    metadata: { mode: frozen ? 'freeze' : 'unfreeze', scope: all_in_project ? 'all' : 'selected', project_id: project.id, requested: all_in_project ? 'all' : user_ids!.length, affected, owner_id },
+  })
+
+  return NextResponse.json(
+    models.ok_response({ affected, frozen }),
     { status: 200, headers: hdrs },
   )
 

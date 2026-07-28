@@ -104,7 +104,7 @@ export async function handle_keys_validate(req: NextRequest): Promise<NextRespon
 
   const __now = Math.floor(Date.now() / 1000)
 
-  // - status gate: reject expired / banned / paused - \\
+  // - status gate: reject expired / banned / frozen - \\
   if (key_row.status !== 'active') {
     return __reject(key_row.status.toUpperCase(), { key_id: key_row.id })
   }

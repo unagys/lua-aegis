@@ -39,9 +39,11 @@ function __map_claimed(u: Awaited<ReturnType<typeof users_dal.users_by_project>>
 
   const __now_s    = Math.floor(Date.now() / 1000)
   const __banned   = u.status === 'banned' || (u.ban_until != null && u.ban_until > __now_s)
-  // - resolution order matters: banned beats expired beats no-HWID beats assigned. -\\
+  // - resolution order matters: banned beats frozen beats expired beats no-HWID beats assigned. -\\
+  // - frozen beats expired: a frozen key's key_expire may be past but it's paused, not expired.  -\\
   const __status   = ((): proj_user_status => {
     if (__banned)                                                    return 'banned'
+    if (u.frozen_at != null)                                         return 'frozen'
     if (u.key_expire != null && u.key_expire < __now_s)              return 'expired'
     if (u.status === 'no_hwid' || u.status === 'reset' || !u.fingerprint) return 'no_hwid'
     return 'assigned'
@@ -59,6 +61,7 @@ function __map_claimed(u: Awaited<ReturnType<typeof users_dal.users_by_project>>
     total_resets        : u.total_resets,
     status              : __status,
     key_expire          : u.key_expire ?? null,
+    frozen_remaining_s  : u.frozen_remaining_s ?? null,
     total_exec          : u.total_executions,
     whitelist_note      : u.note ?? u.key_note ?? '',
     banned              : __banned,
@@ -98,6 +101,7 @@ function __map_unclaimed(k: Awaited<ReturnType<typeof unused_keys.unused_by_proj
     total_resets        : 0,
     status              : __status,
     key_expire          : k.key_expire ?? null,
+    frozen_remaining_s  : null,
     total_exec          : 0,
     whitelist_note      : k.key_note ?? '',
     banned              : false,

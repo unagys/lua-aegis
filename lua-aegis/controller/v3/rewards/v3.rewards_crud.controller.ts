@@ -656,6 +656,39 @@ const __gpl_api_base: Record<string, string> = {
   ShrinkEarn: 'https://shrinkearn.com/api',
 }
 
+// - providers whose verify_completion CANNOT run without a provider-side token. Linkvertise's    - \\
+// - anti_bypassing API needs the publisher Anti-Bypass token; without it every callback fails    - \\
+// - closed. Work.ink is absent on purpose — its proof rides the {TOKEN} placeholder in the       - \\
+// - destination URL, so a blank api key is a valid setup there.                                   - \\
+const __token_required_when_anti_bypass = new Set(['Linkvertise'])
+
+/**
+ * @description reject the one checkpoint combination that is silently unusable: a provider whose
+ *   completion check needs a provider-side token, anti_bypass on, and no token from either the
+ *   inline field or a linked credential. left unchecked it saves fine and then hard-blocks every
+ *   visitor at /ads/callback with "Verification failed" AFTER they already watched the ad.
+ * @param {string}                    provider      resolved reward provider id
+ * @param {boolean}                   anti_bypass   resolved anti_bypass toggle
+ * @param {string | null | undefined} token         resolved provider_token
+ * @param {string | null | undefined} credential_id resolved linked credential id
+ * @returns {string | null}                         error message, or null when the combo is fine
+ */
+function __anti_bypass_token_error(
+  provider     : string,
+  anti_bypass  : boolean,
+  token        : string | null | undefined,
+  credential_id: string | null | undefined,
+): string | null {
+
+  if (!anti_bypass)                                   return null
+  if (!__token_required_when_anti_bypass.has(provider)) return null
+  if (token && token.trim().length > 0)               return null
+  if (credential_id)                                  return null
+
+  return `${provider} Anti-Bypass needs a provider token. Paste the Anti-Bypass token from your ${provider} publisher settings, or turn Anti-Bypass off.`
+
+}
+
 /**
  * @description for GPL shortener checkpoints (ShrtFly / ShortJambo / Cuty.io / ShrinkEarn), auto-
  *   create the locked short link whose destination is our /ads/callback URL when the owner pasted
@@ -745,6 +778,9 @@ export async function handle_checkpoint_create(
     }
   }
 
+  const token_err = __anti_bypass_token_error(body.provider, body.anti_bypass, body.provider_token, body.credential_id)
+  if (token_err) return NextResponse.json(models.err_response(token_err, 'BAD_REQUEST'), { status: 400 })
+
   const finish_token = generate_hex_token()
   let   flags        = await __maybe_encrypt_lootlabs_destination(
     body.provider,
@@ -819,6 +855,15 @@ export async function handle_checkpoint_update(
   const next_token      = patch.provider_token ?? cp.provider_token
   const next_anti_bypass = patch.anti_bypass    ?? cp.anti_bypass
   const next_flags      = patch.provider_flags ?? cp.provider_flags ?? {}
+
+  // - guard the post-patch state, not the request body: clearing the token and leaving anti_bypass - \\
+  // - on is the same broken combo as never pasting one. `??` above would mask an explicit null, so - \\
+  // - resolve both fields from `undefined`-ness instead.                                            - \\
+  const resolved_token      = body.provider_token !== undefined ? body.provider_token : cp.provider_token
+  const resolved_credential = body.credential_id  !== undefined ? body.credential_id  : cp.credential_id
+  const token_err           = __anti_bypass_token_error(next_provider, next_anti_bypass, resolved_token, resolved_credential)
+  if (token_err) return NextResponse.json(models.err_response(token_err, 'BAD_REQUEST'), { status: 400 })
+
   if (
     next_provider === 'Lootlabs' &&
     (

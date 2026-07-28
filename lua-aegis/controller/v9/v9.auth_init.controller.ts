@@ -343,10 +343,9 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
 
       const __script_executions_ffa = await activity_dal.activity_exec_count_by_script(script_row.id)
       // - prod daily-debug eligibility: arm the post-handoff /api/v9/dbg beacon only for the first  - \\
-      // - session of this device today (server dedups ~1x/day). errors → off so we never over-beacon. - \\
+      // - sessions of this device today (Redis budget, or 1x/day on the PG fallback). errors → off.   - \\
       const __dd_subject_ffa  = `d:${script_uuid}:${hwid_ffa}`
-      const __daily_debug_ffa = await loader_debug.debug_beacon_exists_today(__dd_subject_ffa, loader_debug.wib_day())
-        .then((__exists) => !__exists)
+      const __daily_debug_ffa = await loader_debug.should_arm_beacon(__dd_subject_ffa, loader_debug.wib_day())
         .catch(() => false)
       const ffa_payload: whitelist_init_response & { __envelope_key: string; __dev_mode: boolean } = {
         __status          : 'ok',
@@ -680,10 +679,9 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
   ])
 
   // - prod daily-debug eligibility (whitelist path): key by user_id when present, else device. arm  - \\
-  // - only for the first session today; errors → off so a DB blip never spams the report.           - \\
+  // - within the subject's daily sample budget; errors → off so a DB blip never spams the report.   - \\
   const __dd_subject_wl  = resolved.user_id ? `u:${resolved.user_id}` : `d:${script_uuid}:${hwid}`
-  const __daily_debug_wl = await loader_debug.debug_beacon_exists_today(__dd_subject_wl, loader_debug.wib_day())
-    .then((__exists) => !__exists)
+  const __daily_debug_wl = await loader_debug.should_arm_beacon(__dd_subject_wl, loader_debug.wib_day())
     .catch(() => false)
 
   const payload: whitelist_init_response & { __envelope_key: string; __dev_mode: boolean } = {

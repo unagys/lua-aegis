@@ -1,5 +1,6 @@
 import * as account_registry         from '@core/database/dal/account_registry'
 import { account_push_invite_history } from '@core/database/dal/accounts'
+import { try_qualify_referral }        from '@core/integrations/referrals/qualify'
 import * as plan_math                  from '@/lib/billing/plan_math'
 import type { account_plan }           from '@/models'
 import type { payment_row }            from '@/models/db'
@@ -46,6 +47,13 @@ export async function grant_payment(payment: payment_row): Promise<grant_result 
     invited_by : 'paypal',
     redeemed_at: __now,
   }).catch(() => {})
+
+  // - settle referral (migration 120). the store credit + one-time discount were already RESERVED       - \\
+  // - atomically at checkout create (referral_reserve_checkout), so we do NOT debit again here — that    - \\
+  // - would double-charge the credit. we only qualify the buyer's OWN referral: a completed PURCHASE is  - \\
+  // - the sole qualifying action (free actions like keygen/obfuscate no longer pay out, killing          - \\
+  // - alt-farming). best-effort so a referral hiccup never un-grants the plan.                           - \\
+  await try_qualify_referral(payment.account_id)
 
   return { plan: next, expiry_date_unix: result.final_expiry_unix }
 

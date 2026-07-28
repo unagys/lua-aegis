@@ -26,7 +26,7 @@ import * as env                      from '@/lib/env'
 // - REQUEST_FAILED is the transient/retryable signal — a lookup hiccup (supabase/PG blip), NOT a    - \\
 // - verdict about the key. the SDK consumer branches on KEY_VALID only, so a transient never reads as - \\
 // - a wrong/expired key. matches the SDK library's own REQUEST_FAILED vocabulary.                     - \\
-type check_code = 'KEY_VALID' | 'KEY_INCORRECT' | 'KEY_HWID_LOCKED' | 'KEY_EXPIRED' | 'KEY_BANNED' | 'REQUEST_FAILED'
+type check_code = 'KEY_VALID' | 'KEY_INCORRECT' | 'KEY_HWID_LOCKED' | 'KEY_EXPIRED' | 'KEY_BANNED' | 'KEY_FROZEN' | 'REQUEST_FAILED'
 
 interface check_status {
   code    : check_code
@@ -153,6 +153,11 @@ async function resolve_status(req: NextRequest): Promise<check_status> {
 
     if (u.status === 'banned' || (u.ban_until != null && u.ban_until > __now)) {
       return { code: 'KEY_BANNED', message: u.ban_reason ? `Banned: ${u.ban_reason}` : 'This key is banned.' }
+    }
+
+    // - frozen before expired: a frozen key's key_expire may be past, but it's paused not expired. - \\
+    if (u.frozen_at != null) {
+      return { code: 'KEY_FROZEN', message: 'This key is frozen.' }
     }
 
     if (u.key_expire != null && u.key_expire < __now) {

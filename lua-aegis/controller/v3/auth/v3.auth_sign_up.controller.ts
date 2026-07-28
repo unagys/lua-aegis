@@ -14,6 +14,8 @@ import { send_verification_email }          from '@core/integrations/email/resen
 import { verify_turnstile }                 from '@core/integrations/rewards/turnstile'
 import * as env                             from '@/lib/env'
 import { resolve_region }                   from '@core/auth/resolve_region'
+import { clear_referral_cookie }            from '@core/security/cookies'
+import { attribute_signup_referral }        from '@core/integrations/referrals/attribution'
 
 // - email verification link TTL (24h) - \\
 const __verify_ttl_s = 24 * 60 * 60
@@ -27,6 +29,8 @@ const __schema = z.object({
   username       : z.string().min(3).max(32).regex(/^[A-Za-z0-9_]+$/),
   accepted_tos   : z.boolean().optional(),
   turnstile_token: z.string().max(4096).optional(),
+  // - optional referral code typed into the sign-up form. attribution prefers this over the cookie. - \\
+  referral_code  : z.string().max(16).optional(),
 })
 
 /**
@@ -88,7 +92,7 @@ export async function handle_auth_sign_up(req: NextRequest): Promise<NextRespons
   if (!parsed.success) {
     return NextResponse.json(models.err_response('Enter a valid email, an 8+ character password, and a username', 'VALIDATION'), { status: 422, headers: hdrs })
   }
-  const { email, password, username, accepted_tos, turnstile_token } = parsed.data
+  const { email, password, username, accepted_tos, turnstile_token, referral_code } = parsed.data
 
   // - the user must accept the Terms of Service (the ToS gate sends this true). - \\
   if (accepted_tos !== true) {
@@ -145,6 +149,16 @@ export async function handle_auth_sign_up(req: NextRequest): Promise<NextRespons
   })
   const account_uuid = record.uuid
 
+  // - attribute the referral share code (from the __atmc__ref cookie set at /join) to this fresh       - \\
+  // - account. the referrer is only paid once this account performs a real action, so an unverified    - \\
+  // - row that never acts never pays out.                                                              - \\
+  await attribute_signup_referral({
+    // - typed code wins over the cookie (someone who pasted a code overrides a stale link cookie). - \\
+    ref_code              : referral_code || req.cookies.get('__atmc__ref')?.value || null,
+    new_account_id        : account_uuid,
+    new_account_discord_id: discord?.discord_id ?? null,
+  })
+
   // - mint a single-use verification token + email it. send failure is non-fatal — the account exists - \\
   // - and the user can hit "resend". - \\
   const token      = await issue_auth_token(account_uuid, 'verify', __verify_ttl_s)
@@ -158,6 +172,7 @@ export async function handle_auth_sign_up(req: NextRequest): Promise<NextRespons
   // - clear the Discord link cookies now that they've been folded into the account (or ignored). - \\
   res.cookies.delete('__atmc__signup_ctx__')
   res.cookies.delete('__atmc__signup_ui__')
+  clear_referral_cookie(res)
   return res
 
 }

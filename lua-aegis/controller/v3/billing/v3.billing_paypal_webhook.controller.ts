@@ -13,6 +13,7 @@ import { payment_by_order_id,
          payment_refund_by_txn_id,
          payment_mark_status }        from '@core/database/dal/payments'
 import * as account_registry          from '@core/database/dal/account_registry'
+import { referral_add_credit }        from '@core/database/dal/referrals'
 import { grant_payment }              from '@/controller/v3/billing/_grant'
 import { capture_and_grant }          from '@/controller/v3/billing/_capture'
 
@@ -112,6 +113,15 @@ async function __handle_refund(txn_id: string): Promise<void> {
   const __new_expiry = account.expiry_date_unix - (payment.duration_days * __SECONDS_PER_DAY)
   await account_registry.registry_update_plan(payment.account_id, account.plan, __new_expiry)
   console.log(`[ - PAYPAL WEBHOOK - ] refund ${txn_id}: revoked ${payment.duration_days}d from ${payment.account_id}`)
+
+  // - restore any referral store credit that was spent on the refunded order (migration 120). the      - \\
+  // - one-time discount is deliberately NOT restored — refunding a discounted purchase shouldn't hand   - \\
+  // - back a fresh discount to re-spend.                                                                - \\
+  const __credit = payment.credit_applied_cents ?? 0
+  if (__credit > 0) {
+    await referral_add_credit(payment.account_id, __credit).catch(() => {})
+    console.log(`[ - PAYPAL WEBHOOK - ] refund ${txn_id}: restored ${__credit}¢ referral credit to ${payment.account_id}`)
+  }
 
 }
 

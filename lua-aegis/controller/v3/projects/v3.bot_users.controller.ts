@@ -10,6 +10,7 @@ import * as audit                     from '@core/logger/audit'
 import { proj_users_cache_invalidate }  from '@core/cache/projects_users_cache'
 import { account_details_cache_invalidate } from '@core/cache/account_details_cache'
 import * as models                    from '@/models'
+import { qualify_invite }             from '@/controller/v3/invites/_invite_common'
 import type { account_record }        from '@core/database/dal/accounts'
 import type { project_with_scripts }  from '@core/database/dal/projects'
 // - bot-facing user-management endpoints — only redeem-key remains here. whitelist / mass / unwhitelist - \\
@@ -194,6 +195,9 @@ export async function handle_bot_redeem(
       metadata: { mode: 'bot_redeem', stage: 'unclaimed_claim', project_id: project.id, discord_id, owner_id: account.id },
     })
 
+    // - invite rewards: a fresh whitelist redeem is the qualify trigger for redeem-mode configs. - \\
+    void qualify_invite(project.id, discord_id, 'redeem')
+
     return NextResponse.json(
       models.ok_response({
         redeemed  : true,
@@ -274,6 +278,9 @@ export async function handle_bot_redeem(
     metadata: { mode: 'bot_redeem', stage: 'claimed_bind', project_id: project.id, user_id: claimed_user.id, discord_id, owner_id: account.id },
   })
 
+  // - invite rewards: binding a key to a discord id also counts as the redeem qualify trigger. - \\
+  void qualify_invite(project.id, discord_id, 'redeem')
+
   return NextResponse.json(
     models.ok_response({
       redeemed  : true,
@@ -287,4 +294,3 @@ export async function handle_bot_redeem(
   )
 
 }
-

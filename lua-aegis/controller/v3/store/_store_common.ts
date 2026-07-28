@@ -1,0 +1,138 @@
+import { __key_length, __key_alphabet } from '@/lib/constants'
+import { decrypt_secret }               from '@core/crypto/secret_cipher'
+import { store_config_get }             from '@core/database/dal/store'
+import { unused_insert_batch }          from '@core/database/dal/unused_keys'
+import { user_redeem_key }              from '@core/database/dal/users'
+import type { store_gateway_row }       from '@/models/db'
+
+// - shared helpers for the storefront controllers (webhook + checkout + redeem). key generation, the      - \\
+// - account-level config read, and the actual key mint live here so every path agrees.                     - \\
+
+/**
+ * @description generate a fresh 32-char mixed-case license key — same alphabet/length as keys_generate.
+ * @returns {string}
+ */
+export function gen_key(): string {
+
+  const arr = crypto.getRandomValues(new Uint8Array(__key_length))
+  return Array.from(arr).map(b => __key_alphabet[b % __key_alphabet.length]).join('')
+
+}
+
+/**
+ * @description generate an opaque, unguessable token (order_ref / claim_token). 32 hex chars.
+ * @returns {string}
+ */
+export function new_token(): string {
+
+  const arr = crypto.getRandomValues(new Uint8Array(16))
+  return Array.from(arr).map(b => b.toString(16).padStart(2, '0')).join('')
+
+}
+
+export interface store_config {
+  enabled        : boolean
+  require_discord: boolean
+  tos_text       : string | null
+  privacy_text   : string | null
+  brand_name     : string | null
+  brand_product  : string | null
+  brand_logo_url : string | null
+}
+
+/**
+ * @description resolve an account's storefront config (enabled / require_discord). returns a disabled
+ *   default when the account has no store row yet.
+ * @param {string} account_id
+ * @returns {Promise<store_config>}
+ */
+export async function get_store_config(account_id: string): Promise<store_config> {
+
+  const row = await store_config_get(account_id)
+  if (!row) {
+    return { enabled: false, require_discord: false, tos_text: null, privacy_text: null, brand_name: null, brand_product: null, brand_logo_url: null }
+  }
+
+  return {
+    enabled        : row.enabled === true,
+    require_discord: row.require_discord === true,
+    tos_text       : row.tos_text || null,
+    privacy_text   : row.privacy_text || null,
+    brand_name     : row.brand_name || null,
+    brand_product  : row.brand_product || null,
+    brand_logo_url : row.brand_logo_url || null,
+  }
+
+}
+
+/**
+ * @description insert the minted key. discord path → a whitelisted users row (status no_hwid); otherwise
+ *   an unclaimed unused_keys row that binds HWID on first execution.
+ * @param {object} p - account_id, project_id, script_id, key, key_note, key_expire, discord_id?
+ * @returns {Promise<void>}
+ */
+export async function insert_minted_key(p: {
+  account_id: string
+  project_id: string
+  script_id : string
+  key       : string
+  key_note  : string
+  key_expire: number | null
+  discord_id: string | null
+}): Promise<void> {
+
+  if (p.discord_id) {
+    await user_redeem_key({
+      project_id: p.project_id,
+      script_id : p.script_id,
+      user_key  : p.key,
+      discord_id: p.discord_id,
+      key_note  : p.key_note,
+      key_expire: p.key_expire,
+    })
+    return
+  }
+
+  await unused_insert_batch([{
+    key       : p.key,
+    project_id: p.project_id,
+    script_id : p.script_id,
+    key_note  : p.key_note,
+    key_expire: p.key_expire,
+    owner_id  : p.account_id,
+  }])
+
+}
+
+/**
+ * @description decrypt + parse a gateway row's stored credentials JSON. null when unset or undecryptable.
+ * @param {store_gateway_row} row
+ * @returns {Record<string, string> | null}
+ */
+export function read_gateway_creds(row: store_gateway_row): Record<string, string> | null {
+
+  const dec = decrypt_secret(row.credentials)
+  if (!dec) return null
+  try { return JSON.parse(dec) as Record<string, string> }
+  catch { return null }
+
+}
+
+// - a gateway row carrying ciphertext that no longer decrypts is NOT the same as one that was never - \\
+// - connected: the first is a server misconfiguration (rotated / missing BOT_API_KEY_SECRET), the    - \\
+// - second is an owner who has not finished setup. the storefront used to collapse both into         - \\
+// - "Payment method unavailable", which hid a dead money path behind a buyer-facing message.         - \\
+export type gateway_creds_state = 'unset' | 'unreadable' | 'ok'
+
+/**
+ * @description classify a gateway row's stored credentials so callers can tell a never-connected
+ *   gateway apart from one whose ciphertext can no longer be decrypted.
+ * @param {store_gateway_row | null | undefined} row
+ * @returns {gateway_creds_state}
+ */
+export function gateway_creds_state(row: store_gateway_row | null | undefined): gateway_creds_state {
+
+  if (!row || !row.credentials) return 'unset'
+  return read_gateway_creds(row) ? 'ok' : 'unreadable'
+
+}

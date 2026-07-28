@@ -12,6 +12,7 @@ import { add_guild_member,
          resolve_invite_guild_id }     from '@core/integrations/discord_guild'
 import { is_account_banned }           from '@core/security/account_access'
 import { mint_api_key_for }            from '@/controller/v3/developers/v3.developers_apikey.controller'
+import { attribute_signup_referral }   from '@core/integrations/referrals/attribution'
 import * as env                        from '@/lib/env'
 
 // - shape of the signed pending-signup cookie set by the by-discord OAuth callback for a NEW user. - \\
@@ -83,8 +84,10 @@ export async function handle_auth_by_discord_complete(req: NextRequest): Promise
     return bad
   }
 
-  // - idempotent: a re-submit / race may have already created the account. - \\
-  let account = await account_registry.registry_by_discord(claims.discord_id).catch(() => null)
+  // - idempotent: a re-submit / race may have already created the account. only a FRESH creation      - \\
+  // - triggers referral attribution below (never re-attribute an existing account).                   - \\
+  let account      = await account_registry.registry_by_discord(claims.discord_id).catch(() => null)
+  let just_created = false
   if (!account) {
     await account_registry.registry_create({
       discord_id   : claims.discord_id,
@@ -94,7 +97,8 @@ export async function handle_auth_by_discord_complete(req: NextRequest): Promise
       avatar       : claims.avatar,
       server_region: resolve_region(req),
     }).catch((e) => { console.log('[ - DISCORD_COMPLETE - ] account create failed:', (e as Error).message) })
-    account = await account_registry.registry_by_discord(claims.discord_id).catch(() => null)
+    account      = await account_registry.registry_by_discord(claims.discord_id).catch(() => null)
+    just_created = !!account
   }
 
   if (!account) {
@@ -107,6 +111,16 @@ export async function handle_auth_by_discord_complete(req: NextRequest): Promise
     const banned = NextResponse.json(models.err_response('This account has been suspended', 'ACCOUNT_BANNED'), { status: 403 })
     banned.cookies.delete('__atmc__dc_signup__')
     return banned
+  }
+
+  // - fresh sign-up only: attribute the referral share code from the __atmc__ref cookie (set at /join). - \\
+  // - grants the new-user bonus + opens a pending event; the referrer is paid once this account acts.   - \\
+  if (just_created) {
+    await attribute_signup_referral({
+      ref_code              : req.cookies.get('__atmc__ref')?.value ?? null,
+      new_account_id        : account.uuid,
+      new_account_discord_id: claims.discord_id,
+    })
   }
 
   // - persist the encrypted Discord tokens (already encrypted in the cookie — store as-is). - \\
@@ -149,6 +163,7 @@ export async function handle_auth_by_discord_complete(req: NextRequest): Promise
 
   const res = NextResponse.json(models.ok_response({ redirect: '/dashboard' }), { status: 200 })
   res.cookies.delete('__atmc__dc_signup__')
+  cookies.clear_referral_cookie(res)
   cookies.set_auth_cookies(res, { access_token: jwt_access, refresh_token: jwt_refresh, device_id })
   res.headers.set('X-CSRF-Token', await csrf_token_mint.mint_csrf(account.uuid))
   // - backfill accounts.api_key only — no cookie (nothing reads it) and non-blocking, same as the - \\

@@ -103,6 +103,11 @@ const __is_redirect_path = (p: string): boolean => __redirect_paths.has(p)
 // - rate-limited + read-only (in __public_paths + __is_auth_path), so serving it on main is safe.    - \\
 const __is_main_path = (p: string): boolean =>
   p === '/api/v3/keys/check' ||
+  // - public storefront XHR + Discord OAuth callback are same-origin on the buyer-facing /store pages. - \\
+  p.startsWith('/api/v3/store/s/') ||
+  p.startsWith('/api/v3/store/claim/') ||
+  // - public end-user invite-rewards XHR + Discord OAuth callback are same-origin on the apex /invite pages. - \\
+  p.startsWith('/api/v3/invites/') ||
   (!__is_api_path(p) && !__is_ads_path(p) && !__is_loader_path(p) && !__is_docs_path(p) && !__is_sdk_path(p) && !__is_redirect_path(p))
 
 // - is the request's Host one of the recognised subdomains? unknown hosts (e.g. preview deploys, - \\
@@ -126,13 +131,20 @@ function __subdomain_for(host: string): 'api' | 'ads' | 'loader' | 'docs' | 'sdk
 // - protected route patterns - \\
 // - /onboarding holds the forced-migration "set your password" wizard. it's protected (cookie required) - \\
 // - but reachable while secured=false because the softener gate below only blocks mutating /api/v3.     - \\
-const __protected_prefixes = ['/scripts', '/dashboard', '/keys', '/analytics', '/sync', '/onboarding', '/buy', '/collaboration', '/api/v3']
+const __protected_prefixes = ['/scripts', '/dashboard', '/keys', '/analytics', '/sync', '/onboarding', '/buy', '/collaboration', '/marketplace', '/api/v3']
 // - M-4 fix: /terms, /privacy-policy, /cookies added so middleware runs on them — earns the CSP +    - \\
 // - HSTS + X-Frame-Options headers (clickjacking shield) the rest of the site already has. matcher    - \\
 // - extended below in the same direction.                                                              - \\
 // - /api/v3/billing/paypal/webhook is public (no cookie / no CSRF): PayPal calls it directly and it   - \\
 // - authenticates itself by verifying the PayPal transmission signature server-side.                   - \\
-const __public_paths       = ['/login', '/reset-password', '/verify-email', '/verified', '/terms', '/privacy-policy', '/cookies', '/docs', '/sdk/', '/discord', '/api/v3/auth', '/api/v3/execute', '/api/v3/keys/validate', '/api/v3/keys/check', '/api/v3/billing/paypal/webhook', '/scripts/v4/loaders', '/scripts/v4/req', '/ad-reward/', '/api/v3/r/', '/ads/callback/', '/ads/postback/', '/api/cron/']
+// - storefront (self-serve checkout) public surfaces: the buyer-facing /store pages, the availability + - \\
+// - intent endpoints (no cookie — a buyer isn't a dashboard user), and the processor webhook (auth is    - \\
+// - the HMAC signature). /api/v3/store/manage/* is deliberately NOT here — it stays cookie + CSRF gated.   - \\
+const __public_paths       = ['/login', '/reset-password', '/verify-email', '/verified', '/terms', '/privacy-policy', '/cookies', '/docs', '/sdk/', '/discord', '/api/v3/auth', '/api/v3/execute', '/api/v3/keys/validate', '/api/v3/keys/check', '/api/v3/billing/paypal/webhook', '/api/v3/store/s/', '/api/v3/store/claim/', '/store/', '/scripts/v4/loaders', '/scripts/v4/req', '/ad-reward/', '/api/v3/r/', '/ads/callback/', '/ads/postback/', '/api/cron/']
+// - end-user invite-rewards public surfaces: the /invite/<slug> page + its no-cookie API (info / oauth /   - \\
+// - me / link). the per-project config + attribute endpoints are NOT here — config stays cookie+CSRF, and  - \\
+// - attribute is Bearer-gated below.                                                                       - \\
+__public_paths.push('/invite/', '/api/v3/invites/')
 
 // - bot-facing routes — auth via `Authorization: Bearer <api_key>` (apiKeyAuth middleware on the route).      - \\
 // - middleware lets these through (no cookie + no CSRF) ONLY when an Authorization header is present.        - \\
@@ -156,6 +168,7 @@ const __bot_route_patterns: RegExp[] = [
   /^\/api\/v3\/projects\/[^/]+\/users\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d{17,20}|[A-Za-z0-9]{32})(\/(shutdown|message|reset-hwid|stats|sessions|ban|unban|keys))?$/, // - GET single OR POST/GET sub-action; identifier shape: UUID / Discord snowflake / 32-char script_key (matches resolve_user_identifier) -\\
   /^\/api\/v3\/projects\/[^/]+\/(analytics|audit|webhooks)$/,                     // - per-project add-ons                     -\\
   /^\/api\/v3\/projects\/[^/]+\/users\/keys\/mass_generate$/,                     // - bot /bulk_key — bulk key generation (dual-auth) -\\
+  /^\/api\/v3\/projects\/[^/]+\/invites\/attribute$/,                             // - user-bot invite-join attribution (Bearer)        -\\
 ]
 
 // - http methods that modify state and require csrf validation - \\
@@ -883,7 +896,10 @@ export const config = {
     '/analytics/:path*',
     '/sync/:path*',                       // - operator-only exec-fingerprint logs dashboard (cookie-auth) - \\
     '/collaboration/:path*',              // - collaboration invitation accept page (cookie-auth; redirects to /login carrying token) - \\
+    '/marketplace/:path*',                // - owner Marketplace hub (cookie-auth dashboard page) - \\
     '/ad-reward/:path*',                  // - public reward landing + done pages (allowlisted via __public_paths) - \\
+    '/invite/:path*',                     // - public end-user invite-rewards landing (allowlisted via __public_paths) - \\
+    '/store/:path*',                      // - public storefront + claim pages (allowlisted via __public_paths)   - \\
     '/ads/:path*',                        // - opaque /ads/callback/<...>/<...> + /ads/postback/<...> (public)     - \\
     '/api/v1/pet_finder/:path*',          // - Pet Finder (write-on-GET): needs middleware for no-store + api host-routing - \\
     '/api/v3/:path*',

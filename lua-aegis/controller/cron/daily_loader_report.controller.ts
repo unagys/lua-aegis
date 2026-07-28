@@ -4,6 +4,8 @@ import { promises as fs }            from 'node:fs'
 import * as os                       from 'node:os'
 import * as path                     from 'node:path'
 import * as loader_debug             from '@core/database/dal/loader_debug_daily'
+import * as dbg_cache                from '@core/cache/loader_debug_cache'
+import * as exec_log                 from '@core/cache/exec_log'
 
 // - daily loader intelligence report. aggregates the prod daily-debug beacons for one WIB day into the  - \\
 // - legal-memorandum dataset, renders the ~10-page B&W PDF via scripts/reports/gen_daily_report.py, and - \\
@@ -62,16 +64,91 @@ function __wib_hour(iso: string): number {
 
 }
 
+// - one normalized execution sample, whatever tier it came from. the Redis hot store keys by session   - \\
+// - (many per day), Postgres keys by subject+day (one per day) — everything downstream reads this.     - \\
+interface report_sample {
+  ts          : number
+  executor    : string
+  load_s      : number
+  fps_min     : number | null
+  fps_avg     : number | null
+  script_name : string | null
+}
+
+/**
+ * @description strip the executor naming difference between the beacon feed ('Velocity') and the
+ *   fingerprint exec log ('velocity-fingerprint') so per-executor success rates can be joined.
+ * @param {string} name
+ * @returns {string}
+ */
+function __norm_executor(name: string): string {
+
+  return name.trim().toLowerCase().replace(/-fingerprint$/, '')
+
+}
+
+/**
+ * @description per-executor ok/fail tallies for one WIB day, read from the fingerprint exec log. the
+ *   log is capped per executor, so a very busy day is a lower bound — never a fabricated 100%.
+ * @param {string} day - WIB `YYYY-MM-DD`.
+ * @returns {Promise<Map<string, { ok: number; fail: number }>>}
+ */
+async function __executor_outcomes(day: string): Promise<Map<string, { ok: number; fail: number }>> {
+
+  const __out = new Map<string, { ok: number; fail: number }>()
+  const __grouped = await exec_log.read_grouped().catch(() => ({} as Record<string, exec_log.exec_log_entry[]>))
+
+  for (const __entries of Object.values(__grouped)) {
+    for (const __e of __entries) {
+      if (dbg_cache.wib_day(new Date(__e.ts)) !== day) continue
+      const __k = __norm_executor(__e.executor)
+      const __b = __out.get(__k) ?? { ok: 0, fail: 0 }
+      if (__e.outcome === 'fail') __b.fail += 1
+      else __b.ok += 1
+      __out.set(__k, __b)
+    }
+  }
+
+  return __out
+
+}
+
 /**
  * @description aggregate one WIB day of daily-debug beacons into the report dataset. beacons record one
- *   successful execution per prod user per day, so volume / executor / load / FPS are real measurements;
- *   the tamper section is a placeholder until the security-audit feed is wired in.
+ *   successful execution, sampled per session from Redis when available and per subject-day from Postgres
+ *   otherwise, so volume / executor / load / FPS are real measurements; the tamper section is a
+ *   placeholder until the security-audit feed is wired in.
  * @param {string} day - WIB `YYYY-MM-DD`.
  * @returns {Promise<report_dataset>}
  */
 export async function aggregate_report_data(day: string): Promise<report_dataset> {
 
-  const rows = await loader_debug.aggregate_debug_day(day).catch(() => [])
+  // - prefer the Redis hot store: it samples per session, so percentiles describe real spread. the PG - \\
+  // - archive keeps one row per subject per day and is the fallback whenever Redis is empty or down.  - \\
+  const __hot = await dbg_cache.read_day(day).catch(() => [])
+  const __source = __hot.length > 0 ? 'redis (per-session)' : 'postgres (per-subject-day)'
+
+  const rows: report_sample[] = __hot.length > 0
+    ? __hot.map(__h => ({
+        ts         : __h.ts,
+        executor   : __h.executor,
+        // - report the loader-only clock. older beacons predate the split and set it equal to load_s. - \\
+        load_s     : __h.loader_s ?? __h.load_s,
+        fps_min    : __h.fps_min,
+        fps_avg    : __h.fps_avg,
+        script_name: __h.script_name,
+      }))
+    : (await loader_debug.aggregate_debug_day(day).catch(() => [])).map(__r => ({
+        ts         : new Date(__r.created_at).getTime(),
+        executor   : __r.executor,
+        load_s     : Number(__r.load_s) || 0,
+        fps_min    : __r.fps_min == null ? null : Number(__r.fps_min),
+        fps_avg    : __r.fps_avg == null ? null : Number(__r.fps_avg),
+        script_name: __r.script_name,
+      }))
+
+  const __fail_hourly = await dbg_cache.read_fail_hourly(day).catch(() => new Array(24).fill(0) as number[])
+  const __outcomes    = await __executor_outcomes(day)
 
   const __exec_hourly = new Array(24).fill(0) as number[]
   const __by_executor = new Map<string, { n: number; loads: number[]; fps: number[] }>()
@@ -81,7 +158,7 @@ export async function aggregate_report_data(day: string): Promise<report_dataset
   const __scripts   = new Map<string, number>()
 
   for (const __r of rows) {
-    __exec_hourly[__wib_hour(__r.created_at)] += 1
+    __exec_hourly[dbg_cache.wib_hour(new Date(__r.ts))] += 1
     const __ex = __r.executor || 'Unknown'
     const __b  = __by_executor.get(__ex) ?? { n: 0, loads: [], fps: [] }
     __b.n += 1
@@ -97,27 +174,41 @@ export async function aggregate_report_data(day: string): Promise<report_dataset
   const __total = rows.length
   const __avg   = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0)
 
+  const __fail_total    = __fail_hourly.reduce((a, b) => a + b, 0)
+  const __attempts      = __total + __fail_total
+  const __success_pct   = __attempts > 0 ? Number(((__total / __attempts) * 100).toFixed(1)) : 100.0
+
   const executors = [...__by_executor.entries()]
     .sort((a, b) => b[1].n - a[1].n)
     .slice(0, 12)
-    .map(([name, b]) => [
-      name,
-      __total ? Math.round((b.n / __total) * 100) : 0,
-      b.n,
-      Number(__avg(b.loads).toFixed(2)),
-      Number(__percentile(b.loads, 95).toFixed(2)),
-      100.0,
-    ])
+    .map(([name, b]) => {
+      // - real per-executor success when the fingerprint log has same-day entries for it; otherwise    - \\
+      // - fall back to the day-wide rate rather than inventing a per-executor 100%.                    - \\
+      const __o  = __outcomes.get(__norm_executor(name))
+      const __at = __o ? __o.ok + __o.fail : 0
+      return [
+        name,
+        __total ? Math.round((b.n / __total) * 100) : 0,
+        b.n,
+        Number(__avg(b.loads).toFixed(2)),
+        Number(__percentile(b.loads, 95).toFixed(2)),
+        __at > 0 ? Number(((__o!.ok / __at) * 100).toFixed(1)) : __success_pct,
+      ]
+    })
 
-  // - load-time histogram buckets (seconds). - \\
+  // - load-time histogram buckets (seconds). the range is wide because load_s currently also covers the - \\
+  // - customer script's own startup (see the beacon call site in loader.template.lua) — narrow 0.4s     - \\
+  // - buckets pushed almost everything into a single ">3.2s" bar and hid the real distribution.          - \\
   const __buckets: [string, (v: number) => boolean][] = [
-    ['0.8-1.2s', (v) => v < 1.2],
-    ['1.2-1.6s', (v) => v >= 1.2 && v < 1.6],
-    ['1.6-2.0s', (v) => v >= 1.6 && v < 2.0],
-    ['2.0-2.4s', (v) => v >= 2.0 && v < 2.4],
-    ['2.4-2.8s', (v) => v >= 2.4 && v < 2.8],
-    ['2.8-3.2s', (v) => v >= 2.8 && v < 3.2],
-    ['>3.2s',    (v) => v >= 3.2],
+    ['<1s',    (v) => v < 1],
+    ['1-2s',   (v) => v >= 1  && v < 2],
+    ['2-3s',   (v) => v >= 2  && v < 3],
+    ['3-5s',   (v) => v >= 3  && v < 5],
+    ['5-8s',   (v) => v >= 5  && v < 8],
+    ['8-12s',  (v) => v >= 8  && v < 12],
+    ['12-20s', (v) => v >= 12 && v < 20],
+    ['20-30s', (v) => v >= 20 && v < 30],
+    ['>30s',   (v) => v >= 30],
   ]
   const load_hist = __buckets.map(([label, test]) => {
     const __n = __all_loads.filter(test).length
@@ -142,7 +233,7 @@ export async function aggregate_report_data(day: string): Promise<report_dataset
     period       : `${day} 00:00 -> 24:00 WIB`,
     day,
     exec_hourly  : __exec_hourly,
-    fail_hourly  : new Array(24).fill(0),
+    fail_hourly  : __fail_hourly,
     executors    : executors.length ? executors : [['No executions recorded', 0, 0, 0, 0, 100.0]],
     load_hist,
     fps_series   : __fps_series,
@@ -159,9 +250,9 @@ export async function aggregate_report_data(day: string): Promise<report_dataset
     ],
     avg_load     : Number(__avg(__all_loads).toFixed(2)),
     p95          : Number(__percentile(__all_loads, 95).toFixed(2)),
-    success_pct  : 100.0,
+    success_pct  : __success_pct,
     tamper_total : 0,
-    longest_session: `${__total} beacons · report day ${day} (built ${__today})`,
+    longest_session: `${__total} samples via ${__source} · ${__fail_total} failures · report day ${day} (built ${__today})`,
   }
 
 }

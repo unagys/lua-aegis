@@ -3,7 +3,12 @@ import * as models                          from '@/models'
 import * as middleware                      from '@core/security/requestGuard'
 import * as rate_limit                      from '@core/security/rateLimit'
 import { __rl_ads_callback,
-         __rl_ads_postback }                from '@/lib/constants'
+         __rl_ads_postback,
+         __rl_rwd_bootstrap,
+         __rl_rwd_init,
+         __rl_rwd_start,
+         __rl_rwd_start_pfx,
+         __rl_rwd_finish }                  from '@/lib/constants'
 import * as env                             from '@/lib/env'
 import * as rewards                         from '@core/database/dal/rewards'
 import * as reward_checkpoints              from '@core/database/dal/reward_checkpoints'
@@ -26,6 +31,9 @@ import { hmac_sign, sha256 }                  from '@core/crypto/hash'
 import * as projects                        from '@core/database/dal/projects'
 import * as users                           from '@core/database/dal/users'
 import * as plan_enforcement                from '@core/security/plan_enforcement'
+import * as reward_session_store            from '@core/security/reward_session_store'
+import * as reward_step_nonce               from '@core/security/reward_step_nonce'
+import * as reward_prefix_ledger            from '@core/security/reward_prefix_ledger'
 import { hash_ip }                          from '@core/crypto/hash'
 import { get_provider_adapter }             from '@core/integrations/rewards'
 import { check_vpn, vpn_verdict }            from '@core/integrations/rewards/vpn_custom'
@@ -343,11 +351,59 @@ async function load_reward_or_404(slug_token: string): Promise<reward_row | { er
 
   const r = await rewards.reward_by_slug_token(slug_token).catch(() => null)
   if (!r) return { error: NextResponse.json(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 }) }
-  // - active flag is no longer gated on the visitor flow — every reward is treated as live so the - \\
-  // - public /ad-reward/<slug> link works without the owner needing to flip a hidden switch. the    - \\
-  // - column is retained for potential future "primary reward per project" semantics in the          - \\
-  // - dashboard but does not affect visitor delivery.                                                 - \\
+  // - `active` is the owner's kill-switch. it used to be ignored entirely, which meant a reward     - \\
+  // - whose links leaked (or whose provider chain was being farmed) could not be taken offline      - \\
+  // - without deleting it. 404 rather than 403: an inactive reward should look absent, not gated.   - \\
+  if (r.active === false) {
+    return { error: NextResponse.json(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 }) }
+  }
   return r
+
+}
+
+/**
+ * @description uniform rejection for a session token that fails the /b binding. every cause —
+ *   unknown token, expired, wrong reward, wrong network, already-used /s — collapses into one
+ *   response so a prober can't map the failure surface. the visitor's fix is always the same:
+ *   reload the landing page and solve the captcha again.
+ * @param {(payload: unknown, init?: ResponseInit) => NextResponse} enc  endpoint's encrypt helper
+ * @returns {NextResponse}
+ */
+function __session_rejected(enc: (payload: unknown, init?: ResponseInit) => NextResponse): NextResponse {
+
+  return enc(models.err_response('Session expired, please refresh the page', 'SESSION_INVALID'), { status: 403 })
+
+}
+
+/**
+ * @description hash the caller's network prefix (/24 v4, /64 v6) with the session secret. same
+ *   derivation the click row stores as fingerprint.ipp, so the values compare directly.
+ * @param {NextRequest} req
+ * @returns {Promise<string>}
+ */
+async function __prefix_hash_of(req: NextRequest): Promise<string> {
+
+  return await hash_ip(ip_prefix(middleware.get_client_ip(req)), __SESSION_SECRET())
+
+}
+
+/**
+ * @description check the /b-issued binding for this session token. a Redis outage degrades to the
+ *   previous stateless behaviour (logged, allowed) rather than taking the funnel down — the store
+ *   is a hardening layer, not the only gate.
+ * @param {string} st           session token from the request envelope
+ * @param {string} reward_id    reward resolved from the URL
+ * @param {string} prefix_hash  caller's hashed network prefix
+ * @returns {Promise<boolean>}  true when the request may proceed
+ */
+async function __session_ok(st: string, reward_id: string, prefix_hash: string): Promise<boolean> {
+
+  const v = await reward_session_store.session_assert(st, reward_id, prefix_hash)
+  if (v === 'unavailable') {
+    console.error('[ - REWARDS - ] session store unavailable · session binding not enforced this request')
+    return true
+  }
+  return v === 'ok'
 
 }
 
@@ -409,8 +465,18 @@ export async function handle_init(req: NextRequest, params: { slug: string }): P
   const { body, session_key } = req_env
   const enc = (payload: unknown, init?: ResponseInit) => wire.wrap_encrypted_response(payload, session_key, wire.TAG_I, init)
 
+  const __rl_i = rate_limit.check_rate_limit(`rwd_i:${middleware.get_client_ip(req)}`, __rl_rwd_init.window_ms, __rl_rwd_init.max)
+  if (!__rl_i.allowed) {
+    return enc(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429 })
+  }
+
   const r = await load_reward_or_404(params.slug)
   if ('error' in r) return enc(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 })
+
+  // - the session token must be one /b minted for THIS reward from THIS network after Turnstile. - \\
+  if (!await __session_ok(req_env.session_token, r.id, await __prefix_hash_of(req))) {
+    return __session_rejected(enc)
+  }
 
   if (!body.fingerprint || typeof body.fingerprint !== 'object') {
     return enc(models.err_response('fingerprint required', 'BAD_REQUEST'), { status: 400 })
@@ -455,6 +521,14 @@ export async function handle_init(req: NextRequest, params: { slug: string }): P
  */
 export async function handle_bootstrap(req: NextRequest, params: { slug: string }): Promise<NextResponse> {
 
+  const __rl_b = rate_limit.check_rate_limit(`rwd_b:${middleware.get_client_ip(req)}`, __rl_rwd_bootstrap.window_ms, __rl_rwd_bootstrap.max)
+  if (!__rl_b.allowed) {
+    return NextResponse.json(
+      models.err_response('Rate limit exceeded', 'RATE_LIMIT'),
+      { status: 429, headers: rate_limit.rate_limit_headers(__rl_rwd_bootstrap.max, __rl_b.remaining, __rl_b.reset_ms) },
+    )
+  }
+
   const r = await load_reward_or_404(params.slug)
   if ('error' in r) return r.error
 
@@ -471,6 +545,15 @@ export async function handle_bootstrap(req: NextRequest, params: { slug: string 
         { status: 403 },
       )
     }
+  } else if (process.env.NODE_ENV === 'production') {
+    // - /b is the ONLY captcha gate in the funnel and it now also mints the session binding, so an - \\
+    // - unset secret in production means every downstream check runs on an unverified human. refuse - \\
+    // - to serve rather than silently degrade.                                                      - \\
+    console.error('[ - REWARDS - ] CRITICAL: TURNSTILE_SECRET_KEY is unset in production · /bootstrap refusing to serve')
+    return NextResponse.json(
+      models.err_response('Reward is temporarily unavailable', 'REWARD_UNAVAILABLE'),
+      { status: 503 },
+    )
   }
 
   const [proj, total, discord, ginfo] = await Promise.all([
@@ -499,6 +582,14 @@ export async function handle_bootstrap(req: NextRequest, params: { slug: string 
   const session_token   = wire.gen_session_token()
   const session_key     = wire.derive_session_key(session_token)
   const session_key_b64 = wire.session_key_to_b64u(session_key)
+
+  // - bind the token to this reward + network prefix. without this the token is a bearer credential - \\
+  // - that never expires and works for any reward from anywhere, so one captcha solve funds unlimited - \\
+  // - runs. failure to store is logged, not fatal: __session_ok fails open when the store is down.    - \\
+  const __bound = await reward_session_store.session_issue(session_token, r.id, await __prefix_hash_of(req))
+  if (!__bound) {
+    console.error('[ - REWARDS - ] session store unavailable · issued an unbound session token')
+  }
 
   const sensitive: reward_bootstrap_secret = {
     reward_name           : r.name,
@@ -533,7 +624,11 @@ export async function handle_bootstrap(req: NextRequest, params: { slug: string 
 interface start_body {
   // - Turnstile gate moved upstream to /bootstrap — by the time /start is called, the visitor   - \\
   // - has already presented a valid token and decrypted the policy blob. no need to recheck.    - \\
-  visitor_id     ?: string                   // - 32-char hex sha256 from app/r/[slug]/_fingerprint.ts - \\
+  // - IGNORED. kept on the wire shape so existing clients keep serializing fine, but identity is  - \\
+  // - now always derived server-side from the httpOnly fingerprint cookie: a client-authored       - \\
+  // - visitor_id let a farm reset every per-visitor cap (blacklist, cooldown, max keys) by editing - \\
+  // - one field per request.                                                                        - \\
+  visitor_id     ?: string
   is_incognito   ?: boolean                  // - heuristic via navigator.storage.estimate().quota     - \\
   // - 'new' (visitor clicked Get New Key / Renew) or 'extend' (visitor clicked +duration on a   - \\
   // - row). default 'new'. plumbed via __aegis_rwd_intent_<slug> cookie so /finish branches:     - \\
@@ -562,6 +657,29 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
 
   const r = await load_reward_or_404(params.slug)
   if ('error' in r) return enc(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 })
+
+  // - throttling + identity inputs, resolved before any gate so a flood is rejected cheaply. - \\
+  const ip               = middleware.get_client_ip(req)
+  const ip_hash_         = await hash_ip(ip, __SESSION_SECRET())
+  const __ip_prefix_hash = await hash_ip(ip_prefix(ip), __SESSION_SECRET())
+
+  const __rl_s = rate_limit.check_rate_limit(`rwd_s:${ip}`, __rl_rwd_start.window_ms, __rl_rwd_start.max)
+  if (!__rl_s.allowed) {
+    return enc(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429 })
+  }
+  // - the farm-hostile bucket: prefix is server-derived, so rotating cookies / fingerprints / - \\
+  // - session tokens does not move it. only changing network does.                             - \\
+  const __rl_sp = rate_limit.check_rate_limit(`rwd_s_pfx:${r.id}:${__ip_prefix_hash}`, __rl_rwd_start_pfx.window_ms, __rl_rwd_start_pfx.max)
+  if (!__rl_sp.allowed) {
+    return enc(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429 })
+  }
+
+  if (!await __session_ok(req_env.session_token, r.id, __ip_prefix_hash)) {
+    return __session_rejected(enc)
+  }
+
+  // - identity is server-derived only. see start_body.visitor_id. - \\
+  const __visitor_id = __visitor_id_from_fp_cookie(req, params.slug)
 
   const total = await reward_checkpoints.checkpoint_count(r.id)
   if (total === 0) {
@@ -623,8 +741,6 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
   const turnstile_ok: boolean | null = process.env.TURNSTILE_SECRET_KEY ? true : null
 
   // - signals - \\
-  const ip       = middleware.get_client_ip(req)
-  const ip_hash_ = await hash_ip(ip, __SESSION_SECRET())
   const ua       = req.headers.get('user-agent')
   const browser  = normalize_browser(ua)
   const device   = detect_device_type(ua)
@@ -658,7 +774,7 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
       code,
       message : `Discord-logged-in visitor blocked at /start (${code})`,
       endpoint: `/api/v3/r/${params.slug}/start`,
-      identity: { discord_id: discord.discord_id, visitor_id: body.visitor_id ?? null, ip_hash: ip_hash_, reward_id: r.id },
+      identity: { discord_id: discord.discord_id, visitor_id: __visitor_id, ip_hash: ip_hash_, reward_id: r.id },
       context : { reward_slug: r.slug, browser, device, country, ...(extra ?? {}) },
     })
 
@@ -741,7 +857,7 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
       r.id,
       __hw_hash_early,
       3600,                                         // - 1 hour look-back window - \\
-      body.visitor_id ?? null,                      // - exclude in-flight visitor so first attempt isn't self-counted - \\
+      __visitor_id,                                 // - exclude in-flight visitor so first attempt isn't self-counted - \\
     ).catch(() => 0)
   }
   // - ≥2 OTHER distinct visitor_ids on the same hw_hash within 1h = one device cycling fresh           - \\
@@ -775,7 +891,9 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
   // - evade it (browser can't reach into them) — so this is a cost-raising layer, not a real gate.    - \\
   // - console.error survives prod removeConsole → the detection rate stays visible for tuning.        - \\
   if (__fp_has_userscript(__fp_payload_early)) {
-    const __us_enforce = process.env.REWARDS_BLOCK_USERSCRIPT === '1'
+    // - default ON. spoofable, so it never catches a determined bypasser, but the naive page-mode   - \\
+    // - userscripts it does catch are exactly the mass-market tools. set '0' to fall back to log-only. - \\
+    const __us_enforce = process.env.REWARDS_BLOCK_USERSCRIPT !== '0'
     console.error(`[ - REWARDS - ] /start userscript-detected reward=${r.slug} device=${device} enforce=${__us_enforce}`)
     __dbg_start_block('adreward.start_userscript', 'USERSCRIPT_DETECTED')
     if (__us_enforce) {
@@ -787,8 +905,12 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
   // - entry (uncached) to surface the remaining hours + ban reason to the visitor.               - \\
   let bl_kind : 'visitor' | 'ip' | 'discord' | null = null
   let bl_value = ''
-  if (body.visitor_id && await reward_blacklist.blacklist_check(r.id, 'visitor', body.visitor_id)) { bl_kind = 'visitor'; bl_value = body.visitor_id }
-  else if (await reward_blacklist.blacklist_check(r.id, 'ip', ip_hash_))                            { bl_kind = 'ip';      bl_value = ip_hash_ }
+  // - the 'ip' kind holds either an exact-ip hash or a network-prefix hash; both are distinct       - \\
+  // - salted digests so they can share the column without colliding. checking the prefix here is    - \\
+  // - what makes the velocity-fail ban survive a DHCP lease change.                                  - \\
+  if (__visitor_id && await reward_blacklist.blacklist_check(r.id, 'visitor', __visitor_id))         { bl_kind = 'visitor'; bl_value = __visitor_id }
+  else if (await reward_blacklist.blacklist_check(r.id, 'ip', ip_hash_))                             { bl_kind = 'ip';      bl_value = ip_hash_ }
+  else if (await reward_blacklist.blacklist_check(r.id, 'ip', __ip_prefix_hash))                     { bl_kind = 'ip';      bl_value = __ip_prefix_hash }
   else if (discord?.discord_id && await reward_blacklist.blacklist_check(r.id, 'discord', discord.discord_id)) { bl_kind = 'discord'; bl_value = discord.discord_id }
   if (bl_kind) {
     const entry = await reward_blacklist.blacklist_active_entry(r.id, bl_kind, bl_value).catch(() => null)
@@ -813,7 +935,7 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
     ? await users.users_active_for_reward({
         reward_id : r.id,
         discord_id: discord?.discord_id  ?? null,
-        visitor_id: body.visitor_id      ?? null,
+        visitor_id: __visitor_id,
       }).catch(() => [])
     : []
 
@@ -827,7 +949,7 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
   // - gate, and extends top up an existing key (no new issuance).                                - \\
   if (!will_extend && r.cooldown_s > 0) {
     const recent = await reward_clicks.click_within_cooldown(r.id, {
-      visitor_id: body.visitor_id ?? null,
+      visitor_id: __visitor_id,
       ip_hash   : ip_hash_,
     }, r.cooldown_s)
     if (recent) {
@@ -837,6 +959,12 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
       // - landing page can render a verbose, live-ticking countdown instead of a stale "Ns" string. - \\
       return enc({ ...models.err_response('Cooldown active', 'COOLDOWN_ACTIVE'), cooldown: { wait_s } }, { status: 429 })
     }
+    // - the DAL lookup above matches visitor_id FIRST, so a rotated fingerprint cookie walks around - \\
+    // - it. the prefix ledger is keyed on the socket address instead and can't be rotated for free.  - \\
+    const __pfx_wait_s = await reward_prefix_ledger.prefix_cooldown_remaining_s(r.id, __ip_prefix_hash)
+    if (__pfx_wait_s > 0) {
+      return enc({ ...models.err_response('Cooldown active', 'COOLDOWN_ACTIVE'), cooldown: { wait_s: __pfx_wait_s } }, { status: 429 })
+    }
   }
 
   // - max_keys_per_day — "Max keys per visitor" cap (legacy column name; semantic is per-visitor - \\
@@ -845,6 +973,11 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
   // - extends don't increment because no new row is inserted (top-up on existing row).              - \\
   if (!will_extend && r.max_keys_per_day > 0) {
     if (__active_users.length >= r.max_keys_per_day) {
+      return enc(models.err_response('Max keys reached for this reward', 'MAX_KEYS_REACHED'), { status: 429 })
+    }
+    // - same cap re-applied per network prefix, for the same reason as the cooldown above. counts   - \\
+    // - claims in the last 24h rather than currently-active keys, so it is a rolling volume ceiling. - \\
+    if (await reward_prefix_ledger.prefix_claims_today(r.id, __ip_prefix_hash) >= r.max_keys_per_day) {
       return enc(models.err_response('Max keys reached for this reward', 'MAX_KEYS_REACHED'), { status: 429 })
     }
   }
@@ -865,11 +998,6 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
   const __platform_now = req.headers.get('sec-ch-ua-platform')  ?? ''
   const ua_hash        = await compute_ua_hash(__ua_now, __platform_now)
 
-  // - prefix-level IP binding for the callback gate ONLY. stash the /24-or-/64 prefix hash in the  - \\
-  // - existing fingerprint jsonb (no migration). the exact ip_hash column above stays for          - \\
-  // - blacklist + cooldown. salted with __SESSION_SECRET so it is non-reversible.                  - \\
-  const __ip_prefix_hash = await hash_ip(ip_prefix(ip), __SESSION_SECRET())
-
   // - per-plan monthly visitor cap. PLAN_LIMITS[plan].registered_visitors caps the number of      - \\
   // - reward_clicks rows credited to owner_id within the current UTC month. HARD reject when at   - \\
   // - cap: new visitors see a generic "reward unavailable" error and the funnel won't proceed.    - \\
@@ -884,13 +1012,21 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
   }
 
   const click_token = generate_hex_token()
+  // - burn the single /s this captcha solve is allowed. done HERE, immediately before the click row - \\
+  // - is created, so a visitor bounced by an earlier gate (cooldown, Discord join, VPN) can retry    - \\
+  // - without re-solving, while a successful start permanently spends the token.                     - \\
+  const __start_burn = await reward_session_store.session_consume_start(req_env.session_token)
+  if (__start_burn === 'invalid') {
+    return __session_rejected(enc)
+  }
+  if (__start_burn === 'unavailable') {
+    console.error('[ - REWARDS - ] session store unavailable · single-use /s not enforced this request')
+  }
   await reward_clicks.click_insert({
     reward_id      : r.id,
     click_token,
-    // - one source of truth shared with /my-keys via __visitor_id_from_fp_cookie. body.visitor_id - \\
-    // - still wins when the client sends it explicitly (FingerprintJS-enabled landing page paths). - \\
-    visitor_id     : body.visitor_id
-                     ?? __visitor_id_from_fp_cookie(req, params.slug),
+    // - one source of truth shared with /my-keys via __visitor_id_from_fp_cookie. - \\
+    visitor_id     : __visitor_id,
     // - persist the hardware-stable hash so future /start requests can detect incognito-cycling   - \\
     // - via the variance index added in migration 070.                                              - \\
     hw_hash        : __hw_hash_early,
@@ -987,6 +1123,20 @@ export async function handle_step(req: NextRequest, params: { slug: string; idx:
   const effective_config = resolve_provider_config(r, cp.provider_token, cred?.config)
 
   const url = adapter.build_redirect_url(cp, click.click_token, effective_config)
+
+  // - dispatch proof for the sv-step-issued probe. written immediately before the 302 so the        - \\
+  // - callback can require that WE sent this visitor out for this checkpoint on this click. pinning  - \\
+  // - the prefix + UA class here also means a callback replayed from another network or browser     - \\
+  // - fails even while the record is still fresh.                                                    - \\
+  const __issued = await reward_step_nonce.step_nonce_issue(click.click_token, cp.id, {
+    issued_at_ms  : Date.now(),
+    ip_prefix_hash: await __prefix_hash_of(req),
+    ua_hash       : await compute_ua_hash(req.headers.get('user-agent') ?? '', req.headers.get('sec-ch-ua-platform') ?? ''),
+  })
+  if (!__issued) {
+    console.error(`[ - REWARDS - ] step nonce store unavailable · cp=${cp.position} provider=${cp.provider}`)
+  }
+
   return redirect(req, url)
 
 }
@@ -1121,15 +1271,25 @@ export async function handle_callback_opaque(
   // - provider hash is the real gate; probes stay supplementary until the owner reviews FP + flips    - \\
   // - enforce). escape hatch: REWARDS_USERSCRIPT_DEFENSE=off disables enforcement everywhere. a block  - \\
   // - here only sets the click to 'blocked' (visitor restarts) — it never bans, so FP risk is bounded. - \\
-  const __defense_mode    = process.env.REWARDS_USERSCRIPT_DEFENSE
-  const __enforce_defense = __defense_mode === 'off'
-    ? false
-    : (!__is_verified_checkpoint(cp) || __defense_mode === 'enforce')
+  const __defense_mode = process.env.REWARDS_USERSCRIPT_DEFENSE
+  const __trust_only   = !__is_verified_checkpoint(cp)
   // - footgun guard: =off disables probes EVERYWHERE, but on a trust-only checkpoint the probes are - \\
   // - the ONLY completion evidence — so =off there means keys are mintable with no ad view at all.   - \\
-  if (__defense_mode === 'off' && !__is_verified_checkpoint(cp)) {
-    console.error(`[ - REWARDS - ] CRITICAL: REWARDS_USERSCRIPT_DEFENSE=off leaves trust-only checkpoint (cp=${cp.position} provider=${cp.provider}) with NO completion defense — keys mintable without watching ads`)
+  // - this used to log and continue, i.e. the loudest possible warning followed by handing out the   - \\
+  // - key anyway. it now refuses the combination outright: to disable defense, disable the reward.   - \\
+  if (__defense_mode === 'off' && __trust_only) {
+    console.error(`[ - REWARDS - ] CRITICAL: REWARDS_USERSCRIPT_DEFENSE=off on trust-only checkpoint (cp=${cp.position} provider=${cp.provider}) — refusing the callback instead of minting a key with no ad evidence`)
+    await reward_clicks.click_update(click.id, { status: 'blocked', abandoned_at: new Date().toISOString() })
+    return redirect(req, `/ad-reward/${r.slug}?err=bypass`)
   }
+  // - default ENFORCE for every checkpoint. the old default left VERIFIED checkpoints in shadow, so  - \\
+  // - a probe that fired there logged and passed; now only an explicit 'shadow'/'off' does that.      - \\
+  // - trust-only checkpoints enforce UNCONDITIONALLY: the probes are their only completion evidence,  - \\
+  // - so honouring the escape hatch there would mean no defense at all (and '=off' is already         - \\
+  // - refused above). the escape hatch therefore only ever relaxes verified checkpoints.              - \\
+  const __enforce_defense = __trust_only
+    ? true
+    : (__defense_mode !== 'shadow' && __defense_mode !== 'off')
   const verdict = await evaluate_signals({
     req,
     reward                : r,
@@ -1142,7 +1302,7 @@ export async function handle_callback_opaque(
     enforce               : __enforce_defense,
     // - sv-provider-origin Tier-2 only validates the Referer domain for trust-redirect checkpoints   - \\
     // - (verified providers gate on the provider hash). same predicate that drives __enforce_defense. - \\
-    is_trust_redirect     : !__is_verified_checkpoint(cp),
+    is_trust_redirect     : __trust_only,
   })
 
   // - BYPASS FORENSICS (active incident 2026-06-25): when REWARDS_CALLBACK_TRACE=1, log the EXACT      - \\
@@ -1261,6 +1421,22 @@ export async function handle_callback_opaque(
     is_lootlabs
       ? lootlabs_advanced                       // - Lootlabs: only postback (Advanced) goes through the adapter - \\
       : cp.anti_bypass                          // - other providers use the callback-hash flow gated on anti_bypass - \\
+
+  // - owner misconfiguration, not a bypass attempt: Linkvertise Anti-Bypass is on but no token was  - \\
+  // - ever saved, so verify_completion can only ever return false. every visitor gets hard-blocked   - \\
+  // - AFTER watching the ad. don't burn their click as 'blocked' — they did nothing wrong and the    - \\
+  // - flow recovers the moment the owner pastes the token. console.error survives the prod strip.    - \\
+  const __cfg_token              = (effective_config as { anti_bypass_token?: unknown }).anti_bypass_token
+  const __missing_provider_token =
+    should_verify &&
+    cp.provider === 'Linkvertise' &&
+    !(typeof __cfg_token === 'string' && __cfg_token.trim().length > 0)
+  if (__missing_provider_token) {
+    console.error(`[ - REWARDS - ] linkvertise: checkpoint ${cp.id} (reward=${r.slug} cp=${cp.position}) has anti_bypass ON with no Anti-Bypass token — every callback fails until the owner pastes it`)
+    __dbg_callback_block('adreward.provider_misconfigured', 'MISCONFIGURED', 'Anti-Bypass enabled without a provider token', { provider: cp.provider })
+    return redirect(req, `/ad-reward/${r.slug}?err=provider_setup`)
+  }
+
   let ok = true
   if (should_verify) {
     ok = await adapter.verify_completion(click.click_token, hash, effective_config).catch(() => false)
@@ -1268,7 +1444,9 @@ export async function handle_callback_opaque(
   if (!ok) {
     await reward_clicks.click_update(click.id, { status: 'blocked', abandoned_at: new Date().toISOString() })
     __dbg_callback_block('adreward.provider_verify_fail', 'BLOCKED', 'Provider completion verification failed', { provider: cp.provider, should_verify })
-    return NextResponse.json(models.err_response('Verification failed', 'BLOCKED'), { status: 403 })
+    // - top-level navigation (the provider redirected the browser here), so bounce to the landing  - \\
+    // - page like every other failure branch instead of dumping raw JSON in the visitor's tab.     - \\
+    return redirect(req, `/ad-reward/${r.slug}?err=verify_failed`)
   }
 
   // - persist the pass. duplicate (click_id, checkpoint_id) is unique-indexed; swallow as     - \\
@@ -1289,6 +1467,12 @@ export async function handle_callback_opaque(
     const msg = (e as Error).message ?? ''
     if (!msg.includes('duplicate') && !msg.includes('23505')) throw e
   }
+
+  // - the dispatch proof has done its job. consumed HERE rather than at probe time: a transient       - \\
+  // - provider-verify failure must leave the visitor able to retry, and once the completion row       - \\
+  // - exists a refresh short-circuits into the idempotent replay path above — which returns before    - \\
+  // - the probe runs. so the record is still strictly single-use per successful checkpoint.           - \\
+  await reward_step_nonce.step_nonce_consume(click.click_token, cp.id)
 
   const total = await reward_checkpoints.checkpoint_count(r.id)
   if (cp.position < total) {
@@ -1442,6 +1626,11 @@ export async function handle_finish(req: NextRequest, params: { slug: string }):
   const { body, session_key } = req_env
   const enc = (payload: unknown, init?: ResponseInit) => wire.wrap_encrypted_response(payload, session_key, wire.TAG_F, init)
 
+  const __rl_f = rate_limit.check_rate_limit(`rwd_f:${middleware.get_client_ip(req)}`, __rl_rwd_finish.window_ms, __rl_rwd_finish.max)
+  if (!__rl_f.allowed) {
+    return enc(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429 })
+  }
+
   if (!body?.click_token) {
     return enc(models.err_response('click_token required', 'BAD_REQUEST'), { status: 400 })
   }
@@ -1453,6 +1642,14 @@ export async function handle_finish(req: NextRequest, params: { slug: string }):
   // - params.slug is the slug_token (URL segment) not the human slug — compare against r.slug_token. - \\
   if (!r || r.slug_token !== params.slug) {
     return enc(models.err_response('Session mismatch', 'NOT_FOUND'), { status: 404 })
+  }
+
+  // - NOTE: r.active is deliberately NOT re-checked here. /b and /s already refuse an inactive        - \\
+  // - reward, so the only visitor who reaches /f on one is somebody who was mid-flow when the owner   - \\
+  // - flipped the switch. they watched the ads; let them claim.                                        - \\
+  const __pfx_hash = await __prefix_hash_of(req)
+  if (!await __session_ok(req_env.session_token, r.id, __pfx_hash)) {
+    return __session_rejected(enc)
   }
 
   // - idempotent return: if /finish ran already, look up the issued users row and return it. - \\
@@ -1566,7 +1763,11 @@ export async function handle_finish(req: NextRequest, params: { slug: string }):
     // - scope the floor to rewards that have at least one TRUST-ONLY checkpoint.                       - \\
     const __cps           = await reward_checkpoints.checkpoints_by_reward(r.id).catch(() => [])
     const __has_trustonly = __cps.length === 0 || __cps.some(cp => !__is_verified_checkpoint(cp))
-    const __floor_per_cp_s = Math.max(0, parseInt(process.env.REWARDS_MIN_SECONDS_PER_CHECKPOINT ?? '5', 10) || 5)
+    // - raised 5s -> 15s. 5s per checkpoint was low enough that a scripted run through the funnel     - \\
+    // - cleared it comfortably; 15s is still well under a real ad watch, so it costs honest visitors  - \\
+    // - nothing. verified checkpoints stay exempt (see __min_per_cp_s) because Premium users who pay  - \\
+    // - to skip the provider timer legitimately finish fast, and sv-step-issued covers replay there.  - \\
+    const __floor_per_cp_s = Math.max(0, parseInt(process.env.REWARDS_MIN_SECONDS_PER_CHECKPOINT ?? '15', 10) || 15)
     const __min_per_cp_s = __has_trustonly ? __floor_per_cp_s : 0
     const __elapsed_s    = Math.floor((Date.now() - new Date(click.started_at).getTime()) / 1000)
     const __min_total_s  = total * __min_per_cp_s
@@ -1585,6 +1786,9 @@ export async function handle_finish(req: NextRequest, params: { slug: string }):
       } else {
         const __ip_hash = await hash_ip(middleware.get_client_ip(req), __SESSION_SECRET()).catch(() => null)
         if (__ip_hash)        __bl_targets.push({ kind: 'ip',      value: __ip_hash })
+        // - ban the /24-or-/64 too: the exact-ip ban alone is shed by a DHCP renew. stored under the - \\
+        // - 'ip' kind (checked at /start) so this needs no enum change.                               - \\
+        if (__pfx_hash)       __bl_targets.push({ kind: 'ip',      value: __pfx_hash })
         if (click.visitor_id) __bl_targets.push({ kind: 'visitor', value: click.visitor_id })
       }
       await Promise.all(__bl_targets.map(t =>
@@ -1695,6 +1899,9 @@ export async function handle_finish(req: NextRequest, params: { slug: string }):
       status     : 'completed',
       finished_at: new Date().toISOString(),
     })
+    // - record the claim against this network prefix so the /start cooldown + per-day cap can see it - \\
+    // - even after the visitor rotates their fingerprint cookie.                                      - \\
+    await reward_prefix_ledger.prefix_claim_mark(r.id, __pfx_hash, r.cooldown_s)
     __need_rollback = false
 
     const resp: reward_finish_response = { script_key, expires_at: final_expire }
