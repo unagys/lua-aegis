@@ -298,7 +298,7 @@ export default function DiscountsTab() {
                         <Table.Cell className="pr-2">
                           <div className="flex gap-1.5 justify-end">
                             <Button variant="secondary" size="sm" onPress={() => begin(d)}>Edit</Button>
-                            <Button variant="secondary" size="sm" aria-label="Delete code" onPress={() => remove(d.id)}><TrashBinMinimalistic size={14} color="currentColor" /></Button>
+                            <Button isIconOnly variant="danger-soft" size="sm" aria-label="Delete code" onPress={() => remove(d.id)}><TrashBinMinimalistic size={14} color="currentColor" weight="Bold" /></Button>
                           </div>
                         </Table.Cell>
                       </Table.Row>

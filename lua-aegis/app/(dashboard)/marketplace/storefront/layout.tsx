@@ -89,7 +89,7 @@ function TestModeCard({ preview_url, live_with_sandbox, reload }: { preview_url:
             <div className="flex justify-end gap-2">
               <Button variant="secondary" size="sm" onPress={() => window.open(preview_url, '_blank', 'noopener')}>Open preview</Button>
               <Button variant="secondary" size="sm" isDisabled={working} onPress={() => call('POST', 'New preview link created')}>Regenerate</Button>
-              <Button variant="ghost"     size="sm" isDisabled={working} onPress={() => call('DELETE', 'Preview link revoked')}>Revoke</Button>
+              <Button variant="danger-soft" size="sm" isDisabled={working} onPress={() => call('DELETE', 'Preview link revoked')}>Revoke</Button>
             </div>
           </div>
         ) : (
