@@ -9,8 +9,10 @@ import * as plan_enforcement          from '@core/security/plan_enforcement'
 import { unused_delete }              from '@core/database/dal/unused_keys'
 import { gen_key, new_token,
          insert_minted_key,
+         key_note_for,
          read_gateway_creds }         from '@/controller/v3/store/_store_common'
-import { get_gateway, is_gateway_id } from '@/lib/gateways'
+import { get_gateway, is_gateway_id,
+         effective_gateway_mode }     from '@/lib/gateways'
 import { store_gateway_get,
          store_order_by_ref,
          store_order_complete_by_ref,
@@ -63,10 +65,14 @@ export async function handle_store_webhook(req: NextRequest, params: { account_u
   const creds  = gw_row ? read_gateway_creds(gw_row) : null
   if (!creds) return NextResponse.json(models.err_response('Gateway not configured', 'STORE_UNCONFIGURED'), { status: 400 })
 
+  // - verify against the environment the CREDENTIALS belong to, so a mislabelled connection still - \\
+  // - checks its signature against the right host.                                                 - \\
+  const gw_mode = effective_gateway_mode(gw_id, creds, gw_row!.mode)
+
   const raw = await req.text().catch(() => '')
 
   let verdict: { ok: boolean; result?: { order_ref: string; external_ref: string | null; status: 'paid' | 'refunded' | 'failed' | 'other'; amount_cents?: number | null; currency?: string | null; ack?: unknown } }
-  try { verdict = await gateway.verify_webhook(creds, gw_row!.mode, raw, req.headers) }
+  try { verdict = await gateway.verify_webhook(creds, gw_mode, raw, req.headers) }
   catch (e) { console.log('[ - STORE WEBHOOK - ] verify threw:', (e as Error).message, '| gw:', gw_id); return NextResponse.json(models.err_response('Webhook error', 'INTERNAL'), { status: 400 }) }
 
   if (!verdict.ok) {
@@ -138,6 +144,9 @@ export async function handle_store_webhook(req: NextRequest, params: { account_u
   const key         = gen_key()
   const claim_token = new_token() + new_token()
   const via_discord = !!order.buyer_discord_id
+  // - the order was tagged at checkout time; a sandbox callback can't retroactively turn a paid order - \\
+  // - into a real one, and a real order can't be downgraded by a stray sandbox delivery.               - \\
+  const is_test     = order.is_test === true
 
   try {
     await insert_minted_key({
@@ -145,7 +154,7 @@ export async function handle_store_webhook(req: NextRequest, params: { account_u
       project_id: order.project_id,
       script_id : order.script_id,
       key,
-      key_note  : order.label ?? '',
+      key_note  : key_note_for(order.label, is_test),
       key_expire: order.duration_days ? Math.floor(Date.now() / 1000) + order.duration_days * 86400 : null,
       discord_id: via_discord ? order.buyer_discord_id : null,
     })
@@ -173,8 +182,8 @@ export async function handle_store_webhook(req: NextRequest, params: { account_u
   }
 
   await __consume_discount(account_id, order.discount_id)
-  audit.audit_log({ event: 'store.sale', metadata: { account_id, order_ref: order.order_ref, gateway: gw_id, via_discord } })
+  audit.audit_log({ event: 'store.sale', metadata: { account_id, order_ref: order.order_ref, gateway: gw_id, via_discord, is_test } })
 
-  return NextResponse.json(models.ok_response({ key, claim_url: claim_url_for(claim_token), status: 'completed' }))
+  return NextResponse.json(models.ok_response({ key, claim_url: claim_url_for(claim_token), status: 'completed', test: is_test }))
 
 }

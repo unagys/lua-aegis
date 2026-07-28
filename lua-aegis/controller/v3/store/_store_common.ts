@@ -1,3 +1,5 @@
+import { timingSafeEqual }              from 'crypto'
+import { NextRequest }                  from 'next/server'
 import { __key_length, __key_alphabet } from '@/lib/constants'
 import { decrypt_secret }               from '@core/crypto/secret_cipher'
 import { store_config_get }             from '@core/database/dal/store'
@@ -38,6 +40,7 @@ export interface store_config {
   brand_name     : string | null
   brand_product  : string | null
   brand_logo_url : string | null
+  preview_token  : string | null
 }
 
 /**
@@ -50,7 +53,7 @@ export async function get_store_config(account_id: string): Promise<store_config
 
   const row = await store_config_get(account_id)
   if (!row) {
-    return { enabled: false, require_discord: false, tos_text: null, privacy_text: null, brand_name: null, brand_product: null, brand_logo_url: null }
+    return { enabled: false, require_discord: false, tos_text: null, privacy_text: null, brand_name: null, brand_product: null, brand_logo_url: null, preview_token: null }
   }
 
   return {
@@ -61,7 +64,77 @@ export async function get_store_config(account_id: string): Promise<store_config
     brand_name     : row.brand_name || null,
     brand_product  : row.brand_product || null,
     brand_logo_url : row.brand_logo_url || null,
+    preview_token  : row.preview_token || null,
   }
+
+}
+
+// !!! PREVIEW (owner dry run) !!! \\
+
+// - a test purchase mints a REAL key — a rehearsal that skipped the mint would prove nothing. the note - \\
+// - is what lets the owner find and delete those keys afterwards.                                       - \\
+const __test_note_suffix = ' [test]'
+
+/**
+ * @description build the key note for a minted key, tagging it when the order was a test purchase.
+ * @param {string | null} label - the product label snapshotted on the order
+ * @param {boolean} is_test
+ * @returns {string}
+ */
+export function key_note_for(label: string | null, is_test: boolean): string {
+
+  const base = label ?? ''
+  return is_test ? `${base}${__test_note_suffix}` : base
+
+}
+
+// - the buyer page passes the token as a query param so the owner can just open the link; server-to- - \\
+// - server callers may send the header instead.                                                       - \\
+const __preview_param  = 'preview'
+const __preview_header = 'x-store-preview'
+
+/**
+ * @description length-safe constant-time string compare for the preview token.
+ * @param {string} a
+ * @param {string} b
+ * @returns {boolean}
+ */
+function __same_token(a: string, b: string): boolean {
+
+  const ba = Buffer.from(a, 'utf8')
+  const bb = Buffer.from(b, 'utf8')
+  return ba.length === bb.length && timingSafeEqual(ba, bb)
+
+}
+
+/**
+ * @description true when the request carries the account's preview token, which opens the storefront
+ *   while store_config.enabled is still false. only the owner can produce that token.
+ * @param {NextRequest} req
+ * @param {store_config | null} cfg
+ * @returns {boolean}
+ */
+export function is_preview_request(req: NextRequest, cfg: store_config | null): boolean {
+
+  if (!cfg?.preview_token) return false
+  const sent = req.nextUrl.searchParams.get(__preview_param) ?? req.headers.get(__preview_header) ?? ''
+  if (!sent) return false
+  return __same_token(sent, cfg.preview_token)
+
+}
+
+/**
+ * @description resolve whether a public storefront request may proceed: a live store serves everyone, a
+ *   closed one serves only a valid preview token. `preview` is what makes an order a test order.
+ * @param {NextRequest} req
+ * @param {string} account_id
+ * @returns {Promise<{ cfg: store_config | null; open: boolean; preview: boolean }>}
+ */
+export async function resolve_store_access(req: NextRequest, account_id: string): Promise<{ cfg: store_config | null; open: boolean; preview: boolean }> {
+
+  const cfg     = await get_store_config(account_id).catch(() => null)
+  const preview = is_preview_request(req, cfg)
+  return { cfg, open: !!cfg && (cfg.enabled || preview), preview }
 
 }
 

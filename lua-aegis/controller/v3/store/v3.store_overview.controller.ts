@@ -9,6 +9,8 @@ import { store_orders_by_account,
          store_orders_count_by_account }  from '@core/database/dal/store'
 
 // - GET /api/v3/store/overview — the Sales tab. headline counts + the most recent orders for the account. - \\
+// - test orders (preview session / sandbox gateway) are listed but NEVER counted: a rehearsal that adds   - \\
+// - to revenue makes the number worthless.                                                                 - \\
 
 /**
  * @description build the Sales snapshot for the authed account.
@@ -32,25 +34,27 @@ export async function handle_store_overview(req: NextRequest): Promise<NextRespo
   // - the plan's key cap was full. it needs the owner to act, so it must not hide behind 'just waiting'.  - \\
   const [orders, sales, pending, failed] = await Promise.all([
     store_orders_by_account(owner_id, 100).catch(() => []),
-    store_orders_count_by_account(owner_id, ['completed']).catch(() => 0),
-    store_orders_count_by_account(owner_id, ['pending']).catch(() => 0),
-    store_orders_count_by_account(owner_id, ['failed', 'refunded', 'pending_capacity']).catch(() => 0),
+    store_orders_count_by_account(owner_id, ['completed'], false).catch(() => 0),
+    store_orders_count_by_account(owner_id, ['pending'], false).catch(() => 0),
+    store_orders_count_by_account(owner_id, ['failed', 'refunded', 'pending_capacity'], false).catch(() => 0),
   ])
 
+  const test_sales = await store_orders_count_by_account(owner_id, ['completed'], true).catch(() => 0)
+
   const revenue_cents = orders
-    .filter(o => o.status === 'completed' && o.amount_cents)
+    .filter(o => o.status === 'completed' && o.amount_cents && !o.is_test)
     .reduce((sum, o) => sum + (o.amount_cents ?? 0), 0)
 
   // - revenue grouped per currency — a store can sell in IDR and USD at once. - \\
   const revenue_by_currency: Record<string, number> = {}
   for (const o of orders) {
-    if (o.status !== 'completed' || !o.amount_cents) continue
+    if (o.status !== 'completed' || !o.amount_cents || o.is_test) continue
     const ccy = (o.currency ?? 'USD').toUpperCase()
     revenue_by_currency[ccy] = (revenue_by_currency[ccy] ?? 0) + o.amount_cents
   }
 
   return NextResponse.json(models.ok_response({
-    stats : { sales, pending, failed, revenue_cents, revenue_by_currency },
+    stats : { sales, pending, failed, revenue_cents, revenue_by_currency, test_sales },
     orders: orders.map(o => ({
       id              : o.id,
       order_ref       : o.order_ref,      // - so the owner can match a row to a gateway transaction when debugging - \\
@@ -61,6 +65,7 @@ export async function handle_store_overview(req: NextRequest): Promise<NextRespo
       currency        : o.currency,
       status          : o.status,
       source          : o.source,
+      is_test         : o.is_test === true,
       created_at      : o.created_at,
       updated_at      : o.updated_at,
     })),

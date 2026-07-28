@@ -11,12 +11,14 @@ import { script_by_id,
          project_by_id }              from '@core/database/dal/projects'
 import { read_visitor_discord }       from '@/controller/v3/rewards/v3.rewards_oauth.controller'
 import { gen_key, new_token,
-         get_store_config,
+         resolve_store_access,
          insert_minted_key,
+         key_note_for,
          read_gateway_creds,
          gateway_creds_state }        from '@/controller/v3/store/_store_common'
 import { get_gateway, GATEWAY_IDS,
-         is_gateway_id }              from '@/lib/gateways'
+         is_gateway_id,
+         effective_gateway_mode }     from '@/lib/gateways'
 import { store_products_active_by_account,
          store_product_get,
          store_order_create_pending,
@@ -30,11 +32,16 @@ import { store_products_active_by_account,
          store_discount_increment }   from '@core/database/dal/store'
 import type { store_product_row,
               store_discount_row,
-              store_gateway_id }      from '@/models/db'
+              store_gateway_id,
+              store_gateway_mode }    from '@/models/db'
 
 // - PUBLIC storefront endpoints (account-level, no cookie). availability → intent (native gateway) or     - \\
 // - redeem (free code). WE build the charge with the owner's gateway creds, so percent/flat discounts      - \\
 // - reduce the real amount. claim shows the minted key; status powers the post-payment return page.        - \\
+// -                                                                                                        - \\
+// - TEST MODE: a valid ?preview= token opens a store whose owner hasn't published it yet, and any order    - \\
+// - born from a preview session or a sandbox gateway is written with is_test = true so it never counts as  - \\
+// - revenue. the key still mints — that's the whole point of a rehearsal — but its note is labelled.        - \\
 
 interface public_product { id: string; label: string; duration_days: number | null; amount_cents: number; currency: string }
 
@@ -113,6 +120,7 @@ async function __mint_now(p: {
   account_id: string; project_id: string; script_id: string; label: string
   duration_days: number | null; discord_id: string | null
   order_ref: string; product_id: string; discount: store_discount_row | null; source: 'checkout' | 'promo'
+  is_test: boolean
 }): Promise<{ key: string; claim_url: string }> {
 
   const base_days   = p.duration_days == null ? null : p.duration_days + (p.discount?.bonus_days ?? 0)
@@ -124,6 +132,7 @@ async function __mint_now(p: {
     account_id: p.account_id, product_id: p.product_id, discount_id: p.discount?.id ?? null, gateway: null,
     script_id: p.script_id, project_id: p.project_id, duration_days: base_days, label: p.label,
     order_ref: p.order_ref, buyer_discord_id: p.discord_id, amount_cents: 0, currency: null, source: p.source,
+    is_test: p.is_test,
   })
 
   await insert_minted_key({
@@ -131,7 +140,7 @@ async function __mint_now(p: {
     project_id: p.project_id,
     script_id : p.script_id,
     key,
-    key_note  : p.label,
+    key_note  : key_note_for(p.label, p.is_test),
     key_expire: base_days ? Math.floor(Date.now() / 1000) + base_days * 86400 : null,
     discord_id: p.discord_id,
   })
@@ -146,7 +155,8 @@ async function __mint_now(p: {
 
 /**
  * @description GET /api/v3/store/s/[account_uuid]/availability — storefront bootstrap: enabled, discord,
- *   capacity, tiers (with real prices), and the enabled gateways buyers can pay with.
+ *   capacity, tiers (with real prices), and the enabled gateways buyers can pay with. a valid preview
+ *   token opens an unpublished store for the owner's dry run.
  * @param {NextRequest} req
  * @param {{ account_uuid: string }} params
  * @returns {Promise<NextResponse>}
@@ -158,9 +168,9 @@ export async function handle_store_availability(req: NextRequest, params: { acco
   const rl         = rate_limit.check_rate_limit(`store_avail:${ip}`, __rl_api_public.window_ms, __rl_api_public.max)
   if (!rl.allowed) return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429 })
 
-  const cfg = await get_store_config(account_id).catch(() => null)
-  if (!cfg || !cfg.enabled) {
-    return NextResponse.json(models.ok_response({ enabled: false, require_discord: false, available: false, products: [], gateways: [] }))
+  const { cfg, open, preview } = await resolve_store_access(req, account_id)
+  if (!cfg || !open) {
+    return NextResponse.json(models.ok_response({ enabled: false, require_discord: false, available: false, products: [], gateways: [], preview: false }))
   }
 
   const [products, capacity, identity, gateways] = await Promise.all([
@@ -170,9 +180,16 @@ export async function handle_store_availability(req: NextRequest, params: { acco
     store_gateways_by_account(account_id).catch(() => []),
   ])
 
+  // - the buyer sees WHICH method is in sandbox, so a test-mode banner can name it instead of shouting - \\
+  // - about the whole store. mode comes from the credentials where the gateway encodes it.             - \\
   const enabled_gateways = gateways
     .filter(g => g.enabled && !!g.credentials && is_gateway_id(g.gateway))
-    .map(g => ({ id: g.gateway, label: get_gateway(g.gateway)!.label, currencies: get_gateway(g.gateway)!.currencies ?? null }))
+    .map(g => ({
+      id        : g.gateway,
+      label     : get_gateway(g.gateway)!.label,
+      currencies: get_gateway(g.gateway)!.currencies ?? null,
+      mode      : effective_gateway_mode(g.gateway, read_gateway_creds(g), g.mode),
+    }))
 
   return NextResponse.json(models.ok_response({
     enabled        : true,
@@ -181,6 +198,7 @@ export async function handle_store_availability(req: NextRequest, params: { acco
     products       : products.map(to_public),
     gateways       : enabled_gateways,
     discord        : { connected: !!identity, username: identity?.username ?? null },
+    preview,
   }))
 
 }
@@ -205,9 +223,9 @@ export async function handle_store_shell(req: NextRequest, params: { account_uui
   const rl         = rate_limit.check_rate_limit(`store_shell:${ip}`, __rl_api_public.window_ms, __rl_api_public.max)
   if (!rl.allowed) return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429 })
 
-  const cfg = await get_store_config(account_id).catch(() => null)
+  const { cfg, open } = await resolve_store_access(req, account_id)
   // - a closed store leaks nothing: same shape, all null. - \\
-  if (!cfg || !cfg.enabled) return NextResponse.json(models.ok_response(__empty_shell))
+  if (!cfg || !open) return NextResponse.json(models.ok_response(__empty_shell))
 
   return NextResponse.json(models.ok_response({
     brand: { name: cfg.brand_name, product: cfg.brand_product, logo_url: cfg.brand_logo_url },
@@ -277,8 +295,8 @@ export async function handle_store_intent(req: NextRequest, params: { account_uu
   if (!is_gateway_id(parsed.data.gateway)) return NextResponse.json(models.err_response('Unknown gateway', 'NOT_FOUND'), { status: 404, headers: hdrs })
   const gateway_id = parsed.data.gateway as store_gateway_id
 
-  const cfg = await get_store_config(account_id).catch(() => null)
-  if (!cfg || !cfg.enabled) return NextResponse.json(models.err_response('Store unavailable', 'STORE_DISABLED'), { status: 400, headers: hdrs })
+  const { cfg, open, preview } = await resolve_store_access(req, account_id)
+  if (!cfg || !open) return NextResponse.json(models.err_response('Store unavailable', 'STORE_DISABLED'), { status: 400, headers: hdrs })
 
   const gw_row = await store_gateway_get(account_id, gateway_id).catch(() => null)
   const creds  = gw_row && gw_row.enabled ? read_gateway_creds(gw_row) : null
@@ -292,6 +310,11 @@ export async function handle_store_intent(req: NextRequest, params: { account_uu
     }
     return NextResponse.json(models.err_response('Payment method unavailable', 'GATEWAY_UNAVAILABLE'), { status: 400, headers: hdrs })
   }
+
+  // - a purchase is a TEST when the owner is rehearsing a closed store, or when the money would land in - \\
+  // - a sandbox account. either way it must not be counted as revenue.                                   - \\
+  const gw_mode: store_gateway_mode = effective_gateway_mode(gateway_id, creds, gw_row!.mode)
+  const is_test                     = preview || gw_mode === 'sandbox'
 
   const product = await store_product_get(parsed.data.product_id, account_id).catch(() => null)
   if (!product || !product.active) return NextResponse.json(models.err_response('Product unavailable', 'NOT_FOUND'), { status: 404, headers: hdrs })
@@ -339,8 +362,8 @@ export async function handle_store_intent(req: NextRequest, params: { account_uu
       }
     }
     try {
-      const { claim_url } = await __mint_now({ account_id, project_id: target.project_id, script_id: target.script_id, label: product.label, duration_days: product.duration_days, discord_id: cfg.require_discord ? buyer_discord_id : null, order_ref, product_id: product.id, discount, source: 'checkout' })
-      return NextResponse.json(models.ok_response({ redirect_url: claim_url, minted: true }), { headers: hdrs })
+      const { claim_url } = await __mint_now({ account_id, project_id: target.project_id, script_id: target.script_id, label: product.label, duration_days: product.duration_days, discord_id: cfg.require_discord ? buyer_discord_id : null, order_ref, product_id: product.id, discount, source: 'checkout', is_test })
+      return NextResponse.json(models.ok_response({ redirect_url: claim_url, minted: true, test: is_test }), { headers: hdrs })
     } catch {
       await plan_enforcement.release_keys(account_id, 1)
       return NextResponse.json(models.err_response('Failed to issue key', 'INTERNAL'), { status: 500, headers: hdrs })
@@ -354,6 +377,7 @@ export async function handle_store_intent(req: NextRequest, params: { account_uu
       script_id: target.script_id, project_id: target.project_id,
       duration_days: product.duration_days == null ? null : product.duration_days + (discount?.bonus_days ?? 0),
       label: product.label, order_ref, buyer_discord_id, amount_cents: amount, currency: product.currency, source: 'checkout',
+      is_test,
     })
   } catch (e) {
     console.log('[ - STORE INTENT - ] order insert failed:', (e as Error).message)
@@ -361,7 +385,9 @@ export async function handle_store_intent(req: NextRequest, params: { account_uu
   }
 
   try {
-    const { redirect_url, external_ref } = await get_gateway(gateway_id)!.create_checkout(creds, gw_row!.mode, {
+    // - the API host follows the CREDENTIALS, not the label: a sandbox key sent to a production host - \\
+    // - just 401s, which the owner would read as "our checkout is broken".                            - \\
+    const { redirect_url, external_ref } = await get_gateway(gateway_id)!.create_checkout(creds, gw_mode, {
       order_ref, amount_cents: amount, currency: product.currency, label: product.label,
       return_url : `${app_url()}/store/${account_id}/return?ref=${order_ref}`,
       cancel_url : `${app_url()}/store/${account_id}`,
@@ -369,7 +395,7 @@ export async function handle_store_intent(req: NextRequest, params: { account_uu
       buyer_ip   : ip,
     })
     await store_order_set_external_ref(account_id, order_ref, external_ref).catch(() => {})
-    return NextResponse.json(models.ok_response({ redirect_url }), { headers: hdrs })
+    return NextResponse.json(models.ok_response({ redirect_url, test: is_test }), { headers: hdrs })
   } catch (e) {
     console.log('[ - STORE INTENT - ] gateway create failed:', (e as Error).message, '| gw:', gateway_id)
     return NextResponse.json(models.err_response('Could not start checkout — try another method', 'GATEWAY_ERROR'), { status: 502, headers: hdrs })
@@ -400,8 +426,8 @@ export async function handle_store_redeem(req: NextRequest, params: { account_uu
   const parsed = __redeem_schema.safeParse(body)
   if (!parsed.success) return NextResponse.json(models.err_response(parsed.error.issues[0].message, 'VALIDATION'), { status: 422, headers: hdrs })
 
-  const cfg = await get_store_config(account_id).catch(() => null)
-  if (!cfg || !cfg.enabled) return NextResponse.json(models.err_response('Store unavailable', 'STORE_DISABLED'), { status: 400, headers: hdrs })
+  const { cfg, open, preview } = await resolve_store_access(req, account_id)
+  if (!cfg || !open) return NextResponse.json(models.err_response('Store unavailable', 'STORE_DISABLED'), { status: 400, headers: hdrs })
 
   const discount = await __valid_discount(account_id, parsed.data.code)
   if (!discount || discount.kind !== 'free') return NextResponse.json(models.err_response('Invalid or expired code', 'INVALID_CODE'), { status: 404, headers: hdrs })
@@ -430,9 +456,9 @@ export async function handle_store_redeem(req: NextRequest, params: { account_uu
   }
 
   try {
-    const { key, claim_url } = await __mint_now({ account_id, project_id: target.project_id, script_id: target.script_id, label: product.label, duration_days: product.duration_days, discord_id: cfg.require_discord ? buyer_discord_id : null, order_ref: new_token() + new_token(), product_id: product.id, discount, source: 'promo' })
-    audit.audit_log({ event: 'store.sale', metadata: { account_id, source: 'promo', code: discount.code } })
-    return NextResponse.json(models.ok_response({ key, claim_url, status: 'completed' }), { headers: hdrs })
+    const { key, claim_url } = await __mint_now({ account_id, project_id: target.project_id, script_id: target.script_id, label: product.label, duration_days: product.duration_days, discord_id: cfg.require_discord ? buyer_discord_id : null, order_ref: new_token() + new_token(), product_id: product.id, discount, source: 'promo', is_test: preview })
+    audit.audit_log({ event: 'store.sale', metadata: { account_id, source: 'promo', code: discount.code, is_test: preview } })
+    return NextResponse.json(models.ok_response({ key, claim_url, status: 'completed', test: preview }), { headers: hdrs })
   } catch (e) {
     await plan_enforcement.release_keys(account_id, 1)
     console.log('[ - STORE REDEEM - ] mint failed:', (e as Error).message)
@@ -469,6 +495,7 @@ export async function handle_store_status(req: NextRequest, params: { account_uu
   return NextResponse.json(models.ok_response({
     status   : order.status,
     claim_url: order.status === 'completed' && order.claim_token ? claim_url_for(order.claim_token) : null,
+    test     : order.is_test === true,
   }))
 
 }
@@ -492,7 +519,7 @@ export async function handle_store_claim(req: NextRequest, params: { claim_token
     return NextResponse.json(models.err_response('Claim not found', 'NOT_FOUND'), { status: 404 })
   }
 
-  return NextResponse.json(models.ok_response({ key: order.minted_key, status: order.status }))
+  return NextResponse.json(models.ok_response({ key: order.minted_key, status: order.status, test: order.is_test === true }))
 
 }
 

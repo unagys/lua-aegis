@@ -4,14 +4,16 @@ import * as middleware                    from '@core/security/requestGuard'
 import * as models                        from '@/models'
 import * as env                           from '@/lib/env'
 import { encrypt_secret }                 from '@core/crypto/secret_cipher'
-import { read_gateway_creds,
+import { new_token,
+         read_gateway_creds,
          gateway_creds_state }            from '@/controller/v3/store/_store_common'
 import { require_account_scope_permission } from '@core/security/workspace_access'
 import { workspace_error_response }       from '@/controller/v3/workspaces/v3.workspace_helpers'
 import { projects_by_owner,
          project_by_id }                  from '@core/database/dal/projects'
 import { get_gateway, GATEWAY_IDS,
-         is_gateway_id }                  from '@/lib/gateways'
+         is_gateway_id,
+         effective_gateway_mode }         from '@/lib/gateways'
 import { store_config_get,
          store_config_upsert,
          store_gateways_by_account,
@@ -28,13 +30,17 @@ import { store_config_get,
          store_discount_update,
          store_discount_delete }          from '@core/database/dal/store'
 import type { store_gateway_id,
-              store_gateway_row }         from '@/models/db'
+              store_gateway_row,
+              store_gateway_mode }        from '@/models/db'
 
 // - OWNER storefront management (cookie + CSRF via middleware; account-scope enforced here). config in    - \\
 // - store_config; gateway creds (encrypted) in store_gateways; tiers in store_products; codes in           - \\
 // - store_discounts. secrets are NEVER returned — only connected/enabled flags.                            - \\
 
 function __store_url(account_id: string): string { return `${env.env.app_url.replace(/\/+$/, '')}/store/${account_id}` }
+// - the preview link is the store link plus the token: one URL the owner can open, share with a - \\
+// - teammate, or paste into a phone.                                                             - \\
+function __preview_url(account_id: string, token: string): string { return `${__store_url(account_id)}?preview=${token}` }
 // - webhooks are server-to-server: point them at the api host (apex host-routing 404s most /api/v3/*). - \\
 function __webhook_url(account_id: string, gateway: string): string { return `${env.env.api_url.replace(/\/+$/, '')}/api/v3/store/s/${account_id}/webhook/${gateway}` }
 
@@ -88,33 +94,85 @@ export async function handle_store_manage_get(req: NextRequest): Promise<NextRes
     // - "connected" used to mean "a ciphertext exists", which reported a healthy gateway even when the - \\
     // - blob could not be decrypted. surface the readable state so the owner is told to reconnect.     - \\
     const creds_state = gateway_creds_state(row)
+    // - the stored mode is a label the owner picked; for key-prefixed gateways the credentials are the - \\
+    // - truth. showing both lets the UI say "you saved this as Live but that's a test key".             - \\
+    const stored_mode: store_gateway_mode = row?.mode ?? 'sandbox'
+    const eff_mode                        = row ? effective_gateway_mode(id, read_gateway_creds(row), stored_mode) : stored_mode
     return {
       id,
-      label      : g.label,
-      fields     : g.required_fields,
-      connected  : !!row?.credentials,
+      label         : g.label,
+      fields        : g.required_fields,
+      connected     : !!row?.credentials,
       creds_state,
-      enabled    : row?.enabled === true,
-      mode       : row?.mode ?? 'sandbox',
-      webhook_url: __webhook_url(owner_id, id),
+      enabled       : row?.enabled === true,
+      mode          : stored_mode,
+      effective_mode: eff_mode,
+      mode_mismatch : creds_state === 'ok' && eff_mode !== stored_mode,
+      webhook_url   : __webhook_url(owner_id, id),
     }
   })
 
   // - tiers sell a project. script_count lets the UI warn about a project that cannot mint yet. - \\
   const project_view = projects.map(p => ({ id: p.id, name: p.name, script_count: (p.scripts ?? []).length }))
 
+  // - a published store whose every usable payment method is sandbox takes buyers to a checkout that   - \\
+  // - never moves real money. it stays a WARNING, not a block: a store can legitimately be live while   - \\
+  // - the owner finishes a sandbox rehearsal on the side.                                               - \\
+  const usable       = gateway_view.filter(g => g.enabled && g.creds_state === 'ok')
+  const live_sandbox = config?.enabled === true && usable.length > 0 && usable.every(g => g.effective_mode === 'sandbox')
+
   return NextResponse.json(models.ok_response({
-    enabled        : config?.enabled === true,
-    require_discord: config?.require_discord === true,
-    tos_text       : config?.tos_text ?? '',
-    privacy_text   : config?.privacy_text ?? '',
-    brand_name     : config?.brand_name ?? '',
-    brand_product  : config?.brand_product ?? '',
-    brand_logo_url : config?.brand_logo_url ?? null,
-    store_url      : __store_url(owner_id),
-    gateways       : gateway_view,
-    projects       : project_view,
+    enabled          : config?.enabled === true,
+    require_discord  : config?.require_discord === true,
+    tos_text         : config?.tos_text ?? '',
+    privacy_text     : config?.privacy_text ?? '',
+    brand_name       : config?.brand_name ?? '',
+    brand_product    : config?.brand_product ?? '',
+    brand_logo_url   : config?.brand_logo_url ?? null,
+    store_url        : __store_url(owner_id),
+    preview_url      : config?.preview_token ? __preview_url(owner_id, config.preview_token) : null,
+    live_with_sandbox: live_sandbox,
+    gateways         : gateway_view,
+    projects         : project_view,
   }))
+
+}
+
+// !!! PREVIEW LINK (test mode) !!! \\
+
+/**
+ * @description POST /api/v3/store/manage/preview — mint (or rotate) the owner's preview token. the link
+ *   opens the storefront while "Store live" is still off, so the owner can walk the real checkout before
+ *   any buyer can. every order placed through it is written as a test order.
+ * @param {NextRequest} req
+ * @returns {Promise<NextResponse>}
+ */
+export async function handle_store_preview_post(req: NextRequest): Promise<NextResponse> {
+
+  let owner_id: string
+  try { owner_id = await __authorize(req) } catch (error) { return workspace_error_response(error) }
+
+  const token = new_token() + new_token()
+  await store_config_upsert(owner_id, { preview_token: token })
+
+  return NextResponse.json(models.ok_response({ preview_url: __preview_url(owner_id, token) }))
+
+}
+
+/**
+ * @description DELETE /api/v3/store/manage/preview — revoke the preview link. anyone still holding the
+ *   old URL falls back to whatever the store's public state is.
+ * @param {NextRequest} req
+ * @returns {Promise<NextResponse>}
+ */
+export async function handle_store_preview_delete(req: NextRequest): Promise<NextResponse> {
+
+  let owner_id: string
+  try { owner_id = await __authorize(req) } catch (error) { return workspace_error_response(error) }
+
+  await store_config_upsert(owner_id, { preview_token: null })
+
+  return NextResponse.json(models.msg_response('Preview link revoked'))
 
 }
 
