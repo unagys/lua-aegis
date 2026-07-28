@@ -1,0 +1,10 @@
+/* - button: project overrides on top of @heroui/styles. heroui ships its button rules inside    - */
+/* - layer(components), so these unlayered rules win without needing extra specificity.          - */
+
+/* - heroui paints the `secondary` variant label + icons with --color-accent-soft-foreground     - */
+/* - (the blue accent). we keep the neutral surface fill but render the content in the plain     - */
+/* - foreground token, so it reads white on dark and near-black on light like every other        - */
+/* - neutral control. accent stays reserved for links, toggles and focus rings.                  - */
+.button--secondary {
+  --button-fg: var(--color-default-foreground);
+}

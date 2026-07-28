@@ -22,6 +22,7 @@
 @import "./styles/docs.style.css";
 @import "./styles/console.style.css";
 @import "./styles/overlays.style.css";
+@import "./styles/button.style.css";
 
 /* - ad-reward manual theme: class-ONLY dark variant (no prefers-color-scheme fallback). the stock - */
 /* - `dark:` also matches @media(prefers-color-scheme:dark), so on a dark-OS machine an explicit     - */
