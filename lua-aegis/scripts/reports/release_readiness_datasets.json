@@ -1,0 +1,274 @@
+{
+  "queries": {
+    "headline": "\nselect\n  (select sum(assertions_passed) from selftest_suite)                        as assertions_passed,\n  (select sum(assertions_failed) from selftest_suite)                        as assertions_failed,\n  (select count(*) from selftest_suite)                                      as suites_run,\n  (select value from measurement where metric = 'typescript_errors')         as typescript_errors,\n  (select count(*) from blocker where status = 'Resolved')                   as blockers_resolved,\n  (select count(*) from blocker)                                             as blockers_total,\n  (select count(*) from blocker where status = 'Partly closed')              as blockers_partly_closed,\n  (select count(*) from blocker where status = 'Open')                       as blockers_open,\n  (select value from measurement where metric = 'systems_deployed')          as systems_deployed,\n  (select value from measurement where metric = 'systems_total')             as systems_total,\n  (select value from measurement where metric = 'store_orders_completed')    as store_orders_completed\n",
+    "selftest_results": "\nselect\n  suite,\n  system,\n  script,\n  assertions_passed,\n  assertions_failed,\n  round(assertions_passed * 1.0 / (assertions_passed + assertions_failed), 4) as pass_rate,\n  scenarios_covered\nfrom selftest_suite\norder by assertions_passed desc, suite\n",
+    "gate_summary": "\nselect\n  state,\n  count(*)                                                            as gates,\n  round(count(*) * 1.0 / (select count(*) from release_gate), 4)      as share,\n  max(state_rank)                                                     as state_rank\nfrom release_gate\ngroup by state\norder by gates desc, state\n",
+    "blocker_status_mix": "\nselect\n  area.area                                                as area,\n  status.status                                            as status,\n  count(blocker.blocker)                                   as blockers\nfrom (select distinct area from blocker) as area\ncross join (select distinct status from blocker) as status\nleft join blocker\n  on blocker.area = area.area and blocker.status = status.status\ngroup by area.area, status.status\norder by area.area, status.status\n",
+    "release_gates": "\nselect gate, system, state, state_rank, evidence\nfrom release_gate\norder by state_rank desc, gate\n",
+    "blocker_register": "\nselect blocker, title, area, status, severity_rank, blocks_release, next_action\nfrom blocker\norder by severity_rank desc, blocker\n"
+  },
+  "datasets": {
+    "headline": [
+      {
+        "assertions_passed": 81,
+        "assertions_failed": 0,
+        "suites_run": 3,
+        "typescript_errors": 0,
+        "blockers_resolved": 4,
+        "blockers_total": 7,
+        "blockers_partly_closed": 1,
+        "blockers_open": 2,
+        "systems_deployed": 0,
+        "systems_total": 2,
+        "store_orders_completed": 1
+      }
+    ],
+    "selftest_results": [
+      {
+        "suite": "Invite rewards and payouts",
+        "system": "Invite Rewards",
+        "script": "scripts/__invite_deep_selftest.ts",
+        "assertions_passed": 37,
+        "assertions_failed": 0,
+        "pass_rate": 1.0,
+        "scenarios_covered": "Tier resolution, claim eligibility, duplicate and self-invite guards, payout ledger arithmetic, settlement path"
+      },
+      {
+        "suite": "Storefront checkout and gateways",
+        "system": "Storefront",
+        "script": "scripts/__store_deep_selftest.ts",
+        "assertions_passed": 36,
+        "assertions_failed": 0,
+        "pass_rate": 1.0,
+        "scenarios_covered": "Five gateways, forged signatures, double-mint race, capacity park and release, amount tampering, refund revoke, Tebex validation handshake"
+      },
+      {
+        "suite": "Stripe API contract",
+        "system": "Storefront",
+        "script": "scripts/__stripe_spec_verify.ts",
+        "assertions_passed": 8,
+        "assertions_failed": 0,
+        "pass_rate": 1.0,
+        "scenarios_covered": "Credential validation, webhook endpoint list create and delete, event name validity, checkout session creation, all against Stripe's official OpenAPI spec"
+      }
+    ],
+    "gate_summary": [
+      {
+        "state": "Pass",
+        "gates": 9,
+        "share": 0.75,
+        "state_rank": 1
+      },
+      {
+        "state": "Blocked",
+        "gates": 2,
+        "share": 0.1667,
+        "state_rank": 3
+      },
+      {
+        "state": "Unverified",
+        "gates": 1,
+        "share": 0.0833,
+        "state_rank": 2
+      }
+    ],
+    "blocker_status_mix": [
+      {
+        "area": "Production data",
+        "status": "Open",
+        "blockers": 1
+      },
+      {
+        "area": "Production data",
+        "status": "Partly closed",
+        "blockers": 0
+      },
+      {
+        "area": "Production data",
+        "status": "Resolved",
+        "blockers": 0
+      },
+      {
+        "area": "Release process",
+        "status": "Open",
+        "blockers": 1
+      },
+      {
+        "area": "Release process",
+        "status": "Partly closed",
+        "blockers": 0
+      },
+      {
+        "area": "Release process",
+        "status": "Resolved",
+        "blockers": 0
+      },
+      {
+        "area": "Storefront",
+        "status": "Open",
+        "blockers": 0
+      },
+      {
+        "area": "Storefront",
+        "status": "Partly closed",
+        "blockers": 1
+      },
+      {
+        "area": "Storefront",
+        "status": "Resolved",
+        "blockers": 4
+      }
+    ],
+    "release_gates": [
+      {
+        "gate": "Demo seed data removed from production",
+        "system": "Both",
+        "state": "Blocked",
+        "state_rank": 3,
+        "evidence": "Demo Discord identifiers in the 9000000000000001xx range are still present"
+      },
+      {
+        "gate": "Feature code tracked and deployable",
+        "system": "Both",
+        "state": "Blocked",
+        "state_rank": 3,
+        "evidence": "92 untracked paths; the deploy pipeline runs git reset --hard, so the code never ships"
+      },
+      {
+        "gate": "Stripe webhook auto-registration verified",
+        "system": "Storefront",
+        "state": "Unverified",
+        "state_rank": 2,
+        "evidence": "Request shapes pass Stripe's official OpenAPI spec via stripe-mock, but never run against a real Stripe account behind the WAF"
+      },
+      {
+        "gate": "A real sandbox payment completed end to end",
+        "system": "Storefront",
+        "state": "Pass",
+        "state_rank": 1,
+        "evidence": "PayPal sandbox order 73V271021F305981B: approved, captured, webhook verified, key minted, claim page served"
+      },
+      {
+        "gate": "Controller deep self-tests green",
+        "system": "Both",
+        "state": "Pass",
+        "state_rank": 1,
+        "evidence": "81 of 81 assertions passed across the three suites"
+      },
+      {
+        "gate": "Gateway credential failure is observable",
+        "system": "Storefront",
+        "state": "Pass",
+        "state_rank": 1,
+        "evidence": "Checkout returns 503 GATEWAY_CREDENTIALS_UNREADABLE; payments page shows Needs reconnect"
+      },
+      {
+        "gate": "PayPal webhook auto-registration verified",
+        "system": "Storefront",
+        "state": "Pass",
+        "state_rank": 1,
+        "evidence": "register_webhook created webhook 8CX47223JW380372P against the live PayPal sandbox API"
+      },
+      {
+        "gate": "Secret master key configured",
+        "system": "Storefront",
+        "state": "Pass",
+        "state_rank": 1,
+        "evidence": "/system/health reports secrets=true; all three stored gateway credential rows decrypt to state=ok"
+      },
+      {
+        "gate": "Seller legal disclosure present",
+        "system": "Storefront",
+        "state": "Pass",
+        "state_rank": 1,
+        "evidence": "Buyer store renders the platform-terms fallback note"
+      },
+      {
+        "gate": "Storefront product schema migrated",
+        "system": "Storefront",
+        "state": "Pass",
+        "state_rank": 1,
+        "evidence": "Migration 128_store_products_project applied to production; all three tiers render their project"
+      },
+      {
+        "gate": "TypeScript project check clean",
+        "system": "Both",
+        "state": "Pass",
+        "state_rank": 1,
+        "evidence": "npx tsc --noEmit -p tsconfig.json exited 0 after the fixes"
+      },
+      {
+        "gate": "Webhook refuses to mint on a declined card",
+        "system": "Storefront",
+        "state": "Pass",
+        "state_rank": 1,
+        "evidence": "Card 4111111111111111 returned INSTRUMENT_DECLINED; the webhook landed 200 and left the order pending with no key"
+      }
+    ],
+    "blocker_register": [
+      {
+        "blocker": "B2",
+        "title": "Feature code untracked while deploy resets the tree",
+        "area": "Release process",
+        "status": "Open",
+        "severity_rank": 5,
+        "blocks_release": "Yes",
+        "next_action": "Owner decides what to commit; nothing was committed or pushed during this assessment"
+      },
+      {
+        "blocker": "B3",
+        "title": "No payment has ever completed",
+        "area": "Storefront",
+        "status": "Resolved",
+        "severity_rank": 5,
+        "blocks_release": "No longer",
+        "next_action": "None - a real PayPal sandbox payment completed and minted a key"
+      },
+      {
+        "blocker": "B4",
+        "title": "Demo seed data present in the production database",
+        "area": "Production data",
+        "status": "Open",
+        "severity_rank": 4,
+        "blocks_release": "Yes",
+        "next_action": "Explicit approval needed - the teardown is destructive and would remove the evidence tenant"
+      },
+      {
+        "blocker": "B6",
+        "title": "Stripe webhook auto-registration unverified behind the WAF",
+        "area": "Storefront",
+        "status": "Partly closed",
+        "severity_rank": 4,
+        "blocks_release": "Yes",
+        "next_action": "PayPal half proven live; Stripe needs a real test key and a WAF check on the callback route"
+      },
+      {
+        "blocker": "B7",
+        "title": "Secret master key was absent so gateways could not decrypt",
+        "area": "Storefront",
+        "status": "Resolved",
+        "severity_rank": 4,
+        "blocks_release": "No longer",
+        "next_action": "None - the master key is configured and every stored gateway row decrypts"
+      },
+      {
+        "blocker": "B1",
+        "title": "Storefront products missing their project link",
+        "area": "Storefront",
+        "status": "Resolved",
+        "severity_rank": 3,
+        "blocks_release": "No longer",
+        "next_action": "None - migration applied and re-verified in the browser"
+      },
+      {
+        "blocker": "B5",
+        "title": "Seller store showed platform legal terms as the seller's own",
+        "area": "Storefront",
+        "status": "Resolved",
+        "severity_rank": 3,
+        "blocks_release": "No longer",
+        "next_action": "None - disclosure note added and captured in the report"
+      }
+    ]
+  }
+}
