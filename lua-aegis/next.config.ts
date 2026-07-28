@@ -191,6 +191,9 @@ const config: NextConfig = {
       beforeFiles: [
         ...__encoded_asset_rewrites,
         ...(__is_dev ? [{ source: '/_s/static/:path*', destination: '/_next/static/:path*' }] : []),
+        // - same reason as /_s/static above: /_s/image is the deploy-time rename of /_next/image, so - \\
+        // - dev has no such route and every next/image URL 404s locally. dev-only.                    - \\
+        ...(__is_dev ? [{ source: '/_s/image', destination: '/_next/image' }] : []),
       ],
     }
 

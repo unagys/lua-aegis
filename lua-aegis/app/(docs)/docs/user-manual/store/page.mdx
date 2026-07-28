@@ -14,7 +14,7 @@ Your storefront lives at a stable URL tied to your account:
 https://luaegis.net/store/<your_account_uuid>
 ```
 
-Everything below is configured under **Marketplace** in the dashboard sidebar.
+Everything below is configured under **Marketplace** in the dashboard sidebar. A first-time setup takes about ten minutes, and you can walk your own checkout before a single buyer sees the page.
 
 ## How a sale works
 
@@ -30,38 +30,149 @@ The key is minted server-side against the script you attached to the product, so
   Checkouts are built with **your** gateway credentials, so the buyer pays you directly. We only build the charge, listen for the webhook, and mint the key.
 </Info>
 
-## Turning the store on
+## Set your store up
 
-Open **Marketplace → Storefront**. The store is off until you enable it, and a disabled store returns an empty page to visitors rather than an error — nothing leaks about your account.
+Work through these in order. Each step is a separate page under **Marketplace → Storefront** in the sidebar, except the last two which live on their own top-level pages.
 
-Two switches matter here:
+<Steps>
 
-| Setting | What it does |
-|---|---|
-| **Enabled** | Master switch. Off means the storefront, checkout, and promo redemption are all closed. |
-| **Require Discord** | Buyers must connect Discord before paying. The minted key is bound to their Discord ID automatically. |
+  <Step
+    title     ="Turn the store on"
+    image     ="/assets/docs/_usermanual/store/01-switches.png"
+    imageWidth={888}
+    imageHeight={184}
+    imageAlt  ="Storefront settings card with the Store live switch on and Require Discord off"
+  >
+    Open **Marketplace → Storefront**. The store ships switched off, and a disabled store returns an empty page to visitors rather than an error — nothing leaks about your account.
 
-Turn **Require Discord** on if your product is Discord-gated. It saves you the redeem step later, because the key already knows who owns it.
+    - **Store live** — master switch. Off means the storefront, checkout, and promo redemption are all closed.
+    - **Require Discord** — buyers connect Discord before paying, and the minted key is bound to their Discord ID automatically.
 
-## Branding
+    Turn **Require Discord** on if your product is Discord-gated. It saves you the redeem step later, because the key already knows who owns it.
 
-**Marketplace → Storefront → Branding** controls the identity shown on the checkout page: your store name, the product name underneath it, and your logo.
+    You do not have to flip **Store live** on yet. The preview link in step 7 opens your storefront while it is still switched off.
+  </Step>
 
-Logo uploads are checked by reading the file's actual bytes, not the name or the declared type. PNG, JPEG, WebP, and GIF are accepted up to 512 KB. SVG is rejected on purpose — it can carry scripts.
+  <Step
+    title     ="Brand the checkout page"
+    image     ="/assets/docs/_usermanual/store/02-branding.png"
+    imageWidth={888}
+    imageHeight={383}
+    imageAlt  ="Branding form with an Upload logo button, Store name field, and What you sell field"
+  >
+    **Storefront → Branding** controls the lockup shown at the top of your checkout page: your store name, the product line underneath it, and your logo.
 
-If you set a name but no logo, the page falls back to a neutral gradient avatar. If you set nothing at all, the checkout renders without a lockup.
+    Logo uploads are checked by reading the file's actual bytes, not the filename or the declared type. PNG, JPEG, WebP, and GIF are accepted up to 512 KB. SVG is rejected on purpose — it can carry scripts.
 
-## Terms and privacy
+    Set a name but no logo and the page falls back to a neutral gradient avatar. Leave both blank and the checkout renders with the Lua Aegis lockup instead.
+  </Step>
 
-**Marketplace → Storefront → Legal** is where you write your own Terms of Service and Privacy Policy. Buyers open them as a slide-out panel from the checkout page.
+  <Step
+    title     ="Write your terms and privacy copy"
+    image     ="/assets/docs/_usermanual/store/05-legal.png"
+    imageWidth={888}
+    imageHeight={557}
+    imageAlt  ="Legal page with empty Terms of Service and Privacy Policy text areas, each labelled as falling back to the Lua Aegis document"
+  >
+    **Storefront → Legal** is where you write your own Terms of Service and Privacy Policy. Buyers open them as a slide-out panel from the checkout page.
 
-The copy is stored and rendered as plain text. Links and markup are never rendered, which keeps your checkout page from becoming a phishing vector if an account is ever compromised.
+    The copy is stored and rendered as plain text. Links and markup are never rendered, which keeps your checkout page from becoming a phishing vector if an account is ever compromised.
 
-Leave either field blank and the page links to the platform's own terms instead.
+    Each field shows **Empty — uses the Lua Aegis document** while it is blank, and the storefront links to the platform document instead. Buyers are told the seller has not published their own.
+  </Step>
 
-## Payment gateways
+  <Step
+    title     ="Connect a payment gateway"
+    image     ="/assets/docs/_usermanual/store/06-gateways.png"
+    imageWidth={920}
+    imageHeight={403}
+    imageAlt  ="Payment methods list showing PayPal, Stripe, and Midtrans connected in sandbox, with Xendit and Tebex not connected"
+  >
+    **Storefront → Payments** lists every supported gateway. Connect as many as you like — each enabled one becomes a payment option at checkout.
 
-**Marketplace → Storefront → Payments** is where you connect the gateways buyers can pay with. Connect as many as you like — every enabled gateway shows up as a payment option at checkout.
+    The green badge tells you the environment the gateway is actually running in, read from the credentials themselves. An `sk_test_` key reads as **Sandbox** no matter which way you set the switch, and a mismatch is called out next to the badge.
+  </Step>
+
+  <Step
+    title     ="Paste the credentials"
+    image     ="/assets/docs/_usermanual/store/07-connect-modal.png"
+    imageWidth={520}
+    imageHeight={365}
+    imageAlt  ="Connect Xendit dialog with Secret API key, Webhook verification token, and a Live mode switch labelled off equals sandbox"
+  >
+    Click **Connect** — or **Edit** on a gateway you already use — and paste the keys from that provider's dashboard. Keys are encrypted at rest and never shown back to you in full.
+
+    Leave **Live mode** off for your first pass. Off means sandbox or test, which is exactly what you want until you have watched one purchase run end to end.
+
+    Webhooks are registered for you on save. There is nothing to copy into the gateway dashboard except the Xendit verification token, which that provider only shows on its own Settings → Webhooks page.
+  </Step>
+
+  <Step
+    title     ="Create your tiers"
+    image     ="/assets/docs/_usermanual/store/09-add-tier.png"
+    imageWidth={560}
+    imageHeight={373}
+    imageAlt  ="Add tier dialog with Tier name, Project, Duration, Price, currency, and an Active switch"
+  >
+    **Marketplace → Products**, then **Add tier**. A tier is one script plus one price plus one duration.
+
+    Leave **Duration** blank for a permanent key. Set the currency to something at least one connected gateway supports — a mismatch is rejected at checkout with `GATEWAY_CURRENCY` rather than failing on the payment page.
+
+    Repeat until every plan you sell has a row.
+  </Step>
+
+  <Step
+    title     ="Walk your own checkout first"
+    image     ="/assets/docs/_usermanual/store/03-test-mode.png"
+    imageWidth={888}
+    imageHeight={255}
+    imageAlt  ="Test mode card explaining the preview link, with a warning that the store is live while every payment method is in sandbox"
+  >
+    Back on **Storefront**, the **Test mode** card is the rehearsal room. Click **Create preview link** and you get a private URL that opens your storefront even while **Store live** is still off.
+
+    Buy one of your own tiers through it with a sandbox gateway. You want to see the key land in the right project with the right expiry before a real buyer does.
+
+    The card also warns you when your store is live but every enabled gateway is still in sandbox — that combination takes real buyers to a checkout that moves no money.
+  </Step>
+
+  <Step
+    title     ="Share the link"
+    image     ="/assets/docs/_usermanual/store/04-store-url.png"
+    imageWidth={856}
+    imageHeight={90}
+    imageAlt  ="Store page card showing the public storefront URL with a copy button"
+  >
+    The **Store page** card at the bottom holds your public URL. Copy it and put it wherever your buyers are.
+
+    Switch each gateway to live mode first, and buy one real key yourself before you post the link anywhere public.
+  </Step>
+
+</Steps>
+
+## Test mode
+
+Test mode is not a separate switch you flip. Two things put an order into it, and either one is enough:
+
+- The buyer arrived through your **preview link**.
+- The gateway they paid with is running on **sandbox credentials**.
+
+Buyers are never left guessing. A sandbox checkout carries a banner naming the gateway, and it updates as they switch payment methods.
+
+<Screenshot
+  src   ="/assets/docs/_usermanual/store/13-buyer-banner.png"
+  alt   ="Sky-blue banner on the storefront reading Test mode, PayPal is running in sandbox, no real payment is taken"
+  width ={424}
+  height={200}
+  caption="The same banner appears on the claim page, so a test key is never mistaken for a sold one."
+/>
+
+A test order behaves like any other order — the key is really minted, the webhook is really verified — with one difference: it is excluded from your revenue total and from the Paid, Pending, and Issues counters. It carries a **Test** badge in Sales, and the key note gets a `[test]` suffix so it is obvious in your key list too.
+
+<Warning title="A preview link is a real URL">
+  Anyone holding the link can open your storefront while it is switched off. Treat it like a password, and click **Revoke** on the Test mode card when you are done rehearsing. **Regenerate** replaces the old link with a new one.
+</Warning>
+
+## Payment gateway reference
 
 | Gateway | Currencies | Webhook setup |
 |---|---|---|
@@ -71,15 +182,25 @@ Leave either field blank and the page links to the platform's own terms instead.
 | Xendit | Multi-currency | Callback URL registers automatically; paste the verification token from your Xendit dashboard. |
 | Tebex | Multi-currency | Endpoint validation handshake is answered automatically on connect. |
 
-Each gateway has a **mode** switch: `sandbox` for testing, `live` for real money. Run at least one sandbox purchase end to end before you flip a gateway live.
+Each gateway has a **Live mode** switch: off is sandbox or test, on is real money. Run at least one sandbox purchase end to end before you turn it on.
+
+The switch is a label, not the truth. What decides the real environment is the key you pasted — `sk_test_`, `xnd_development_`, and `SB-Mid-server-` are sandbox credentials whatever the switch says, and the payments list tells you when the two disagree.
 
 <Warning title="Currency has to match">
-  A product priced in a currency the gateway doesn't support is rejected at checkout with `GATEWAY_CURRENCY` rather than failing at the payment page. Midtrans is the common trip-up: it only handles IDR.
+  A product priced in a currency the gateway doesn't support is rejected at checkout with `GATEWAY_CURRENCY` rather than failing at the payment page. Midtrans is the common trip-up: it only handles IDR, and it will not take a price with decimals.
 </Warning>
 
 ## Products
 
 **Marketplace → Products** holds the tiers buyers can choose from. A product is a script plus a price plus a duration.
+
+<Screenshot
+  src   ="/assets/docs/_usermanual/store/08-products.png"
+  alt   ="Products table listing five tiers with project, price, duration, and live status"
+  width ={884}
+  height={361}
+  caption="Every row here becomes one selectable option on your storefront."
+/>
 
 | Field | Meaning |
 |---|---|
@@ -96,6 +217,14 @@ Deactivate rather than delete when you retire a tier — past orders stay readab
 ## Discounts
 
 **Marketplace → Discounts** holds promo codes. There are three kinds, and the kind decides which checkout path the code takes.
+
+<Screenshot
+  src   ="/assets/docs/_usermanual/store/10-new-code.png"
+  alt   ="New code dialog with Code, Type, Bonus days, Max uses, Expires, and an Active switch"
+  width ={560}
+  height={443}
+  caption={<>Blank <code>Max uses</code> means unlimited, and a blank expiry means the code never lapses.</>}
+/>
 
 | Kind | Effect |
 |---|---|
@@ -122,6 +251,14 @@ A percent code that lands on zero behaves like a free code: the key is minted im
 
 **Marketplace → Sales** lists every order with its status.
 
+<Screenshot
+  src   ="/assets/docs/_usermanual/store/11-sales.png"
+  alt   ="Sales page with Paid, Pending, Issues, and Revenue counters above a filter row and an order table"
+  width ={924}
+  height={481}
+  caption="The counters and the revenue figure count real orders only. Use the Test chip to see the rehearsals."
+/>
+
 | Status | Meaning |
 |---|---|
 | `pending` | Checkout started, waiting on the gateway webhook. |
@@ -134,11 +271,27 @@ Orders also carry a **source**: `checkout` for a normal purchase and `promo` for
 
 A `pending_capacity` row means a buyer paid and is waiting. Treat it as urgent — upgrade the plan or free up keys, and the pending order settles.
 
+## What buyers see
+
+This is your storefront as a buyer meets it: your tiers with real prices, a promo field, and one tab per connected gateway.
+
+<Screenshot
+  src   ="/assets/docs/_usermanual/store/12-buyer-checkout.png"
+  alt   ="Public storefront with a test mode banner, five purchasable tiers, a promo code field, gateway tabs, and a Continue to payment button"
+  width ={700}
+  height={880}
+  caption="Tiers appear in sort order. The banner is only there because these gateways are in sandbox."
+/>
+
+After payment clears, the buyer lands on a claim page holding the minted key. Nothing else is required from you.
+
 ## Going live checklist
 
 1. Enable the store and decide whether Discord is required.
 2. Set your brand name, product name, and logo.
 3. Write your Terms and Privacy copy.
-4. Connect at least one gateway and run a sandbox purchase end to end.
+4. Connect at least one gateway, leaving **Live mode** off.
 5. Create your tiers with a currency the gateway supports.
-6. Switch the gateway to `live` and buy one real key yourself before you share the link.
+6. Open the preview link and buy one of your own tiers end to end.
+7. Confirm the order shows as **Test** in Sales and the key landed in the right project.
+8. Turn **Live mode** on, revoke the preview link, and buy one real key yourself before you share the URL.
