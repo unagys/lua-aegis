@@ -34,3 +34,20 @@ backups/
 
 # - lua - \\
 atomic_srcv2/
+
+# - generated report artifacts — rebuilt from scripts/reports/pdf, never source of truth - \\
+lua-aegis/output/
+invite_report_shots/
+/*.pdf
+/*.docx
+lua-aegis/scripts/reports/*.pdf
+lua-aegis/scripts/reports/*.html
+lua-aegis/scripts/reports/*.db
+lua-aegis/scripts/reports/_archive/
+__pycache__/
+
+# - local editor/session state - \\
+.claude/launch.json
+
+# - scratch - \\
+testee/
