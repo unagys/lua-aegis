@@ -203,7 +203,10 @@ const config: NextConfig = {
     // - route (stealth-renamed from /_next/image by the VPS deploy sed) and is ALREADY proxied on the CDN   - \\
     // - host → no extra nginx rewrite needed. the /_cdn/assets gateway needed a manual nginx block that was  - \\
     // - never deployed → 404. literal has no /_next/ so the deploy sed leaves it alone (already post-rename). - \\
-    path: `${__assets_prefix}/_s/image`,
+    // - dev keeps the same path but drops the CDN host: local assets only exist on disk here, and the      - \\
+    // - prod bucket would 404 every image added since the last deploy. the /_s/image dev rewrite below     - \\
+    // - bridges it to the real optimizer route.                                                             - \\
+    path: process.env.NODE_ENV === 'production' ? `${__assets_prefix}/_s/image` : '/_s/image',
     // - AVIF ~20-30% smaller than WebP → fewer bytes → faster load; falls back to WebP then original. - \\
     formats        : ['image/avif', 'image/webp'],
     // - floor cache 31 days: browser + CF edge hold the optimized image long, revalidations rare. remote - \\

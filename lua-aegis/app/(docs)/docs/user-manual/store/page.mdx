@@ -38,29 +38,45 @@ Work through these in order. Each step is a separate page under **Marketplace �
 
   <Step
     title     ="Turn the store on"
-    image     ="/assets/docs/_usermanual/store/01-switches.png"
-    imageWidth={888}
-    imageHeight={184}
-    imageAlt  ="Storefront settings card with the Store live switch on and Require Discord off"
   >
     Open **Marketplace → Storefront**. The store ships switched off, and a disabled store returns an empty page to visitors rather than an error — nothing leaks about your account.
 
     - **Store live** — master switch. Off means the storefront, checkout, and promo redemption are all closed.
     - **Require Discord** — buyers connect Discord before paying, and the minted key is bound to their Discord ID automatically.
 
+    <Screenshot
+      src   ="/assets/docs/_usermanual/store/a01-store-live.png"
+      alt   ="Storefront page with an arrow pointing at the Store live switch"
+      width ={1280}
+      height={1200}
+      caption="The master switch sits at the top of the Storefront page."
+    />
+
     Turn **Require Discord** on if your product is Discord-gated. It saves you the redeem step later, because the key already knows who owns it.
+
+    <Screenshot
+      src   ="/assets/docs/_usermanual/store/a02-require-discord.png"
+      alt   ="Storefront page with an arrow pointing at the Require Discord switch"
+      width ={1280}
+      height={1200}
+      caption="The second switch on the same card binds every minted key to the buyer's Discord account."
+    />
 
     You do not have to flip **Store live** on yet. The preview link in step 7 opens your storefront while it is still switched off.
   </Step>
 
   <Step
     title     ="Brand the checkout page"
-    image     ="/assets/docs/_usermanual/store/02-branding.png"
-    imageWidth={888}
-    imageHeight={383}
-    imageAlt  ="Branding form with an Upload logo button, Store name field, and What you sell field"
   >
     **Storefront → Branding** controls the lockup shown at the top of your checkout page: your store name, the product line underneath it, and your logo.
+
+    <Screenshot
+      src   ="/assets/docs/_usermanual/store/a19-branding.png"
+      alt   ="Branding page with an arrow pointing at the Upload logo button"
+      width ={1280}
+      height={1200}
+      caption="Upload logo sits at the top of the Branding page, above the name fields."
+    />
 
     Logo uploads are checked by reading the file's actual bytes, not the filename or the declared type. PNG, JPEG, WebP, and GIF are accepted up to 512 KB. SVG is rejected on purpose — it can carry scripts.
 
@@ -69,12 +85,16 @@ Work through these in order. Each step is a separate page under **Marketplace �
 
   <Step
     title     ="Write your terms and privacy copy"
-    image     ="/assets/docs/_usermanual/store/05-legal.png"
-    imageWidth={888}
-    imageHeight={557}
-    imageAlt  ="Legal page with empty Terms of Service and Privacy Policy text areas, each labelled as falling back to the Lua Aegis document"
   >
     **Storefront → Legal** is where you write your own Terms of Service and Privacy Policy. Buyers open them as a slide-out panel from the checkout page.
+
+    <Screenshot
+      src   ="/assets/docs/_usermanual/store/a20-legal.png"
+      alt   ="Legal page with an arrow pointing at the Terms of Service text area"
+      width ={1280}
+      height={1200}
+      caption="Terms of Service comes first, with Privacy Policy in the same layout below it."
+    />
 
     The copy is stored and rendered as plain text. Links and markup are never rendered, which keeps your checkout page from becoming a phishing vector if an account is ever compromised.
 
@@ -83,52 +103,100 @@ Work through these in order. Each step is a separate page under **Marketplace �
 
   <Step
     title     ="Connect a payment gateway"
-    image     ="/assets/docs/_usermanual/store/06-gateways.png"
-    imageWidth={920}
-    imageHeight={403}
-    imageAlt  ="Payment methods list showing PayPal, Stripe, and Midtrans connected in sandbox, with Xendit and Tebex not connected"
   >
     **Storefront → Payments** lists every supported gateway. Connect as many as you like — each enabled one becomes a payment option at checkout.
+
+    <Screenshot
+      src   ="/assets/docs/_usermanual/store/a06-connect-button.png"
+      alt   ="Payment methods list with an arrow pointing at the Connect button on the Xendit row"
+      width ={1280}
+      height={1200}
+      caption="Each gateway you have not set up yet carries its own Connect button."
+    />
+
+    <Screenshot
+      src   ="/assets/docs/_usermanual/store/a05-gateway-status.png"
+      alt   ="Payment methods list with an arrow pointing at the Connected Sandbox badge under PayPal"
+      width ={1280}
+      height={1200}
+      caption="A connected gateway carries a badge naming the environment it is actually running in."
+    />
 
     The green badge tells you the environment the gateway is actually running in, read from the credentials themselves. An `sk_test_` key reads as **Sandbox** no matter which way you set the switch, and a mismatch is called out next to the badge.
   </Step>
 
   <Step
     title     ="Paste the credentials"
-    image     ="/assets/docs/_usermanual/store/07-connect-modal.png"
-    imageWidth={520}
-    imageHeight={365}
-    imageAlt  ="Connect Xendit dialog with Secret API key, Webhook verification token, and a Live mode switch labelled off equals sandbox"
   >
     Click **Connect** — or **Edit** on a gateway you already use — and paste the keys from that provider's dashboard. Keys are encrypted at rest and never shown back to you in full.
 
+    <Screenshot
+      src   ="/assets/docs/_usermanual/store/a07-connect-modal.png"
+      alt   ="Connect Xendit dialog with an arrow pointing at the Secret API key field"
+      width ={1280}
+      height={1200}
+      caption="The dialog opens over the payments list, with the secret key field first."
+    />
+
     Leave **Live mode** off for your first pass. Off means sandbox or test, which is exactly what you want until you have watched one purchase run end to end.
+
+    <Screenshot
+      src   ="/assets/docs/_usermanual/store/a08-live-mode.png"
+      alt   ="Connect Xendit dialog with an arrow pointing at the Live mode switch"
+      width ={1280}
+      height={1200}
+      caption="Live mode sits at the bottom of the same dialog. Off is sandbox, and that is where you start."
+    />
 
     Webhooks are registered for you on save. There is nothing to copy into the gateway dashboard except the Xendit verification token, which that provider only shows on its own Settings → Webhooks page.
   </Step>
 
   <Step
     title     ="Create your tiers"
-    image     ="/assets/docs/_usermanual/store/09-add-tier.png"
-    imageWidth={560}
-    imageHeight={373}
-    imageAlt  ="Add tier dialog with Tier name, Project, Duration, Price, currency, and an Active switch"
   >
     **Marketplace → Products**, then **Add tier**. A tier is one script plus one price plus one duration.
 
+    <Screenshot
+      src   ="/assets/docs/_usermanual/store/a09-add-tier-button.png"
+      alt   ="Products page with an arrow pointing at the Add tier button"
+      width ={1280}
+      height={1200}
+      caption="Add tier sits above the table, on the Products page."
+    />
+
+    <Screenshot
+      src   ="/assets/docs/_usermanual/store/a10-tier-duration.png"
+      alt   ="Add tier dialog with an arrow pointing at the Duration field"
+      width ={1280}
+      height={1200}
+      caption="Duration is measured in days. Leave it empty and the key never expires."
+    />
+
     Leave **Duration** blank for a permanent key. Set the currency to something at least one connected gateway supports — a mismatch is rejected at checkout with `GATEWAY_CURRENCY` rather than failing on the payment page.
+
+    <Screenshot
+      src   ="/assets/docs/_usermanual/store/a11-tier-price.png"
+      alt   ="Add tier dialog with an arrow pointing at the Price field and its currency selector"
+      width ={1280}
+      height={1200}
+      caption="Price is entered in minor units, with the currency picked right beside it."
+    />
 
     Repeat until every plan you sell has a row.
   </Step>
 
   <Step
     title     ="Walk your own checkout first"
-    image     ="/assets/docs/_usermanual/store/03-test-mode.png"
-    imageWidth={888}
-    imageHeight={255}
-    imageAlt  ="Test mode card explaining the preview link, with a warning that the store is live while every payment method is in sandbox"
   >
     Back on **Storefront**, the **Test mode** card is the rehearsal room. Click **Create preview link** and you get a private URL that opens your storefront even while **Store live** is still off.
+
+    <Screenshot
+      src   ="/assets/docs/_usermanual/store/a03-preview-link.png"
+      alt   ="Storefront page with an arrow pointing at the Create preview link button"
+      width ={1280}
+      height={1200}
+      caption="The Test mode card sits below the payment methods list."
+    />
 
     Buy one of your own tiers through it with a sandbox gateway. You want to see the key land in the right project with the right expiry before a real buyer does.
 
@@ -137,12 +205,16 @@ Work through these in order. Each step is a separate page under **Marketplace �
 
   <Step
     title     ="Share the link"
-    image     ="/assets/docs/_usermanual/store/04-store-url.png"
-    imageWidth={856}
-    imageHeight={90}
-    imageAlt  ="Store page card showing the public storefront URL with a copy button"
   >
     The **Store page** card at the bottom holds your public URL. Copy it and put it wherever your buyers are.
+
+    <Screenshot
+      src   ="/assets/docs/_usermanual/store/a04-store-url.png"
+      alt   ="Storefront page with an arrow pointing at the public store page URL field"
+      width ={1280}
+      height={1200}
+      caption="Copy the URL straight from the last card on the Storefront page."
+    />
 
     Switch each gateway to live mode first, and buy one real key yourself before you post the link anywhere public.
   </Step>
@@ -159,10 +231,10 @@ Test mode is not a separate switch you flip. Two things put an order into it, an
 Buyers are never left guessing. A sandbox checkout carries a banner naming the gateway, and it updates as they switch payment methods.
 
 <Screenshot
-  src   ="/assets/docs/_usermanual/store/13-buyer-banner.png"
-  alt   ="Sky-blue banner on the storefront reading Test mode, PayPal is running in sandbox, no real payment is taken"
-  width ={424}
-  height={200}
+  src   ="/assets/docs/_usermanual/store/a17-buyer-banner.png"
+  alt   ="Public storefront with an arrow pointing at the test mode banner above the tier list"
+  width ={1280}
+  height={1200}
   caption="The same banner appears on the claim page, so a test key is never mistaken for a sold one."
 />
 
@@ -195,10 +267,10 @@ The switch is a label, not the truth. What decides the real environment is the k
 **Marketplace → Products** holds the tiers buyers can choose from. A product is a script plus a price plus a duration.
 
 <Screenshot
-  src   ="/assets/docs/_usermanual/store/08-products.png"
-  alt   ="Products table listing five tiers with project, price, duration, and live status"
-  width ={884}
-  height={361}
+  src   ="/assets/docs/_usermanual/store/a21-products-table.png"
+  alt   ="Products page with an arrow pointing at the tier table"
+  width ={1280}
+  height={1200}
   caption="Every row here becomes one selectable option on your storefront."
 />
 
@@ -219,10 +291,18 @@ Deactivate rather than delete when you retire a tier — past orders stay readab
 **Marketplace → Discounts** holds promo codes. There are three kinds, and the kind decides which checkout path the code takes.
 
 <Screenshot
-  src   ="/assets/docs/_usermanual/store/10-new-code.png"
-  alt   ="New code dialog with Code, Type, Bonus days, Max uses, Expires, and an Active switch"
-  width ={560}
-  height={443}
+  src   ="/assets/docs/_usermanual/store/a12-new-code-button.png"
+  alt   ="Discounts page with an arrow pointing at the New code button"
+  width ={1280}
+  height={1200}
+  caption="Every promo code starts here, on the Discounts page."
+/>
+
+<Screenshot
+  src   ="/assets/docs/_usermanual/store/a13-discount-type.png"
+  alt   ="New code dialog with an arrow pointing at the Type selector"
+  width ={1280}
+  height={1200}
   caption={<>Blank <code>Max uses</code> means unlimited, and a blank expiry means the code never lapses.</>}
 />
 
@@ -239,6 +319,14 @@ Every code also supports:
 - **Expiry** — a date after which the code stops validating.
 - **Active** — turn a code off without deleting it.
 
+<Screenshot
+  src   ="/assets/docs/_usermanual/store/a14-bonus-days.png"
+  alt   ="New code dialog with an arrow pointing at the Bonus days field"
+  width ={1280}
+  height={1200}
+  caption="Bonus days stack on top of whatever duration the tier already carries."
+/>
+
 Codes accept letters, numbers, `-`, and `_`, up to 64 characters.
 
 A percent code that lands on zero behaves like a free code: the key is minted immediately instead of sending the buyer to a payment page they'd pay nothing on.
@@ -252,10 +340,10 @@ A percent code that lands on zero behaves like a free code: the key is minted im
 **Marketplace → Sales** lists every order with its status.
 
 <Screenshot
-  src   ="/assets/docs/_usermanual/store/11-sales.png"
-  alt   ="Sales page with Paid, Pending, Issues, and Revenue counters above a filter row and an order table"
-  width ={924}
-  height={481}
+  src   ="/assets/docs/_usermanual/store/a15-sales-kpi.png"
+  alt   ="Sales page with an arrow pointing at the Revenue counter card"
+  width ={1280}
+  height={1200}
   caption="The counters and the revenue figure count real orders only. Use the Test chip to see the rehearsals."
 />
 
@@ -269,6 +357,14 @@ A percent code that lands on zero behaves like a free code: the key is minted im
 
 Orders also carry a **source**: `checkout` for a normal purchase and `promo` for a free-code redemption.
 
+<Screenshot
+  src   ="/assets/docs/_usermanual/store/a16-order-status.png"
+  alt   ="Sales page with an arrow pointing at the status cell of a paid order row"
+  width ={1280}
+  height={1200}
+  caption="Each row carries its own status, so a stuck order is easy to spot."
+/>
+
 A `pending_capacity` row means a buyer paid and is waiting. Treat it as urgent — upgrade the plan or free up keys, and the pending order settles.
 
 ## What buyers see
@@ -276,10 +372,10 @@ A `pending_capacity` row means a buyer paid and is waiting. Treat it as urgent �
 This is your storefront as a buyer meets it: your tiers with real prices, a promo field, and one tab per connected gateway.
 
 <Screenshot
-  src   ="/assets/docs/_usermanual/store/12-buyer-checkout.png"
-  alt   ="Public storefront with a test mode banner, five purchasable tiers, a promo code field, gateway tabs, and a Continue to payment button"
-  width ={700}
-  height={880}
+  src   ="/assets/docs/_usermanual/store/a18-promo-field.png"
+  alt   ="Public storefront with an arrow pointing at the promo code field below the tier list"
+  width ={1280}
+  height={1200}
   caption="Tiers appear in sort order. The banner is only there because these gateways are in sandbox."
 />
 
