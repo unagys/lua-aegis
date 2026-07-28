@@ -15,6 +15,7 @@ export interface store_config_row {
   brand_name     : string | null   // - hub name shown on the storefront painting - \\
   brand_product  : string | null   // - what the hub sells, shown under the name - \\
   brand_logo_url : string | null   // - serve url for store-logos/{account_id} (?v= stamped) - \\
+  preview_token  : string | null   // - opens the storefront while enabled is false; null = no preview link - \\
   created_at     : string
   updated_at     : string
 }
@@ -78,6 +79,7 @@ export interface store_order_row {
   currency         : string | null
   status           : store_order_status
   source           : store_order_source
+  is_test          : boolean        // - preview session or sandbox gateway; excluded from Sales revenue - \\
   created_at       : string
   updated_at       : string
 }

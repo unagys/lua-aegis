@@ -58,6 +58,10 @@ export interface payment_gateway {
   verify_webhook(creds: gateway_creds, mode: store_gateway_mode, raw: string, headers: Headers): Promise<{ ok: boolean; result?: webhook_result }>
   validate_creds?(creds: gateway_creds, mode: store_gateway_mode): Promise<boolean>
   register_webhook?(creds: gateway_creds, mode: store_gateway_mode, url: string): Promise<register_result>
+  // - Stripe / Xendit / Midtrans encode the environment in the key itself, so the owner's stored mode  - \\
+  // - flag can disagree with reality. implement this where the key is self-describing; null means the  - \\
+  // - creds say nothing and the stored mode is the only answer.                                        - \\
+  detect_mode?(creds: gateway_creds): store_gateway_mode | null
 }
 
 // - currencies with no minor unit — amount_cents already holds the whole amount. - \\

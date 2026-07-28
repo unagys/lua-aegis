@@ -22,6 +22,16 @@ export const xendit_gateway: payment_gateway = {
   ],
   currencies     : ['IDR', 'PHP', 'USD', 'SGD', 'MYR', 'THB', 'VND'],
 
+  // - one API host for both environments — only the key prefix says which one the owner connected. - \\
+  detect_mode(creds: gateway_creds) {
+
+    const key = creds.secret_key ?? ''
+    if (key.startsWith('xnd_development_')) return 'sandbox'
+    if (key.startsWith('xnd_production_'))  return 'live'
+    return null
+
+  },
+
   async validate_creds(creds: gateway_creds): Promise<boolean> {
 
     try {

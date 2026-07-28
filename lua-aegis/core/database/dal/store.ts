@@ -36,7 +36,7 @@ export async function store_config_get(account_id: string): Promise<store_config
 /**
  * @description upsert an account's store config (enabled / require_discord / legal copy / branding).
  * @param {string} account_id
- * @param {{ enabled?, require_discord?, tos_text?, privacy_text?, brand_name?, brand_product?, brand_logo_url? }} patch
+ * @param {{ enabled?, require_discord?, tos_text?, privacy_text?, brand_name?, brand_product?, brand_logo_url?, preview_token? }} patch
  * @returns {Promise<store_config_row>}
  */
 export async function store_config_upsert(
@@ -49,6 +49,7 @@ export async function store_config_upsert(
     brand_name     ?: string | null
     brand_product  ?: string | null
     brand_logo_url ?: string | null
+    preview_token  ?: string | null
   },
 ): Promise<store_config_row> {
 
@@ -434,6 +435,22 @@ export async function store_discount_increment(id: string, expected_count: numbe
 
 // !!! ORDERS !!! \\
 
+// - postgrest codes for "that column isn't in the schema": 42703 from postgres, PGRST204 from the - \\
+// - schema cache. both mean migration 129 hasn't been applied to this database yet.                - \\
+const __unknown_column_codes = ['42703', 'PGRST204']
+
+/**
+ * @description true when a supabase error is "unknown column", i.e. the schema is behind the code.
+ * @param {unknown} error
+ * @returns {boolean}
+ */
+function __is_unknown_column(error: unknown): boolean {
+
+  const code = (error as { code?: string } | null)?.code
+  return !!code && __unknown_column_codes.includes(code)
+
+}
+
 /**
  * @description record a pending order with the mint essentials + gateway + charged amount snapshotted.
  * @param {object} params
@@ -453,6 +470,7 @@ export async function store_order_create_pending(params: {
   amount_cents    : number | null
   currency        : string | null
   source          : store_order_source
+  is_test         : boolean
 }): Promise<store_order_row> {
 
   const { data, error } = await get_supabase()
@@ -461,8 +479,22 @@ export async function store_order_create_pending(params: {
     .select()
     .single()
 
-  if (error) throw error
-  return data as store_order_row
+  if (!error) return data as store_order_row
+
+  // - a database still missing 129_store_test_mode must not take the checkout down with it: drop the - \\
+  // - tag and let the buyer through. the order simply reads as a real one until the migration lands.  - \\
+  if (!__is_unknown_column(error)) throw error
+  console.log('[ - STORE DAL - ] store_orders.is_test missing — apply migration 129_store_test_mode; writing the order untagged')
+
+  const { is_test: _is_test, ...legacy } = params
+  const retry = await get_supabase()
+    .from('store_orders')
+    .insert({ ...legacy, status: 'pending' })
+    .select()
+    .single()
+
+  if (retry.error) throw retry.error
+  return retry.data as store_order_row
 
 }
 
@@ -655,15 +687,20 @@ export async function store_revoke_minted_key(key: string): Promise<void> {
  * @description count orders (in the given statuses) for an account.
  * @param {string} account_id
  * @param {store_order_status[]} statuses
+ * @param {boolean} [is_test] - restrict to test or to real orders; omit to count both
  * @returns {Promise<number>}
  */
-export async function store_orders_count_by_account(account_id: string, statuses: store_order_status[]): Promise<number> {
+export async function store_orders_count_by_account(account_id: string, statuses: store_order_status[], is_test?: boolean): Promise<number> {
 
-  const { count, error } = await get_supabase()
+  let query = get_supabase()
     .from('store_orders')
     .select('id', { count: 'exact', head: true })
     .eq('account_id', account_id)
     .in('status', statuses)
+
+  if (is_test !== undefined) query = query.eq('is_test', is_test)
+
+  const { count, error } = await query
 
   if (error) throw error
   return count ?? 0

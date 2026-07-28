@@ -21,6 +21,16 @@ export const stripe_gateway: payment_gateway = {
     { key: 'secret_key', label: 'Secret key', secret: true, hint: 'sk_live_… or sk_test_…' },
   ],
 
+  // - Stripe ignores the stored mode flag entirely: the key prefix IS the environment. - \\
+  detect_mode(creds: gateway_creds) {
+
+    const key = creds.secret_key ?? ''
+    if (key.startsWith('sk_test_') || key.startsWith('rk_test_')) return 'sandbox'
+    if (key.startsWith('sk_live_') || key.startsWith('rk_live_')) return 'live'
+    return null
+
+  },
+
   async validate_creds(creds: gateway_creds): Promise<boolean> {
 
     try { await client(creds).balance.retrieve(); return true }

@@ -19,6 +19,8 @@ const __probes: probe[] = [
   { migration: '126_invite_economy',      kind: 'table',  target: 'invite_payouts' },
   { migration: '127_loader_debug_daily',  kind: 'table',  target: 'loader_debug_daily' },
   { migration: '128_store_products_project', kind: 'column', target: 'store_products.project_id' },
+  { migration: '129_store_test_mode',     kind: 'column', target: 'store_config.preview_token' },
+  { migration: '129_store_test_mode',     kind: 'column', target: 'store_orders.is_test' },
 ]
 
 async function main(): Promise<void> {

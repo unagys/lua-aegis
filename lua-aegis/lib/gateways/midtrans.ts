@@ -40,6 +40,16 @@ export const midtrans_gateway: payment_gateway = {
   ],
   currencies     : ['IDR'],
 
+  // - sandbox server keys carry the SB- prefix; production keys start straight at Mid-server-. - \\
+  detect_mode(creds: gateway_creds) {
+
+    const key = creds.server_key ?? ''
+    if (key.startsWith('SB-Mid-server-')) return 'sandbox'
+    if (key.startsWith('Mid-server-'))    return 'live'
+    return null
+
+  },
+
   async validate_creds(creds: gateway_creds, mode: store_gateway_mode): Promise<boolean> {
 
     // - Core API status of a nonsense order: 404 = key accepted, 401 = bad key. - \\
