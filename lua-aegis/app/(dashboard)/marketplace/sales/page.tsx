@@ -6,7 +6,8 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { Cart3, ClockCircle,
-         Wallet, DangerTriangle }     from '@solar-icons/react'
+         Wallet, DangerTriangle,
+         Bill }                       from '@solar-icons/react'
 import { Card }                       from '@hui-component/card'
 import { Table }                      from '@hui-component/table'
 import { Skeleton }                   from '@hui-component/skeleton'
@@ -107,6 +108,9 @@ function Stat({ label, value, icon, tone }: { label: string; value: string; icon
 const __title    = 'Sales'
 const __subtitle = 'Every order across your store — paid, pending, failed or refunded — so nothing slips by. Amounts reflect what your processor reported.'
 
+// - same glyph the sidebar uses for this tab. - \\
+const __icon = <Bill size={16} color="currentColor" weight="Bold" />
+
 const __skeleton_columns: skeleton_column[] = [
   { id: 'tier',    label: 'Tier',    cell: 'h-3.5 w-28 rounded' },
   { id: 'ref',     label: 'Ref',     cell: 'h-3 w-20 rounded' },
@@ -127,7 +131,7 @@ function SalesSkeleton() {
   return (
     <div className="space-y-5">
 
-      <TabHeaderSkeleton title={__title} subtitle={__subtitle} />
+      <TabHeaderSkeleton icon={__icon} title={__title} subtitle={__subtitle} />
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         {Array.from({ length: 4 }).map((_, i) => (
@@ -179,7 +183,7 @@ export default function SalesTab() {
 
   return (
     <div className="space-y-5">
-      <SectionHeader title={__title} subtitle={__subtitle} />
+      <SectionHeader icon={__icon} title={__title} subtitle={__subtitle} />
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <Stat label="Paid"    value={String(stats.sales)}   icon={<Cart3 size={18} color="currentColor" weight="Bold" />} />

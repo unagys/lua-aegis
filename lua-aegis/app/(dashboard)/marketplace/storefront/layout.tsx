@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { csrf_fetch }                       from '@/lib/utils'
+import { Shop }                             from '@solar-icons/react'
 import { Card }                             from '@hui-component/card'
 import { Alert }                            from '@hui-component/alert'
 import { Button }                           from '@hui-component/button'
@@ -20,6 +21,9 @@ import type { manage_data }                 from './_context'
 
 const __title    = 'Storefront'
 const __subtitle = 'Connect your own payment gateway — money goes straight to you. A verified webhook mints the key automatically.'
+
+// - same glyph the sidebar uses for this tab. - \\
+const __icon = <Shop size={16} color="currentColor" weight="Bold" />
 
 // !!! TEST MODE !!! \\
 
@@ -62,7 +66,11 @@ function TestModeCard({ preview_url, live_with_sandbox, reload }: { preview_url:
         {live_with_sandbox && (
           // - stock .alert is bg-surface + rounded-3xl, the exact tokens as .card--default, so nested in a - \\
           // - card it reads as an unbounded blob. a warning tint + tighter radius makes it an inset callout. - \\
-          <Alert status="warning" className="gap-3 rounded-2xl border border-warning/25 bg-warning/[0.07] px-3.5 py-3 shadow-none">
+          // - the tint is a color-mix, not an alpha fill, so the card behind it never shows through.        - \\
+          <Alert
+            status   ="warning"
+            className="gap-3 rounded-2xl border px-3.5 py-3 shadow-none border-[color-mix(in_oklab,var(--warning)_26%,var(--surface))] bg-[color-mix(in_oklab,var(--warning)_11%,var(--surface))]"
+          >
             <Alert.Indicator />
             <Alert.Content>
               {/* - HeroUI aligns the indicator against the TITLE line. a description-only alert leaves the - */}
@@ -108,7 +116,7 @@ function StorefrontSkeleton() {
   return (
     <div className="space-y-5">
 
-      <TabHeaderSkeleton title={__title} subtitle={__subtitle} />
+      <TabHeaderSkeleton icon={__icon} title={__title} subtitle={__subtitle} />
 
       <Card>
         <div className="px-4">
@@ -190,7 +198,7 @@ export default function StorefrontLayout({ children }: { children: React.ReactNo
     <StorefrontContext.Provider value={{ data, busy, set_busy, reload, patch }}>
       <div className="space-y-5">
 
-        <SectionHeader title={__title} subtitle={__subtitle} />
+        <SectionHeader icon={__icon} title={__title} subtitle={__subtitle} />
 
         {/* - store-wide switches — relevant on every section, so they live in the shell. - */}
         <Card>

@@ -4,7 +4,8 @@
 // - amount the gateway charges (we build the charge, so it's enforced); bonus_days adds days to any key.   - \\
 
 import { useCallback, useEffect, useState } from 'react'
-import { AddCircle, TrashBinMinimalistic }  from '@solar-icons/react'
+import { AddCircle, TrashBinMinimalistic,
+         TagPrice }                         from '@solar-icons/react'
 import { Xmark }                            from '@gravity-ui/icons'
 import { csrf_fetch }                       from '@/lib/utils'
 import { Card }                             from '@hui-component/card'
@@ -37,6 +38,9 @@ const __empty: draft = { code: '', kind: 'free', amount: '', bonus_days: '', max
 
 const __title    = 'Discounts'
 const __subtitle = 'Promo codes. Free codes mint a key with no payment (giveaways). Percent/flat codes reduce the amount the gateway charges. Bonus days add to any key.'
+
+// - same glyph the sidebar uses for this tab. - \\
+const __icon = <TagPrice size={16} color="currentColor" weight="Bold" />
 
 const __skeleton_columns: skeleton_column[] = [
   { id: 'code',    label: 'Code',    cell: 'h-3.5 w-24 rounded' },
@@ -213,7 +217,7 @@ export default function DiscountsTab() {
 
   if (loading) return (
     <div className="space-y-5">
-      <TabHeaderSkeleton title={__title} subtitle={__subtitle} action />
+      <TabHeaderSkeleton icon={__icon} title={__title} subtitle={__subtitle} action />
       <TableSkeleton label="Discount codes" columns={__skeleton_columns} />
     </div>
   )
@@ -227,7 +231,7 @@ export default function DiscountsTab() {
   return (
     <div className="space-y-5">
       <div className="flex items-start justify-between gap-3">
-        <SectionHeader title={__title} subtitle={__subtitle} />
+        <SectionHeader icon={__icon} title={__title} subtitle={__subtitle} />
         <Button variant="secondary" size="sm" onPress={begin_add}><AddCircle size={14} color="currentColor" /> New code</Button>
       </div>
 

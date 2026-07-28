@@ -4,7 +4,8 @@
 // - a real price the chosen gateway charges.                                                               - \\
 
 import { useCallback, useEffect, useState } from 'react'
-import { AddCircle, TrashBinMinimalistic }  from '@solar-icons/react'
+import { AddCircle, TrashBinMinimalistic,
+         Box }                              from '@solar-icons/react'
 import { Xmark }                            from '@gravity-ui/icons'
 import { csrf_fetch }                       from '@/lib/utils'
 import { Card }                             from '@hui-component/card'
@@ -42,6 +43,9 @@ const __empty: draft = { project_id: '', label: '', duration_days: '', amount: '
 
 const __title    = 'Products'
 const __subtitle = 'The tiers buyers can purchase. Each points at one of your projects and sets the price your gateway charges.'
+
+// - same glyph the sidebar uses for this tab. - \\
+const __icon = <Box size={16} color="currentColor" weight="Bold" />
 
 const __skeleton_columns: skeleton_column[] = [
   { id: 'tier',     label: 'Tier',     cell: 'h-3.5 w-28 rounded' },
@@ -224,7 +228,7 @@ export default function ProductsTab() {
 
   if (loading) return (
     <div className="space-y-5">
-      <TabHeaderSkeleton title={__title} subtitle={__subtitle} action />
+      <TabHeaderSkeleton icon={__icon} title={__title} subtitle={__subtitle} action />
       <TableSkeleton label="Products" columns={__skeleton_columns} />
     </div>
   )
@@ -232,7 +236,7 @@ export default function ProductsTab() {
   return (
     <div className="space-y-5">
       <div className="flex items-start justify-between gap-3">
-        <SectionHeader title={__title} subtitle={__subtitle} />
+        <SectionHeader icon={__icon} title={__title} subtitle={__subtitle} />
         <Button variant="secondary" size="sm" onPress={begin_add}><AddCircle size={14} color="currentColor" /> Add tier</Button>
       </div>
 

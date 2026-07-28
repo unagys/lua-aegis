@@ -58,11 +58,19 @@ export function CopyField({ label, value, hint }: CopyFieldProps) {
   )
 }
 
-export function SectionHeader({ title, subtitle }: { title: string; subtitle: string }) {
+// - the icon is the same glyph the sidebar uses for that tab, so the header confirms where you are. - \\
+export function SectionHeader({ icon, title, subtitle }: { icon?: React.ReactNode; title: string; subtitle: string }) {
   return (
-    <div>
-      <h2 className="text-[15px] font-medium text-foreground/80" style={{ letterSpacing: '-0.3px' }}>{title}</h2>
-      <p className="text-[13px] text-foreground/40 leading-relaxed mt-1">{subtitle}</p>
+    <div className="flex items-start gap-3">
+      {icon && (
+        <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg bg-foreground/[0.05] text-foreground/55">
+          {icon}
+        </span>
+      )}
+      <div className="min-w-0">
+        <h2 className="text-[15px] font-medium text-foreground/80" style={{ letterSpacing: '-0.3px' }}>{title}</h2>
+        <p className="text-[13px] text-foreground/40 leading-relaxed mt-1">{subtitle}</p>
+      </div>
     </div>
   )
 }
@@ -82,16 +90,16 @@ export interface skeleton_column {
 /**
  * @description tab header shown while a Marketplace tab loads — real copy plus a placeholder sized
  *   like the tab's action button.
- * @param {{ title: string, subtitle: string, action?: boolean }} props tab copy and whether the tab has an action button.
+ * @param {{ icon?: React.ReactNode, title: string, subtitle: string, action?: boolean }} props tab icon, copy and whether the tab has an action button.
  * @returns {JSX.Element}
  */
-export function TabHeaderSkeleton({ title, subtitle, action = false }: {
-  title: string; subtitle: string; action?: boolean
+export function TabHeaderSkeleton({ icon, title, subtitle, action = false }: {
+  icon?: React.ReactNode; title: string; subtitle: string; action?: boolean
 }) {
 
   return (
     <div className="flex items-start justify-between gap-3">
-      <SectionHeader title={title} subtitle={subtitle} />
+      <SectionHeader icon={icon} title={title} subtitle={subtitle} />
       {action && <Skeleton className="h-8 w-28 rounded-lg shrink-0" />}
     </div>
   )
