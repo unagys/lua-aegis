@@ -6,7 +6,6 @@ import { cn, csrf_fetch }               from '@/lib/utils'
 
 import { Button, LoadingButton }         from '@hui-component/button'
 import { Card }                          from '@hui-component/card'
-import { Separator }                     from '@hui-component/separator'
 import { Skeleton }                      from '@hui-component/skeleton'
 import { Table }                         from '@hui-component/table'
 import { Input, TextField, TextArea }    from '@hui-component/input'
@@ -217,7 +216,7 @@ export default function ApiTokensPage() {
       )}
 
       {/* - TOKENS CARD — internal header ("Your tokens" + New token CTA) follows the billing card     - */}
-      {/* - convention (Card.Header + Separator). list rows: key glyph inline next to the title (no    - */}
+      {/* - convention. no rule under the header. list rows: key glyph inline next to the title (no    - */}
       {/* - bordered avatar frame), title in pure white, meta + permission indented under it.            - */}
       <Card>
         {/* - Card.Header stacks its children as a title block (column flex). wrapping in a single   - */}
@@ -231,18 +230,17 @@ export default function ApiTokensPage() {
             </Button>
           </div>
         </Card.Header>
-        <Separator />
 
         {tokens.length === 0 && !is_loading_tokens ? (
           <Card.Content>
-            <div className="py-10 flex flex-col items-center text-center">
-              <div className="w-12 h-12 rounded-2xl bg-foreground/3 border border-foreground/5 flex items-center justify-center mb-4">
-                <Key size={20} color="currentColor" weight="Bold" className="text-foreground/[0.28]" />
+            <div className="py-10 flex flex-col items-center justify-center gap-2.5 text-center">
+              <Key size={22} color="currentColor" className="text-foreground/25" />
+              <div className="flex flex-col gap-1 max-w-[240px]">
+                <span className="text-[14px] font-medium text-foreground/55">No tokens yet</span>
+                <span className="text-[12px] leading-relaxed text-foreground/30">
+                  Create one to start calling the API from scripts, CI, or external tools.
+                </span>
               </div>
-              <p className="text-[14px] font-medium text-foreground/70">No tokens yet</p>
-              <p className="text-[12.5px] text-foreground/35 mt-1.5 max-w-70 leading-relaxed">
-                Create one to start calling the API from scripts, CI, or external tools.
-              </p>
             </div>
           </Card.Content>
         ) : (

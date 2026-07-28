@@ -5,7 +5,8 @@ import * as rate_limit                from '@core/security/rateLimit'
 import * as middleware                from '@core/security/requestGuard'
 import { discord_avatar_url }         from '@/lib/discord_avatar'
 import { __rl_api_public }            from '@/lib/constants'
-import { get_store_config }           from '@/controller/v3/store/_store_common'
+import { get_store_config,
+         account_has_marketplace }    from '@/controller/v3/store/_store_common'
 
 // - buyer-side Discord OAuth for the storefront. mints the SAME visitor cookie the rewards flow uses    - \\
 // - (__aegis_rwd_dc_user) so read_visitor_discord() reads it back at intent/redeem time. redirect target - \\
@@ -50,6 +51,8 @@ export async function handle_store_oauth_start(req: NextRequest, params: { accou
 
   const cfg = await get_store_config(params.account_uuid).catch(() => null)
   if (!cfg || !cfg.enabled) return new NextResponse('store not found', { status: 404 })
+  // - don't send a buyer to Discord for a store that can't sell — checkout would reject them on return. - \\
+  if (!(await account_has_marketplace(params.account_uuid))) return new NextResponse('store not found', { status: 404 })
   if (!__discord_client_id)  return new NextResponse('Discord OAuth not configured', { status: 500 })
 
   const nonce = crypto.randomUUID()

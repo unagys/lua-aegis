@@ -15,12 +15,14 @@ import { toast }                            from '@hui-component/toast'
 import { useStorefront }                    from '../_context'
 
 // - match the server caps in v3.store_manage / v3.store_logo / v3.store_banner. - \\
-const __max_brand_chars = 48
-const __max_logo_bytes  = 512 * 1024
+const __max_brand_chars  = 48
+const __max_logo_bytes   = 2 * 1024 * 1024
 const __max_banner_bytes = 2 * 1024 * 1024
 // - the painting is never rendered wider than a half-screen hero, so anything past 2048px is bytes the - \\
 // - buyer downloads and never sees. the browser shrinks to this before the size check runs.             - \\
 const __banner_max_width = 2048
+// - the logo renders at 40px in the lockup, so 512px covers every retina density with room to spare. - \\
+const __logo_max_width   = 512
 
 // - the painting art and the no-logo stand-in both mirror app/store/_store_shell.tsx, so the preview - \\
 // - shows the same lockup the buyer gets rather than an approximation of it.                         - \\
@@ -28,9 +30,9 @@ const __painting_art   = public_asset_path('/assets/content/reward.bg.png')
 const __fallback_logo  = public_asset_path('/assets/avatar/template/2.png')
 
 // - the editable text sits directly on the painting, so it carries the buyer-side type scale and drops - \\
-// - every input chrome. the focus ring is the only affordance, which keeps the preview readable as a    - \\
-// - preview rather than as a form.                                                                      - \\
-const __on_art_input = 'w-full bg-transparent border-0 outline-none rounded-md px-1 -mx-1 placeholder:text-white/35 focus:bg-black/25 focus:ring-1 focus:ring-white/40 transition-colors'
+// - every input chrome. no ring and no focus wash: the caret alone marks focus, which keeps the preview - \\
+// - readable as a preview rather than as a form.                                                        - \\
+const __on_art_input = 'w-full bg-transparent border-0 outline-none cursor-text caret-white selection:bg-white/25 placeholder:text-white/35'
 
 /**
  * @description the branding editor itself — a live mirror of the store page's painting that is edited in
@@ -183,11 +185,15 @@ export default function BrandingSection() {
   }, [name, product, patch, set_busy])
 
   const upload_logo = useCallback(async (file: File) => {
-    if (file.size > __max_logo_bytes) { toast.danger('Image is too large (max 512 KB)'); return }
     set_busy(true)
     try {
+      // - shrink first, same as the banner: the logo is displayed tiny, so a full-res source is all - \\
+      // - waste. this is also what keeps a phone screenshot from bouncing off the cap.               - \\
+      const shrunk = await downscale_image(file, __logo_max_width, __max_logo_bytes)
+      if (shrunk.size > __max_logo_bytes) { toast.danger('Image is too large (max 2 MB)'); return }
+
       const body = new FormData()
-      body.append('file', file)
+      body.append('file', shrunk)
       // - no Content-Type header: the browser must set the multipart boundary itself. - \\
       const res  = await csrf_fetch('/api/v3/store/manage/logo', { method: 'POST', body })
       const json = await res.json()
@@ -256,9 +262,6 @@ export default function BrandingSection() {
               on_logo={upload_logo} on_banner={upload_banner}
               clear_logo={clear_logo} clear_banner={clear_banner}
             />
-            <p className="text-[11px] text-foreground/35">
-              Logo max 512 KB · banner max 2 MB — larger banners are shrunk in your browser before upload.
-            </p>
           </div>
 
           <div className="flex justify-end gap-2 pt-0.5">

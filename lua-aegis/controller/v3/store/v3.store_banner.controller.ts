@@ -2,7 +2,7 @@ import { NextRequest, NextResponse }        from 'next/server'
 import * as rate_limit                      from '@core/security/rateLimit'
 import * as models                          from '@/models'
 import * as env                             from '@/lib/env'
-import { require_account_scope_permission } from '@core/security/workspace_access'
+import { require_marketplace_owner }        from '@/controller/v3/store/_store_common'
 import { workspace_error_response }         from '@/controller/v3/workspaces/v3.workspace_helpers'
 import { store_config_upsert }              from '@core/database/dal/store'
 import { upload_store_banner,
@@ -42,7 +42,7 @@ function __sniff_image_mime(buf: Buffer): string | null {
 export async function handle_store_banner_upload(req: NextRequest): Promise<NextResponse> {
 
   let owner_id: string
-  try { owner_id = (await require_account_scope_permission(req, 'projects_manage')).owner_id }
+  try { owner_id = await require_marketplace_owner(req, 'projects_manage') }
   catch (error) { return workspace_error_response(error) }
 
   // - per-account brake — each write hits R2, so cap churn independent of source IP. - \\
@@ -98,7 +98,7 @@ export async function handle_store_banner_upload(req: NextRequest): Promise<Next
 export async function handle_store_banner_delete(req: NextRequest): Promise<NextResponse> {
 
   let owner_id: string
-  try { owner_id = (await require_account_scope_permission(req, 'projects_manage')).owner_id }
+  try { owner_id = await require_marketplace_owner(req, 'projects_manage') }
   catch (error) { return workspace_error_response(error) }
 
   const rl = rate_limit.check_rate_limit(rate_limit.rl_key_credential('store_banner', owner_id), 60_000, 12)

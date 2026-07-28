@@ -1,0 +1,5 @@
+=== evidence pack: lua-aegis pre-release review ===
+captured: 2026-07-28 20:40:32 UTC
+host: Darwin 25.5.0 arm64
+node: v25.2.1
+commit: b527b4fe on codex/invite-rewards-storefront

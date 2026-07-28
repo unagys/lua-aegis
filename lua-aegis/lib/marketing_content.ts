@@ -174,7 +174,7 @@ export const MARKETING_SECURITY = {
 
 export type MarketingPricingFeatureIcon =
   | 'key' | 'shield' | 'code' | 'folder' | 'server' | 'link'
-  | 'user-block' | 'crown' | 'infinity' | 'bolt' | 'headphones'
+  | 'user-block' | 'crown' | 'infinity' | 'bolt' | 'headphones' | 'shop'
 
 export interface MarketingPricingFeature {
   icon : MarketingPricingFeatureIcon
@@ -241,6 +241,7 @@ export const MARKETING_PRICING = {
         { icon: 'folder',     label: '5 project folders'        },
         { icon: 'crown',      label: 'Free-For-All mode'        },
         { icon: 'user-block', label: 'Custom shutdown messages' },
+        { icon: 'shop',       label: 'Storefront + payments'    },
         { icon: 'bolt',       label: 'REST API — 60 / 20s'      },
       ],
     },

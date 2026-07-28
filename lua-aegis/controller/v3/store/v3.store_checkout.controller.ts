@@ -256,6 +256,10 @@ export async function handle_store_discount_check(req: NextRequest, params: { ac
   const parsed = __code_schema.safeParse(body)
   if (!parsed.success) return NextResponse.json(models.err_response('Enter a code', 'VALIDATION'), { status: 422 })
 
+  // - same gate as the rest of the shop front, otherwise a closed store still answers "is this code real?" - \\
+  const { open } = await resolve_store_access(req, params.account_uuid)
+  if (!open) return NextResponse.json(models.err_response('Store unavailable', 'STORE_DISABLED'), { status: 400 })
+
   const d = await __valid_discount(params.account_uuid, parsed.data.code)
   if (!d) return NextResponse.json(models.err_response('Invalid or expired code', 'INVALID_CODE'), { status: 404 })
 

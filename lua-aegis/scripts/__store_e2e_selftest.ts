@@ -64,7 +64,9 @@ async function main(): Promise<void> {
   const sb = get_supabase()
 
   // !!! setup: throwaway account + project + script !!! \\
-  const { data: acct, error: e1 } = await sb.from('accounts').insert({ username: '__selftest_store__', plan: 'free', email: null }).select('id').single()
+  // - the storefront is gated on a marketplace-capable plan, so a free seller's shop front stays - \\
+  // - closed and every front-door assertion below would fail. seed pro to exercise the real path. - \\
+  const { data: acct, error: e1 } = await sb.from('accounts').insert({ username: '__selftest_store__', plan: 'pro', email: null }).select('id').single()
   if (e1 || !acct) { console.log('[ - E2E - ] account insert failed:', e1?.message); process.exit(1) }
   const account = acct.id as string
   console.log('[ - E2E - ] account created')

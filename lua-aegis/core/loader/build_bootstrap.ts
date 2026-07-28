@@ -2,7 +2,7 @@
 // - on cache miss the bootstrap fetches the full init loader from /api/v8/init/{uuid}.lua - \\
 
 import { randomBytes, createHash, createHmac } from 'node:crypto'
-import { readFileSync }                        from 'node:fs'
+import { statSync }                            from 'node:fs'
 import { join }                                from 'node:path'
 import { req_secret }                          from '@/lib/env'
 import { ak1_encrypt }                         from '@core/crypto/ak1'
@@ -49,8 +49,34 @@ function _lua_bytes(s: string): string {
 
 }
 
-// - resolved once at module load — same path the luaegisinit.luau route reads from - \\
-const __template_path = join(process.cwd(), 'core', 'loader', 'loader.template.lua')
+// - resolved once at module load. the luaegisinit.luau route picks BY NODE_ENV: production serves - \\
+// - the obfuscated artifact, every other env serves the plain template. both paths live here so    - \\
+// - the executor cache key is derived from the file this deployment actually hands out.             - \\
+const __template_path   = join(process.cwd(), 'core', 'loader', 'loader.template.lua')
+const __obfuscated_path = join(process.cwd(), 'core', 'loader', 'loader.obfuscated.luau')
+
+/**
+ * @description identity tag for the loader artifact served at /scripts/v4/req/luaegisinit.luau,
+ *   mirroring that route's NODE_ENV file selection. mtime+size is the same invalidation signal the
+ *   route already uses for its ETag, so a build-loader rewrite always moves the tag. hashing the
+ *   template instead would leave the tag frozen across an obfuscated-only rebuild, and every
+ *   executor would keep replaying a cached pre-bump loader into an OUTDATED_LOADER kick.
+ * @returns {string} per-build tag, or a stat-failure sentinel that never pins a stale build
+ */
+function __served_artifact_tag(): string {
+
+  const __path = process.env.NODE_ENV === 'production' ? __obfuscated_path : __template_path
+
+  try {
+    const __st = statSync(__path)
+    return `${Math.floor(__st.mtimeMs)}-${__st.size}`
+  } catch {
+    // - mid-deploy file swap: fail OPEN with a per-build-unique tag so the bootstrap refetches - \\
+    // - instead of pinning whatever body a shared cache happens to be holding.                  - \\
+    return 'na-' + randomBytes(8).toString('hex')
+  }
+
+}
 
 // - nibble → 4-char expansion table (charset: A-Z 0-9 . _ -) - \\
 const __quad: readonly string[] = [
@@ -378,9 +404,20 @@ export function build_bootstrap(params: {
   // - no key embed — user sets script_key global before loadstring; FFA generates key in luaegisinit - \\
   // - DEV: when a dev_token is passed (operator dev snippet via v4 ?dev=1&t=), the bootstrap fetches  - \\
   // - the custom-obf dev artifact (luaegisdev.luau, dev-flag + token gated) instead of the normal init. - \\
+
+  // - one tag drives BOTH the on-disk cache filename and the ?v= pin below, so a build-loader       - \\
+  // - rewrite moves them together. app_url stays in the hash: without it a dev and a prod server     - \\
+  // - would collide on the same cache filename, and re-pointing base_url would not invalidate.       - \\
+  const __artifact_tag  = __served_artifact_tag()
+  const __template_hash = createHash('sha1').update(__artifact_tag).update(app_url).digest('hex')
+
+  // - ?v= pins the fetch to THIS build. the route is edge-cacheable (s-maxage=300), so an unpinned  - \\
+  // - URL lets a client fetch a pre-bump body minutes after .min_loader_version moved and persist   - \\
+  // - it under the new cache filename — a poisoned entry that never expires. the tag is stable per  - \\
+  // - build, so the edge still gets a hit rate; only the build boundary forces a fresh object.       - \\
   const luaegisinit_url = __is_dev_bs
     ? app_url + '/scripts/v4/req/luaegisdev.luau?t=' + params.dev_token
-    : app_url + '/scripts/v4/req/luaegisinit.luau'
+    : app_url + '/scripts/v4/req/luaegisinit.luau?v=' + __template_hash.slice(0, 16)
 
   // - assemble final bootstrap lines - \\
   // - cache layout: __lgcache8/bsloader/<template_hash>.lua  (folder, in executor workspace).         - \\
@@ -391,19 +428,12 @@ export function build_bootstrap(params: {
   // - every client cache (e.g. after a BOOTSTRAP_SECRET rotate that didn't change the template). PR-2  - \\
   // - bumped to __lgcache8 so every deployed loader fetches a fresh bootstrap pointing at              - \\
   // - loader.luaegis.net (was bound to luaegis.net in the previous build).                              - \\
-  // - template_hash = sha1(template + app_url) is the filename → template change auto-invalidates.       - \\
+  // - template_hash = sha1(served-artifact tag + app_url) is the filename → any build-loader rewrite    - \\
+  // - of the artifact this env serves auto-invalidates every executor's cached copy.                     - \\
   // - v2 bumps the cache-root so a NEW (_7sync) bootstrap never hits an OLD on-disk cached loader  - \\
   // - that only reads `_bsdata0` (which would be nil → brick). off → unchanged __lgcache8.          - \\
   const __cache_root = __v2 ? '__lgcache9' : '__lgcache8'
   const __cache_sub  = 'bsloader'
-
-  // - sha1 of current template + app_url — cache key reflects what the served loader actually   - \\
-  // - looks like, not just the raw on-disk template. without app_url in the hash, two different  - \\
-  // - server URLs (e.g. dev vs prod) would collide on the same cache filename, and re-pointing    - \\
-  // - the loader's base_url would not invalidate stale cached copies on executor disk.             - \\
-  const __template_src  = readFileSync(__template_path, 'utf-8')
-  const __template_hash = createHash('sha1').update(__template_src).update(app_url).digest('hex')
-
 
   // - per-build random variable names - \\
   const _vsc = _rv(), _vbx = _rv(), _vty = _rv(), _vpc = _rv(), _vls = _rv()

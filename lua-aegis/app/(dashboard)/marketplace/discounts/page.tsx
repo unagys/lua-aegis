@@ -15,6 +15,13 @@ import { Input }                            from '@hui-component/input'
 import { Switch }                           from '@hui-component/switch'
 import { Select, ListBox }                  from '@hui-component/select'
 import { toast }                            from '@hui-component/toast'
+import { Calendar as HuiCalendar,
+         DatePicker,
+         DateField }                        from '@heroui/react'
+import { getLocalTimeZone,
+         parseDate,
+         today,
+         type CalendarDate }                from '@internationalized/date'
 import { Modal as HuiModal,
          useOverlayState }                  from '@hui-component/modal'
 import { SectionHeader,
@@ -40,7 +47,7 @@ const __title    = 'Discounts'
 const __subtitle = 'Promo codes. Free codes mint a key with no payment (giveaways). Percent/flat codes reduce the amount the gateway charges. Bonus days add to any key.'
 
 // - same glyph the sidebar uses for this tab. - \\
-const __icon = <TagPrice size={16} color="currentColor" weight="Bold" />
+const __icon = <TagPrice size={18} color="currentColor" />
 
 const __skeleton_columns: skeleton_column[] = [
   { id: 'code',    label: 'Code',    cell: 'h-3.5 w-24 rounded' },
@@ -57,6 +64,20 @@ function to_date(unix: number | null): string {
   if (unix == null) return ''
   const d = new Date(unix * 1000)
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+// - the draft keeps the day as a plain YYYY-MM-DD string; the picker speaks CalendarDate. going through - \\
+// - parseDate/toString keeps the round-trip on the calendar day itself, with no timezone shift.         - \\
+/**
+ * @description parse a YYYY-MM-DD draft value into a calendar date for the picker.
+ * @param {string} value - the draft day, empty when the code never expires
+ * @returns {CalendarDate | null}
+ */
+function to_calendar_date(value: string): CalendarDate | null {
+
+  if (!value) return null
+  try { return parseDate(value) } catch { return null }
+
 }
 
 function Fields({ draft, set }: {
@@ -106,7 +127,49 @@ function Fields({ draft, set }: {
         </div>
         <div className="space-y-1.5">
           <p className="text-xs font-medium text-foreground/50">Expires <span className="font-normal text-foreground/30">blank = never</span></p>
-          <Input type="date" value={draft.expires_date} onChange={e => set({ ...draft, expires_date: e.target.value })} className="bg-foreground/[0.04] w-full" />
+          <DatePicker
+            aria-label="Expiry date"
+            value     ={to_calendar_date(draft.expires_date)}
+            onChange  ={v => set({ ...draft, expires_date: v ? v.toString() : '' })}
+            minValue  ={today(getLocalTimeZone())}
+            className ="w-full"
+          >
+            <DateField.Group fullWidth>
+              <DateField.Input>
+                {segment => <DateField.Segment segment={segment} />}
+              </DateField.Input>
+              <DateField.Suffix>
+                <DatePicker.Trigger>
+                  <DatePicker.TriggerIndicator />
+                </DatePicker.Trigger>
+              </DateField.Suffix>
+            </DateField.Group>
+            <DatePicker.Popover className="flex flex-col gap-3" style={{ minWidth: '288px' }}>
+              <HuiCalendar aria-label="Expiry date">
+                <HuiCalendar.Header>
+                  <HuiCalendar.YearPickerTrigger>
+                    <HuiCalendar.YearPickerTriggerHeading />
+                    <HuiCalendar.YearPickerTriggerIndicator />
+                  </HuiCalendar.YearPickerTrigger>
+                  <HuiCalendar.NavButton slot="previous" />
+                  <HuiCalendar.NavButton slot="next" />
+                </HuiCalendar.Header>
+                <HuiCalendar.Grid>
+                  <HuiCalendar.GridHeader>
+                    {day => <HuiCalendar.HeaderCell>{day}</HuiCalendar.HeaderCell>}
+                  </HuiCalendar.GridHeader>
+                  <HuiCalendar.GridBody>
+                    {d => <HuiCalendar.Cell date={d} />}
+                  </HuiCalendar.GridBody>
+                </HuiCalendar.Grid>
+                <HuiCalendar.YearPickerGrid>
+                  <HuiCalendar.YearPickerGridBody>
+                    {({ year }) => <HuiCalendar.YearPickerCell year={year} />}
+                  </HuiCalendar.YearPickerGridBody>
+                </HuiCalendar.YearPickerGrid>
+              </HuiCalendar>
+            </DatePicker.Popover>
+          </DatePicker>
         </div>
       </div>
       <label className="flex items-center gap-2 text-xs text-foreground/60 pt-1">

@@ -45,7 +45,7 @@ const __title    = 'Products'
 const __subtitle = 'The tiers buyers can purchase. Each points at one of your projects and sets the price your gateway charges.'
 
 // - same glyph the sidebar uses for this tab. - \\
-const __icon = <Box size={16} color="currentColor" weight="Bold" />
+const __icon = <Box size={18} color="currentColor" />
 
 const __skeleton_columns: skeleton_column[] = [
   { id: 'tier',     label: 'Tier',     cell: 'h-3.5 w-28 rounded' },
@@ -58,6 +58,37 @@ const __skeleton_columns: skeleton_column[] = [
 
 // - major ↔ minor units. zero-decimal currencies (IDR/JPY/…) store the whole amount. - \\
 const __zero = new Set(['IDR', 'JPY', 'KRW', 'VND'])
+
+// - union of what the connected gateways can actually charge (lib/gateways/*.ts `currencies`).      - \\
+// - USD + IDR lead the list because they are the two the storefront sells in today.                 - \\
+const __currencies: { code: string; name: string }[] = [
+  { code: 'USD', name: 'US Dollar'        },
+  { code: 'IDR', name: 'Indonesian Rupiah'},
+  { code: 'AUD', name: 'Australian Dollar'},
+  { code: 'BRL', name: 'Brazilian Real'   },
+  { code: 'CAD', name: 'Canadian Dollar'  },
+  { code: 'CHF', name: 'Swiss Franc'      },
+  { code: 'CZK', name: 'Czech Koruna'     },
+  { code: 'DKK', name: 'Danish Krone'     },
+  { code: 'EUR', name: 'Euro'             },
+  { code: 'GBP', name: 'British Pound'    },
+  { code: 'HKD', name: 'Hong Kong Dollar' },
+  { code: 'HUF', name: 'Hungarian Forint' },
+  { code: 'ILS', name: 'Israeli Shekel'   },
+  { code: 'JPY', name: 'Japanese Yen'     },
+  { code: 'MXN', name: 'Mexican Peso'     },
+  { code: 'MYR', name: 'Malaysian Ringgit'},
+  { code: 'NOK', name: 'Norwegian Krone'  },
+  { code: 'NZD', name: 'New Zealand Dollar' },
+  { code: 'PHP', name: 'Philippine Peso'  },
+  { code: 'PLN', name: 'Polish Zloty'     },
+  { code: 'SEK', name: 'Swedish Krona'    },
+  { code: 'SGD', name: 'Singapore Dollar' },
+  { code: 'THB', name: 'Thai Baht'        },
+  { code: 'TWD', name: 'Taiwan Dollar'    },
+  { code: 'VND', name: 'Vietnamese Dong'  },
+]
+
 function to_cents(amount: string, ccy: string): number {
   const n = Number(amount) || 0
   return __zero.has(ccy.toUpperCase()) ? Math.round(n) : Math.round(n * 100)
@@ -66,10 +97,25 @@ function from_cents(cents: number, ccy: string): string {
   return __zero.has(ccy.toUpperCase()) ? String(cents) : (cents / 100).toFixed(2)
 }
 
+/**
+ * @description currency options for the picker, keeping a tier's stored code selectable even when it
+ *   predates the list (the API accepts any 3-8 char code).
+ * @param {string} current - the code held by the draft
+ * @returns {{ code: string; name: string }[]}
+ */
+function currency_options(current: string): { code: string; name: string }[] {
+
+  const code = current.trim().toUpperCase()
+  if (!code || __currencies.some(c => c.code === code)) return __currencies
+  return [{ code, name: 'Stored on this tier' }, ...__currencies]
+
+}
+
 function Fields({ projects, draft, set }: {
   projects: project_opt[]; draft: draft; set: (d: draft) => void
 }) {
-  const picked = projects.find(p => p.id === draft.project_id) ?? null
+  const picked     = projects.find(p => p.id === draft.project_id) ?? null
+  const currencies = currency_options(draft.currency)
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-2 gap-3">
@@ -111,8 +157,28 @@ function Fields({ projects, draft, set }: {
         <div className="space-y-1.5">
           <p className="text-xs font-medium text-foreground/50">Price <span className="font-normal text-foreground/30">charged to the buyer</span></p>
           <div className="flex gap-2">
-            <Input type="number" value={draft.amount} onChange={e => set({ ...draft, amount: e.target.value })} placeholder="5.00" className="bg-foreground/[0.04] w-full" />
-            <Input value={draft.currency} onChange={e => set({ ...draft, currency: e.target.value.toUpperCase() })} className="bg-foreground/[0.04] w-20" />
+            <Input type="number" value={draft.amount} onChange={e => set({ ...draft, amount: e.target.value })} placeholder="5.00" className="bg-foreground/[0.04] flex-1 min-w-0" />
+            <Select
+              aria-label       ="Currency"
+              selectedKey      ={draft.currency || null}
+              onSelectionChange={key => set({ ...draft, currency: key ? String(key) : '' })}
+              className        ="shrink-0"
+            >
+              <Select.Trigger className="w-[104px] justify-between bg-foreground/[0.04] hover:bg-foreground/[0.06]">
+                {/* - trigger stays code-only; the full name would overflow this width. - */}
+                <Select.Value>{({ selectedText }) => selectedText}</Select.Value>
+                <Select.Indicator />
+              </Select.Trigger>
+              <Select.Popover className="min-w-56 max-h-64">
+                <ListBox>
+                  {currencies.map(c => (
+                    <ListBox.Item key={c.code} id={c.code} textValue={c.code}>
+                      {c.code} <span className="text-foreground/40">· {c.name}</span> <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                  ))}
+                </ListBox>
+              </Select.Popover>
+            </Select>
           </div>
         </div>
       </div>

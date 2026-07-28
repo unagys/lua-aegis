@@ -11,11 +11,12 @@
     "start": "next start",
     "prestart:ws": "bash scripts/free_port.sh",
     "start:ws": "NODE_ENV=production PORT=\"${PORT:-3001}\" tsx server.boot.ts",
-    "lint": "next lint",
+    "lint": "eslint .",
     "type-check": "tsc --noEmit",
     "test": "tsx --test test/**/*.test.ts",
     "loader-safe": "tsx scripts/assert_loader_safe.ts",
     "build-loader": "tsx scripts/build_loader.ts",
+    "audit:edge": "tsx scripts/cf_edge_audit.ts",
     "db:backup": "node scripts/db_backup.mjs",
     "r2:upload-avatars": "tsx scripts/upload-avatar-templates.ts",
     "postinstall": "bash scripts/patch_next_stealth.sh"
@@ -26,6 +27,7 @@
     "@gravity-ui/icons": "^2.18.0",
     "@heroui/react": "^3.0.3",
     "@heroui/styles": "^3.0.3",
+    "@internationalized/date": "^3.12.1",
     "@mdx-js/loader": "^3.1.1",
     "@mdx-js/react": "^3.1.1",
     "@next/mdx": "16.2.12",
@@ -101,6 +103,7 @@
     "zod": "^3.23.8"
   },
   "devDependencies": {
+    "@eslint/eslintrc": "^3.3.6",
     "@tailwindcss/postcss": "^4.2.4",
     "@types/d3-array": "^3.2.2",
     "@types/d3-geo": "^3.1.0",
@@ -113,6 +116,8 @@
     "@types/three": "^0.171.0",
     "@types/topojson-client": "^3.1.5",
     "autoprefixer": "^10.4.16",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^16.2.12",
     "postcss": "^8.5.23",
     "tailwindcss": "^4.2.4",
     "tsx": "^4.22.4",

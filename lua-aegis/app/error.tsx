@@ -3,12 +3,12 @@
 import { useEffect }       from 'react'
 import { ErrorScreen }     from '@/components/error/error_screen'
 import { RetryButton }     from '@/components/error/retry_button'
-import { use_chunk_recovery,
+import { useChunkRecovery,
          chunk_error_lines } from '@/lib/chunk_recovery'
 
 export default function Error({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
 
-  const { is_chunk, reload_blocked } = use_chunk_recovery(error)
+  const { is_chunk, reload_blocked } = useChunkRecovery(error)
 
   useEffect(() => {
     // - surface to the console; hook real telemetry here later if needed - \\

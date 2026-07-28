@@ -2,7 +2,7 @@
 
 import { ErrorScreen } from '@/components/error/error_screen'
 import { RetryButton } from '@/components/error/retry_button'
-import { use_chunk_recovery,
+import { useChunkRecovery,
          chunk_error_lines } from '@/lib/chunk_recovery'
 import './globals.css'
 
@@ -10,7 +10,7 @@ import './globals.css'
 // - (Cursor Gothic) comes from app/styles/fonts.style.css, imported transitively via globals.css.   - \\
 export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
 
-  const { is_chunk, reload_blocked } = use_chunk_recovery(error)
+  const { is_chunk, reload_blocked } = useChunkRecovery(error)
 
   const __lines = is_chunk
     ? chunk_error_lines(reload_blocked)

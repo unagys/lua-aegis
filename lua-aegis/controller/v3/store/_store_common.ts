@@ -5,7 +5,46 @@ import { decrypt_secret }               from '@core/crypto/secret_cipher'
 import { store_config_get }             from '@core/database/dal/store'
 import { unused_insert_batch }          from '@core/database/dal/unused_keys'
 import { user_redeem_key }              from '@core/database/dal/users'
+import { plan_has_marketplace }         from '@/lib/plan_limits'
+import * as account_registry            from '@core/database/dal/account_registry'
+import { require_account_scope_permission,
+         workspace_access_error }       from '@core/security/workspace_access'
 import type { store_gateway_row }       from '@/models/db'
+import type { workspace_permission }    from '@/models'
+
+// - the storefront is a paid feature: only pro and above may sell. one helper answers that question so - \\
+// - the owner API, the buyer-facing store, and the dashboard all agree on the same boundary.            - \\
+
+/**
+ * @description whether the account's plan may run a storefront. missing account row is treated as free.
+ * @param {string} account_id
+ * @returns {Promise<boolean>}
+ */
+export async function account_has_marketplace(account_id: string): Promise<boolean> {
+
+  const plan = (await account_registry.registry_by_uuid(account_id).catch(() => null))?.plan ?? 'free'
+  return plan_has_marketplace(plan)
+
+}
+
+/**
+ * @description authorize an owner-side storefront request: account scope first, then the plan gate.
+ *   throws workspace_access_error (402 UPGRADE_REQUIRED) when the account's plan lacks the marketplace.
+ * @param {NextRequest} req
+ * @param {workspace_permission} permission - scope permission the endpoint needs
+ * @returns {Promise<string>} the owner account id
+ */
+export async function require_marketplace_owner(req: NextRequest, permission: workspace_permission): Promise<string> {
+
+  const context = await require_account_scope_permission(req, permission)
+
+  if (!(await account_has_marketplace(context.owner_id))) {
+    throw new workspace_access_error(402, 'UPGRADE_REQUIRED', 'Marketplace is available on the Pro plan and above')
+  }
+
+  return context.owner_id
+
+}
 
 // - shared helpers for the storefront controllers (webhook + checkout + redeem). key generation, the      - \\
 // - account-level config read, and the actual key mint live here so every path agrees.                     - \\
@@ -136,7 +175,12 @@ export async function resolve_store_access(req: NextRequest, account_id: string)
 
   const cfg     = await get_store_config(account_id).catch(() => null)
   const preview = is_preview_request(req, cfg)
-  return { cfg, open: !!cfg && (cfg.enabled || preview), preview }
+
+  // - a downgraded seller's shop front closes even while enabled. status/claim/webhook skip this helper - \\
+  // - on purpose, so orders already paid for still mint and hand over their key.                         - \\
+  const paid    = await account_has_marketplace(account_id)
+
+  return { cfg, open: paid && !!cfg && (cfg.enabled || preview), preview }
 
 }
 

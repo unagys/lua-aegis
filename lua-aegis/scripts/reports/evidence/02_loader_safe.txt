@@ -1,0 +1,7 @@
+$ npm run loader-safe
+
+> lua-aegis@0.1.0 loader-safe
+> tsx scripts/assert_loader_safe.ts
+
+[ - LOADER_SAFE - ] all checks passed
+exit code: 0

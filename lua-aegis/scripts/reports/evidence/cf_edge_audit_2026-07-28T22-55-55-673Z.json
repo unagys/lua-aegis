@@ -1,0 +1,382 @@
+{
+  "started_at": "2026-07-28T22:55:55.673Z",
+  "total": 18,
+  "failed": 4,
+  "results": [
+    {
+      "id": "apex_root",
+      "group": "public surface",
+      "url": "https://luaegis.net/",
+      "method": "GET",
+      "kind": "public_ok",
+      "expect": [
+        200
+      ],
+      "why": "marketing and dashboard shell must render at the apex",
+      "status": 200,
+      "ms": 731,
+      "cf_ray": "a2277968dfe85fba-SIN",
+      "cf_mitigated": null,
+      "content_type": "text/html; charset=utf-8",
+      "body_head": "<!DOCTYPE html><html data-dpl-id=\"2ea9ae87d141e038d360784c39231a4c\" lang=\"en\" class=\"dark geistmono_157ca88a-module__iaM1Ya__variable\"><head><meta charSet=\"utf-",
+      "pass": true,
+      "reason": "ok"
+    },
+    {
+      "id": "www_root",
+      "group": "public surface",
+      "url": "https://www.luaegis.net/",
+      "method": "GET",
+      "kind": "public_ok",
+      "expect": [
+        200,
+        301,
+        308
+      ],
+      "why": "www must resolve or redirect, never error",
+      "status": 200,
+      "ms": 1341,
+      "cf_ray": "a227796f3f1dfd37-SIN",
+      "cf_mitigated": null,
+      "content_type": "text/html; charset=utf-8",
+      "body_head": "<!DOCTYPE html><html data-dpl-id=\"2ea9ae87d141e038d360784c39231a4c\" lang=\"en\" class=\"dark geistmono_157ca88a-module__iaM1Ya__variable\"><head><meta charSet=\"utf-",
+      "pass": true,
+      "reason": "ok"
+    },
+    {
+      "id": "docs_root",
+      "group": "public surface",
+      "url": "https://docs.luaegis.net/",
+      "method": "GET",
+      "kind": "public_ok",
+      "expect": [
+        200,
+        301,
+        308
+      ],
+      "why": "docs host redirects to /docs",
+      "status": 308,
+      "ms": 439,
+      "cf_ray": "a22779736b97882c-SIN",
+      "cf_mitigated": null,
+      "content_type": null,
+      "body_head": "https://docs.luaegis.net/docs",
+      "pass": true,
+      "reason": "ok"
+    },
+    {
+      "id": "sdk_surface",
+      "group": "public surface",
+      "url": "https://sdk.luaegis.net/sdk/",
+      "method": "GET",
+      "kind": "public_ok",
+      "expect": [
+        200,
+        301,
+        308
+      ],
+      "why": "sdk host serves only /sdk/*",
+      "status": 308,
+      "ms": 525,
+      "cf_ray": "a22779787d78f908-SIN",
+      "cf_mitigated": null,
+      "content_type": null,
+      "body_head": "/sdk",
+      "pass": true,
+      "reason": "ok"
+    },
+    {
+      "id": "sync_sg1",
+      "group": "auth nodes",
+      "url": "https://sg1-auth.luaegis.net/server/sync",
+      "method": "GET",
+      "kind": "public_ok",
+      "expect": [
+        200
+      ],
+      "why": "AUTH_NODES member must advertise the node list",
+      "status": 200,
+      "ms": 560,
+      "cf_ray": "a227797beefefdc3-SIN",
+      "cf_mitigated": null,
+      "content_type": "application/json",
+      "body_head": "{\"st\":1785279359,\"cf\":\"SIN\",\"nodes\":[\"https://sg1-auth.luaegis.net\"],\"nodes_full\":[]}",
+      "pass": true,
+      "reason": "ok"
+    },
+    {
+      "id": "sync_us1",
+      "group": "auth nodes",
+      "url": "https://us1-auth.luaegis.net/server/sync",
+      "method": "GET",
+      "kind": "public_ok",
+      "expect": [
+        200
+      ],
+      "why": "AUTH_NODES member must advertise the node list",
+      "status": 200,
+      "ms": 1327,
+      "cf_ray": "a227797f2df6895c-SIN",
+      "cf_mitigated": null,
+      "content_type": "application/json",
+      "body_head": "{\"st\":1785279360,\"cf\":\"SIN\",\"nodes\":[\"https://sg1-auth.luaegis.net\"],\"nodes_full\":[]}",
+      "pass": true,
+      "reason": "ok"
+    },
+    {
+      "id": "sync_eu1",
+      "group": "auth nodes",
+      "url": "https://eu1-auth.luaegis.net/server/sync",
+      "method": "GET",
+      "kind": "public_ok",
+      "expect": [
+        200
+      ],
+      "why": "AUTH_NODES member must advertise the node list",
+      "status": 200,
+      "ms": 1297,
+      "cf_ray": "a2277987ba44fdb4-SIN",
+      "cf_mitigated": null,
+      "content_type": "application/json",
+      "body_head": "{\"st\":1785279361,\"cf\":\"SIN\",\"nodes\":[\"https://sg1-auth.luaegis.net\"],\"nodes_full\":[]}",
+      "pass": true,
+      "reason": "ok"
+    },
+    {
+      "id": "bootstrap_module_sg1",
+      "group": "auth nodes",
+      "url": "https://sg1-auth.luaegis.net/scripts/v4/req/luaegisinit.luau",
+      "method": "GET",
+      "kind": "public_ok",
+      "expect": [
+        200
+      ],
+      "why": "loader re-fetches bootstrap modules from the resolved node",
+      "status": 200,
+      "ms": 1462,
+      "cf_ray": "a227798cb917fdc3-SIN",
+      "cf_mitigated": null,
+      "content_type": "text/plain; charset=utf-8",
+      "body_head": "--[[ $$ $$$$$M $$$$$$$@W",
+      "pass": true,
+      "reason": "ok"
+    },
+    {
+      "id": "orphan_sg2",
+      "group": "auth nodes",
+      "url": "https://sg2-auth.luaegis.net/server/sync",
+      "method": "GET",
+      "kind": "public_ok",
+      "expect": [
+        200
+      ],
+      "why": "dns record exists, so the host must resolve to a live origin or be deleted",
+      "status": 522,
+      "ms": 20433,
+      "cf_ray": "a22779968abd22a1-SIN",
+      "cf_mitigated": null,
+      "content_type": "text/html; charset=UTF-8",
+      "body_head": "<!DOCTYPE html> <!--[if lt IE 7]> <html class=\"no-js ie6 oldie\" lang=\"en-US\"> <![endif]--> <!--[if IE 7]> <html class=\"no-js ie7 oldie\" lang=\"en-US\"> <![endi",
+      "pass": false,
+      "reason": "origin unreachable or failing (522)"
+    },
+    {
+      "id": "apex_keys_check",
+      "group": "apex allowlist",
+      "url": "https://luaegis.net/api/v3/keys/check",
+      "method": "POST",
+      "kind": "reach_app",
+      "expect": [
+        200,
+        400,
+        401,
+        405,
+        422,
+        429
+      ],
+      "why": "sdk key pre-flight fallback on home_base",
+      "status": 405,
+      "ms": 106,
+      "cf_ray": "a2277a15ea48fdb3-SIN",
+      "cf_mitigated": null,
+      "content_type": null,
+      "body_head": "",
+      "pass": true,
+      "reason": "ok"
+    },
+    {
+      "id": "apex_store_serve",
+      "group": "apex allowlist",
+      "url": "https://luaegis.net/api/v3/store/s/cfaudit-probe-does-not-exist",
+      "method": "GET",
+      "kind": "reach_app",
+      "expect": [
+        200,
+        400,
+        401,
+        404,
+        422
+      ],
+      "why": "buyer storefront xhr is same-origin on the apex",
+      "status": 404,
+      "ms": 1737,
+      "cf_ray": "a2277a168a7681b0-SIN",
+      "cf_mitigated": null,
+      "content_type": "text/plain;charset=UTF-8",
+      "body_head": "Not Found",
+      "pass": false,
+      "reason": "middleware host guard blocked it before the app ran"
+    },
+    {
+      "id": "apex_store_claim",
+      "group": "apex allowlist",
+      "url": "https://luaegis.net/api/v3/store/claim/cfaudit-probe-does-not-exist",
+      "method": "GET",
+      "kind": "reach_app",
+      "expect": [
+        200,
+        400,
+        401,
+        404,
+        422
+      ],
+      "why": "buyer claim xhr is same-origin on the apex",
+      "status": 404,
+      "ms": 98,
+      "cf_ray": "a2277a211cd3fdb3-SIN",
+      "cf_mitigated": null,
+      "content_type": "text/plain;charset=UTF-8",
+      "body_head": "Not Found",
+      "pass": false,
+      "reason": "middleware host guard blocked it before the app ran"
+    },
+    {
+      "id": "apex_invites",
+      "group": "apex allowlist",
+      "url": "https://luaegis.net/api/v3/invites/cfaudit-probe-does-not-exist",
+      "method": "GET",
+      "kind": "reach_app",
+      "expect": [
+        200,
+        400,
+        401,
+        404,
+        422
+      ],
+      "why": "invite-rewards xhr is same-origin on the apex invite pages",
+      "status": 404,
+      "ms": 64,
+      "cf_ray": "a2277a21add5fdb3-SIN",
+      "cf_mitigated": null,
+      "content_type": "text/plain;charset=UTF-8",
+      "body_head": "Not Found",
+      "pass": false,
+      "reason": "middleware host guard blocked it before the app ran"
+    },
+    {
+      "id": "apex_denies_me",
+      "group": "apex deny",
+      "url": "https://luaegis.net/api/v3/me",
+      "method": "GET",
+      "kind": "host_blocked",
+      "expect": [
+        404
+      ],
+      "why": "dashboard api must not be reachable on the apex host",
+      "status": 404,
+      "ms": 39,
+      "cf_ray": "a2277a221e67fdb3-SIN",
+      "cf_mitigated": null,
+      "content_type": "text/plain;charset=UTF-8",
+      "body_head": "Not Found",
+      "pass": true,
+      "reason": "ok"
+    },
+    {
+      "id": "apex_denies_webhook",
+      "group": "apex deny",
+      "url": "https://luaegis.net/api/v3/store/s/cfaudit-probe-does-not-exist/webhook/stripe",
+      "method": "POST",
+      "kind": "host_blocked",
+      "expect": [
+        404
+      ],
+      "why": "gateways must post to api.luaegis.net, never the apex",
+      "status": 404,
+      "ms": 287,
+      "cf_ray": "a2277a225ebefdb3-SIN",
+      "cf_mitigated": null,
+      "content_type": "text/plain;charset=UTF-8",
+      "body_head": "Not Found",
+      "pass": true,
+      "reason": "ok"
+    },
+    {
+      "id": "api_webhook_not_challenged",
+      "group": "payment webhooks",
+      "url": "https://api.luaegis.net/api/v3/store/s/cfaudit-probe-does-not-exist/webhook/stripe",
+      "method": "POST",
+      "kind": "reach_app",
+      "expect": [
+        200,
+        400,
+        401,
+        403,
+        404,
+        422
+      ],
+      "why": "stripe, paypal, xendit and midtrans deliveries must reach the app unchallenged",
+      "status": 401,
+      "ms": 337,
+      "cf_ray": "a2277a25d9636e7c-SIN",
+      "cf_mitigated": null,
+      "content_type": "application/json",
+      "body_head": "{\"success\":false,\"error\":\"Unauthorized\",\"code\":\"401\",\"requestid\":\"743cc163-f1b5-4c68-85a7-e32ecde821a7\"}",
+      "pass": true,
+      "reason": "ok"
+    },
+    {
+      "id": "api_paypal_billing_webhook",
+      "group": "payment webhooks",
+      "url": "https://api.luaegis.net/api/v3/billing/paypal/webhook",
+      "method": "POST",
+      "kind": "reach_app",
+      "expect": [
+        200,
+        400,
+        401,
+        403,
+        422
+      ],
+      "why": "platform billing webhook must reach the app unchallenged",
+      "status": 400,
+      "ms": 42,
+      "cf_ray": "a2277a263a366e7c-SIN",
+      "cf_mitigated": null,
+      "content_type": "application/json",
+      "body_head": "{\"success\":false,\"error\":\"Invalid signature\",\"code\":\"INVALID_SIGNATURE\",\"requestid\":\"2081d45e-3a88-4d96-a822-f576c9897f2e\"}",
+      "pass": true,
+      "reason": "ok"
+    },
+    {
+      "id": "api_serves_v3",
+      "group": "api host",
+      "url": "https://api.luaegis.net/api/v3/me",
+      "method": "GET",
+      "kind": "reach_app",
+      "expect": [
+        200,
+        401
+      ],
+      "why": "api host owns /api/v3/*",
+      "status": 401,
+      "ms": 105,
+      "cf_ray": "a2277a26c96495b4-SIN",
+      "cf_mitigated": null,
+      "content_type": "application/json",
+      "body_head": "{\"success\":false,\"error\":\"Unauthorized\",\"code\":\"401\",\"requestid\":\"d04693c6-b371-4c7d-8922-f08510f9b8a6\"}",
+      "pass": true,
+      "reason": "ok"
+    }
+  ]
+}

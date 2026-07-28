@@ -87,6 +87,11 @@ function SubLink({ item }: { item: resolved_sub_item }) {
  */
 function ProfileHero({ user }: { user: session_user | null }) {
 
+  // - hooks run before any early return: `user` starts null while the session hydrates and then - \\
+  // - populates, so a conditional hook here would change the hook count between renders and make - \\
+  // - react throw "rendered more hooks than during the previous render".                          - \\
+  const { open: open_avatar_edit } = useAvatarEditor()
+
   // - the dashboard layout is auth-gated by middleware, so reaching here with user === null means - \\
   // - the session JWT cookie is still hydrating (TopbarProvider populates it on mount). render     - \\
   // - skeletons in the same dimensions as the real hero so the row doesn't shift on populate.     - \\
@@ -104,7 +109,6 @@ function ProfileHero({ user }: { user: session_user | null }) {
 
   // - pre-resolved by /auth/me: custom upload → discord avatar → default template. - \\
   const avatar_url                = user.avatar_url ?? null
-  const { open: open_avatar_edit } = useAvatarEditor()
 
   return (
     <div className="flex items-center gap-4 pb-5 mb-1">

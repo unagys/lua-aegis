@@ -7,7 +7,7 @@ import { Accordion }                     from '@hui-component/accordion'
 import { Table }                         from '@hui-component/table'
 import { AppModal, useOverlayState }     from '@hui-component/modal'
 import { History, DangerTriangle, Forbidden } from '@solar-icons/react'
-import { use_pagination, LogPagination } from './_pagination'
+import { usePagination, LogPagination } from './_pagination'
 
 // - operator dashboard. THREE separate sections, each live via WebSocket (/ws/exec-logs, messages      - \\
 // - tagged kind: exec|error|kick) with a 3s poll fallback:                                              - \\
@@ -180,7 +180,7 @@ function SectionHeader({ icon, title, count }: { icon: React.ReactNode; title: s
 // - memo'd: live WS pushes to a sibling stream (errors/kicks) shouldn't re-slice this table. - \\
 const ExecGroupTable = memo(function ExecGroupTable({ entries, onSelect }: { entries: exec_entry[]; onSelect: (e: exec_entry) => void }) {
 
-  const pg = use_pagination(entries)
+  const pg = usePagination(entries)
 
   return (
     <Table>
@@ -229,7 +229,7 @@ const ExecGroupTable = memo(function ExecGroupTable({ entries, onSelect }: { ent
 // ───────── error logs table (flat, own pagination) ───────── \\
 const ErrorTable = memo(function ErrorTable({ rows, onSelect }: { rows: loader_error_entry[]; onSelect: (e: loader_error_entry) => void }) {
 
-  const pg = use_pagination(rows)
+  const pg = usePagination(rows)
 
   return (
     <Table>
@@ -271,7 +271,7 @@ const ErrorTable = memo(function ErrorTable({ rows, onSelect }: { rows: loader_e
 // ───────── kick logs table (flat, own pagination) ───────── \\
 const KickTable = memo(function KickTable({ rows, onSelect }: { rows: loader_kick_entry[]; onSelect: (e: loader_kick_entry) => void }) {
 
-  const pg = use_pagination(rows)
+  const pg = usePagination(rows)
 
   return (
     <Table>
@@ -317,7 +317,7 @@ const __ws_event_color: Record<string, chip_color> = {
 
 const WsTable = memo(function WsTable({ rows, onSelect }: { rows: ws_event_entry[]; onSelect: (e: ws_event_entry) => void }) {
 
-  const pg = use_pagination(rows)
+  const pg = usePagination(rows)
 
   return (
     <Table>
@@ -364,7 +364,7 @@ const __ws_dir: Record<string, { label: string; color: chip_color }> = {
 
 const WsMsgTable = memo(function WsMsgTable({ rows, onSelect }: { rows: ws_msg_entry[]; onSelect: (e: ws_msg_entry) => void }) {
 
-  const pg = use_pagination(rows)
+  const pg = usePagination(rows)
 
   return (
     <Table>

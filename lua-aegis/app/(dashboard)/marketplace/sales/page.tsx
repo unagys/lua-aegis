@@ -109,7 +109,7 @@ const __title    = 'Sales'
 const __subtitle = 'Every order across your store — paid, pending, failed or refunded — so nothing slips by. Amounts reflect what your processor reported.'
 
 // - same glyph the sidebar uses for this tab. - \\
-const __icon = <Bill size={16} color="currentColor" weight="Bold" />
+const __icon = <Bill size={18} color="currentColor" />
 
 const __skeleton_columns: skeleton_column[] = [
   { id: 'tier',    label: 'Tier',    cell: 'h-3.5 w-28 rounded' },

@@ -6,8 +6,8 @@ import * as env                           from '@/lib/env'
 import { encrypt_secret }                 from '@core/crypto/secret_cipher'
 import { new_token,
          read_gateway_creds,
-         gateway_creds_state }            from '@/controller/v3/store/_store_common'
-import { require_account_scope_permission } from '@core/security/workspace_access'
+         gateway_creds_state,
+         require_marketplace_owner }      from '@/controller/v3/store/_store_common'
 import { workspace_error_response }       from '@/controller/v3/workspaces/v3.workspace_helpers'
 import { projects_by_owner,
          project_by_id }                  from '@core/database/dal/projects'
@@ -45,14 +45,13 @@ function __preview_url(account_id: string, token: string): string { return `${__
 function __webhook_url(account_id: string, gateway: string): string { return `${env.env.api_url.replace(/\/+$/, '')}/api/v3/store/s/${account_id}/webhook/${gateway}` }
 
 /**
- * @description authorize the caller as the account owner (account-scope). throws on failure.
+ * @description authorize the caller as the account owner (account-scope) on a marketplace-capable plan.
  * @param {NextRequest} req
  * @returns {Promise<string>}
  */
 async function __authorize(req: NextRequest): Promise<string> {
 
-  const context = await require_account_scope_permission(req, 'projects_manage')
-  return context.owner_id
+  return require_marketplace_owner(req, 'projects_manage')
 
 }
 

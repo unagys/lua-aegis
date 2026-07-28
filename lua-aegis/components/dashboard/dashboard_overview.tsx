@@ -39,7 +39,13 @@ import { GraphNewUp,
          AltArrowDown,
          InfoCircle,
          DangerCircle,
-         DangerTriangle }               from '@solar-icons/react'
+         DangerTriangle,
+         Global,
+         Devices,
+         Cpu,
+         Gamepad }                      from '@solar-icons/react'
+import type { IconProps }               from '@solar-icons/react'
+import type { ComponentType }           from 'react'
 import { Card }                         from '@hui-component/card'
 import { Tabs }                         from '@hui-component/tabs'
 import { Skeleton }                     from '@hui-component/skeleton'
@@ -180,6 +186,38 @@ function PieLegend({ items }: { items: { label: string; value: number; color: st
           </span>
         </div>
       ))}
+    </div>
+  )
+}
+
+// !!! CHART EMPTY STATE !!! \\
+
+/**
+ * @description placeholder shown when a chart card has no rows yet. fills the card content box so
+ *   it stays optically centred, and holds the minimum height of the chart it replaces so the grid
+ *   never reflows once real data lands.
+ * @param {{ icon: ComponentType<IconProps>; title: string; hint: string; className?: string }} props
+ * @returns {JSX.Element}
+ */
+function ChartEmptyState({
+  icon    : IconGlyph,
+  title,
+  hint,
+  className,
+}: {
+  icon      : ComponentType<IconProps>
+  title     : string
+  hint      : string
+  className?: string
+}) {
+
+  return (
+    <div className={cn('flex flex-1 flex-col items-center justify-center gap-2.5 text-center', className)}>
+      <IconGlyph size={22} color="currentColor" className="text-foreground/25" />
+      <div className="flex flex-col gap-1 max-w-[220px]">
+        <span className="text-xs font-medium text-foreground/55">{title}</span>
+        <span className="text-[11px] leading-relaxed text-foreground/30">{hint}</span>
+      </div>
     </div>
   )
 }
@@ -607,7 +645,7 @@ export function DashboardOverview({
                 <Tabs.ListContainer>
                   <Tabs.List
                     aria-label="Period"
-                    className="w-fit overflow-hidden *:h-6 *:w-fit *:px-3 *:text-sm *:font-normal *:data-[selected=true]:text-accent-foreground"
+                    className="w-fit *:h-6 *:w-fit *:px-3 *:text-sm *:font-normal *:data-[selected=true]:text-accent-foreground"
                   >
                     <Tabs.Tab id="24h">24h<Tabs.Indicator className="bg-accent" /></Tabs.Tab>
                     <Tabs.Tab id="7d">7d<Tabs.Indicator className="bg-accent" /></Tabs.Tab>
@@ -622,7 +660,7 @@ export function DashboardOverview({
                 <Tabs.ListContainer>
                   <Tabs.List
                     aria-label="Chart type"
-                    className="w-fit overflow-hidden *:h-6 *:w-fit *:px-3 *:text-sm *:font-normal *:data-[selected=true]:text-accent-foreground"
+                    className="w-fit *:h-6 *:w-fit *:px-3 *:text-sm *:font-normal *:data-[selected=true]:text-accent-foreground"
                   >
                     <Tabs.Tab id="chart">Execution<Tabs.Indicator className="bg-accent" /></Tabs.Tab>
                     <Tabs.Tab id="scripts">Script Execution<Tabs.Indicator className="bg-accent" /></Tabs.Tab>
@@ -737,7 +775,7 @@ export function DashboardOverview({
                   <Tabs.ListContainer>
                     <Tabs.List
                       aria-label="Daily period"
-                      className="w-fit overflow-hidden *:h-6 *:w-fit *:px-3 *:text-sm *:font-normal *:data-[selected=true]:text-accent-foreground"
+                      className="w-fit *:h-6 *:w-fit *:px-3 *:text-sm *:font-normal *:data-[selected=true]:text-accent-foreground"
                     >
                       <Tabs.Tab id="24h">24h<Tabs.Indicator className="bg-accent" /></Tabs.Tab>
                       <Tabs.Tab id="7d">7d<Tabs.Indicator className="bg-accent" /></Tabs.Tab>
@@ -818,7 +856,12 @@ export function DashboardOverview({
                 </div>
               </>
             ) : platform_bklit.length === 0 ? (
-              <div className="flex items-center justify-center h-[180px] text-xs text-foreground/25">no data yet</div>
+              <ChartEmptyState
+                icon     ={Devices}
+                title    ="No platform split yet"
+                hint     ="Desktop and mobile shares appear as soon as the first execution is recorded."
+                className="min-h-[180px]"
+              />
             ) : (
               <>
                 <div className="flex justify-center py-1">
@@ -950,7 +993,12 @@ export function DashboardOverview({
                 aspectRatio="auto"
               />
             ) : top_region.length === 0 ? (
-              <div className="flex items-center justify-center h-[280px] text-xs text-foreground/25">no data yet</div>
+              <ChartEmptyState
+                icon     ={Global}
+                title    ="No regions yet"
+                hint     ="Countries light up here once your loader runs — each execution is mapped from its request origin."
+                className="min-h-[280px]"
+              />
             ) : (
               <ChoroplethChart
                 data             ={choropleth_fc}
@@ -1001,7 +1049,12 @@ export function DashboardOverview({
                 </div>
               </>
             ) : executor_bklit.length === 0 ? (
-              <div className="flex items-center justify-center h-[160px] text-xs text-foreground/25">no data yet</div>
+              <ChartEmptyState
+                icon     ={Cpu}
+                title    ="No executors yet"
+                hint     ="Every executor app that loads your script shows up here."
+                className="min-h-[160px]"
+              />
             ) : (
               <>
                 <div className="flex justify-center py-1">
@@ -1045,7 +1098,12 @@ export function DashboardOverview({
                   </div>
                 ))
               : top_games.length === 0
-              ? <div className="flex items-center justify-center py-10 text-xs text-foreground/25">no data yet</div>
+              ? <ChartEmptyState
+                  icon     ={Gamepad}
+                  title    ="No games yet"
+                  hint     ="Every Roblox game your script runs in gets ranked here by execution count."
+                  className="py-10"
+                />
               : (() => {
                   const total_games = top_games.reduce((s: number, g: top_game_entry) => s + g.count, 0)
                   const max_count   = top_games[0]?.count ?? 1

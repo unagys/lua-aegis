@@ -3,7 +3,7 @@ import * as rate_limit                    from '@core/security/rateLimit'
 import * as middleware                    from '@core/security/requestGuard'
 import * as models                        from '@/models'
 import { __rl_api_public }                from '@/lib/constants'
-import { require_account_scope_permission } from '@core/security/workspace_access'
+import { require_marketplace_owner }      from '@/controller/v3/store/_store_common'
 import { workspace_error_response }       from '@/controller/v3/workspaces/v3.workspace_helpers'
 import { store_orders_by_account,
          store_orders_count_by_account }  from '@core/database/dal/store'
@@ -27,7 +27,7 @@ export async function handle_store_overview(req: NextRequest): Promise<NextRespo
   }
 
   let owner_id: string
-  try { owner_id = (await require_account_scope_permission(req, 'projects_view')).owner_id }
+  try { owner_id = await require_marketplace_owner(req, 'projects_view') }
   catch (error) { return workspace_error_response(error, hdrs) }
 
   // - pending_capacity counts as an ISSUE, not as pending: the buyer already paid and got no key because - \\

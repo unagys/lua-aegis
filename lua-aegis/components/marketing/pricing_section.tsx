@@ -15,6 +15,7 @@ import {
   Infinity        as InfinityIcon,
   Bolt,
   HeadphonesRound,
+  Shop,
 }                                                from '@solar-icons/react'
 import { MARKETING_PRICING }                     from '@/lib/marketing_content'
 import type { MarketingPricingFeatureIcon }      from '@/lib/marketing_content'
@@ -50,6 +51,7 @@ const __feature_icon_map = {
   infinity    : InfinityIcon,
   bolt        : Bolt,
   headphones  : HeadphonesRound,
+  shop        : Shop,
 } satisfies Record<MarketingPricingFeatureIcon, unknown>
 
 /**

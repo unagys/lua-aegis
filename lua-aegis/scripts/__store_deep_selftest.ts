@@ -10,6 +10,7 @@ import { NextRequest }              from 'next/server'
 import { get_supabase }             from '@core/database/supabase'
 import { encrypt_secret }           from '@core/crypto/secret_cipher'
 import * as plan_enforcement        from '@core/security/plan_enforcement'
+import { plan_active_keys_cap }     from '@/lib/plan_limits'
 import { store_config_upsert,
          store_gateway_upsert,
          store_product_create,
@@ -69,8 +70,13 @@ async function fire_webhook(account: string, gateway: string, raw: string, heade
 
 interface Ctx { account: string; project: string; script: string }
 
+// - the storefront is gated on a marketplace-capable plan: a free seller's shop front stays closed, - \\
+// - which would fail every front-door assertion below. capacity suite derives its fill from this     - \\
+// - same plan, so the two can never drift apart again.                                                - \\
+const __fixture_plan = 'pro' as const
+
 async function seed(sb: ReturnType<typeof get_supabase>, opts: { username: string }): Promise<Ctx> {
-  const { data: acct, error } = await sb.from('accounts').insert({ username: opts.username, plan: 'free' }).select('id').single()
+  const { data: acct, error } = await sb.from('accounts').insert({ username: opts.username, plan: __fixture_plan }).select('id').single()
   if (error || !acct) throw new Error('account seed: ' + error?.message)
   const account = acct.id as string
   const { data: proj } = await sb.from('projects').insert({ owner_id: account, name: '__deep_proj__' }).select('id').single()
@@ -263,8 +269,9 @@ async function main(): Promise<void> {
     const ctx = await seed(sb, { username: '__deep_cap__' })
     try {
       await store_gateway_upsert(ctx.account, 'midtrans', { credentials: encrypt_secret(JSON.stringify({ server_key: __midtrans_key })), mode: 'sandbox', enabled: true })
-      // - fill the free plan active-key cap (500) so the mint parks. - \\
-      await sb.from('accounts').update({ active_keys_count: 500 }).eq('id', ctx.account)
+      // - fill the seeded plan's active-key cap so the mint parks. reading the cap from plan_limits - \\
+      // - keeps this correct when the fixture plan or the plan table changes.                        - \\
+      await sb.from('accounts').update({ active_keys_count: plan_active_keys_cap(__fixture_plan) }).eq('id', ctx.account)
       const cref = 'deep_cap_' + Date.now().toString(16)
       await make_pending(ctx, 'midtrans', cref, 15000, 'IDR')
 

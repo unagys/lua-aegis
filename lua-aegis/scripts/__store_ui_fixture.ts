@@ -14,7 +14,9 @@ const __state_file = '/tmp/__store_ui_fixture_account.txt'
 async function create(): Promise<void> {
 
   const sb = get_supabase()
-  const { data: acct, error } = await sb.from('accounts').insert({ username: '__selftest_store_ui__', plan: 'free' }).select('id').single()
+  // - the storefront is gated on a marketplace-capable plan, so a free fixture account renders the - \\
+  // - closed shop front instead of the store. seed pro so the buyer surfaces are reachable.         - \\
+  const { data: acct, error } = await sb.from('accounts').insert({ username: '__selftest_store_ui__', plan: 'pro' }).select('id').single()
   if (error || !acct) { console.log('account insert failed:', error?.message); process.exit(1) }
   const account = acct.id as string
 

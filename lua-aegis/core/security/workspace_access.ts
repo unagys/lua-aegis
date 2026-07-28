@@ -22,10 +22,10 @@ function plan_expired_unix(exp_unix: number): boolean {
 }
 
 export class workspace_access_error extends Error {
-  status: 401 | 403 | 404
-  code  : 'UNAUTHORIZED' | 'FORBIDDEN' | 'NOT_FOUND'
+  status: 401 | 402 | 403 | 404
+  code  : 'UNAUTHORIZED' | 'UPGRADE_REQUIRED' | 'FORBIDDEN' | 'NOT_FOUND'
 
-  constructor(status: 401 | 403 | 404, code: 'UNAUTHORIZED' | 'FORBIDDEN' | 'NOT_FOUND', message: string) {
+  constructor(status: 401 | 402 | 403 | 404, code: 'UNAUTHORIZED' | 'UPGRADE_REQUIRED' | 'FORBIDDEN' | 'NOT_FOUND', message: string) {
 
     super(message)
     this.name   = 'workspace_access_error'

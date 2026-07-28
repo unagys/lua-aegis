@@ -105,7 +105,10 @@ export function install_chunk_recovery_listener(): () => void {
  * @param {unknown} error - the error passed to the boundary
  * @returns {{ is_chunk: boolean; reload_blocked: boolean }} chunk-error flag + suppressed-reload flag
  */
-export function use_chunk_recovery(error: unknown): { is_chunk: boolean; reload_blocked: boolean } {
+// - camelCase on purpose: react only recognises a custom hook when it is named useXxx. a snake_case - \\
+// - name hides it from rules-of-hooks, devtools and the compiler, so hooks are the one exception to - \\
+// - the repo naming convention.                                                                      - \\
+export function useChunkRecovery(error: unknown): { is_chunk: boolean; reload_blocked: boolean } {
 
   const __is_chunk                    = is_chunk_load_error(error)
   const [reload_blocked, set_blocked] = useState(false)

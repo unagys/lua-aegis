@@ -64,10 +64,10 @@ export function SectionHeader({ icon, title, subtitle }: { icon?: React.ReactNod
   return (
     <div className="min-w-0">
       <div className="flex items-center gap-2.5">
-        {icon && <span className="shrink-0 text-foreground/45">{icon}</span>}
+        {icon && <span className="shrink-0 text-foreground/50">{icon}</span>}
         <h2 className="text-[15px] font-medium text-foreground/80" style={{ letterSpacing: '-0.3px' }}>{title}</h2>
       </div>
-      <p className={`text-[13px] text-foreground/40 leading-relaxed mt-1 ${icon ? 'pl-6.5' : ''}`}>{subtitle}</p>
+      <p className={`text-[13px] text-foreground/40 leading-relaxed mt-1 ${icon ? 'pl-7' : ''}`}>{subtitle}</p>
     </div>
   )
 }

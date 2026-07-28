@@ -32,7 +32,10 @@ export interface paged<T> {
  * @param {number} [initial_size] initial rows-per-page; the user can change it via the footer selector
  * @returns {paged<T>}
  */
-export function use_pagination<T>(rows: T[], initial_size: number = __DEFAULT_PAGE_SIZE): paged<T> {
+// - camelCase on purpose: react only recognises a custom hook when it is named useXxx. a snake_case - \\
+// - name hides it from rules-of-hooks, devtools and the compiler, so hooks are the one exception to - \\
+// - the repo naming convention.                                                                      - \\
+export function usePagination<T>(rows: T[], initial_size: number = __DEFAULT_PAGE_SIZE): paged<T> {
 
   const [page_size, __set_page_size] = useState(initial_size)
   const [raw_page,  set_page]        = useState(1)

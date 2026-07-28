@@ -23,7 +23,7 @@ const __title    = 'Storefront'
 const __subtitle = 'Connect your own payment gateway — money goes straight to you. A verified webhook mints the key automatically.'
 
 // - same glyph the sidebar uses for this tab. - \\
-const __icon = <Shop size={16} color="currentColor" weight="Bold" />
+const __icon = <Shop size={18} color="currentColor" />
 
 // !!! TEST MODE !!! \\
 
@@ -66,10 +66,11 @@ function TestModeCard({ preview_url, live_with_sandbox, reload }: { preview_url:
         {live_with_sandbox && (
           // - stock .alert is bg-surface + rounded-3xl, the exact tokens as .card--default, so nested in a - \\
           // - card it reads as an unbounded blob. a warning tint + tighter radius makes it an inset callout. - \\
-          // - the tint is a color-mix, not an alpha fill, so the card behind it never shows through.        - \\
+          // - both mixes resolve against --surface because that is what .card--default paints behind this,  - \\
+          // - and they are color-mixes rather than alpha fills, so the frame stays opaque at any stacking.   - \\
           <Alert
             status   ="warning"
-            className="gap-3 rounded-2xl border px-3.5 py-3 shadow-none border-[color-mix(in_oklab,var(--warning)_26%,var(--surface))] bg-[color-mix(in_oklab,var(--warning)_11%,var(--surface))]"
+            className="gap-3 rounded-2xl border px-3.5 py-3 shadow-none border-[color-mix(in_oklab,var(--warning)_42%,var(--surface))] bg-[color-mix(in_oklab,var(--warning)_14%,var(--surface))]"
           >
             <Alert.Indicator />
             <Alert.Content>

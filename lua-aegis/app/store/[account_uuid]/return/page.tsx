@@ -3,7 +3,7 @@
 // - post-payment return page. the gateway redirects the buyer here; we poll the order status until the   - \\
 // - webhook completes it, then hand over the claim link. login-split panel, same rhythm as /buy.         - \\
 
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, useEffect, useState }               from 'react'
 import { useParams, useSearchParams }               from 'next/navigation'
 import { AuthHeading, AuthPill, AuthSoftLink,
          __t_faint }                                from '@/app/(auth)/_auth_shell'
@@ -29,31 +29,58 @@ function ReturnPageInner() {
 
   const [phase, set_phase] = useState<phase>('checking')
   const [claim, set_claim] = useState<string | null>(null)
-  const tries              = useRef(0)
+  // - bumping this restarts the poll loop; the "check again" button is the only writer. - \\
+  const [attempt, set_attempt] = useState(0)
 
-  const poll = useCallback(async () => {
-    if (!account || !ref) { set_phase('failed'); return }
-    try {
-      const res  = await fetch(`/api/v3/store/s/${account}/status`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ order_ref: ref }) })
-      const json = await res.json()
-      if (json.success && json.data.status === 'completed' && json.data.claim_url) {
-        set_claim(json.data.claim_url as string); set_phase('ready'); return
-      }
-      // - terminal non-paid states: stop polling and tell the buyer straight instead of spinning forever. - \\
-      if (json.success && (json.data.status === 'failed' || json.data.status === 'refunded')) { set_phase('failed'); return }
-    } catch { /* - keep polling - */ }
+  // - a missing account or order ref is knowable at render time, so it is derived rather than pushed - \\
+  // - into state from the effect. `state` is what the markup below switches on.                      - \\
+  const invalid = !account || !ref
+  const state   = invalid ? 'failed' : phase
 
-    tries.current += 1
-    if (tries.current >= __max_tries) { set_phase('pending'); return }
-    setTimeout(poll, __poll_delay)
-  }, [account, ref])
+  // - the whole loop lives inside the effect so its timer, cancel flag and try counter are scoped to - \\
+  // - one run. a buyer who navigates away mid-poll can no longer leave a timer writing state into an - \\
+  // - unmounted page, and a change of order ref tears the old chain down instead of racing it.       - \\
+  useEffect(() => {
 
-  useEffect(() => { poll() }, [poll])
+    if (invalid) return
+
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | null = null
+    let tries = 0
+
+    const run = async () => {
+
+      try {
+        const res  = await fetch(`/api/v3/store/s/${account}/status`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ order_ref: ref }) })
+        const json = await res.json()
+        if (cancelled) return
+        if (json.success && json.data.status === 'completed' && json.data.claim_url) {
+          set_claim(json.data.claim_url as string); set_phase('ready'); return
+        }
+        // - terminal non-paid states: stop polling and tell the buyer straight instead of spinning forever. - \\
+        if (json.success && (json.data.status === 'failed' || json.data.status === 'refunded')) { set_phase('failed'); return }
+      } catch { /* - keep polling - */ }
+
+      if (cancelled) return
+      tries += 1
+      if (tries >= __max_tries) { set_phase('pending'); return }
+      timer = setTimeout(run, __poll_delay)
+
+    }
+
+    run()
+
+    return () => {
+      cancelled = true
+      if (timer) clearTimeout(timer)
+    }
+
+  }, [account, ref, attempt, invalid])
 
   // - auto-forward to the key once ready. - \\
-  useEffect(() => { if (phase === 'ready' && claim) window.location.href = claim }, [phase, claim])
+  useEffect(() => { if (state === 'ready' && claim) window.location.href = claim }, [state, claim])
 
-  if (phase === 'checking') return (
+  if (state === 'checking') return (
     <div>
       <div className={`mb-6 grid h-12 w-12 place-items-center rounded-full ${__inset}`}>
         <span className="h-5 w-5 animate-spin rounded-full border-2 border-current border-t-transparent opacity-40" />
@@ -62,17 +89,17 @@ function ReturnPageInner() {
     </div>
   )
 
-  if (phase === 'ready') return (
+  if (state === 'ready') return (
     <div>
       <AuthHeading title="Payment confirmed" subtitle="Taking you to your key…" />
       {claim && <AuthSoftLink href={claim}>Open my key</AuthSoftLink>}
     </div>
   )
 
-  if (phase === 'pending') return (
+  if (state === 'pending') return (
     <div>
       <AuthHeading title="Still processing" subtitle="Your payment is going through. The key is issued automatically — this page will pick it up." />
-      <AuthPill label="Check again" loading={false} variant="soft" onClick={() => { tries.current = 0; set_phase('checking'); poll() }} />
+      <AuthPill label="Check again" loading={false} variant="soft" onClick={() => { set_phase('checking'); set_attempt(a => a + 1) }} />
       <p className={`mt-4 text-center text-[11px] ${__t_faint}`}>Safe to close — your key stays available on the claim link we issue.</p>
     </div>
   )

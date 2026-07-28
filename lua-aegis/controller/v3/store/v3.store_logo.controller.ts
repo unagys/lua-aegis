@@ -2,7 +2,7 @@ import { NextRequest, NextResponse }        from 'next/server'
 import * as rate_limit                      from '@core/security/rateLimit'
 import * as models                          from '@/models'
 import * as env                             from '@/lib/env'
-import { require_account_scope_permission } from '@core/security/workspace_access'
+import { require_marketplace_owner }        from '@/controller/v3/store/_store_common'
 import { workspace_error_response }         from '@/controller/v3/workspaces/v3.workspace_helpers'
 import { store_config_upsert }              from '@core/database/dal/store'
 import { upload_store_logo,
@@ -11,9 +11,9 @@ import { upload_store_logo,
 // - storefront hub logo upload. kept in its OWN controller (not store_manage) because it speaks multipart - \\
 // - rather than JSON, and because the R2 write deserves its own rate brake.                                - \\
 
-// - 512 KB ceiling, same as account avatars: generous for a png/jpeg while HARD-bounding what any client  - \\
-// - can park in the bucket.                                                                                - \\
-const __max_logo_bytes      = 512 * 1024
+// - 2 MB ceiling, matching the banner: the browser downscales before upload, so this only has to catch    - \\
+// - clients that skip that path while still HARD-bounding what any client can park in the bucket.          - \\
+const __max_logo_bytes      = 2 * 1024 * 1024
 const __accepted_logo_mimes = new Set(['image/webp', 'image/png', 'image/jpeg'])
 
 /**
@@ -42,7 +42,7 @@ function __sniff_image_mime(buf: Buffer): string | null {
 export async function handle_store_logo_upload(req: NextRequest): Promise<NextResponse> {
 
   let owner_id: string
-  try { owner_id = (await require_account_scope_permission(req, 'projects_manage')).owner_id }
+  try { owner_id = await require_marketplace_owner(req, 'projects_manage') }
   catch (error) { return workspace_error_response(error) }
 
   // - per-account brake — each write hits R2, so cap churn independent of source IP. - \\
@@ -60,13 +60,13 @@ export async function handle_store_logo_upload(req: NextRequest): Promise<NextRe
     return NextResponse.json(models.err_response('No image provided', 'VALIDATION'), { status: 422 })
   }
   if (file.size > __max_logo_bytes) {
-    return NextResponse.json(models.err_response('Image is too large (max 512 KB)', 'TOO_LARGE'), { status: 413 })
+    return NextResponse.json(models.err_response('Image is too large (max 2 MB)', 'TOO_LARGE'), { status: 413 })
   }
 
   const buf = Buffer.from(await file.arrayBuffer())
   // - re-check post-read (a declared size can lie) before touching storage. - \\
   if (buf.length === 0 || buf.length > __max_logo_bytes) {
-    return NextResponse.json(models.err_response('Image is too large (max 512 KB)', 'TOO_LARGE'), { status: 413 })
+    return NextResponse.json(models.err_response('Image is too large (max 2 MB)', 'TOO_LARGE'), { status: 413 })
   }
   const mime = __sniff_image_mime(buf)
   if (!mime || !__accepted_logo_mimes.has(mime)) {
@@ -98,7 +98,7 @@ export async function handle_store_logo_upload(req: NextRequest): Promise<NextRe
 export async function handle_store_logo_delete(req: NextRequest): Promise<NextResponse> {
 
   let owner_id: string
-  try { owner_id = (await require_account_scope_permission(req, 'projects_manage')).owner_id }
+  try { owner_id = await require_marketplace_owner(req, 'projects_manage') }
   catch (error) { return workspace_error_response(error) }
 
   const rl = rate_limit.check_rate_limit(rate_limit.rl_key_credential('store_logo', owner_id), 60_000, 12)
