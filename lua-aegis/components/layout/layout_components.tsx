@@ -775,12 +775,13 @@ export function Topbar({
   const push_open           = is_dashboard_drawer && mobile_nav_state.isOpen
 
   // - glassmorph variant for the marketing landing — translucent + backdrop-blur so the emerald   - \\
-  // - hero glow shows through. dashboard routes keep the solid #111113 pill for legibility against - \\
-  // - busy chart/table content. saturate-150 nudges the green tint underneath toward more vibrant.  - \\
+  // - hero glow shows through. dashboard routes use the same glass at a higher surface opacity, so - \\
+  // - content scrolling underneath stays readable through the pill without hiding it entirely.     - \\
+  // - saturate-150 nudges the tint underneath toward more vibrant.                                  - \\
   const __is_landing  = pathname === '/'
   const __nav_surface = __is_landing
     ? 'border border-white/[0.08] bg-white/[0.04] backdrop-blur-xl backdrop-saturate-150 shadow-[0_8px_32px_rgba(0,0,0,0.45)]'
-    : 'border border-foreground/[0.09] bg-surface shadow-[var(--topbar-shadow)]'
+    : 'border border-foreground/[0.09] bg-surface/70 backdrop-blur-xl backdrop-saturate-150 shadow-[var(--topbar-shadow)]'
 
   return (
     <motion.header

@@ -60,7 +60,9 @@ function TestModeCard({ preview_url, live_with_sandbox, reload }: { preview_url:
         {/* - a published store with nothing but sandbox methods takes buyers to a checkout that moves no - */}
         {/* - real money. it stays a warning: a live store can legitimately have a sandbox gateway on the side. - */}
         {live_with_sandbox && (
-          <Alert status="warning">
+          // - stock .alert is bg-surface + rounded-3xl, the exact tokens as .card--default, so nested in a - \\
+          // - card it reads as an unbounded blob. a warning tint + tighter radius makes it an inset callout. - \\
+          <Alert status="warning" className="gap-3 rounded-2xl border border-warning/25 bg-warning/[0.07] px-3.5 py-3 shadow-none">
             <Alert.Indicator />
             <Alert.Content>
               {/* - HeroUI aligns the indicator against the TITLE line. a description-only alert leaves the - */}

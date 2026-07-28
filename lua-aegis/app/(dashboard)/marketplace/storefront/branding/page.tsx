@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { csrf_fetch }                       from '@/lib/utils'
+import { public_asset_path }                from '@/lib/public_asset_encoding'
 import { Card }                             from '@hui-component/card'
 import { Button }                           from '@hui-component/button'
 import { Input }                            from '@hui-component/input'
@@ -14,6 +15,50 @@ import { useStorefront }                    from '../_context'
 // - match the server caps in v3.store_manage / v3.store_logo. - \\
 const __max_brand_chars = 48
 const __max_logo_bytes  = 512 * 1024
+
+// - the painting art and the no-logo stand-in both mirror app/store/_store_shell.tsx, so the preview - \\
+// - shows the same lockup the buyer gets rather than an approximation of it.                         - \\
+const __painting_art   = public_asset_path('/assets/content/reward.bg.png')
+const __fallback_logo  = public_asset_path('/assets/avatar/template/2.png')
+
+/**
+ * @description live mirror of the store page's painting lockup. reuses the buyer-side sizes and stacking
+ *   so what the owner types is what the buyer sees, without opening the storefront in another tab.
+ * @param {{ name: string; product: string; logo_url: string | null }} props
+ * @returns {JSX.Element}
+ */
+function BrandPreview({ name, product, logo_url }: { name: string; product: string; logo_url: string | null }) {
+
+  const empty = !name && !product && !logo_url
+
+  return (
+    <div className="relative isolate overflow-hidden rounded-2xl border border-foreground/10 aspect-[16/9] sm:aspect-[64/21]">
+      {/* - plain <img>: same reason as the buyer shell — a per-seller R2 path needs no next/image entry. - */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={__painting_art} alt="" className="absolute inset-0 h-full w-full object-cover" />
+      <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-black/10 to-transparent" />
+
+      <div className="relative z-10 flex h-full flex-col justify-end p-4 sm:p-5">
+        {empty
+          ? <p className="text-[12px] text-white/65">No branding yet — buyers see the plain painting.</p>
+          : (
+            <span className="flex flex-col gap-1.5 text-white">
+              <span className="flex items-center gap-2.5">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={logo_url || __fallback_logo} alt=""
+                  className="h-8 w-8 shrink-0 rounded-full object-cover ring-1 ring-white/20 shadow-[0_2px_18px_rgba(0,0,0,0.35)]"
+                />
+                {name && <span className="block text-[26px] leading-[1.05] tracking-[-1.2px]">{name}</span>}
+              </span>
+              {product && <span className="block text-[14px] font-normal text-white/60">{product}</span>}
+            </span>
+          )}
+      </div>
+    </div>
+  )
+
+}
 
 /**
  * @description field label in the same rhythm as the store-link card — name first, muted hint inline.
@@ -84,6 +129,12 @@ export default function BrandingSection() {
       <h3 className="text-sm font-medium text-foreground/70">Branding</h3>
       <Card>
         <div className="px-4 py-4 space-y-3.5">
+
+          {/* - the draft values feed the preview, so it tracks typing rather than the last saved state. - */}
+          <div className="space-y-1.5">
+            <FieldLabel label="Store page preview" hint="how your lockup sits on the painting" />
+            <BrandPreview name={name} product={product} logo_url={data.brand_logo_url} />
+          </div>
 
           {/* - one label + inline hint per row, same rhythm as the store-link card below. - */}
           <div className="space-y-1.5">
