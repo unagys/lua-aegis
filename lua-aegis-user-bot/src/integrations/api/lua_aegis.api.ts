@@ -40,3 +40,6 @@ export * from './sessions/session.message'
 export * from './projects/project.analytics'
 export * from './projects/project.webhooks_get'
 export * from './projects/project.webhooks_update'
+
+// !!! /invites (invite rewards attribution) !!! \\
+export * from './invites/invite.attribute'

@@ -10,6 +10,7 @@ import { handle_interaction }               from '@discord/router'
 import { load_commands, register_commands } from '@discord/load_commands'
 import { start_expired_unwhitelist_manager,
          stop_expired_unwhitelist_manager } from '@managers/expired_unwhitelist.manager'
+import { init_invite_tracker }              from '@managers/invite_tracker.manager'
 
 // - boot — connect gateway, load commands, register slash defs, wire interactionCreate. - \\
 
@@ -21,6 +22,7 @@ const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMembers,
+    GatewayIntentBits.GuildInvites,
   ],
   partials: [Partials.Channel],
 }) as bot_client
@@ -40,6 +42,9 @@ client.once('ready', async () => {
   }
 
   start_expired_unwhitelist_manager(client)
+
+  // - invite rewards: warm the invite-use cache + wire join tracking (fail-closed without Manage Server). - \\
+  init_invite_tracker(client)
 
 })
 
