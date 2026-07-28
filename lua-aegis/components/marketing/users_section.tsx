@@ -1,6 +1,7 @@
 'use client'
 
 import { motion }            from 'motion/react'
+import Image                 from 'next/image'
 import { MARKETING_USERS }   from '@/lib/marketing_content'
 import { public_asset_url }  from '@/lib/public_asset_url'
 
@@ -10,7 +11,7 @@ import { public_asset_url }  from '@/lib/public_asset_url'
 // -   - radial mask fades the canvas's top-LEFT corner (opposite of section 3) so the text         - \\
 // -     overlay reads cleanly over pure-black page bg.                                              - \\
 // -   - text overlay (headline + subhead) anchored at canvas top-LEFT, sticks slightly out left.    - \\
-// - scroll animation: spring scale + blur reveal on canvas; staggered headline lines + subhead.      - \\
+// - scroll animation: spring scale + lift on canvas; staggered headline lines + subhead.      - \\
 
 const __viewport      = { once: true, amount: 0.1 } as const
 const __ease_out_expo : [number, number, number, number] = [0.16, 1, 0.3, 1]
@@ -24,6 +25,11 @@ const __line_variants = {
 // -  the page bg instead of the dashboard's own header. ellipse semi-axes + transparent zone match  - \\
 // -  section 3's mask so the two surfaces feel like a paired set.                                    - \\
 const __canvas_mask = 'radial-gradient(ellipse 80% 70% at 0% 0%, transparent 45%, rgba(0,0,0,0.3) 70%, black 95%)'
+
+// - the canvas ships as a ~2100px png. served raw it costs >1 MB for a slot that never exceeds    - \\
+// -  ~1100 css px, so it goes through next/image: avif at a width the layout actually uses. motion - \\
+// -  lives on the wrapper because next/image owns its own element.                                  - \\
+const __canvas_sizes = '(min-width: 1024px) 1120px, 100vw'
 
 /**
  * @description landing-page section 4 — user moderation panel with overlapping text
@@ -45,25 +51,28 @@ export function MarketingUsersSection() {
           {/* - canvas (section3.png) — users dashboard + three floating profile / manage / sessions  - */}
           {/* -  modals baked in. mask fades the top-left corner so the text overlay reads on bg.       - */}
           {/* -  scroll animation: spring scale + blur + y so the panel "lands" rather than fades.       - */}
-          <motion.img
-            src         ={public_asset_url(preview.src)}
-            alt         ={preview.alt}
-            width       ={preview.width}
-            height      ={preview.height}
-            loading     ="eager"
-            decoding    ="async"
-            initial     ={{ opacity: 0, scale: 0.94, y: 60, filter: 'blur(14px)' }}
-            whileInView ={{ opacity: 1, scale: 1,    y: 0,  filter: 'blur(0px)' }}
+          <motion.div
+            initial     ={{ opacity: 0, scale: 0.94, y: 60 }}
+            whileInView ={{ opacity: 1, scale: 1,    y: 0  }}
             viewport    ={__viewport}
             transition  ={{
               opacity : { duration: 0.7,  ease: __ease_out_expo },
               scale   : { type: 'spring', stiffness: 90, damping: 18, mass: 0.9 },
               y       : { type: 'spring', stiffness: 60, damping: 18, mass: 0.9 },
-              filter  : { duration: 0.85, ease: __ease_out_expo },
             }}
             style       ={{ WebkitMaskImage: __canvas_mask, maskImage: __canvas_mask }}
-            className   ="block h-auto w-[calc(100%_+_14rem)] -ml-2 -mr-54 -mt-10 sm:w-[calc(100%_+_18rem)] sm:-ml-2 sm:-mr-70 sm:-mt-14 lg:w-[calc(100%_+_28rem)] lg:-ml-4 lg:-mr-108 lg:-mt-20"
-          />
+            className   ="w-[calc(100%_+_3rem)] -ml-2 -mr-10 -mt-10 sm:w-[calc(100%_+_4rem)] sm:-ml-2 sm:-mr-14 sm:-mt-14 lg:w-[calc(100%_+_6rem)] lg:-ml-4 lg:-mr-20 lg:-mt-20"
+          >
+            <Image
+              src       ={public_asset_url(preview.src)}
+              alt       ={preview.alt}
+              width     ={preview.width}
+              height    ={preview.height}
+              sizes     ={__canvas_sizes}
+              priority
+              className ="block h-auto w-full"
+            />
+          </motion.div>
 
           {/* - text overlay — top-LEFT of canvas, sticks slightly out left. outer div owns the static - */}
           {/* -  positioning + translate; inner motion.h2 + motion.p run the staggered scroll anim.    - */}
@@ -94,8 +103,8 @@ export function MarketingUsersSection() {
             </motion.h2>
 
             <motion.p
-              initial     ={{ opacity: 0, y: 16, filter: 'blur(6px)' }}
-              whileInView ={{ opacity: 1, y: 0,  filter: 'blur(0px)' }}
+              initial     ={{ opacity: 0, y: 16 }}
+              whileInView ={{ opacity: 1, y: 0  }}
               viewport    ={__viewport}
               transition  ={{ delay: 0.55, duration: 0.6, ease: __ease_out_expo }}
               className   ="mt-3 mr-auto max-w-md text-pretty text-[13.5px] leading-[1.55] text-white/65 sm:mt-4 sm:text-[15px]"

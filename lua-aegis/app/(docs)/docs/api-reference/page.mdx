@@ -68,6 +68,15 @@ On error:
 
 Each endpoint page documents the shape of `data` on success. Common `code` values: `VALIDATION`, `NOT_FOUND`, `RATE_LIMIT`, `UNAUTHORIZED`, `LOGIN_KEY_AS_BEARER`, `SCOPE_DENIED`, `ALREADY_HAS_KEY`, `EXPIRED`, `INTERNAL`.
 
+## Endpoints without a token
+
+Two families are public by design, because they're called by buyers and community members rather than by you:
+
+- **[Store](/docs/api-reference/store)** — storefront availability, promo-code checks, checkout, and key claim. The `account_uuid` in the path and the claim token are the only credentials involved.
+- **[Invite Rewards](/docs/api-reference/invites)** — the endpoints behind the public `/invite/<slug>` page. Visitors are identified by a Discord cookie, not a Bearer token. The one exception is join attribution, which does take an API token.
+
+Their owner-side counterparts — `/api/v3/store/manage/*` and the invite config endpoints — stay behind the dashboard session cookie plus CSRF and are not reachable with an API token.
+
 ## User identifiers
 
 Endpoints under `/projects/:project_uuid/users/:identifier` accept any of three shapes:

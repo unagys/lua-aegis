@@ -71,6 +71,7 @@ const __settings: account_project_settings = {
   allow_hwid_cloned_keys: false,
   allow_multiple_keys   : false,
   hwidless              : false,
+  delete_expired_keys   : false,
   exec_logs_wh          : '',
   alert_logs_wh         : '',
   on_deploy_logs_wh     : '',

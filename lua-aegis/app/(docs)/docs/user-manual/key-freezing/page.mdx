@@ -1,0 +1,62 @@
+---
+title: "Freezing keys"
+icon : "shield"
+description: "Pause a key's remaining time and block execution, without losing the days the user paid for."
+---
+
+# Freezing keys
+
+Freezing puts a key on hold. Two things happen at once:
+
+- The key's **remaining time stops counting down**. Whatever is left is snapshotted and stays there.
+- The key **cannot execute** your script until you unfreeze it.
+
+It is fully reversible. Unfreeze and the user picks up exactly where they left off, with the same number of days they had when you froze them.
+
+## When to use it instead of a ban
+
+<Note>
+Freeze is for pausing. Blacklist is for punishing. Expiry is for ending.
+</Note>
+
+| | Freeze | Blacklist | Expiry |
+|---|---|---|---|
+| Blocks execution | Yes | Yes | Yes |
+| Remaining time | Paused, resumes on unfreeze | Keeps burning down | Reached zero |
+| Reversible | Yes, instantly | Yes, by lifting the ban | Only by adding time |
+| Typical use | Your script is down, a payment is disputed, a chargeback is under review, a whole project is on hold | Cheating, key sharing, tamper detection | Subscription simply ran out |
+
+The important difference is time. A blacklisted user still loses the days they paid for while banned. A frozen user does not, which is why freeze is the fair option when the pause is your fault rather than theirs.
+
+## Freezing selected users
+
+On the **Users** page, tick the rows you want and use the bulk action bar:
+
+- **Freeze** pauses time and blocks execution on the selected keys.
+- **Unfreeze** resumes them.
+
+Confirm the dialog and the affected rows flip to a **Frozen** badge.
+
+## Freezing an entire project
+
+Open the **Manage users** modal on a project and use **Freeze all keys**. The **Freeze** and **Unfreeze** buttons there apply to every key in that project in one call.
+
+This is the one to reach for when your script breaks and you do not want your customers burning paid days while you fix it.
+
+## What happens to live sessions
+
+Freezing force-expires any session currently bound to the affected keys, so execution stops within one heartbeat rather than at the end of the session. If that sweep fails for any reason, the user is still kicked on their next loader call, so a frozen key never keeps running for long.
+
+Unfreezing does not touch sessions. The user simply runs the loader again.
+
+## Permissions
+
+Freezing is a dashboard action. It requires the **`keys_manage`** permission on the project, so team members without that permission will not see the controls.
+
+<Warning>
+There is no bot or API token route for freezing. It is available in the dashboard only, to the account owner and to team members granted `keys_manage`.
+</Warning>
+
+## Bulk limits
+
+Selected-user freezes are capped per request. If you have more users selected than the cap allows, split the selection, or use **Freeze all keys** on the project instead, which has no such limit because it runs as a single project-wide update.

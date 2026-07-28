@@ -29,6 +29,19 @@ const __nav_items: nav_item[] = [
   { label: 'Docs',     href: '/docs',      section: null       },
 ]
 
+// - progressive blur behind the header. one backdrop-blur would end in a hard horizontal seam, so   - \\
+// -  we stack bands instead: widest + weakest first, narrowest + strongest last. because each layer  - \\
+// -  blurs whatever is already painted below it the effect accumulates toward the top, which reads   - \\
+// -  as a single blur ramping from strong at the top edge to nothing at the bottom.                  - \\
+// - `solid` is where the mask starts fading, `fade` is where it hits zero — both in % of the band.   - \\
+// - PERF: every band re-samples the backdrop on each scroll frame, so band count is the dominant    - \\
+// -  cost here — measured, five bands pushed the p95 scroll frame to ~760ms while two land at        - \\
+// -  ~160ms. the two radii below sum to roughly the old accumulated top-edge blur.                   - \\
+const __blur_bands = [
+  { blur: 3,  solid: 18, fade: 72 },
+  { blur: 10, solid: 0,  fade: 24 },
+]
+
 /**
  * @description fixed marketing navbar — bare brand on the left, plain text nav links plus a
  *   session-aware CTA on the right.
@@ -56,7 +69,29 @@ export function MarketingNavbar() {
       transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
       className ="fixed inset-x-0 top-0 z-50 pt-4"
     >
-      <div className="mx-auto flex max-w-6xl items-center justify-between px-3 md:px-5">
+      {/* - gradient blur backdrop: blurred + dimmed at the top edge, fully clear by the bottom - */}
+      <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-28 md:h-32">
+
+        {__blur_bands.map((band) => (
+          <div
+            key  ={band.blur}
+            style={{
+              position       : 'absolute',
+              inset          : 0,
+              backdropFilter : `blur(${band.blur}px)`,
+              WebkitBackdropFilter: `blur(${band.blur}px)`,
+              maskImage      : `linear-gradient(to bottom, #000 0%, #000 ${band.solid}%, transparent ${band.fade}%)`,
+              WebkitMaskImage: `linear-gradient(to bottom, #000 0%, #000 ${band.solid}%, transparent ${band.fade}%)`,
+            }}
+          />
+        ))}
+
+        {/* - light dim so nav text stays legible when a bright section scrolls underneath - */}
+        <div className="absolute inset-0 bg-gradient-to-b from-black/55 via-black/20 to-transparent" />
+
+      </div>
+
+      <div className="relative mx-auto flex max-w-6xl items-center justify-between px-3 md:px-5">
 
         {/* - left: pure brand — logo mark + wordmark, no frame - */}
         <Link
@@ -80,7 +115,7 @@ export function MarketingNavbar() {
                 href     ={item.href}
                 scroll   ={item.section ? false : undefined}
                 onClick  ={item.section && on_landing ? (e) => { e.preventDefault(); scroll_to_section(item.section as string) } : undefined}
-                className="font-geist-mono text-[13px] tracking-tight text-white/60 transition-colors duration-200 hover:text-white"
+                className="font-sans text-[13px] tracking-tight text-white/60 transition-colors duration-200 hover:text-white"
               >
                 {item.label}
               </Link>

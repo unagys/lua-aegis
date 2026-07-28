@@ -73,7 +73,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         {/* - <body> paints (so no theme flash). placed in <head> (not <body>) so React doesn't hydrate  - */}
         {/* - it as a body child — that's what fired React 19's "inline <script> won't execute on client - */}
         {/* - render" warning. this is Next.js's official preventing-flash-before-hydration pattern.       - */}
-        <script nonce={__nonce} dangerouslySetInnerHTML={{ __html: __theme_boot }} />
+        {/* - suppressHydrationWarning: browsers hide CSP nonces from the DOM (reads back as ""), while the - */}
+        {/* - server HTML carries the real value. React 19 diffs nonce like any other attribute, so without - */}
+        {/* - this every request logs a hydration mismatch. the script itself still runs. - */}
+        <script nonce={__nonce} dangerouslySetInnerHTML={{ __html: __theme_boot }} suppressHydrationWarning />
       </head>
       <body className="font-sans antialiased bg-background text-foreground">
         <ConsoleSilencer />

@@ -75,7 +75,7 @@ function PanelMain({ state }: { state: 'empty' | 'issued' }) {
             className ="reward-keys-table [&_table]:bg-transparent [&_th]:bg-transparent [&_th]:text-[#8d8d8d] rdark:[&_th]:text-white/45 [&_th]:font-normal [&_th]:text-[12px] [&_th]:normal-case [&_td]:align-middle [&_td]:border-black/[0.06] rdark:[&_td]:border-white/[0.06] [&_tr]:bg-transparent"
           >
             <Table.ScrollContainer>
-              <Table.Content>
+              <Table.Content aria-label="Your keys">
                 <Table.Header>
                   <Table.Column id="key" isRowHeader className="whitespace-nowrap">Key</Table.Column>
                   <Table.Column id="time_left" className="whitespace-nowrap">Time left</Table.Column>

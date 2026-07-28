@@ -533,9 +533,13 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
       return
     }
 
-    set_flow_error(code === 'session_expired'
-      ? 'Your session expired or was already completed. Start over to try again.'
-      : 'Something went wrong. Start over to try again.')
+    // - provider_setup is the owner's problem, not the visitor's — retrying can't help, so say so. - \\
+    const __flow_messages: Record<string, string> = {
+      session_expired: 'Your session expired or was already completed. Start over to try again.',
+      verify_failed  : 'The ad provider could not confirm that checkpoint. Start over and complete it in one go.',
+      provider_setup : 'This reward is not finished being set up. Please let the owner know — retrying will not help yet.',
+    }
+    set_flow_error(__flow_messages[code] ?? 'Something went wrong. Start over to try again.')
 
   }, [])
 
@@ -1764,7 +1768,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
                       className="reward-keys-table [&_table]:bg-transparent [&_th]:bg-transparent [&_th]:text-[#8d8d8d] rdark:[&_th]:text-white/45 [&_th]:font-normal [&_th]:text-[12px] [&_th]:normal-case [&_td]:align-middle [&_td]:border-black/[0.06] rdark:[&_td]:border-white/[0.06] [&_tr]:bg-transparent"
                     >
                       <Table.ScrollContainer>
-                        <Table.Content>
+                        <Table.Content aria-label="Your keys">
                           <Table.Header>
                             <Table.Column id="key" isRowHeader className="whitespace-nowrap">Key</Table.Column>
                             <Table.Column id="time_left" className="whitespace-nowrap">Time left</Table.Column>

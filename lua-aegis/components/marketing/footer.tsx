@@ -70,28 +70,33 @@ export function MarketingFooter() {
 
           {/* !!! CLOSING CTA !!! */}
 
-          <h2
-            className ="max-w-2xl text-pretty font-normal text-3xl text-white sm:text-4xl lg:text-5xl"
-            style     ={{ letterSpacing: '-1.5px', lineHeight: 0.98 }}
-          >
-            <span className="block">{cta.line1}</span>
-            <span className="block">{cta.line2}</span>
-          </h2>
+          {/* - heading holds the left edge, the action sits bottom-right on sm and up - \\ */}
+          <div className="flex flex-col gap-8 sm:flex-row sm:items-end sm:justify-between sm:gap-10">
 
-          <div className="mt-8">
-            <motion.div
-              className   ="inline-block rounded-full"
-              whileHover  ={{ scale: 1.03 }}
-              whileTap    ={{ scale: 0.97 }}
-              transition  ={{ type: 'spring', stiffness: 400, damping: 22 }}
+            <h2
+              className ="max-w-2xl text-pretty font-normal text-3xl text-white sm:text-4xl lg:text-5xl"
+              style     ={{ letterSpacing: '-1.5px', lineHeight: 0.98 }}
             >
-              <Link
-                href      ={cta.button.href}
-                className ="inline-flex h-10 items-center rounded-full bg-white px-5 font-medium text-[13px] text-black shadow-[0_8px_30px_rgba(0,0,0,0.25)] transition-colors hover:bg-white/90"
+              <span className="block">{cta.line1}</span>
+              <span className="block">{cta.line2}</span>
+            </h2>
+
+            <div className="shrink-0 sm:text-right">
+              <motion.div
+                className   ="inline-block rounded-full"
+                whileHover  ={{ scale: 1.03 }}
+                whileTap    ={{ scale: 0.97 }}
+                transition  ={{ type: 'spring', stiffness: 400, damping: 22 }}
               >
-                {cta.button.label}
-              </Link>
-            </motion.div>
+                <Link
+                  href      ={cta.button.href}
+                  className ="inline-flex h-10 items-center rounded-full bg-white px-5 font-medium text-[13px] text-black shadow-[0_8px_30px_rgba(0,0,0,0.25)] transition-colors hover:bg-white/90"
+                >
+                  {cta.button.label}
+                </Link>
+              </motion.div>
+            </div>
+
           </div>
 
           {/* !!! FOOTER ROW — LINK COLUMNS + SOCIAL CHIPS !!! */}
@@ -102,7 +107,7 @@ export function MarketingFooter() {
               {columns.map(col => (
                 <div key={col.heading}>
                   <div
-                    className ="font-geist-mono font-semibold text-[12px] tracking-tight text-white"
+                    className ="font-sans font-semibold text-[12px] tracking-tight text-white"
                     style     ={{ letterSpacing: '-0.1px' }}
                   >
                     {col.heading}

@@ -8,7 +8,7 @@ import { motion, AnimatePresence, useReducedMotion,
          type MotionProps }              from 'motion/react'
 import Image                             from 'next/image'
 import { Key, Eye, EyeClosed, LockPassword,
-         Letter, User, ArrowRight,
+         Letter, User, ArrowRight, Gift,
          ConfoundedSquare }              from '@solar-icons/react'
 import { Input, Label, ScrollShadow }    from '@heroui/react'
 import { useSession }                    from '@/components/layout/topbar'
@@ -78,6 +78,8 @@ function LoginPageInner() {
   const __url_verified = search_params.get('verified') === '1'
   // - ?invite=CODE handoff from the management bot's /invite generate DM. - \\
   const __url_invite   = (search_params.get('invite') ?? '').replace(/[^A-Za-z0-9]/g, '').slice(0, 16)
+  // - ?ref=CODE handoff from a referral link (/join redirects here with it). pre-fills the referral box. - \\
+  const __url_ref      = (search_params.get('ref') ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16)
 
   const [tab,  set_tab]  = useState<'login' | 'signup'>(__url_invite || __url_discord_tos || __url_tab === 'signup' ? 'signup' : 'login')
   const [view, set_view] = useState<auth_view>(__url_discord_tos ? 'tos' : 'auth')
@@ -96,6 +98,8 @@ function LoginPageInner() {
 
   // - sign-up fields - \\
   const [username,    set_username]    = useState('')
+  // - optional referral code (pre-filled from ?ref=, editable). ties the new account to a referrer. - \\
+  const [referral_code, set_referral_code] = useState(__url_ref)
 
   // - ToS gate (sign-up): the solved Cloudflare Turnstile token. - \\
   const [turnstile_token, set_turnstile_token] = useState<string | null>(null)
@@ -208,7 +212,7 @@ function LoginPageInner() {
     reset_banners()
     set_loading(true)
     try {
-      const res  = await fetch('/api/v3/auth/sign-up', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, username, accepted_tos: true, turnstile_token }) })
+      const res  = await fetch('/api/v3/auth/sign-up', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, username, accepted_tos: true, turnstile_token, referral_code: referral_code || undefined }) })
       const json = await res.json()
       if (!res.ok) {
         // - already-registered → its own screen (ad-reward "bypass" treatment), not a red banner. - \\
@@ -261,7 +265,12 @@ function LoginPageInner() {
     }
   }
 
-  const handle_discord_login = () => { window.location.href = api_url('/api/v3/auth/by-discord') }
+  // - Discord OAuth start. if a referral code was typed/pre-filled, stash it in the __atmc__ref cookie - \\
+  // - first (via /join) so it survives the OAuth round-trip and attributes at signup-complete.          - \\
+  const handle_discord_login = async () => {
+    if (referral_code) await fetch(`/join?ref=${encodeURIComponent(referral_code)}`).catch(() => {})
+    window.location.href = api_url('/api/v3/auth/by-discord')
+  }
 
   const signup_ready = email.length >= 3 && password.length >= 8 && username.length >= 3
 
@@ -414,6 +423,7 @@ function LoginPageInner() {
                       <Field id="su_email" label="Email" Icon={Letter} type="email" value={email} onValue={v => { set_email(v); set_error(null) }} placeholder="sixseven@gmail.com" autoComplete="username" invalid={!!error} />
                       <Field id="su_username" label="Username" Icon={User} value={username} onValue={v => set_username(v.replace(/[^A-Za-z0-9_]/g, '').slice(0, 32))} placeholder="LuaAegisOnTop" autoComplete="nickname" />
                       <PasswordField id="su_password" label="Password" value={password} onValue={set_password} placeholder="At least 8 characters" autoComplete="new-password" show={show_pw} onToggle={() => set_show_pw(v => !v)} hint={password.length > 0 && password.length < 8 ? `${password.length} / 8 minimum` : undefined} hintTone="bad" />
+                      <Field id="su_referral" label="Referral code (optional)" Icon={Gift} value={referral_code} onValue={v => set_referral_code(v.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16))} placeholder="Got an invite code? Paste it" autoComplete="off" hint={referral_code ? 'Bonus obfuscations + 15% off your first plan' : undefined} hintTone="good" />
                       {error && <p className="text-[11px] text-red-500/80">{error}</p>}
                       <Pill type="submit" label="Continue" loading={false} disabled={!signup_ready} withArrow />
                       <Divider />

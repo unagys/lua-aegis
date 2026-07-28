@@ -37,3 +37,25 @@
 /* - list-item highlight frame — round the focused/hovered row so it nests cleanly inside the panel - */
 /* - (panel keeps its default 24px; 20px row radius + the menu's 4px padding = matched corners).     - */
 .menu-item { border-radius: 1.25rem; }
+
+/* - panel clips its own scrollbar. HeroUI scrolls the PANEL itself (overflow-y-auto), and chrome    - */
+/* - paints a custom ::-webkit-scrollbar OUTSIDE the scroller's own border-radius — so the bar cuts  - */
+/* - straight through the rounded-3xl corners. move the scroll onto the inner list (flex child with  - */
+/* - min-h-0 so it shrinks under the panel's react-aria max-height) and clip the panel: an ancestor  - */
+/* - overflow clip DOES round off a descendant's scrollbar.                                         - */
+.select__popover,
+.dropdown__popover {
+  display       : flex;
+  flex-direction: column;
+  overflow      : hidden;
+}
+
+.select__popover   [data-slot="list-box"],
+.dropdown__popover [data-slot="dropdown-menu"] {
+  flex               : 1 1 auto;
+  min-height         : 0;
+  overflow-x         : hidden;
+  overflow-y         : auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 0.25rem;
+}

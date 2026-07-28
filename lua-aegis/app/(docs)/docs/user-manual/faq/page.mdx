@@ -62,4 +62,28 @@ description: "Answers to common questions."
     [Discord](https://redirect.luaegis.net/discord). We usually reply within an hour. Include your project UUID and the customer's Discord ID so we can check the activity log.
   </Accordion>
 
+  <Accordion title="Can I sell keys directly to buyers?">
+    Yes. The [Store](/docs/user-manual/store) is a hosted checkout on your account. Connect Stripe, PayPal, Midtrans, Xendit, or Tebex with your own credentials, add your tiers, and the buyer gets a key the moment their payment clears.
+
+    The money goes straight to your gateway — we only build the charge, listen for the webhook, and mint the key.
+  </Accordion>
+
+  <Accordion title="Can my users earn rewards for inviting people?">
+    Yes. [Invite Rewards](/docs/user-manual/invite-rewards) gives every member a personal Discord invite link and pays them per qualified invite. You pick what a qualified invite is worth: whitelist days, a free key, a Discord role, points they redeem later, or cash.
+
+    Budget caps, per-inviter caps, a minimum account-age gate, and self-invite rejection are all built in.
+  </Accordion>
+
+  <Accordion title="What do I get for referring another developer?">
+    [Referrals](/docs/user-manual/referrals) pays you $1.00 in store credit and +10 monthly obfuscation slots for every referral that qualifies, plus one-off milestone bonuses at 3, 5, 10, and 25. The developer you invited starts with +20 obfuscations and 15% off their first purchase.
+
+    A referral only qualifies once that person completes a purchase. Free actions never pay out, which is what keeps alt-account farming pointless.
+  </Accordion>
+
+  <Accordion title="How do I pause a key without the user losing paid days?">
+    Freeze it. [Freezing](/docs/user-manual/key-freezing) stops the key's remaining time and blocks execution until you unfreeze, so nothing is burned while your script is down. A blacklist keeps counting down; freeze does not.
+
+    You can freeze selected users from the Users page, or every key in a project at once from the Manage users modal.
+  </Accordion>
+
 </AccordionGroup>

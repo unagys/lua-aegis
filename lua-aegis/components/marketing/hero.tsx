@@ -1,6 +1,7 @@
 'use client'
 
 import Link                            from 'next/link'
+import Image                           from 'next/image'
 import { motion }                      from 'motion/react'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowRight }                  from '@solar-icons/react'
@@ -12,7 +13,7 @@ import dynamic                         from 'next/dynamic'
 // - hero, cinematic & dramatic edition.                                                            - \\
 // -   - headline drops in word-by-word with 3D pitch (rotateX) + heavy blur dissolve.                - \\
 // -   - brand "Lua Aegis" gets its own emerald scale-up + glow flash so it lands like a logo stamp.   - \\
-// -   - dashboard preview rises from far below with deep blur + slight tilt, then settles via spring.  - \\
+// -   - dashboard preview rises from far below with a slight tilt, then settles via spring.  - \\
 // -   - ambient emerald glow above the section breathes on a 6s loop for a "live" feel.                - \\
 // -   - wave divider draws, then a shimmer pulse runs along the curve after the draw completes.        - \\
 
@@ -21,9 +22,15 @@ import dynamic                         from 'next/dynamic'
 const __ease_smooth   : [number, number, number, number] = [0.22, 1, 0.36, 1]
 const __ease_cinematic: [number, number, number, number] = [0.16, 1, 0.3,  1]
 
-// - frame chrome for the preview: liquid-glass ring + a static depth shadow with a faint        - \\
-// -  emerald halo (replaces the removed animated border-beam — no perpetual GPU work).           - \\
-const __preview_frame_cls = 'relative mx-auto max-w-5xl rounded-2xl ring-1 ring-white/4 shadow-[0_24px_70px_-24px_rgba(0,0,0,0.6),0_0_60px_-28px_rgba(16,185,129,0.22)] sm:rounded-[32px]'
+// - frame chrome for the preview: a static depth shadow with a faint emerald halo (replaces the - \\
+// -  removed animated border-beam — no perpetual GPU work). the outer ring lives on its own      - \\
+// -  masked layer below so it can fade earlier than the card content.                             - \\
+const __preview_frame_cls = 'relative mx-auto max-w-5xl rounded-2xl shadow-[0_24px_70px_-24px_rgba(0,0,0,0.6),0_0_60px_-28px_rgba(16,185,129,0.22)] sm:rounded-[32px]'
+
+// - the card content fades into the wave divider; the strokes ride a steeper mask so no hairline - \\
+// -  outline survives inside that gradient tail.                                                   - \\
+const __preview_content_mask = 'linear-gradient(to bottom, black 0%, black 62%, rgba(0,0,0,0.15) 74%, transparent 82%)'
+const __preview_stroke_mask  = 'linear-gradient(to bottom, black 0%, black 38%, rgba(0,0,0,0.3) 52%, transparent 62%)'
 
 // - word-level reveal. each word ships with a 3D pitch from above + heavy blur so the headline reads - \\
 // -  as a row of cards landing into place rather than a flat fade.                                     - \\
@@ -44,16 +51,22 @@ function __split_words(text: string): string[] {
 
 }
 
+// - poster is the above-the-fold lcp candidate, so it goes through next/image with priority: avif  - \\
+// -  at the frame width instead of a raw 1920px jpeg.                                                - \\
+const __poster_sizes = '(min-width: 1024px) 1024px, 100vw'
+
 // - poster placeholder shown before the interactive dashboard preview mounts (and while its chunk - \\
 // -  loads). same aspect as the preview so the frame doesn't reflow on swap.                        - \\
 function PreviewPoster() {
 
   return (
-    <img
+    <Image
       src       ={public_asset_url('/assets/content/preview_poster.jpg')}
       alt       ="Lua Aegis dashboard preview"
       width     ={1920}
       height    ={1174}
+      sizes     ={__poster_sizes}
+      priority
       className ="block w-full aspect-[1920/1174] object-cover object-top"
     />
   )
@@ -110,17 +123,30 @@ export function MarketingHero() {
   // -  reads as severed by the wave divider. holds the poster first, then swaps in the real preview - \\
   // -  once it lazily mounts.                                                                          - \\
   const __preview_card = (
-    <div
-      ref       ={__preview_ref}
-      className ="liquid-glass-border relative overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0a0a0c] p-2 sm:rounded-[32px] sm:p-4"
-      style     ={{
-        WebkitMaskImage: 'linear-gradient(to bottom, black 0%, black 62%, rgba(0,0,0,0.15) 74%, transparent 82%)',
-        maskImage      : 'linear-gradient(to bottom, black 0%, black 62%, rgba(0,0,0,0.15) 74%, transparent 82%)',
-      }}
-    >
-      <div className="relative block w-full overflow-hidden rounded-xl bg-[#0a0a0c] sm:rounded-[26px]">
-        {__mount_preview ? <DashboardPreview /> : <PreviewPoster />}
+    <div ref={__preview_ref} className="relative">
+
+      <div
+        className ="relative overflow-hidden rounded-2xl bg-[#0a0a0c] p-2 sm:rounded-[32px] sm:p-4"
+        style     ={{
+          WebkitMaskImage: __preview_content_mask,
+          maskImage      : __preview_content_mask,
+        }}
+      >
+        <div className="relative block w-full overflow-hidden rounded-xl bg-[#0a0a0c] sm:rounded-[26px]">
+          {__mount_preview ? <DashboardPreview /> : <PreviewPoster />}
+        </div>
       </div>
+
+      {/* - stroke layer only: hairline border + liquid-glass ring, gone before the content fade. - */}
+      <div
+        aria-hidden ="true"
+        className   ="liquid-glass-border pointer-events-none absolute inset-0 rounded-2xl border border-white/[0.08] sm:rounded-[32px]"
+        style       ={{
+          WebkitMaskImage: __preview_stroke_mask,
+          maskImage      : __preview_stroke_mask,
+        }}
+      />
+
     </div>
   )
 
@@ -306,11 +332,11 @@ export function MarketingHero() {
         </svg>
       </div>
 
-      {/* - dashboard preview. cinematic rise from far below with deep blur and a slight rotateX pitch - */}
+      {/* - dashboard preview. cinematic rise from far below with a slight rotateX pitch - */}
       {/* -  forward, then settles. no continuous motion once it lands.                                  - */}
       <motion.div
-        initial    ={{ opacity: 0, y: 90, scale: 0.94, rotateX: 12, filter: 'blur(20px)' }}
-        animate    ={{ opacity: 1, y: 0,  scale: 1,    rotateX: 0,  filter: 'blur(0px)'  }}
+        initial    ={{ opacity: 0, y: 90, scale: 0.94, rotateX: 12 }}
+        animate    ={{ opacity: 1, y: 0,  scale: 1,    rotateX: 0  }}
         transition ={{ delay: 0.7, duration: 1.55, ease: __ease_cinematic }}
         className  ="relative z-20 mt-10 px-4 sm:mt-12 sm:px-2 md:mt-20"
         style      ={{ transformPerspective: 1400, transformOrigin: '50% 0%' }}
@@ -319,6 +345,16 @@ export function MarketingHero() {
         {/* - static premium frame: liquid-glass ring + depth shadow. no animated beam, no mouse tilt. - */}
         <div className={__preview_frame_cls}>
           {__preview_card}
+
+          {/* - outer frame ring, masked so it never draws a hairline across the gradient tail. - */}
+          <div
+            aria-hidden ="true"
+            className   ="pointer-events-none absolute inset-0 rounded-2xl ring-1 ring-white/4 ring-inset sm:rounded-[32px]"
+            style       ={{
+              WebkitMaskImage: __preview_stroke_mask,
+              maskImage      : __preview_stroke_mask,
+            }}
+          />
         </div>
 
       </motion.div>

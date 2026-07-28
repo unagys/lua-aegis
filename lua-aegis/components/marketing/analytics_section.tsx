@@ -1,6 +1,7 @@
 'use client'
 
 import { motion }              from 'motion/react'
+import Image                   from 'next/image'
 import { WindowsIcon, AppleIcon, MacosIcon, AndroidIcon } from '@/components/marketing/brand_icons'
 import { MARKETING_ANALYTICS, type MarketingStatIcon, type MarketingAnalyticsStat } from '@/lib/marketing_content'
 import { cn }                  from '@/lib/utils'
@@ -87,6 +88,41 @@ const __chart_fill  = `${__chart_curve} L 1188 360 L 0 360 Z`
 // -  on pure-black instead of dim grid lines.                                                          - \\
 const __chart_mask = 'radial-gradient(ellipse 70% 60% at 0% 0%, transparent 35%, rgba(0,0,0,0.4) 65%, black 90%)'
 
+// - stat icons ship as 256–512px pngs but never render above 22 css px. 44 is the 2x slot size, so - \\
+// -  next/image emits an avif of a few hundred bytes instead of a third of a megabyte each.          - \\
+const __icon_px = 44
+
+/**
+ * @description one stat icon bitmap — next/image for raster sources, plain img for svg
+ * @param {string} src - resolved asset url
+ * @param {string} alt - accessible label, empty for the decorative back-glow copy
+ * @param {string} class_name - tailwind classes applied to the rendered element
+ * @param {boolean} decorative - true → hidden from the a11y tree
+ * @returns {JSX.Element}
+ */
+function StatIconBitmap({ src, alt, class_name, decorative }: { src: string; alt: string; class_name: string; decorative?: boolean }) {
+
+  // - the optimizer rejects svg unless dangerouslyAllowSVG is on, and svg is already tiny anyway. - \\
+  if (src.toLowerCase().includes('.svg')) {
+
+    return <img src={src} alt={alt} aria-hidden={decorative ? 'true' : undefined} loading="lazy" decoding="async" className={class_name} />
+
+  }
+
+  return (
+    <Image
+      src        ={src}
+      alt        ={alt}
+      width      ={__icon_px}
+      height     ={__icon_px}
+      aria-hidden={decorative ? 'true' : undefined}
+      loading    ="lazy"
+      className  ={class_name}
+    />
+  )
+
+}
+
 /**
  * @description compact icon row for a stat cell — game / executor logos as rounded app-icon tiles,
  *   or country flags as circles. each mark sits over a blurred, scaled duplicate of itself so the
@@ -108,15 +144,15 @@ function StatLogoRow({ icons, shape, framed }: { icons: MarketingStatIcon[]; sha
       {icons.map(icon => (
         <span key={icon.src} className="relative size-[18px] shrink-0 sm:size-[22px]" title={icon.alt}>
           {/* - blurred + scaled duplicate behind → colored back-glow, same trick as the dashboard. - */}
-          <img
+          <StatIconBitmap
             src        ={marketing_asset_url(icon.src)}
             alt        =""
-            aria-hidden ="true"
-            className  ={cn('absolute inset-0 size-full scale-110 object-cover opacity-60 blur-[5px]', radius)}
+            decorative
+            class_name ={cn('absolute inset-0 size-full scale-110 object-cover opacity-60 blur-[5px]', radius)}
           />
           {/* - crisp mark. framed → subtle tile so mixed backgrounds read as one set; bare → icon only. - */}
           <span className={cn('relative block size-full overflow-hidden', radius, framed && 'bg-white/[0.06] ring-1 ring-white/10')}>
-            <img src={marketing_asset_url(icon.src)} alt={icon.alt} loading="lazy" className="size-full object-cover" />
+            <StatIconBitmap src={marketing_asset_url(icon.src)} alt={icon.alt} class_name="size-full object-cover" />
           </span>
         </span>
       ))}

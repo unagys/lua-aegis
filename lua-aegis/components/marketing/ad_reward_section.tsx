@@ -73,17 +73,16 @@ export function MarketingAdRewardSection() {
 
           {/* !!! LIVE CYCLING DECK — BEHIND the headline. NO mask / NO overflow clip on this wrapper —      !!! */}
           {/* !!! the headline stays readable via its own text drop-shadow, so NOTHING in the deck is clipped. !!! */}
-          {/* !!! scroll reveal: spring scale + blur lift, one-shot — matches the Users/Management sections.    !!! */}
+          {/* !!! scroll reveal: spring scale + lift, one-shot — matches the Users/Management sections.    !!! */}
           <motion.div
             ref         ={__preview_ref}
-            initial     ={{ opacity: 0, scale: 0.94, y: 60, filter: 'blur(14px)' }}
-            whileInView ={{ opacity: 1, scale: 1,    y: 0,  filter: 'blur(0px)' }}
+            initial     ={{ opacity: 0, scale: 0.94, y: 60 }}
+            whileInView ={{ opacity: 1, scale: 1,    y: 0  }}
             viewport    ={__viewport}
             transition  ={{
               opacity : { duration: 0.7,  ease: __ease_out_expo },
               scale   : { type: 'spring', stiffness: 90, damping: 18, mass: 0.9 },
               y       : { type: 'spring', stiffness: 60, damping: 18, mass: 0.9 },
-              filter  : { duration: 0.85, ease: __ease_out_expo },
             }}
             className   ="-mt-2 will-change-transform sm:-mt-4 lg:-mt-6"
           >
@@ -119,8 +118,8 @@ export function MarketingAdRewardSection() {
             </motion.h2>
 
             <motion.p
-              initial     ={{ opacity: 0, y: 16, filter: 'blur(6px)' }}
-              whileInView ={{ opacity: 1, y: 0,  filter: 'blur(0px)' }}
+              initial     ={{ opacity: 0, y: 16 }}
+              whileInView ={{ opacity: 1, y: 0  }}
               viewport    ={__viewport}
               transition  ={{ delay: 0.4, duration: 0.6, ease: __ease_out_expo }}
               className   ="mt-3 ml-auto max-w-md text-pretty text-[13.5px] leading-[1.55] text-white/65 sm:mt-4 sm:text-[15px] [text-shadow:0_1px_16px_rgba(0,0,0,0.95)]"

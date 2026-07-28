@@ -30,15 +30,35 @@ const __btn_swap: MotionProps = {
   transition: { duration: 0.16, ease: [0.16, 1, 0.3, 1] },
 }
 
+// - default painting headline. surfaces that aren't selling Lua Aegis itself (e.g. a seller's public - \\
+// - storefront) pass `headline={null}` to drop it and keep just the brand mark + legal links.        - \\
+const __default_headline = <>The right way<br />to secure your<br />Lua scripts.</>
+
+// - the painting's legal links. exported so a surface that overrides `legal` (e.g. a seller storefront - \\
+// - swapping in its own Terms) still matches the type scale and hover treatment exactly.               - \\
+export const __legal_link_cls = 'text-white/90 underline-offset-4 hover:text-white hover:underline transition-colors'
+
+const __default_legal = (
+  <>
+    <a href="/terms" className={__legal_link_cls}>Terms of Service</a>
+    <span className="text-white/30">·</span>
+    <a href="/privacy-policy" className={__legal_link_cls}>Privacy Policy</a>
+  </>
+)
+
 /**
  * @description the painting + panel split. fixed painting hero (right on desktop / top on mobile);
  *   `children` are rendered in the left panel inside the same max-w column the login uses.
- * @param {{ children: React.ReactNode }} props
+ * @param {{ children: React.ReactNode; headline?: React.ReactNode | null; legal?: React.ReactNode }} props -
+ *   `headline` omitted keeps the default copy, `null` renders no headline at all. `legal` replaces the
+ *   Terms / Privacy links on the painting.
  * @returns {JSX.Element}
  */
-export function AuthShell({ children }: { children: React.ReactNode }) {
+export function AuthShell({ children, headline, legal }: { children: React.ReactNode; headline?: React.ReactNode | null; legal?: React.ReactNode }) {
 
   const reduce_motion = useReducedMotion()
+  const __headline    = headline === undefined ? __default_headline : headline
+  const __legal       = legal ?? __default_legal
   // - GPU-only rise (opacity + translateY) — NO CSS filter. animating `filter: blur()` here strands   - \\
   // - at the initial value when motion mounts inside /buy's streamed Suspense boundary, leaving the    - \\
   // - whole panel + painting stuck blurred. transform/opacity always commit.                           - \\
@@ -64,16 +84,14 @@ export function AuthShell({ children }: { children: React.ReactNode }) {
               <AegisLogo className="w-5 h-6 sm:w-6 sm:h-7 text-white shrink-0" />
               <span className="text-[16px] sm:text-[19px] font-medium text-white whitespace-nowrap">Lua Aegis</span>
             </motion.div>
-            <motion.h1 {...rise(0.18)} style={__photo_shadow} className="mt-10 lg:mt-[18%] max-w-full break-words text-[30px] sm:text-[44px] lg:text-[56px] leading-[1.05] font-medium text-white tracking-[-2px]">
-              The right way<br />to secure your<br />Lua scripts.
-            </motion.h1>
+            {__headline && (
+              <motion.h1 {...rise(0.18)} style={__photo_shadow} className="mt-10 lg:mt-[18%] max-w-full break-words text-[30px] sm:text-[44px] lg:text-[56px] leading-[1.05] font-medium text-white tracking-[-2px]">
+                {__headline}
+              </motion.h1>
+            )}
             <motion.div {...rise(0.26)} className="mt-auto" style={__photo_shadow}>
               <p className="text-[12px] sm:text-[13px] text-white/55">By continuing you agree to our</p>
-              <div className="mt-1.5 flex items-center gap-3 text-[13px] sm:text-[15px] font-medium">
-                <a href="/terms" className="text-white/90 underline-offset-4 hover:text-white hover:underline transition-colors">Terms of Service</a>
-                <span className="text-white/30">·</span>
-                <a href="/privacy-policy" className="text-white/90 underline-offset-4 hover:text-white hover:underline transition-colors">Privacy Policy</a>
-              </div>
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 text-[13px] sm:text-[15px] font-medium">{__legal}</div>
             </motion.div>
           </div>
         </section>

@@ -1,0 +1,144 @@
+---
+title: "Store"
+icon : "cart-shopping"
+description: "Sell keys straight from a hosted storefront: branding, payment gateways, products, and promo codes."
+---
+
+# Store
+
+The Store is a hosted checkout page for your account. A buyer picks a tier, pays through your own payment gateway, and the key is minted and handed over the moment the payment clears. Nothing goes through a ticket queue and you never whitelist by hand.
+
+Your storefront lives at a stable URL tied to your account:
+
+```text
+https://luaegis.net/store/<your_account_uuid>
+```
+
+Everything below is configured under **Marketplace** in the dashboard sidebar.
+
+## How a sale works
+
+1. The buyer opens your storefront and sees your active tiers with real prices.
+2. They optionally enter a promo code. A free code mints instantly; a percent or flat code reduces the amount they actually pay.
+3. They pick a payment method and get redirected to that gateway's hosted checkout.
+4. The gateway calls our webhook when the payment clears. We mint the key, mark the order completed, and hand back a claim link.
+5. The buyer lands on the claim page and copies their key.
+
+The key is minted server-side against the script you attached to the product, so it lands in the right project with the right expiry without any action from you.
+
+<Info title="Money never touches Lua Aegis">
+  Checkouts are built with **your** gateway credentials, so the buyer pays you directly. We only build the charge, listen for the webhook, and mint the key.
+</Info>
+
+## Turning the store on
+
+Open **Marketplace → Storefront**. The store is off until you enable it, and a disabled store returns an empty page to visitors rather than an error — nothing leaks about your account.
+
+Two switches matter here:
+
+| Setting | What it does |
+|---|---|
+| **Enabled** | Master switch. Off means the storefront, checkout, and promo redemption are all closed. |
+| **Require Discord** | Buyers must connect Discord before paying. The minted key is bound to their Discord ID automatically. |
+
+Turn **Require Discord** on if your product is Discord-gated. It saves you the redeem step later, because the key already knows who owns it.
+
+## Branding
+
+**Marketplace → Storefront → Branding** controls the identity shown on the checkout page: your store name, the product name underneath it, and your logo.
+
+Logo uploads are checked by reading the file's actual bytes, not the name or the declared type. PNG, JPEG, WebP, and GIF are accepted up to 512 KB. SVG is rejected on purpose — it can carry scripts.
+
+If you set a name but no logo, the page falls back to a neutral gradient avatar. If you set nothing at all, the checkout renders without a lockup.
+
+## Terms and privacy
+
+**Marketplace → Storefront → Legal** is where you write your own Terms of Service and Privacy Policy. Buyers open them as a slide-out panel from the checkout page.
+
+The copy is stored and rendered as plain text. Links and markup are never rendered, which keeps your checkout page from becoming a phishing vector if an account is ever compromised.
+
+Leave either field blank and the page links to the platform's own terms instead.
+
+## Payment gateways
+
+**Marketplace → Storefront → Payments** is where you connect the gateways buyers can pay with. Connect as many as you like — every enabled gateway shows up as a payment option at checkout.
+
+| Gateway | Currencies | Webhook setup |
+|---|---|---|
+| Stripe | Multi-currency | Endpoint and signing secret are created automatically when you connect. |
+| PayPal | Multi-currency | Webhook is created or reused automatically, per environment. |
+| Midtrans | IDR only | Nothing to configure — each transaction carries its own notification override. |
+| Xendit | Multi-currency | Callback URL registers automatically; paste the verification token from your Xendit dashboard. |
+| Tebex | Multi-currency | Endpoint validation handshake is answered automatically on connect. |
+
+Each gateway has a **mode** switch: `sandbox` for testing, `live` for real money. Run at least one sandbox purchase end to end before you flip a gateway live.
+
+<Warning title="Currency has to match">
+  A product priced in a currency the gateway doesn't support is rejected at checkout with `GATEWAY_CURRENCY` rather than failing at the payment page. Midtrans is the common trip-up: it only handles IDR.
+</Warning>
+
+## Products
+
+**Marketplace → Products** holds the tiers buyers can choose from. A product is a script plus a price plus a duration.
+
+| Field | Meaning |
+|---|---|
+| **Script** | Which script the minted key unlocks. The owning project is snapshotted onto the order at purchase time. |
+| **Label** | What the buyer sees, up to 80 characters. Also becomes the key note. |
+| **Duration** | Days the key stays valid, 1–3650. Leave it empty for a permanent key. |
+| **Price** | Amount in minor units (cents, rupiah, and so on) up to 100,000,000. |
+| **Currency** | Three to eight characters. Must be supported by at least one connected gateway. |
+| **Active** | Inactive products disappear from the storefront but keep their sales history. |
+| **Sort order** | Lower numbers show first. |
+
+Deactivate rather than delete when you retire a tier — past orders stay readable that way.
+
+## Discounts
+
+**Marketplace → Discounts** holds promo codes. There are three kinds, and the kind decides which checkout path the code takes.
+
+| Kind | Effect |
+|---|---|
+| `free` | Buyer gets the key without paying. Redeemed directly, no gateway hop. |
+| `percent` | Cuts the price by a percentage, 0–100. |
+| `flat` | Subtracts a fixed amount in minor units. |
+
+Every code also supports:
+
+- **Bonus days** — added on top of the product duration, up to 3650. Works with all three kinds.
+- **Max redemptions** — hard cap, 1–1,000,000. Leave empty for unlimited.
+- **Expiry** — a date after which the code stops validating.
+- **Active** — turn a code off without deleting it.
+
+Codes accept letters, numbers, `-`, and `_`, up to 64 characters.
+
+A percent code that lands on zero behaves like a free code: the key is minted immediately instead of sending the buyer to a payment page they'd pay nothing on.
+
+<Hint title="Capacity is checked before the code is burned">
+  If your plan's key limit is full, checkout refuses before the redemption counter moves. A limited code can't be silently eaten by a store that couldn't have issued the key anyway.
+</Hint>
+
+## Sales
+
+**Marketplace → Sales** lists every order with its status.
+
+| Status | Meaning |
+|---|---|
+| `pending` | Checkout started, waiting on the gateway webhook. |
+| `completed` | Paid and the key was minted. |
+| `pending_capacity` | Payment cleared but your plan's key limit was full. Raise the limit and the key gets issued. |
+| `refunded` | Reversed after completion. |
+| `failed` | The gateway reported a failure. |
+
+Orders also carry a **source**: `checkout` for a normal purchase and `promo` for a free-code redemption.
+
+A `pending_capacity` row means a buyer paid and is waiting. Treat it as urgent — upgrade the plan or free up keys, and the pending order settles.
+
+## Going live checklist
+
+1. Enable the store and decide whether Discord is required.
+2. Set your brand name, product name, and logo.
+3. Write your Terms and Privacy copy.
+4. Connect at least one gateway and run a sandbox purchase end to end.
+5. Create your tiers with a currency the gateway supports.
+6. Switch the gateway to `live` and buy one real key yourself before you share the link.

@@ -10,7 +10,7 @@ import { public_asset_url }      from '@/lib/public_asset_url'
 // -   - radial mask fades the canvas's top-right corner so the text overlay reads cleanly over the - \\
 // -     pure-black page bg instead of the dashboard's own stat cards behind it.                    - \\
 // -   - text overlay (headline + subhead) anchored at canvas top-right, sticks slightly out.        - \\
-// - scroll animation: image enters with spring scale + blur reveal; headline lines stagger in       - \\
+// - scroll animation: image enters with spring scale + lift; headline lines stagger in       - \\
 // - individually, subhead trails. mirrors section 2's animation language.                            - \\
 
 const __viewport      = { once: true, amount: 0.1 } as const
@@ -54,14 +54,13 @@ export function MarketingManagementSection() {
             height      ={preview.height}
             loading     ="eager"
             decoding    ="async"
-            initial     ={{ opacity: 0, scale: 0.94, y: 60, filter: 'blur(14px)' }}
-            whileInView ={{ opacity: 1, scale: 1,    y: 0,  filter: 'blur(0px)' }}
+            initial     ={{ opacity: 0, scale: 0.94, y: 60 }}
+            whileInView ={{ opacity: 1, scale: 1,    y: 0  }}
             viewport    ={__viewport}
             transition  ={{
               opacity : { duration: 0.7,  ease: __ease_out_expo },
               scale   : { type: 'spring', stiffness: 90, damping: 18, mass: 0.9 },
               y       : { type: 'spring', stiffness: 60, damping: 18, mass: 0.9 },
-              filter  : { duration: 0.85, ease: __ease_out_expo },
             }}
             style       ={{ WebkitMaskImage: __canvas_mask, maskImage: __canvas_mask }}
             className   ="block h-auto w-[calc(100%_+_14rem)] -ml-2 -mr-54 -mt-10 sm:w-[calc(100%_+_18rem)] sm:-ml-2 sm:-mr-70 sm:-mt-14 lg:w-[calc(100%_+_28rem)] lg:-ml-4 lg:-mr-108 lg:-mt-20"
@@ -96,8 +95,8 @@ export function MarketingManagementSection() {
             </motion.h2>
 
             <motion.p
-              initial     ={{ opacity: 0, y: 16, filter: 'blur(6px)' }}
-              whileInView ={{ opacity: 1, y: 0,  filter: 'blur(0px)' }}
+              initial     ={{ opacity: 0, y: 16 }}
+              whileInView ={{ opacity: 1, y: 0  }}
               viewport    ={__viewport}
               transition  ={{ delay: 0.55, duration: 0.6, ease: __ease_out_expo }}
               className   ="mt-3 ml-auto max-w-md text-pretty text-[13.5px] leading-[1.55] text-white/65 sm:mt-4 sm:text-[15px]"

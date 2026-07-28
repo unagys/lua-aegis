@@ -69,6 +69,7 @@ function __mk_user(o: preview_user_opts, now_s: number): proj_user_entry {
     total_resets        : o.resets,
     status              : o.status,
     key_expire          : o.expire_in_d != null ? now_s + o.expire_in_d * __day_s : null,
+    frozen_remaining_s  : null,
     total_exec          : o.exec,
     whitelist_note      : '',
     banned              : o.banned,

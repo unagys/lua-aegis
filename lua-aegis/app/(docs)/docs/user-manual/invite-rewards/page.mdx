@@ -1,0 +1,128 @@
+---
+title: "Invite Rewards"
+icon : "users"
+description: "Pay your members for bringing in new users — whitelist days, free keys, Discord roles, points, or cash."
+---
+
+# Invite Rewards
+
+Invite Rewards turns your community into a growth channel. Every member gets a personal Discord invite link, and you decide what a qualified invite pays: extra whitelist days, a free key, a Discord role, points they spend later, or real cash.
+
+The program is configured per project under **Rewards → Invite Rewards**, and it runs on a public page your members can share:
+
+```text
+https://luaegis.net/invite/<slug>
+```
+
+The slug is minted once when you first save the config and never rotates, so a link that's already circulating keeps working.
+
+## What you need first
+
+Invite Rewards mints real Discord invites, so the plumbing has to be in place:
+
+1. The Discord bot is in your server and linked to this project.
+2. The bot has **Create Invite** permission.
+3. A panel channel is set for the guild, or you've picked an invite channel in the config.
+
+Without a channel to mint against, members get "this server is not ready for invites yet" instead of a link.
+
+## When an invite counts
+
+A join is attributed automatically: the bot spots which invite code a new member used and reports it back. The **qualify mode** then decides when that pending attribution turns into a payout.
+
+| Mode | Qualifies when |
+|---|---|
+| `join` | The moment the invitee joins the server. |
+| `redeem` | The invitee redeems a key in your project. |
+| `redeem_exec` | The invitee redeems a key *and* actually runs the script. |
+
+`join` grows the server fastest and is also the easiest to farm. `redeem_exec` pays only for members who became real users. Most programs land on `redeem`.
+
+## Anti-abuse gates
+
+Every attribution passes these checks before it can pay out. All of them fail closed.
+
+| Gate | Behaviour |
+|---|---|
+| Self-invite | An account can't credit itself. |
+| Already a member | The invitee must be new to the project. Someone who already holds a key here isn't a fresh invite. |
+| Account age | The invitee's Discord account must be at least **min account age** days old, 0–365. Default is 7. |
+| Inviter mapping | The inviter is resolved server-side from the invite code, so a spoofed report can't credit the wrong person. |
+| Per-inviter cap | Maximum qualified invites one member can be paid for, 0–100,000. Default is 30. |
+
+Account age is the cheapest deterrent against alt farms and the one worth keeping. Dropping it to 0 invites throwaway accounts.
+
+## Reward types
+
+| Type | What the inviter gets |
+|---|---|
+| **Whitelist days** | Extra days added to their own key, 0–3650 per qualified invite. |
+| **Free key** | A freshly minted key for your script. |
+| **Discord role** | A role assigned in your server. Requires a role ID. |
+| **Points** | A balance they accumulate and redeem later on their own terms. |
+| **Cash** | A money balance they can request as a payout. Requires a budget cap. |
+
+Whitelist days, free keys, and Discord roles pay out instantly on qualification. Points and cash accumulate into a wallet instead.
+
+<Warning title="Two settings are mandatory">
+  A **Discord role** reward needs a valid 17–20 digit role ID, and a **cash** reward needs a budget cap above zero. Saving without them is rejected.
+</Warning>
+
+## Milestones and the invitee bonus
+
+**Milestones** are one-off bonuses layered on top of the base reward. Each entry is a count and a bonus: when a member's qualified-invite total hits that count, the bonus is added to that single payout. You can define up to 20, with counts 1–10,000 and bonuses 0–100,000.
+
+A common shape is 5 / 10 / 25, escalating the bonus each time, so members have a reason to keep going past the first couple of invites.
+
+The **invitee bonus** rewards the person who joined, not just the person who invited them. Turn it on and set an amount up to 3650 — it makes the invite link worth clicking, not just worth sharing.
+
+## The points wallet
+
+With **Points** selected, qualified invites credit a wallet instead of paying out directly.
+
+| Setting | Meaning |
+|---|---|
+| **Rate per invite** | Points credited per qualified invite, 0–1,000,000. Default is 1. |
+| **Points per unit** | How many points buy one unit of the redeem reward, 1–1,000,000. Default is 1. |
+| **Redeem reward** | What points convert into: whitelist days, a free key, or a Discord role. |
+
+Members redeem from their own page. The balance is decremented and the reward applied in a single atomic step, so a double-click can't spend the same points twice. A Discord-role redemption is fulfilled by the bot right after the balance clears.
+
+The wallet also tracks **lifetime earned**, which only ever goes up. That's the number the leaderboard ranks on, so spending points doesn't cost anyone their position.
+
+## Cash payouts
+
+With **Cash** selected, the wallet holds money in minor units and members request payouts instead of redeeming.
+
+| Setting | Meaning |
+|---|---|
+| **Budget cap** | Total you're willing to spend. Mandatory, and enforced atomically so it can never overspend. |
+| **Payout enabled** | Master switch for withdrawals. Off means balances accrue but nothing can be cashed out. |
+| **Minimum payout** | Smallest amount a member can request. |
+| **Maturation days** | How long a balance must sit before it's withdrawable, 0–365. Default is 7. |
+
+Maturation is your refund window. If an invite turns out to be fraudulent or the underlying purchase is reversed, the balance is still clawable before it leaves.
+
+When spending reaches the budget cap, new earns stop and the public page shows that rewards are paused. Raise the cap and they resume — nothing is lost, it just stops accruing.
+
+<Hint title="Budget is enforced in the database, not the UI">
+  The cap check and the wallet credit happen in one atomic operation. Concurrent qualifications can't race past the cap.
+</Hint>
+
+## The public page
+
+`/invite/<slug>` is what your members actually use. It shows, in order:
+
+1. Your rules text and the reward terms — what one invite is worth, the cap, and the account-age requirement.
+2. A Discord sign-in, because the page has to know who's earning.
+3. Their personal invite link, with a copy button. The same link is returned every time so it stays shareable.
+4. Their progress: qualified, pending, and total earned. Points and cash programs also show the wallet with balance, lifetime earned, and matured amount.
+5. A leaderboard of the top 10 inviters, with their own row marked.
+
+The **rules text** field takes up to 4000 characters. Use it to say exactly what counts as a qualified invite — it's the difference between a program people trust and one that generates tickets.
+
+## Watching the program
+
+**Rewards → Invite Rewards** in the dashboard shows the live picture: qualified and pending counts, the recent ledger, the leaderboard, and payout requests waiting on you.
+
+The ledger is append-only and every entry is typed — `earn`, `redeem`, `payout`, `clawback`, `adjust`. Nothing is edited in place, so a balance can always be reconciled against its history.

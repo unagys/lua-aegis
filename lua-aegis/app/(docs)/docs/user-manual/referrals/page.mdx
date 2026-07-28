@@ -1,0 +1,107 @@
+---
+title: "Referrals"
+icon : "trophy"
+description: "Invite other developers to Lua Aegis and earn store credit and obfuscation slots."
+---
+
+# Referrals
+
+Referrals is the platform-level program: you invite **other developers** to sign up for Lua Aegis, and you earn store credit and extra obfuscation slots when they buy something.
+
+It is a different system from Invite Rewards. Keep the two apart:
+
+|   | Referrals | Invite Rewards |
+|---|---|---|
+| Who invites | You, the script owner | Your users |
+| Who gets invited | Other developers | Members of your Discord or community |
+| Who pays the reward | Lua Aegis | You |
+| Where you manage it | **Settings → Referral** | **Rewards → Invite Rewards** |
+| What the reward is | Store credit + obfuscation slots | Whatever you configure: whitelist days, free keys, Discord roles, points, cash |
+
+## Your link
+
+Open **Settings → Referral**. Your share code is generated the first time you open the page, so there is nothing to set up.
+
+The link looks like this:
+
+```
+https://luaegis.net/join?ref=YOURCODE
+```
+
+Anyone who opens it lands on the sign-up tab with your code already attached. The code is stored in a cookie, so they can look around first and still be attributed when they eventually create the account.
+
+<Note>
+Codes use uppercase letters and the digits 2 to 9 only, 4 to 16 characters. Ambiguous characters like `0`, `1`, `I`, and `O` are left out so a code stays readable when someone types it by hand.
+</Note>
+
+Attribution is **set once**. If someone signs up through your link they stay attributed to you, and a later link from someone else does nothing.
+
+You cannot refer yourself. The check runs on both the account and the linked Discord account, so making a second account on the same Discord will not attribute.
+
+## What each side gets
+
+**You, the referrer**, per qualified referral:
+
+- **$1.00** in store credit
+- **+10** monthly obfuscation slots
+
+**The person you invited**, at signup:
+
+- **+20** obfuscations for the month, which doubles the free plan allowance of 20
+- **15% off** their first purchase, one time
+
+## What counts as qualified
+
+A referral qualifies on **one action only: a purchase that completes.** Nothing else pays out.
+
+Free actions such as generating keys, running obfuscations, or opening projects do not qualify. That is deliberate. It makes farming with throwaway accounts pointless, because an alt has to actually pay before it earns you anything.
+
+Until that purchase lands, the referral sits in your **Pending** count. Once it clears it moves to **Qualified**, and the credit plus obfuscation slots are added.
+
+## Milestones
+
+On top of the per-referral payout, reaching these counts pays a one-off bonus:
+
+| Qualified referrals | Bonus credit |
+|---|---|
+| 3 | +$2.00 |
+| 5 | +$3.00 |
+| 10 | +$5.00 |
+| 25 | +$10.00 |
+
+The bonus fires when you touch the number, and each milestone pays once.
+
+## Spending your credit
+
+Store credit is applied automatically at checkout. Two rules shape how much comes off:
+
+1. **Discount first, credit second.** Any discount is taken off the original amount, then credit is applied to what is left.
+2. **Credit covers at most 50% of an order.** A $20 order takes at most $10 in credit no matter how much you have banked. The rest stays for your next purchase.
+
+There is also a minimum charge of **$0.50**. Credit will never take an order below it.
+
+Worked example, a $20 order with the 15% new-user discount and $30 of credit banked:
+
+| Step | Amount |
+|---|---|
+| Order | $20.00 |
+| Less 15% discount | −$3.00 → $17.00 |
+| Less credit, capped at 50% of $17.00 | −$8.50 → **$8.50** |
+| Credit left over | $21.50 |
+
+## Leaderboard
+
+The Referral page also shows a leaderboard of top inviters, ranked by qualified referrals. Switch it between **This week**, a rolling 7-day window, and **All time**. Your own row is highlighted when you place, and shown separately when you do not.
+
+## Reading your stats
+
+The four numbers at the top of the page:
+
+| Stat | What it counts |
+|---|---|
+| **Invited** | Everyone who signed up through your link |
+| **Qualified** | Those who have completed a purchase |
+| **Credit** | Store credit available to spend |
+| **Bonus obf** | Extra monthly obfuscation slots earned |
+
+`Invited` minus `Qualified` is your pending pool: people who signed up but have not bought yet.
