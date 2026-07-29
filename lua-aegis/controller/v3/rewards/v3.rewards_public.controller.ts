@@ -351,12 +351,12 @@ async function load_reward_or_404(slug_token: string): Promise<reward_row | { er
 
   const r = await rewards.reward_by_slug_token(slug_token).catch(() => null)
   if (!r) return { error: NextResponse.json(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 }) }
-  // - `active` is the owner's kill-switch. it used to be ignored entirely, which meant a reward     - \\
-  // - whose links leaked (or whose provider chain was being farmed) could not be taken offline      - \\
-  // - without deleting it. 404 rather than 403: an inactive reward should look absent, not gated.   - \\
-  if (r.active === false) {
-    return { error: NextResponse.json(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 }) }
-  }
+  // - `active` is NOT gated on the visitor flow. it was briefly enforced as an owner kill-switch and - \\
+  // - that took every live reward offline: the column defaults to false, no dashboard control sets   - \\
+  // - it, so 39 of 40 production rewards started answering 404 and the landing page rendered         - \\
+  // - "Unable to load reward". re-enabling this gate requires all three first: a migration flipping  - \\
+  // - the column default to true, a backfill of existing rows, and a dashboard toggle that lets an   - \\
+  // - owner actually turn a reward back on. until then the public link is the only switch.           - \\
   return r
 
 }

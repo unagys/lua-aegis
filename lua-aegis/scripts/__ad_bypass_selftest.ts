@@ -510,15 +510,18 @@ async function main(): Promise<void> {
       await reward_session_store.session_revoke(b.st!)
     }
 
-    // ============ 9. an inactive reward is invisible ============ \\
+    // ============ 9. a non-primary reward is still served ============ \\
     {
-      console.log('[ - BYPASS - ] 9: inactive reward')
+      // - `active` marks the project's PRIMARY reward and a partial unique index allows only one - \\
+      // - per project, so it can never mean "enabled". gating visitor delivery on it took 39 of   - \\
+      // - 40 production rewards offline. this asserts the link keeps working either way.          - \\
+      console.log('[ - BYPASS - ] 9: non-primary reward still serves')
       const ip  = '203.0.113.90'
       const jar = new cookie_jar()
       const b   = await bootstrap(dead_ctx.slug_token, ip)
-      check('/b on an inactive reward is 404', b.status === 404)
+      check('/b on a non-primary reward is not 404', b.status !== 404)
       const s = await start(dead_ctx.slug_token, generate_hex_token() + generate_hex_token(), ip, jar)
-      check('/s on an inactive reward is 404', s.status === 404 && s.code === 'NOT_FOUND')
+      check('/s on a non-primary reward is not NOT_FOUND', s.code !== 'NOT_FOUND')
     }
 
     // ============ 10. happy path regression — two checkpoints, honest timing ============ \\
