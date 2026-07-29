@@ -173,6 +173,37 @@ async function main(): Promise<void> {
   check(Object.keys(__data.platform).length > 0, 'platform snapshot returned fields', String(Object.keys(__data.platform).length))
   check(Object.keys(__data.infra).length > 0, 'infrastructure snapshot returned fields', String(Object.keys(__data.infra).length))
 
+  // - the machine. procfs only exists on linux, so on a dev mac the contract is that the block still - \\
+  // - states it could not measure rather than reporting zeros as if they were real.                  - \\
+  const __vps = __data.vps as {
+    available?: boolean; cpu?: Record<string, unknown>; memory?: Record<string, unknown>
+    app?: Record<string, unknown>; cores?: unknown[]; disks?: unknown[]; network?: unknown[]
+    processes?: Record<string, unknown>; probe_ms?: number
+  }
+  check(typeof __vps.available === 'boolean', 'vps block always states whether it could measure the host',
+        String(__vps.available))
+  check(typeof __vps.app?.node_version === 'string', 'vps block reports the application runtime on every platform',
+        String(__vps.app?.node_version))
+  check(typeof __vps.probe_ms === 'number' && (__vps.probe_ms as number) < 5_000,
+        'host probe finished inside its sampling budget', `${__vps.probe_ms} ms`)
+  check(Number(__vps.cpu?.cores ?? 0) > 0, 'vps block reports a core count', String(__vps.cpu?.cores))
+  check(Number(__vps.memory?.total_mb ?? 0) > 0, 'vps block reports physical memory', String(__vps.memory?.total_mb))
+
+  if (__vps.available) {
+    check((__vps.cores?.length ?? 0) > 0, 'per core utilisation was sampled', String(__vps.cores?.length))
+    check((__vps.disks?.length ?? 0) > 0, 'at least one filesystem was measured', String(__vps.disks?.length))
+    check((__vps.network?.length ?? 0) > 0, 'at least one network interface was measured', String(__vps.network?.length))
+    check(Number(__vps.processes?.total ?? 0) > 0, 'the process table was read', String(__vps.processes?.total))
+  } else {
+    console.log('[ - SELFTEST - ] host is not linux, so the procfs assertions are skipped by design')
+  }
+
+  check(typeof (__data.web as { available?: boolean }).available === 'boolean',
+        'web tier block always states whether the counters were readable',
+        String((__data.web as { available?: boolean }).available))
+  check(!JSON.stringify(__data.web).includes('top_keys_raw'),
+        'web tier block never carries raw api keys into the report', 'no key material')
+
   // - TS -> python contract: every key the generator reads must exist in the dataset. - \\
   const __source  = await fs.readFile(path.join(process.cwd(), 'scripts', 'reports', 'gen_daily_report.py'), 'utf8')
   const __wanted  = generator_keys(__source)
