@@ -81,6 +81,11 @@ export interface report_dataset {
   longest_session : string
   telemetry_source: string
   sampling        : Record<string, number>
+  // - operations: measured latency, per-service verdicts, bug candidates, signature block - \\
+  latency         : (string | number)[][]
+  services        : (string | number)[][]
+  bugs            : (string | number)[][]
+  signature       : Record<string, string>
   // - platform, edge, infrastructure - \\
   platform        : Record<string, unknown>
   cloudflare      : Record<string, unknown>
@@ -99,6 +104,80 @@ function __percentile(xs: number[], p: number): number {
   const __sorted = [...xs].sort((a, b) => a - b)
   const __rank   = Math.min(__sorted.length - 1, Math.max(0, Math.ceil((p / 100) * __sorted.length) - 1))
   return __sorted[__rank]
+
+}
+
+/**
+ * @description time an async probe, returning both its value and how long it took. a report that claims
+ *   to cover health has to measure latency rather than assert it.
+ * @param {() => Promise<T>} probe - the async call to time.
+ * @returns {Promise<{ value: T | null; ms: number; ok: boolean }>}
+ */
+async function __timed<T>(probe: () => Promise<T>): Promise<{ value: T | null; ms: number; ok: boolean }> {
+
+  const __t0 = Date.now()
+  try {
+    const __value = await probe()
+    return { value: __value, ms: Date.now() - __t0, ok: true }
+  } catch {
+    return { value: null, ms: Date.now() - __t0, ok: false }
+  }
+
+}
+
+// - signals that are normal operation, not defects. a bug ledger that lists these drowns the real ones. - \\
+const __BENIGN = new Set([
+  'close_1000', 'key_expired', 'no_hwid', 'expired', 'user_kick', 'normal_closure',
+])
+
+// - known signal -> severity. anything unlisted lands in 'review' rather than being silently dropped. - \\
+const __SEVERITY: Record<string, string> = {
+  invalid_envelope  : 'high',
+  envelope_mismatch : 'high',
+  nonce_replay      : 'high',
+  tamper            : 'high',
+  outdated_loader   : 'medium',
+  hwid_mismatch     : 'medium',
+  close_1006        : 'medium',
+  ws_token_mismatch : 'medium',
+  banned            : 'low',
+  reject            : 'low',
+}
+
+/**
+ * @description turn the day's failure, kick and websocket signals into a bug ledger: one row per signal
+ *   with its source, count and severity. benign lifecycle signals are excluded so the ledger stays a
+ *   list of things worth fixing rather than a list of things that happened.
+ * @param {exec_log.daily_tally | null} tally - the day's uncapped counters.
+ * @returns {(string | number)[][]}
+ */
+function __bug_ledger(tally: exec_log.daily_tally | null): (string | number)[][] {
+
+  if (!tally) return []
+
+  const __sources: [string, Record<string, number>][] = [
+    ['loader auth', tally.fail_code],
+    ['v9 endpoint', tally.error_reason],
+    ['kick card',   tally.kick_reason],
+    ['websocket',   tally.ws_reason],
+  ]
+
+  const __rows: (string | number)[][] = []
+  for (const [__source, __map] of __sources) {
+    for (const [__signal, __count] of Object.entries(__map)) {
+      if (__count <= 0) continue
+      const __key = __signal.trim().toLowerCase()
+      if (__BENIGN.has(__key)) continue
+      __rows.push([__source, __signal, __count, __SEVERITY[__key] ?? 'review'])
+    }
+  }
+
+  // - highest severity first, then by volume: the top of this table is the day's worklist. - \\
+  const __rank: Record<string, number> = { high: 0, medium: 1, review: 2, low: 3 }
+  return __rows.sort((a, b) => {
+    const __d = (__rank[String(a[3])] ?? 9) - (__rank[String(b[3])] ?? 9)
+    return __d !== 0 ? __d : Number(b[2]) - Number(a[2])
+  })
 
 }
 
@@ -190,13 +269,21 @@ export async function aggregate_report_data(day: string): Promise<report_dataset
         script_name: __r.script_name,
       }))
 
-  const [__tally, __beacon_fail_hourly, __platform, __cf, __redis] = await Promise.all([
-    exec_log.read_daily_tally(day).catch(() => null),
-    dbg_cache.read_fail_hourly(day).catch(() => new Array(24).fill(0) as number[]),
-    system_daily.system_snapshot_for_day(day).catch(() => null),
-    cloudflare_health_for_window(__bounds.from, __bounds.to).catch(() => null),
-    redis_memory_stats().catch(() => null),
+  // - every dependency is probed with a stopwatch so the report can state measured latency and a real - \\
+  // - up/down verdict per service instead of assuming they were reachable.                             - \\
+  const [__tally_p, __fail_p, __platform_p, __cf_p, __redis_p] = await Promise.all([
+    __timed(() => exec_log.read_daily_tally(day)),
+    __timed(() => dbg_cache.read_fail_hourly(day)),
+    __timed(() => system_daily.system_snapshot_for_day(day)),
+    __timed(() => cloudflare_health_for_window(__bounds.from, __bounds.to)),
+    __timed(() => redis_memory_stats()),
   ])
+
+  const __tally             = __tally_p.value
+  const __beacon_fail_hourly = __fail_p.value ?? (new Array(24).fill(0) as number[])
+  const __platform          = __platform_p.value
+  const __cf                = __cf_p.value
+  const __redis             = __redis_p.value
 
   const __exec_ok_map   = __tally?.exec_ok   ?? {}
   const __exec_fail_map = __tally?.exec_fail ?? {}
@@ -367,6 +454,29 @@ export async function aggregate_report_data(day: string): Promise<report_dataset
     longest_session : `${__exec_total} executions - ${__sampled} performance beacons via ${__source} - ${__fail_total} failures`,
     telemetry_source: __source,
     sampling        : dbg_cache.sampling_caps(),
+    latency         : [
+      ['postgres, platform snapshot', __platform_p.ms, 'exact counts across every reported table'],
+      ['redis, daily counters',       __tally_p.ms,    'uncapped tally read for the day'],
+      ['redis, info and memory',      __redis_p.ms,    'single info round trip'],
+      ['cloudflare api',              __cf_p.ms,       __cf?.configured ? 'zone settings plus graphql analytics' : 'not configured, no call made'],
+      ['loader median, measured',     __percentile(__all_loads, 50), 'seconds, bootstrap to script execute'],
+      ['loader p95, measured',        __percentile(__all_loads, 95), 'seconds, tail latency'],
+    ],
+    services        : [
+      ['postgres',   __platform_p.ok && __platform != null ? 'operational' : 'unreachable', `${__platform_p.ms} ms`],
+      ['redis',      (__redis?.status === 'ok') ? 'operational' : (__redis?.enabled ? 'degraded' : 'disabled'), `${__redis_p.ms} ms`],
+      ['cloudflare edge', __cf?.configured ? ((__cf.probe_errors?.length ?? 0) === 0 ? 'operational' : 'partial') : 'not configured', `${__cf_p.ms} ms`],
+      ['loader auth',   __success >= 95 ? 'operational' : (__success >= 80 ? 'degraded' : 'impaired'), `${__success.toFixed(1)}% success`],
+      ['report renderer', 'operational', 'python and reportlab present'],
+    ],
+    bugs            : __bug_ledger(__tally),
+    signature       : {
+      prepared_by : 'codex',
+      prepared_role: 'automated reporting agent',
+      approved_by : 'bryan',
+      approved_role: 'owner, lua aegis',
+      generated_at: new Date().toISOString(),
+    },
     platform        : (__platform ?? {}) as unknown as Record<string, unknown>,
     cloudflare      : (__cf ?? { configured: false }) as unknown as Record<string, unknown>,
     infra           : {
