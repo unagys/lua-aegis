@@ -56,6 +56,34 @@ jobs:
           upsert PAYPAL_WEBHOOK_ID "$PP_WEBHOOK"
           upsert NEXT_PUBLIC_PAYPAL_CLIENT_ID "$PP_ID"
           echo "billing env ensured in $(basename "$ENVF")"
+      # - daily report env. same upsert pattern as billing: reads GitHub secrets so the values never   - \\
+      # - live in the repo, and no-ops per key when a secret isn't configured yet. ADMIN_BOT_TOKEN is   - \\
+      # - what delivers the 08:00 WIB report DM; the cloudflare pair fills the edge health section.      - \\
+      - name: Configure daily report env (admin bot + cloudflare)
+        env:
+          ADMIN_BOT: ${{ secrets.ADMIN_BOT_TOKEN }}
+          CF_TOKEN:  ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ZONE:   ${{ secrets.CLOUDFLARE_ZONE_ID }}
+          CF_HOOK:   ${{ secrets.DAILY_REPORT_WEBHOOK_URL }}
+        run: |
+          ENVF=""
+          for f in .env.production.local .env.production .env.local .env; do
+            if [ -f "/srv/lua-aegis/lua-aegis/$f" ]; then ENVF="/srv/lua-aegis/lua-aegis/$f"; break; fi
+          done
+          if [ -z "$ENVF" ]; then echo "no env file on the vps — skipping daily report env"; exit 0; fi
+          upsert() {
+            if [ -z "$2" ]; then echo "$1 secret unset — leaving as is"; return 0; fi
+            if grep -q "^$1=" "$ENVF"; then
+              sed -i "s|^$1=.*|$1=$2|" "$ENVF"
+            else
+              printf '%s=%s\n' "$1" "$2" >> "$ENVF"
+            fi
+            echo "$1 ensured"
+          }
+          upsert ADMIN_BOT_TOKEN "$ADMIN_BOT"
+          upsert CLOUDFLARE_API_TOKEN "$CF_TOKEN"
+          upsert CLOUDFLARE_ZONE_ID "$CF_ZONE"
+          upsert DAILY_REPORT_WEBHOOK_URL "$CF_HOOK"
       - name: Deploy on VPS (git pull + selective build + pm2 reload)
         run: |
           unset RUNNER_TRACKING_ID
