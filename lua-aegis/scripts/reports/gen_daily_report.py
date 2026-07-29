@@ -457,7 +457,10 @@ def duration(seconds):
         return f"{days}d {hours}h {minutes}m"
     if hours:
         return f"{hours}h {minutes}m"
-    return f"{minutes}m"
+    if minutes:
+        return f"{minutes}m"
+    # - a freshly restarted process is measured in seconds, and "0m" tells the reader nothing. - \\
+    return f"{total}s"
 
 
 def share(part, whole):
@@ -926,7 +929,12 @@ bar_chart_for("bugs", [[b[1], b[2]] for b in BUGS], "c_bugs.png")
 # - does not expose a given file simply contributes no figure.                                          - \\
 bar_chart_for("vps_cores", [[c.get("core"), c.get("busy")] for c in VCORES],
               "c_vps_cores.png", limit=32, value_fmt="{:.1f}")
-bar_chart_for("vps_mem", [["in use", VMEM.get("used_mb", 0) - VMEM.get("cached_mb", 0) - VMEM.get("buffers_mb", 0)],
+# - memory composition has to partition the total exactly, so the "in use" slice is whatever is left  - \\
+# - after free, cache and buffers. used_mb is total minus AVAILABLE, which already excludes cache, so  - \\
+# - subtracting cache from it a second time produced a negative bar that the chart then dropped.       - \\
+__mem_rest = max(0, VMEM.get("total_mb", 0) - VMEM.get("free_mb", 0)
+                    - VMEM.get("cached_mb", 0) - VMEM.get("buffers_mb", 0))
+bar_chart_for("vps_mem", [["in use by processes", __mem_rest],
                           ["page cache", VMEM.get("cached_mb", 0)],
                           ["buffers", VMEM.get("buffers_mb", 0)],
                           ["free", VMEM.get("free_mb", 0)]],
