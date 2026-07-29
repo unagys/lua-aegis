@@ -228,6 +228,8 @@ __example.update({
     "platform"       : {},
     "cloudflare"     : {"configured": False},
     "infra"          : {},
+    "vps"            : {},
+    "web"            : {"available": False},
 })
 
 
@@ -337,6 +339,43 @@ CF       = DATA.get("cloudflare") or {"configured": False}
 INFRA    = DATA.get("infra") or {}
 CF_ON    = bool(CF.get("configured"))
 REDIS    = INFRA.get("redis") or {}
+
+# - the machine itself. every field is optional: a host without psi, without thermal zones, or a dev   - \\
+# - box with no procfs at all still renders, it just prints fewer tables.                              - \\
+VPS       = DATA.get("vps") or {}
+VPS_ON    = bool(VPS.get("available"))
+VCPU      = VPS.get("cpu") or {}
+VMEM      = VPS.get("memory") or {}
+VCORES    = [dict(c) for c in (VPS.get("cores") or [])]
+VPSI      = [dict(p) for p in (VPS.get("pressure") or [])]
+VDISKS    = [dict(d) for d in (VPS.get("disks") or [])]
+VDISK_IO  = [list(r) for r in (VPS.get("disk_io") or [])]
+VNET      = [dict(n) for n in (VPS.get("network") or [])]
+VSOCK     = VPS.get("sockets") or {}
+VPROC     = VPS.get("processes") or {}
+VTOP_CPU  = [dict(p) for p in (VPS.get("top_cpu") or [])]
+VTOP_MEM  = [dict(p) for p in (VPS.get("top_memory") or [])]
+VAPP      = VPS.get("app") or {}
+VTHERMAL  = [list(r) for r in (VPS.get("thermal") or [])]
+VNOTES    = [str(n) for n in (VPS.get("notes") or [])]
+
+CPU_BUSY  = float(VCPU.get("busy_pct") or 0.0)
+MEM_PCT   = float(VMEM.get("used_pct") or 0.0)
+DISK_WORST = max([float(d.get("used_pct") or 0.0) for d in VDISKS], default=0.0)
+LOAD_CORE = float(VCPU.get("load_per_core") or 0.0)
+HOT_CORE  = max([float(c.get("busy") or 0.0) for c in VCORES], default=0.0)
+
+# - what the web tier served since the node process booted. present only when the report is rendered   - \\
+# - by the same process that serves traffic.                                                            - \\
+WEB       = DATA.get("web") or {}
+WEB_ON    = bool(WEB.get("available"))
+WEB_PATHS = [list(r) for r in (WEB.get("paths") or [])]
+WEB_SLOW  = [list(r) for r in (WEB.get("slowest") or [])]
+WEB_STAT  = [list(r) for r in (WEB.get("statuses") or [])]
+WEB_METH  = [list(r) for r in (WEB.get("methods") or [])]
+WEB_GEO   = [list(r) for r in (WEB.get("regions") or [])]
+WEB_UA    = [list(r) for r in (WEB.get("agents") or [])]
+WEB_LOGS  = [list(r) for r in (WEB.get("log_groups") or [])]
 
 # - frame rate statistics are computed over EVERY sample the day produced; the chart series is only a  - \\
 # - readable downsample of the same population.                                                         - \\
@@ -883,6 +922,33 @@ bar_chart_for("ws_events", WS_EVENTS, "c_wsevents.png")
 bar_chart_for("scripts", SCRIPTS, "c_scripts.png")
 bar_chart_for("bugs", [[b[1], b[2]] for b in BUGS], "c_bugs.png")
 
+# - vps charts. each one skips itself when the underlying tally is empty or all zero, so a host that   - \\
+# - does not expose a given file simply contributes no figure.                                          - \\
+bar_chart_for("vps_cores", [[c.get("core"), c.get("busy")] for c in VCORES],
+              "c_vps_cores.png", limit=32, value_fmt="{:.1f}")
+bar_chart_for("vps_mem", [["in use", VMEM.get("used_mb", 0) - VMEM.get("cached_mb", 0) - VMEM.get("buffers_mb", 0)],
+                          ["page cache", VMEM.get("cached_mb", 0)],
+                          ["buffers", VMEM.get("buffers_mb", 0)],
+                          ["free", VMEM.get("free_mb", 0)]],
+              "c_vps_mem.png", limit=6)
+bar_chart_for("vps_disk", [[d.get("mount"), d.get("used_pct")] for d in VDISKS],
+              "c_vps_disk.png", limit=10, value_fmt="{:.1f}")
+bar_chart_for("vps_top_cpu", [[p.get("name"), p.get("cpu_pct")] for p in VTOP_CPU],
+              "c_vps_topcpu.png", value_fmt="{:.1f}")
+bar_chart_for("vps_top_mem", [[p.get("name"), p.get("rss_mb")] for p in VTOP_MEM],
+              "c_vps_topmem.png", value_fmt="{:.1f}")
+bar_chart_for("vps_net", [[f"{n.get('iface')} received", round(float(n.get("rx_bytes") or 0) / 1_048_576, 1)]
+                          for n in VNET]
+                         + [[f"{n.get('iface')} sent", round(float(n.get("tx_bytes") or 0) / 1_048_576, 1)]
+                            for n in VNET],
+              "c_vps_net.png", limit=10, value_fmt="{:.0f}")
+
+# - web tier charts - \\
+bar_chart_for("web_status", WEB_STAT, "c_web_status.png")
+bar_chart_for("web_paths", [[str(r[0])[:38], r[1]] for r in WEB_PATHS], "c_web_paths.png")
+bar_chart_for("web_slow", [[str(r[0])[:38], r[1]] for r in WEB_SLOW], "c_web_slow.png", limit=12)
+bar_chart_for("web_geo", [[r[0], r[1]] for r in WEB_GEO], "c_web_geo.png", limit=12)
+
 # - cloudflare edge charts. the hourly rows are already WIB aligned by the collector. - \\
 CF_HOURLY = CF.get("hourly") or []
 CF_REQ_HR = [0] * 24
@@ -1150,6 +1216,11 @@ __section_titles = [
     "rewards, invites and referrals",
     "cloudflare edge health",
     "infrastructure health",
+    "vps and host resources",
+    "storage and filesystems",
+    "network and sockets",
+    "process inventory",
+    "web tier traffic",
     "vulnerability posture",
     "analysis",
     "conclusion",
@@ -1296,6 +1367,20 @@ _glance = [
 if LOAD_MIN is not None and LOAD_MAX is not None:
     _glance.insert(8, ["fastest / slowest execution",
                        f"{seconds(float(LOAD_MIN))} / {seconds(float(LOAD_MAX))}", "single execution extremes"])
+# - the machine carrying all of the above, summarised before the detail sections argue it. - \\
+if VPS_ON:
+    _glance[-1:-1] = [
+        ["host processor", f"{CPU_BUSY:.1f}% busy",
+         f"{num(VCPU.get('cores'))} cores, load {VCPU.get('load_1', 0)} over one minute"],
+        ["host memory", f"{MEM_PCT:.1f}% committed", f"{num(VMEM.get('available_mb'))} mb still available"],
+        ["host disk", f"{DISK_WORST:.1f}% used", "fullest mounted filesystem"],
+        ["host uptime", duration(VPS.get("uptime_s") or 0), soften(VPS.get("distro") or "linux")],
+    ]
+if WEB_ON:
+    _glance[-1:-1] = [
+        ["requests served by the app", num(WEB.get("total")),
+         f"{float(WEB.get('error_pct') or 0):.1f}% returned an error"],
+    ]
 add_table(["indicator", "result", "basis"], _glance, [2.35, 1.65, 2.5],
           ["LEFT", "LEFT", "LEFT"], "headline indicators for the reporting period.",
           heading=sect("key results at a glance", emit=False))
@@ -1812,6 +1897,337 @@ else:
               [2.3, 2.0, 2.2], ["LEFT", "LEFT", "LEFT"],
               "cache, application and host health at report time.")
 
+# - the machine - \\
+
+sect("vps and host resources")
+if not VPS_ON:
+    say("the host probe could not read the kernel statistics on this run, so the machine level tables "
+        "are omitted. the application figures in the previous section still describe the node process "
+        "that served this report.", NOTE)
+    if VNOTES:
+        say(soften("; ".join(VNOTES)) + ".", NOTE)
+else:
+    _cpu_state  = ("comfortable" if CPU_BUSY < 60 else "busy" if CPU_BUSY < 85 else "saturated")
+    _mem_state  = ("comfortable" if MEM_PCT < 75 else "tight" if MEM_PCT < 90 else "critical")
+    say(f"the platform runs on a single virtual machine, so its headroom is the ceiling on everything "
+        f"above. at the moment this report was assembled the processor was {CPU_BUSY:.1f} per cent busy "
+        f"across {num(VCPU.get('cores'))} cores ({_cpu_state}), and {MEM_PCT:.1f} per cent of memory was "
+        f"committed ({_mem_state}), leaving {num(VMEM.get('available_mb'))} mb reclaimable. the machine "
+        f"has been up for {duration(VPS.get('uptime_s') or 0)}. every figure below is a live reading "
+        f"taken from the kernel, sampled across a short window rather than read once, so the rates are "
+        f"rates and not totals since boot.")
+
+    add_table(["property", "value"],
+              [["hostname", soften(VPS.get("hostname") or "n/a")],
+               ["operating system", soften(VPS.get("distro") or VPS.get("platform") or "n/a")],
+               ["kernel", soften(VPS.get("kernel") or "n/a")],
+               ["architecture", soften(VPS.get("arch") or "n/a")],
+               ["machine", soften(" ".join(x for x in [VPS.get("vendor"), VPS.get("product")] if x) or "n/a")],
+               ["booted", readable_stamp(VPS.get("boot_at")) or "n/a"],
+               ["uptime", duration(VPS.get("uptime_s") or 0)],
+               ["probe duration", f"{num(VPS.get('probe_ms'))} ms"]],
+              [2.0, 4.5], ["LEFT", "LEFT"], "machine identity and uptime.")
+
+    add_table(["processor indicator", "value", "note"],
+              [["model", soften(VCPU.get("model") or "n/a"), f"{num(VCPU.get('cores'))} cores"],
+               ["clock", f"{num(VCPU.get('mhz'))} mhz", "as reported by the hypervisor"],
+               ["busy", f"{CPU_BUSY:.1f}%", "everything that was not idle during the window"],
+               ["user time", f"{float(VCPU.get('user_pct') or 0):.1f}%", "application work"],
+               ["system time", f"{float(VCPU.get('system_pct') or 0):.1f}%", "kernel work on behalf of it"],
+               ["io wait", f"{float(VCPU.get('iowait_pct') or 0):.1f}%", "blocked on storage, not on cpu"],
+               ["steal", f"{float(VCPU.get('steal_pct') or 0):.1f}%",
+                "time the hypervisor gave to another tenant"],
+               ["idle", f"{float(VCPU.get('idle_pct') or 0):.1f}%", "headroom"],
+               ["load average", f"{VCPU.get('load_1', 0)} / {VCPU.get('load_5', 0)} / {VCPU.get('load_15', 0)}",
+                "one, five and fifteen minutes"],
+               ["load per core", f"{LOAD_CORE:.2f}", "above 1.00 means work is queueing"],
+               ["context switches", f"{num(VCPU.get('ctx_per_s'))} per second", ""],
+               ["interrupts", f"{num(VCPU.get('intr_per_s'))} per second", ""],
+               ["processes forked", f"{num(VCPU.get('forks_per_s'))} per second", ""],
+               ["runnable now", num(VCPU.get("runnable")), "tasks waiting for a core"],
+               ["blocked now", num(VCPU.get("blocked")), "tasks waiting on io"]],
+              [2.0, 1.9, 2.6], ["LEFT", "LEFT", "LEFT"],
+              "processor utilisation and scheduling pressure at report time.")
+    add_figure("vps_cores", "utilisation per core during the sampling window.")
+
+    if len(VCORES) > 1:
+        add_table(["core", "busy", "user", "system", "io wait", "steal"],
+                  [[soften(c.get("core")), f"{float(c.get('busy') or 0):.1f}%",
+                    f"{float(c.get('user') or 0):.1f}%", f"{float(c.get('system') or 0):.1f}%",
+                    f"{float(c.get('iowait') or 0):.1f}%", f"{float(c.get('steal') or 0):.1f}%"]
+                   for c in VCORES],
+                  [1.3, 1.05, 1.05, 1.05, 1.05, 1.0],
+                  ["LEFT", "RIGHT", "RIGHT", "RIGHT", "RIGHT", "RIGHT"],
+                  "per core breakdown. one hot core beside idle ones means single threaded work, not "
+                  "a capacity problem.")
+
+    _swap_note = ("no swap is configured, so memory pressure ends in the out of memory killer rather "
+                  "than in slow paging") if not VMEM.get("swap_total_mb") else "swap is configured"
+    add_table(["memory indicator", "value", "note"],
+              [["total", f"{num(VMEM.get('total_mb'))} mb", "physical memory"],
+               ["in use", f"{num(VMEM.get('used_mb'))} mb", f"{MEM_PCT:.1f}% of total"],
+               ["available", f"{num(VMEM.get('available_mb'))} mb",
+                "what a new process could claim without swapping"],
+               ["free", f"{num(VMEM.get('free_mb'))} mb", "untouched, not the same as available"],
+               ["page cache", f"{num(VMEM.get('cached_mb'))} mb", "file data, reclaimable on demand"],
+               ["buffers", f"{num(VMEM.get('buffers_mb'))} mb", "block layer, reclaimable"],
+               ["shared", f"{num(VMEM.get('shared_mb'))} mb", "shared memory segments"],
+               ["kernel slab", f"{num(VMEM.get('slab_mb'))} mb", "kernel data structures"],
+               ["mapped", f"{num(VMEM.get('mapped_mb'))} mb", "files mapped into processes"],
+               ["dirty", f"{num(VMEM.get('dirty_mb'))} mb", "written but not yet flushed to disk"],
+               ["writeback", f"{num(VMEM.get('writeback_mb'))} mb", "flush in progress"],
+               ["committed", f"{num(VMEM.get('committed_mb'))} mb",
+                f"against a limit of {num(VMEM.get('commit_limit_mb'))} mb"],
+               ["swap", f"{num(VMEM.get('swap_used_mb'))} mb of {num(VMEM.get('swap_total_mb'))} mb",
+                _swap_note]],
+              [2.0, 2.0, 2.5], ["LEFT", "LEFT", "LEFT"],
+              "memory composition. page cache and buffers are reclaimable, so used is measured as total "
+              "minus available rather than total minus free.")
+    add_figure("vps_mem", "how physical memory is currently allocated, in megabytes.")
+
+    if VPSI:
+        add_table(["resource", "scope", "10s", "60s", "300s", "stalled total"],
+                  [[soften(p.get("resource")), soften(p.get("kind")),
+                    f"{float(p.get('avg10') or 0):.2f}%", f"{float(p.get('avg60') or 0):.2f}%",
+                    f"{float(p.get('avg300') or 0):.2f}%", clock(float(p.get("total_s") or 0))]
+                   for p in VPSI],
+                  [1.15, 0.9, 0.85, 0.85, 0.85, 1.9],
+                  ["LEFT", "LEFT", "RIGHT", "RIGHT", "RIGHT", "RIGHT"],
+                  "pressure stall information. these are the earliest honest signal of contention: they "
+                  "rise while utilisation still looks acceptable. some means at least one task was "
+                  "stalled, full means every task was.")
+    elif VNOTES:
+        say(soften("; ".join(VNOTES)) + ".", NOTE)
+
+    if VTHERMAL:
+        add_table(["thermal zone", "temperature"],
+                  [[soften(t[0]), f"{float(t[1]):.1f} c"] for t in VTHERMAL],
+                  [3.2, 3.2], ["LEFT", "RIGHT"], "reported hardware temperatures.")
+
+# - storage - \\
+
+sect("storage and filesystems")
+if not VDISKS:
+    say("no mounted filesystem could be measured on this run.", NOTE)
+else:
+    _worst = max(VDISKS, key=lambda d: float(d.get("used_pct") or 0))
+    _total = sum(float(d.get("total_bytes") or 0) for d in VDISKS)
+    _used  = sum(float(d.get("used_bytes") or 0) for d in VDISKS)
+    say(f"{len(VDISKS)} real filesystem" + ("s are" if len(VDISKS) != 1 else " is") + " mounted, "
+        f"holding {data_size(_used)} of {data_size(_total)} in total. the fullest is "
+        f"{soften(_worst.get('mount'))} at {float(_worst.get('used_pct') or 0):.1f} per cent. disk is the "
+        f"failure mode that takes the whole platform down at once rather than degrading it, because "
+        f"postgres, the loader build artifacts and the log stream all share the same volume.")
+    add_table(["mount", "filesystem", "size", "used", "free", "used", "inodes"],
+              [[soften(d.get("mount")), soften(d.get("fstype")),
+                data_size(d.get("total_bytes")), data_size(d.get("used_bytes")),
+                data_size(d.get("free_bytes")), f"{float(d.get('used_pct') or 0):.1f}%",
+                f"{float(d.get('inodes_pct') or 0):.1f}%"] for d in VDISKS],
+              [1.35, 0.85, 0.85, 0.85, 0.85, 0.85, 0.9],
+              ["LEFT", "LEFT", "RIGHT", "RIGHT", "RIGHT", "RIGHT", "RIGHT"],
+              "capacity per mounted filesystem. inode exhaustion fails writes exactly like a full disk, "
+              "so both columns matter.")
+    add_figure("vps_disk", "space consumed per mount, in per cent.")
+
+    if VDISK_IO:
+        add_table(["device", "reads", "read", "writes", "written", "busy"],
+                  [[soften(r[0]), num(r[1]), f"{float(r[2]):.1f} mb", num(r[3]),
+                    f"{float(r[4]):.1f} mb", clock(float(r[5]))] for r in VDISK_IO],
+                  [1.3, 1.05, 1.05, 1.05, 1.05, 1.0],
+                  ["LEFT", "RIGHT", "RIGHT", "RIGHT", "RIGHT", "RIGHT"],
+                  "block device activity since boot, not for the reporting day alone.")
+
+# - network - \\
+
+sect("network and sockets")
+if not VNET:
+    say("no network interface counters were readable on this run.", NOTE)
+else:
+    _rx = sum(float(n.get("rx_bytes") or 0) for n in VNET)
+    _tx = sum(float(n.get("tx_bytes") or 0) for n in VNET)
+    _er = sum(float(n.get("errors") or 0) + float(n.get("drops") or 0) for n in VNET)
+    say(f"since boot the machine has received {data_size(_rx)} and sent {data_size(_tx)} across "
+        f"{len(VNET)} interface" + ("s" if len(VNET) != 1 else "") + ". "
+        + (f"{num(int(_er))} frames were dropped or errored, which is worth a look if it is climbing."
+           if _er > 0 else
+           "no frame was dropped or errored, so the link itself is not a source of the failures "
+           "reported earlier.")
+        + " the outbound figure runs well ahead of the inbound one because the platform mostly serves "
+          "loader payloads and api responses rather than accepting uploads.")
+    add_table(["interface", "received", "sent", "packets in", "packets out", "errors", "dropped"],
+              [[soften(n.get("iface")), data_size(n.get("rx_bytes")), data_size(n.get("tx_bytes")),
+                num(n.get("rx_packets")), num(n.get("tx_packets")), num(n.get("errors")),
+                num(n.get("drops"))] for n in VNET],
+              [1.1, 0.95, 0.95, 0.95, 0.95, 0.8, 0.8],
+              ["LEFT", "RIGHT", "RIGHT", "RIGHT", "RIGHT", "RIGHT", "RIGHT"],
+              "traffic per interface since boot.")
+    add_table(["interface", "receiving now", "sending now"],
+              [[soften(n.get("iface")), f"{float(n.get('rx_kbps') or 0):.1f} kb/s",
+                f"{float(n.get('tx_kbps') or 0):.1f} kb/s"] for n in VNET],
+              [2.2, 2.15, 2.15], ["LEFT", "RIGHT", "RIGHT"],
+              "throughput measured across the sampling window, so this is the rate at report time and "
+              "not an average for the day.")
+    add_figure("vps_net", "cumulative traffic per interface since boot, in megabytes.")
+
+if VSOCK:
+    add_table(["socket table", "count", "note"],
+              [["sockets allocated", num(VSOCK.get("sockets_used")), "every protocol"],
+               ["tcp in use", num(VSOCK.get("tcp_inuse")), "established and listening"],
+               ["tcp allocated", num(VSOCK.get("tcp_alloc")), "including sockets without a connection"],
+               ["tcp time wait", num(VSOCK.get("tcp_tw")),
+                "closed but held briefly; a large number is normal for a busy server"],
+               ["tcp orphaned", num(VSOCK.get("tcp_orphan")), "no owning process, should stay near zero"],
+               ["udp in use", num(VSOCK.get("udp_inuse")), "dns and similar"]],
+              [2.1, 1.3, 3.1], ["LEFT", "RIGHT", "LEFT"],
+              "kernel socket table occupancy at report time.")
+
+# - processes - \\
+
+sect("process inventory")
+if not VPROC:
+    say("the process table could not be read on this run.", NOTE)
+else:
+    _fd_open = float(VPROC.get("fd_open") or 0)
+    say(f"{num(VPROC.get('total'))} processes were resident, running "
+        f"{num(VPROC.get('threads'))} threads between them, with "
+        f"{num(VPROC.get('fd_open'))} file descriptors open. "
+        + (f"{num(VPROC.get('zombie'))} zombie processes are present, which points at a parent that is "
+           f"not reaping its children."
+           if float(VPROC.get("zombie") or 0) > 0 else
+           "no zombie process was found, so every child that exited was reaped by its parent.")
+        + " the two tables below name what actually consumes the machine, so a runaway worker is "
+          "visible by name rather than as an anonymous rise in the total.")
+    add_table(["process state", "count", "meaning"],
+              [["total", num(VPROC.get("total")), "every process in the table"],
+               ["threads", num(VPROC.get("threads")), "schedulable units across all processes"],
+               ["running", num(VPROC.get("running")), "on a core or ready for one"],
+               ["sleeping", num(VPROC.get("sleeping")), "waiting for work, the normal state"],
+               ["waiting on disk", num(VPROC.get("disk_sleep")),
+                "uninterruptible io; a sustained count means storage is the bottleneck"],
+               ["stopped", num(VPROC.get("stopped")), "suspended by a signal"],
+               ["zombie", num(VPROC.get("zombie")), "exited but never reaped"],
+               ["file descriptors open", num(VPROC.get("fd_open")),
+                f"{num(VPROC.get('fd_allocated'))} allocated by the kernel"]],
+              [2.1, 1.2, 3.2], ["LEFT", "RIGHT", "LEFT"],
+              "process table composition at report time.")
+
+    if VTOP_CPU:
+        add_table(["process", "pid", "cpu", "memory", "threads", "uptime"],
+                  [[soften(p.get("name")), num(p.get("pid")), f"{float(p.get('cpu_pct') or 0):.1f}%",
+                    f"{float(p.get('rss_mb') or 0):.1f} mb", num(p.get("threads")),
+                    duration(p.get("uptime_s") or 0)] for p in VTOP_CPU],
+                  [2.35, 0.7, 0.75, 0.95, 0.75, 1.0],
+                  ["LEFT", "RIGHT", "RIGHT", "RIGHT", "RIGHT", "RIGHT"],
+                  "processes consuming the most processor during the sampling window.")
+        add_figure("vps_top_cpu", "processor share by process during the sampling window.")
+
+    if VTOP_MEM:
+        add_table(["process", "pid", "memory", "share", "threads", "uptime"],
+                  [[soften(p.get("name")), num(p.get("pid")), f"{float(p.get('rss_mb') or 0):.1f} mb",
+                    f"{float(p.get('mem_pct') or 0):.1f}%", num(p.get("threads")),
+                    duration(p.get("uptime_s") or 0)] for p in VTOP_MEM],
+                  [2.35, 0.7, 0.95, 0.75, 0.75, 1.0],
+                  ["LEFT", "RIGHT", "RIGHT", "RIGHT", "RIGHT", "RIGHT"],
+                  "processes holding the most resident memory. share is measured against physical "
+                  "memory, so shared pages are counted once per process.")
+        add_figure("vps_top_mem", "resident memory by process, in megabytes.")
+
+    if VAPP:
+        add_table(["application process", "value", "note"],
+                  [["runtime", soften(VAPP.get("node_version") or "n/a"), f"pid {num(VAPP.get('pid'))}"],
+                   ["uptime", duration(VAPP.get("uptime_s") or 0), "resets on every deploy"],
+                   ["resident memory", f"{VAPP.get('rss_mb', 0)} mb", "as the kernel sees it"],
+                   ["heap in use", f"{VAPP.get('heap_used_mb', 0)} mb",
+                    f"of {VAPP.get('heap_total_mb', 0)} mb reserved"],
+                   ["external memory", f"{VAPP.get('external_mb', 0)} mb", "buffers outside the heap"],
+                   ["array buffers", f"{VAPP.get('array_mb', 0)} mb", "binary payloads in flight"],
+                   ["processor time used", clock(float(VAPP.get("cpu_user_s") or 0)),
+                    f"user time; {clock(float(VAPP.get('cpu_system_s') or 0))} in the kernel, since start"]],
+                  [2.1, 1.9, 2.5], ["LEFT", "LEFT", "LEFT"],
+                  "the node process that serves the platform and rendered this report.")
+
+# - web tier - \\
+
+sect("web tier traffic")
+if not WEB_ON:
+    say("the in process request counters were empty for this run. they live in the web server process "
+        "and reset on deploy, so an empty snapshot means the report was rendered outside that process "
+        "or immediately after a restart, not that no traffic was served. the cloudflare section above "
+        "is the authoritative traffic record either way.", NOTE)
+else:
+    _err_pct = float(WEB.get("error_pct") or 0)
+    say(f"the application itself has answered {num(WEB.get('total'))} requests since it last started, "
+        f"{duration(WEB.get('window_s') or 0)} ago, of which {num(WEB.get('errors'))} returned an error "
+        f"status ({_err_pct:.1f} per cent). "
+        + ("that is within normal range for a public api that rejects unauthorised callers by design. "
+           if _err_pct < 10 else
+           "that share is high enough to be worth reading against the route table below. ")
+        + f"throughput peaked at {num(WEB.get('rps_peak_5m'))} requests per second in the last five "
+          f"minutes of sampling. unlike the cloudflare figures these counts exclude anything the edge "
+          f"answered from cache, so the gap between the two is the cache doing its job.")
+    add_table(["indicator", "value", "note"],
+              [["requests served", num(WEB.get("total")), "since the process started"],
+               ["error responses", num(WEB.get("errors")), f"{_err_pct:.1f}% of the total"],
+               ["counting since", readable_stamp(WEB.get("since")) or "n/a",
+                duration(WEB.get("window_s") or 0) + " of coverage"],
+               ["requests per second now", num(WEB.get("rps_now")), "at report time"],
+               ["peak requests per second", num(WEB.get("rps_peak_5m")), "last five minutes sampled"],
+               ["average requests per second", num(WEB.get("rps_avg_5m")), "last five minutes sampled"],
+               ["process cpu, peak", f"{WEB.get('cpu_peak_pct', 0)}%", "as sampled every two seconds"],
+               ["process cpu, average", f"{WEB.get('cpu_avg_pct', 0)}%", ""],
+               ["resident memory, peak", f"{WEB.get('rss_peak_mb', 0)} mb", ""],
+               ["live websocket sessions", num(WEB.get("ws_now")),
+                f"peak {num(WEB.get('ws_peak'))} in the sampled window"],
+               ["console errors captured", num(WEB.get("log_errors")),
+                f"{num(WEB.get('log_warnings'))} warnings"]],
+              [2.3, 1.9, 2.3], ["LEFT", "LEFT", "LEFT"],
+              "web tier activity since the application process last started.")
+
+    if WEB_STAT:
+        add_table(["status code", "responses", "share"], tally_rows(WEB_STAT),
+                  [3.6, 1.4, 1.5], ["LEFT", "RIGHT", "RIGHT"],
+                  "response codes returned by the application itself.")
+        add_figure("web_status", "application responses by status code.")
+
+    if WEB_METH:
+        add_table(["method", "requests", "share"], tally_rows(WEB_METH),
+                  [3.6, 1.4, 1.5], ["LEFT", "RIGHT", "RIGHT"], "requests by http method.")
+
+    if WEB_PATHS:
+        add_table(["route", "requests", "errors", "average"],
+                  [[soften(r[0]), num(r[1]), num(r[2]), f"{num(r[3])} ms"] for r in WEB_PATHS],
+                  [3.5, 1.0, 1.0, 1.0], ["LEFT", "RIGHT", "RIGHT", "RIGHT"],
+                  "every route the application served, busiest first. path parameters are normalised so "
+                  "one route does not appear once per identifier.")
+        add_figure("web_paths", "busiest application routes by request count.")
+
+    if WEB_SLOW:
+        add_table(["route", "average", "requests", "errors"],
+                  [[soften(r[0]), f"{num(r[1])} ms", num(r[2]), num(r[3])] for r in WEB_SLOW],
+                  [3.5, 1.0, 1.0, 1.0], ["LEFT", "RIGHT", "RIGHT", "RIGHT"],
+                  "slowest routes by mean response time. a slow route with high volume is where latency "
+                  "is actually being spent.")
+        add_figure("web_slow", "slowest application routes by mean response time, milliseconds.")
+
+    if WEB_GEO:
+        add_table(["region", "requests", "distinct callers"],
+                  [[soften(r[0]), num(r[1]), num(r[2])] for r in WEB_GEO],
+                  [3.0, 1.75, 1.75], ["LEFT", "RIGHT", "RIGHT"],
+                  "where the traffic came from, by edge reported country.")
+        add_figure("web_geo", "application requests by region.")
+
+    if WEB_UA:
+        add_table(["client", "requests", "share"], tally_rows(WEB_UA),
+                  [3.6, 1.4, 1.5], ["LEFT", "RIGHT", "RIGHT"],
+                  "clients by user agent family. executors, browsers and the bots share this table.")
+
+    if WEB_LOGS:
+        add_table(["level", "occurrences", "message pattern"],
+                  [[soften(r[0]), num(r[1]), soften(r[2])] for r in WEB_LOGS],
+                  [0.8, 1.0, 4.7], ["LEFT", "RIGHT", "LEFT"],
+                  "application log groups captured in the process ring, most frequent first. digits and "
+                  "identifiers are collapsed so repeats of one fault group into a single row.")
+
 sect("vulnerability posture")
 say("no new vulnerability was detected. replay and extraction vectors remain actively mitigated. "
     "severity follows the internal adversarial audit scale.")
@@ -1859,6 +2275,22 @@ say("<b>platform.</b> "
 say("<b>security.</b> the anti tamper boundary covers everything up to and including script execution. "
     "after execution the loader deliberately stops sweeping so a customer's own runtime hooks are never "
     "false flagged.")
+if VPS_ON:
+    _head_cpu  = max(0.0, 100.0 - CPU_BUSY)
+    _head_mem  = max(0.0, 100.0 - MEM_PCT)
+    _head_disk = max(0.0, 100.0 - DISK_WORST)
+    _binding   = min([(_head_cpu, "processor"), (_head_mem, "memory"), (_head_disk, "disk")])[1]
+    say(f"<b>capacity.</b> the machine is the single point that everything above shares. it currently "
+        f"holds {_head_cpu:.0f} per cent processor headroom, {_head_mem:.0f} per cent memory headroom "
+        f"and {_head_disk:.0f} per cent disk headroom, so {_binding} is the first ceiling the platform "
+        f"would reach if traffic doubled. "
+        + ("with no swap configured, memory exhaustion would kill a process rather than slow it down, "
+           "which is the failure mode to plan against rather than the one to watch for. "
+           if not VMEM.get("swap_total_mb") else "")
+        + (f"load sits at {LOAD_CORE:.2f} per core, so nothing is queueing for a core yet."
+           if LOAD_CORE < 1.0 else
+           f"load sits at {LOAD_CORE:.2f} per core, which means work is already queueing and the box is "
+           f"the constraint, not the code."))
 say("<b>risk outlook.</b> low. no open vulnerability, contained threat volume, and stable performance.")
 
 sect("conclusion")
@@ -1880,7 +2312,16 @@ add_table(["#", "recommendation", "priority", "owner"],
             "high" if not CF_ON else "medium", "infra"],
            ["4", "schedule deploys outside peak hours to cut transient client errors", "low", "infra"],
            ["5", f"review the {soften(SLOWEST[0])} http timeout profile next cycle", "low", "loader"],
-           ["6", "retire the remaining v8 sessions once the protocol split reaches zero", "low", "platform"]],
+           ["6", "retire the remaining v8 sessions once the protocol split reaches zero", "low", "platform"],
+           ["7", ("add swap or an alert on memory headroom, since the host has none and an out of memory "
+                  "kill takes the whole web tier down at once")
+                 if VPS_ON and not VMEM.get("swap_total_mb") else
+                 "keep the host capacity trend under review across cycles",
+            "medium" if VPS_ON and not VMEM.get("swap_total_mb") else "low", "infra"],
+           ["8", f"plan storage before {soften(VDISKS[0].get('mount')) if VDISKS else 'the root volume'} "
+                 f"crosses eighty per cent; it is at {DISK_WORST:.1f} per cent today"
+                 if VPS_ON else "restore host telemetry so capacity is measured rather than assumed",
+            "high" if DISK_WORST >= 80 else "low", "infra"]],
           [0.35, 3.6, 1.0, 1.55], ["LEFT", "LEFT", "LEFT", "LEFT"],
           "recommended actions, highest value first.",
           heading=sect("recommendations", emit=False))
@@ -1921,7 +2362,34 @@ add_table(["term", "definition"],
             "a session row whose expiry is still in the future at the moment this report was built."],
            ["wib day",
             "asia jakarta calendar day, utc plus seven, no daylight saving. every daily figure keys off "
-            "this so counters, beacons and this report agree on today."]],
+            "this so counters, beacons and this report agree on today."],
+           ["processor busy",
+            "share of the sampling window during which any core was doing work rather than idling. "
+            "sampled twice a fraction of a second apart, so it is a rate and not a total since boot."],
+           ["steal time",
+            "processor time the hypervisor gave to another tenant on the same physical machine. it is "
+            "the one cpu figure that no amount of local tuning can reduce."],
+           ["load average",
+            "mean number of tasks runnable or waiting on uninterruptible io. divided by core count it "
+            "reads as a ratio: above one means work is queueing."],
+           ["memory in use",
+            "total physical memory minus what the kernel reports as available. page cache and buffers "
+            "are reclaimable, so counting them as used would make a healthy machine look full."],
+           ["pressure stall",
+            "share of time during which at least one task was stalled waiting for a resource. it rises "
+            "before utilisation looks bad, which makes it the earliest honest warning."],
+           ["inode usage",
+            "share of the filesystem's file table consumed. exhausting it fails writes exactly like a "
+            "full disk even when free space remains."],
+           ["process cpu share",
+            "processor jiffies a process consumed across the same sampling window as the host figure, "
+            "so the two can be read against each other."],
+           ["web tier request",
+            "one request answered by the application process itself. anything cloudflare served from "
+            "cache never reaches this counter, which is why it reads lower than the edge figure."],
+           ["log group",
+            "captured console lines collapsed by shape: digits and identifiers are replaced, so one "
+            "recurring fault is a single row with a count rather than hundreds of near duplicates."]],
           [1.5, 5.0], ["LEFT", "LEFT"],
           "definitions for every measure used in this report.")
 

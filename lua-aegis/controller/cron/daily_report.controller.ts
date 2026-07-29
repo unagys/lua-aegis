@@ -9,6 +9,8 @@ import * as dbg_cache                from '@core/cache/loader_debug_cache'
 import * as exec_log                 from '@core/cache/exec_log'
 import { redis_memory_stats }        from '@core/cache/redis_stats'
 import { cloudflare_health_for_window } from '@core/integrations/cloudflare/cloudflare.analytics'
+import { collect_host_metrics }      from '@core/observability/host_metrics'
+import * as runtime_stats            from '@core/observability/runtime_stats'
 
 // - daily report. aggregates one WIB day of the WHOLE lua aegis system — loader execution telemetry,  - \\
 // - platform counts, money, rewards, cloudflare edge health and infrastructure — into one dataset,     - \\
@@ -90,6 +92,9 @@ export interface report_dataset {
   platform        : Record<string, unknown>
   cloudflare      : Record<string, unknown>
   infra           : Record<string, unknown>
+  // - the machine itself, plus what the web tier served since the process booted - \\
+  vps             : Record<string, unknown>
+  web             : Record<string, unknown>
 }
 
 /**
@@ -233,6 +238,121 @@ function __norm_executor(name: string): string {
 
 }
 
+// - anything that looks like a token, key or long hash inside a captured log line. console output is  - \\
+// - written by hand all over the codebase, so it is scrubbed before it is put in a document.          - \\
+const __SECRETISH = /\b[A-Za-z0-9_\-]{20,}\b/g
+
+/**
+ * @description collapse a console line into a stable signature so repeats of the same error group into
+ *   one ledger row instead of a hundred near-identical ones.
+ * @param {string} text - captured console text.
+ * @returns {string}
+ */
+function __log_signature(text: string): string {
+
+  return text
+    .replace(__SECRETISH, 'x')
+    .replace(/\d+/g, 'n')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120)
+
+}
+
+/**
+ * @description a one word verdict for the machine itself. saturation is judged on headroom rather than
+ *   on a single instant of cpu, because a report is read hours after the sample was taken.
+ * @param {Awaited<ReturnType<typeof collect_host_metrics>> | null} host - the host probe result.
+ * @returns {string}
+ */
+function __vps_verdict(host: Awaited<ReturnType<typeof collect_host_metrics>> | null): string {
+
+  if (!host) return 'unreachable'
+  if (!host.available) return 'not measurable'
+
+  const __cpu  = Number(host.cpu.busy_pct ?? 0)
+  const __mem  = Number(host.memory.used_pct ?? 0)
+  const __swap = Number(host.memory.swap_pct ?? 0)
+  const __disk = host.disks.reduce((__worst, __d) => Math.max(__worst, __d.used_pct), 0)
+  const __load = Number(host.cpu.load_per_core ?? 0)
+
+  if (__mem >= 95 || __disk >= 95 || __load >= 4) return 'saturated'
+  if (__mem >= 85 || __disk >= 85 || __load >= 2 || __swap >= 50 || __cpu >= 90) return 'under pressure'
+  return 'operational'
+
+}
+
+/**
+ * @description read what the web tier itself has served since the node process booted: request volume,
+ *   error rate, slowest routes, status mix, geography and the console error groups. the rings live on
+ *   globalThis and are written by server.ts, so a report rendered outside that process simply reports
+ *   that the counters were unavailable rather than inventing zeros.
+ * @returns {Record<string, unknown>}
+ */
+function __web_snapshot(): Record<string, unknown> {
+
+  try {
+    const __http    = runtime_stats.read_http()
+    const __history = runtime_stats.read_history()
+    const __rps     = runtime_stats.read_rps_series(300)
+    const __console = runtime_stats.read_console(2000)
+
+    if (__http.total === 0 && __history.length === 0 && __console.length === 0) {
+      return { available: false }
+    }
+
+    const __groups = new Map<string, { level: string; count: number }>()
+    for (const __line of __console) {
+      if (__line.level === 'log') continue
+      const __sig = __log_signature(__line.text)
+      if (!__sig) continue
+      const __g = __groups.get(__sig) ?? { level: __line.level, count: 0 }
+      __g.count += 1
+      if (__line.level === 'error') __g.level = 'error'
+      __groups.set(__sig, __g)
+    }
+
+    const __cpu   = __history.map(__s => __s.cpu_pct)
+    const __rssv  = __history.map(__s => __s.rss_mb)
+    const __ws    = __history.map(__s => __s.ws_conns)
+    const __peak  = (xs: number[]) => (xs.length ? Math.max(...xs) : 0)
+    const __mean  = (xs: number[]) => (xs.length ? Math.round((xs.reduce((a, b) => a + b, 0) / xs.length) * 10) / 10 : 0)
+
+    return {
+      available   : true,
+      total       : __http.total,
+      errors      : __http.errors,
+      error_pct   : __http.total > 0 ? Math.round((__http.errors / __http.total) * 1000) / 10 : 0,
+      since       : new Date(__http.since).toISOString(),
+      window_s    : Math.max(0, Math.round((Date.now() - __http.since) / 1000)),
+      rps_now     : runtime_stats.current_rps(),
+      rps_peak_5m : __peak(__rps),
+      rps_avg_5m  : __mean(__rps),
+      cpu_peak_pct: __peak(__cpu),
+      cpu_avg_pct : __mean(__cpu),
+      rss_peak_mb : __peak(__rssv),
+      ws_peak     : __peak(__ws),
+      ws_now      : __ws.length ? __ws[__ws.length - 1] : 0,
+      paths       : __http.top_paths.map(__p => [__p.path, __p.count, __p.err, __p.avg_ms]),
+      slowest     : [...__http.top_paths].sort((a, b) => b.avg_ms - a.avg_ms).slice(0, 15)
+                      .map(__p => [__p.path, __p.avg_ms, __p.count, __p.err]),
+      statuses    : __http.statuses.map(__s => [String(__s.code), __s.count]),
+      methods     : __http.methods.map(__m => [__m.method, __m.count]),
+      regions     : __http.regions.map(__r => [__r.region, __r.reqs, __r.count]),
+      agents      : __http.top_uas.map(__u => [__u.ua, __u.count]),
+      log_groups  : [...__groups.entries()]
+                      .sort((a, b) => b[1].count - a[1].count)
+                      .slice(0, 20)
+                      .map(([__sig, __g]) => [__g.level, __g.count, __sig]),
+      log_errors  : __console.filter(__l => __l.level === 'error').length,
+      log_warnings: __console.filter(__l => __l.level === 'warn').length,
+    }
+  } catch {
+    return { available: false }
+  }
+
+}
+
 /**
  * @description aggregate one WIB day of the whole system into the report dataset. loader volume,
  *   executor mix, load time and frame rate come from the beacon feed; every headline count comes from
@@ -271,12 +391,13 @@ export async function aggregate_report_data(day: string): Promise<report_dataset
 
   // - every dependency is probed with a stopwatch so the report can state measured latency and a real - \\
   // - up/down verdict per service instead of assuming they were reachable.                             - \\
-  const [__tally_p, __fail_p, __platform_p, __cf_p, __redis_p] = await Promise.all([
+  const [__tally_p, __fail_p, __platform_p, __cf_p, __redis_p, __host_p] = await Promise.all([
     __timed(() => exec_log.read_daily_tally(day)),
     __timed(() => dbg_cache.read_fail_hourly(day)),
     __timed(() => system_daily.system_snapshot_for_day(day)),
     __timed(() => cloudflare_health_for_window(__bounds.from, __bounds.to)),
     __timed(() => redis_memory_stats()),
+    __timed(() => collect_host_metrics()),
   ])
 
   const __tally             = __tally_p.value
@@ -284,6 +405,11 @@ export async function aggregate_report_data(day: string): Promise<report_dataset
   const __platform          = __platform_p.value
   const __cf                = __cf_p.value
   const __redis             = __redis_p.value
+  const __host              = __host_p.value
+
+  // - what the web tier itself has served since the node process booted. the rings live in globalThis, - \\
+  // - written by server.ts, so a report rendered by a different process simply reads an empty snapshot. - \\
+  const __web = __web_snapshot()
 
   const __exec_ok_map   = __tally?.exec_ok   ?? {}
   const __exec_fail_map = __tally?.exec_fail ?? {}
@@ -464,6 +590,7 @@ export async function aggregate_report_data(day: string): Promise<report_dataset
       ['redis, daily counters',       __tally_p.ms,    'uncapped tally read for the day'],
       ['redis, info and memory',      __redis_p.ms,    'single info round trip'],
       ['cloudflare api',              __cf_p.ms,       __cf?.configured ? 'zone settings plus graphql analytics' : 'not configured, no call made'],
+      ['host metrics, procfs',        __host_p.ms,     'cpu, memory, disk, network and process sampling window'],
       ['loader median, measured',     __percentile(__all_loads, 50), 'seconds, bootstrap to script execute'],
       ['loader p95, measured',        __percentile(__all_loads, 95), 'seconds, tail latency'],
     ],
@@ -472,6 +599,9 @@ export async function aggregate_report_data(day: string): Promise<report_dataset
       ['redis',      (__redis?.status === 'ok') ? 'operational' : (__redis?.enabled ? 'degraded' : 'disabled'), `${__redis_p.ms} ms`],
       ['cloudflare edge', __cf?.configured ? ((__cf.probe_errors?.length ?? 0) === 0 ? 'operational' : 'partial') : 'not configured', `${__cf_p.ms} ms`],
       ['loader auth',   __success >= 95 ? 'operational' : (__success >= 80 ? 'degraded' : 'impaired'), `${__success.toFixed(1)}% success`],
+      ['vps host',      __vps_verdict(__host), __host ? `${Number(__host.cpu?.busy_pct ?? 0)}% cpu, ${Number(__host.memory?.used_pct ?? 0)}% memory` : 'not probed'],
+      ['web tier',      __web.available ? (Number(__web.error_pct ?? 0) < 5 ? 'operational' : 'degraded') : 'counters unavailable',
+                        __web.available ? `${Number(__web.error_pct ?? 0)}% of ${Number(__web.total ?? 0)} requests failed` : 'process rings empty'],
       ['report renderer', 'operational', 'python and reportlab present'],
     ],
     bugs            : __bug_ledger(__tally),
@@ -496,6 +626,8 @@ export async function aggregate_report_data(day: string): Promise<report_dataset
       total_mem_mb : Math.round(os.totalmem() / 1_048_576),
       free_mem_mb  : Math.round(os.freemem() / 1_048_576),
     },
+    vps             : (__host ?? { available: false, notes: ['the host probe did not answer for this run'] }) as unknown as Record<string, unknown>,
+    web             : __web,
   }
 
 }
