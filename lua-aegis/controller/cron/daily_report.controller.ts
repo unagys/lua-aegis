@@ -315,7 +315,12 @@ export async function aggregate_report_data(day: string): Promise<report_dataset
   const __sampled = rows.length
   const __avg     = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0)
 
-  const __hourly_ok   = __tally ? __hourly(__tally.hour_ok)   : __beacon_hourly
+  // - prefer the uncapped tally, but only when it actually holds data. testing for the tally OBJECT   - \\
+  // - rather than its CONTENT shipped an all-zero hourly chart on the first day after deploy, because - \\
+  // - the counters start empty while the beacon feed already had the day's executions.                 - \\
+  const __hourly_ok   = __tally && Object.keys(__tally.hour_ok).length > 0
+    ? __hourly(__tally.hour_ok)
+    : __beacon_hourly
   const __hourly_fail = __tally && Object.keys(__tally.hour_fail).length > 0
     ? __hourly(__tally.hour_fail)
     : __beacon_fail_hourly

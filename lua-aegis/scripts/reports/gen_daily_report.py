@@ -259,7 +259,10 @@ EXEC_HOUR += [0] * (24 - len(EXEC_HOUR))
 FAIL_HOUR += [0] * (24 - len(FAIL_HOUR))
 TOTAL      = sum(EXEC_HOUR)
 FAILED     = sum(FAIL_HOUR)
-SUCCEEDED  = TOTAL - FAILED
+# - exec_hourly counts SUCCESSFUL executions and fail_hourly counts failures; they are separate series, - \\
+# - not a total and a subset of it. subtracting one from the other produced negative bars.              - \\
+SUCCEEDED  = TOTAL
+ATTEMPTED  = TOTAL + FAILED
 
 EXECUTORS  = [list(row) for row in DATA["executors"]]
 LOAD_HIST  = [list(row) for row in DATA["load_hist"]]
@@ -506,12 +509,13 @@ def to_px(points):
     return int(round(points * __chart_dpi * __chart_ss / 72.0))
 
 
-def nice_axis(low, high, ticks=5):
+def nice_axis(low, high, ticks=5, integer=False):
     """
     @description round an axis range outward to human readable tick stops.
     @param {float} low - smallest value that must fit.
     @param {float} high - largest value that must fit.
     @param {int} ticks - preferred number of intervals.
+    @param {bool} integer - the series counts things, so fractional ticks are meaningless.
     @returns {tuple} (start, end, step)
     """
 
@@ -524,11 +528,27 @@ def nice_axis(low, high, ticks=5):
         if magnitude * factor >= raw:
             step = magnitude * factor
             break
+    if integer:
+        # - a count axis labelled 0.2 / 0.4 reads as a rendering fault. keep whole stops only. - \\
+        step = max(1.0, math.ceil(step))
     start = math.floor(low / step) * step
     end   = math.ceil(high / step) * step
     if end <= start:
         end = start + step
     return start, end, step
+
+
+def whole_numbers(values):
+    """
+    @description whether every value in a series is a whole number, so the axis can stay integer.
+    @param {list} values - numeric series.
+    @returns {bool}
+    """
+
+    try:
+        return all(float(v) == int(float(v)) for v in values)
+    except Exception:
+        return False
 
 
 def tick_label(value, step):
@@ -650,7 +670,7 @@ def chart_line(path, labels, values, unit, baseline=None, baseline_text="", heig
     pool = list(values) + ([baseline] if baseline is not None else [])
     seed_low  = y_min if y_min is not None else (0.0 if min(pool) >= 0 else min(pool))
     seed_high = y_max if y_max is not None else max(pool)
-    low, high, step = nice_axis(seed_low, seed_high)
+    low, high, step = nice_axis(seed_low, seed_high, integer=whole_numbers(pool))
 
     def x_at(index):
         span = max(1, len(labels) - 1)
@@ -765,8 +785,12 @@ def chart_columns(path, labels, primary, secondary=None, height_in=2.15, label_s
     width, height = image.size
     left, right, top, bottom = to_px(34), to_px(8), to_px(20), to_px(22)
     stacked = secondary or [0] * len(primary)
+    # - negative or out of range input used to draw bars far past the plot area, painting over the axis - \\
+    # - labels. clamp the series here so a bad caller can never produce that again.                     - \\
+    primary = [max(0.0, float(p)) for p in primary]
+    stacked = [max(0.0, float(s)) for s in stacked]
     peak    = max([p + s for p, s in zip(primary, stacked)] or [1])
-    low, span, step = nice_axis(0.0, peak)
+    low, span, step = nice_axis(0.0, peak, integer=whole_numbers(primary + stacked))
 
     stops = int(round((span - low) / step))
     for index in range(stops + 1):
@@ -777,10 +801,11 @@ def chart_columns(path, labels, primary, secondary=None, height_in=2.15, label_s
 
     slot  = (width - right - left) / max(1, len(primary))
     bar_w = slot * 0.58
+    plot_h = height - bottom - top
     for index, (base, extra) in enumerate(zip(primary, stacked)):
         x0 = left + slot * index + (slot - bar_w) / 2
-        h0 = (height - bottom - top) * base / span
-        h1 = (height - bottom - top) * extra / span
+        h0 = min(plot_h, plot_h * base / span) if span else 0
+        h1 = min(plot_h - h0, plot_h * extra / span) if span else 0
         if h0 > 0:
             draw.rectangle([x0, height - bottom - h0, x0 + bar_w, height - bottom], fill=(152, 152, 152))
         if h1 > 0:
@@ -798,12 +823,15 @@ def chart_columns(path, labels, primary, secondary=None, height_in=2.15, label_s
 # - charts - \\
 
 CHART = {}
-CHART["hourly"] = chart_line(os.path.join(__out_dir, "c_hourly.png"), HOURS, EXEC_HOUR,
-                             "executions per hour", height_in=1.85)
-if HAS_FAILS:
+# - an all-zero series is not a chart, it is a flat line that looks like a broken render. skip it and   - \\
+# - let the section say there was no hourly data instead.                                               - \\
+if sum(EXEC_HOUR) > 0:
+    CHART["hourly"] = chart_line(os.path.join(__out_dir, "c_hourly.png"), HOURS, EXEC_HOUR,
+                                 "successful executions per hour", height_in=1.85)
+if HAS_FAILS and (sum(EXEC_HOUR) + sum(FAIL_HOUR)) > 0:
     CHART["stack"] = chart_columns(os.path.join(__out_dir, "c_stack.png"), HOURS,
-                                   [o - f for o, f in zip(EXEC_HOUR, FAIL_HOUR)], FAIL_HOUR,
-                                   height_in=1.85, unit="executions per hour (dark = failed)")
+                                   EXEC_HOUR, FAIL_HOUR,
+                                   height_in=1.85, unit="attempts per hour (dark cap = failed)")
 
 EX_NAMES = [soften(e[0]) for e in EXECUTORS]
 CHART["share"] = chart_bars(os.path.join(__out_dir, "c_share.png"), EX_NAMES,
@@ -1126,6 +1154,7 @@ __section_titles = [
     "analysis",
     "conclusion",
     "recommendations",
+    "appendix, metric definitions",
     "approval and signature",
 ]
 __section_cursor = {"i": 0}
@@ -1722,6 +1751,27 @@ else:
             + ". the figures above cover everything that did answer; a probe failure is usually an api "
               "token missing one permission, or the dataset being unavailable on the zone plan.", NOTE)
 
+    if CF_HOURLY:
+        _cf_ledger_cols = []
+        for start in (0, 8, 16):
+            _rows = []
+            for h in range(start, start + 8):
+                _rows.append([f"{HOURS[h]}:00", num(CF_REQ_HR[h]), num(CF_THREAT_HR[h])])
+            _cf_ledger_cols.append(data_table(["hour", "requests", "threats"], _rows,
+                                              [0.6, 0.85, 0.72], ["LEFT", "RIGHT", "RIGHT"], small=True))
+        _cf_pair = Table([[_cf_ledger_cols[0], "", _cf_ledger_cols[1], "", _cf_ledger_cols[2]]],
+                         colWidths=[2.05 * inch, 0.15 * inch, 2.05 * inch, 0.15 * inch, 2.05 * inch],
+                         hAlign="LEFT")
+        _cf_pair.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"),
+                                     ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                                     ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                                     ("TOPPADDING", (0, 0), (-1, -1), 0),
+                                     ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
+        TABLE_NO["n"] += 1
+        STORY.append(KeepTogether([Paragraph("edge hourly ledger", MINOR), Spacer(1, 2), _cf_pair,
+                                   Paragraph(f"table {TABLE_NO['n']}. complete hour by hour edge traffic "
+                                             f"and threat ledger, wib.", CAPTION)]))
+
 # - infrastructure - \\
 
 sect("infrastructure health")
@@ -1836,6 +1886,46 @@ add_table(["#", "recommendation", "priority", "owner"],
           heading=sect("recommendations", emit=False))
 
 STORY.append(Spacer(1, 16))
+sect("appendix, metric definitions")
+say("every number in this report is defined below, including how it is measured and what it excludes. a "
+    "figure whose definition is not written down is not auditable.")
+add_table(["term", "definition"],
+          [["load time",
+            "wall clock from loader bootstrap to the moment the customer script executes. the loader "
+            "only clock, so a heavy customer script does not inflate it."],
+           ["execution",
+            "one successful loader auth that reached script execute. counted by an uncapped daily "
+            "counter, so this is the whole day, not a log page."],
+           ["failure",
+            "one loader auth attempt rejected before execute. an expired key counts here even though it "
+            "is normal operation."],
+           ["success rate", "executions divided by executions plus failures, for the same wib day."],
+           ["performance beacon",
+            "a sampled execution that also reported timing and frame rate. capped per subject per day, "
+            "so it shapes distributions but never volume."],
+           ["p50, p95, p99",
+            "nearest rank percentile over the measured beacons, not an interpolated estimate."],
+           ["frame rate",
+            "per session average frames per second sampled while the loader runs, against a 60 fps "
+            "baseline. statistics cover every sample; the chart plots an even downsample."],
+           ["defect signal",
+            "a failure, kick or websocket reason that is not normal lifecycle. severity is assigned from "
+            "the signal, not from its volume."],
+           ["cached request",
+            "an edge response cloudflare served without reaching the origin. cache share is cached over "
+            "total requests."],
+           ["threat",
+            "a request cloudflare classified as malicious and stopped at the edge, so it never reached "
+            "the origin."],
+           ["live session",
+            "a session row whose expiry is still in the future at the moment this report was built."],
+           ["wib day",
+            "asia jakarta calendar day, utc plus seven, no daylight saving. every daily figure keys off "
+            "this so counters, beacons and this report agree on today."]],
+          [1.5, 5.0], ["LEFT", "LEFT"],
+          "definitions for every measure used in this report.")
+
+STORY.append(Spacer(1, 10))
 sect("approval and signature")
 say("the figures in this report are produced automatically from the systems described, without manual "
     "transcription. the reporting agent signs for the accuracy of the extraction; the owner signs for "
@@ -1868,6 +1958,11 @@ _sig.setStyle(TableStyle([
     ("TOPPADDING",    (0, 1), (-1, 1), 4),
 ]))
 STORY.append(KeepTogether([Spacer(1, 8), _sig]))
+
+if not str(FONT.get("sign", "")).startswith("signerica"):
+    say("the signature typeface is not installed on this host, so the names above render in the fallback "
+        "face rather than as a signature. install scripts/reports/fonts/signerica_medium.ttf on the "
+        "reporting host to restore it.", NOTE)
 
 STORY.append(Spacer(1, 10))
 rule(space_before=2, space_after=6, color=__hair, thickness=0.4)
