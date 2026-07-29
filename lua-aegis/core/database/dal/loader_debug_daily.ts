@@ -107,20 +107,34 @@ export async function record_debug_beacon(input: debug_beacon_input): Promise<vo
 
 /**
  * @description all beacons for a WIB day, oldest first. the 08:00 report aggregates these into executor
- *   / load-time / volume charts. capped defensively so a pathological day can't OOM the report job.
+ *   / load-time / volume charts. paged because PostgREST caps a single response at `max-rows` (1000 by
+ *   default), so a plain `.limit(100000)` silently truncated a busy day — the report now reads the day
+ *   whole, page by page, until a short page proves the end.
  * @param {string} day - WIB `YYYY-MM-DD`.
  * @returns {Promise<debug_beacon_row[]>}
  */
 export async function aggregate_debug_day(day: string): Promise<debug_beacon_row[]> {
 
-  const { data, error } = await get_supabase()
-    .from('loader_debug_daily')
-    .select('*')
-    .eq('day', day)
-    .order('created_at', { ascending: true })
-    .limit(100000)
+  const __page = 1000
+  const __out: debug_beacon_row[] = []
+  let   __from = 0
 
-  if (error) throw error
-  return (data as debug_beacon_row[] | null) ?? []
+  for (;;) {
+    const { data, error } = await get_supabase()
+      .from('loader_debug_daily')
+      .select('*')
+      .eq('day', day)
+      .order('created_at', { ascending: true })
+      .order('id',         { ascending: true })
+      .range(__from, __from + __page - 1)
+
+    if (error) throw error
+    const __rows = (data as debug_beacon_row[] | null) ?? []
+    __out.push(...__rows)
+    if (__rows.length < __page) break
+    __from += __page
+  }
+
+  return __out
 
 }

@@ -45,6 +45,123 @@ const __ERRLOG_KEY  = 'errlog:loader'              // - capped list of ALL v9 lo
 const __KICKLOG_KEY = 'kicklog:loader'             // - capped list of REAL Aegis kick-card messages     - \\
 export const __EXEC_LOG_CHANNEL = 'execlog:new'    // - pub/sub channel (tagged kind: exec|error|kick)   - \\
 
+// - the rolling lists above evict at __CAP, so they can never answer "how many today". the tallies    - \\
+// - below are plain per-WIB-day counters: every event increments one, nothing is ever evicted, so the - \\
+// - daily report prints exact totals instead of a capped lower bound.                                 - \\
+const __TALLY_TTL_S = 45 * 24 * 60 * 60            // - 45 days of daily counters, then self-expire      - \\
+const __TALLY_FIELD_MAX = 64                       // - max field length; labels come from client headers - \\
+const __TALLY_CARD_MAX  = 400                      // - max distinct fields per bucket per day            - \\
+
+function __tally_key(day: string, bucket: string): string {
+
+  return `tally:${day}:${bucket}`
+
+}
+
+/**
+ * @description increment one field of one daily tally bucket. fire-and-forget, no-ops without Redis.
+ * @param {string} day - WIB `YYYY-MM-DD`.
+ * @param {string} bucket - tally bucket name.
+ * @param {string} field - hash field to bump.
+ * @param {number} [by] - increment, defaults to 1.
+ * @returns {void}
+ */
+function __bump(day: string, bucket: string, field: string, by = 1): void {
+
+  const __redis = get_redis()
+  if (!__redis) return
+
+  // - executor names and audit labels partly come from a client header, so an attacker could otherwise - \\
+  // - mint unlimited distinct fields. truncate the label and fold anything past the cardinality cap    - \\
+  // - into a single 'other' bucket: the totals stay exact, the memory stays bounded.                   - \\
+  const __field = (field || 'unknown').slice(0, __TALLY_FIELD_MAX)
+
+  void (async () => {
+    try {
+      const __k = __tally_key(day, bucket)
+      let __target = __field
+      if (!(await __redis.hexists(__k, __field)) && (await __redis.hlen(__k)) >= __TALLY_CARD_MAX) {
+        __target = 'other'
+      }
+      await __redis.hincrby(__k, __target, by)
+      await __redis.expire(__k, __TALLY_TTL_S)
+    } catch {
+      // - non-fatal: a counter write must never affect the auth path. - \\
+    }
+  })()
+
+}
+
+/**
+ * @description read one daily tally bucket as a plain field -> count map. {} without Redis.
+ * @param {string} day - WIB `YYYY-MM-DD`.
+ * @param {string} bucket - tally bucket name.
+ * @returns {Promise<Record<string, number>>}
+ */
+async function __read_tally(day: string, bucket: string): Promise<Record<string, number>> {
+
+  const __redis = get_redis()
+  if (!__redis) return {}
+
+  const __raw = await __redis.hgetall(__tally_key(day, bucket)).catch(() => ({} as Record<string, string>))
+  const __out: Record<string, number> = {}
+  for (const [__field, __value] of Object.entries(__raw)) {
+    const __n = parseInt(__value, 10)
+    if (Number.isFinite(__n)) __out[__field] = __n
+  }
+  return __out
+
+}
+
+// - every uncapped counter the daily report reads. each map is field -> count for one WIB day. - \\
+export interface daily_tally {
+  exec_ok      : Record<string, number>            // - executor -> successful /init                     - \\
+  exec_fail    : Record<string, number>            // - executor -> failed /init                         - \\
+  fail_code    : Record<string, number>            // - failure code -> count                            - \\
+  hour_ok      : Record<string, number>            // - WIB hour -> successful /init                     - \\
+  hour_fail    : Record<string, number>            // - WIB hour -> failed /init                         - \\
+  error_reason : Record<string, number>            // - v9 failure reason -> count                       - \\
+  error_endpoint: Record<string, number>           // - v9 endpoint -> failure count                      - \\
+  kick_reason  : Record<string, number>            // - kick reason -> count                             - \\
+  kick_kind    : Record<string, number>            // - kick | tamper -> count                           - \\
+  ws_event     : Record<string, number>            // - connect | disconnect | kick | reject -> count    - \\
+  ws_reason    : Record<string, number>            // - WS close/reject reason -> count                  - \\
+  ws_msg       : Record<string, number>            // - send | recv -> count                             - \\
+  script       : Record<string, number>            // - script name -> executions                        - \\
+  loader_version: Record<string, number>           // - loader version -> executions                     - \\
+}
+
+/**
+ * @description every uncapped daily counter for one WIB day, read in one pass. all-empty maps when
+ *   Redis is unavailable, so the report degrades to the capped logs instead of failing.
+ * @param {string} day - WIB `YYYY-MM-DD`.
+ * @returns {Promise<daily_tally>}
+ */
+export async function read_daily_tally(day: string): Promise<daily_tally> {
+
+  const __buckets = ['exec', 'execfail', 'code', 'hour', 'failhour', 'err', 'errep', 'kick',
+                     'kickkind', 'ws', 'wsreason', 'wsmsg', 'script', 'lver'] as const
+  const __maps = await Promise.all(__buckets.map(__b => __read_tally(day, __b)))
+
+  return {
+    exec_ok       : __maps[0],
+    exec_fail     : __maps[1],
+    fail_code     : __maps[2],
+    hour_ok       : __maps[3],
+    hour_fail     : __maps[4],
+    error_reason  : __maps[5],
+    error_endpoint: __maps[6],
+    kick_reason   : __maps[7],
+    kick_kind     : __maps[8],
+    ws_event      : __maps[9],
+    ws_reason     : __maps[10],
+    ws_msg        : __maps[11],
+    script        : __maps[12],
+    loader_version: __maps[13],
+  }
+
+}
+
 function __key(executor: string): string {
 
   return `execlog:${executor}`
@@ -71,6 +188,16 @@ export function record(entry: exec_log_entry): void {
 
   const __executor = __norm(entry.executor)
   const __payload  = JSON.stringify({ ...entry, executor: __executor })
+
+  // - uncapped daily counters first: the rolling list below evicts, these never do. - \\
+  const __at   = new Date(entry.ts)
+  const __day  = dbg_cache.wib_day(__at)
+  const __hour = String(dbg_cache.wib_hour(__at))
+  __bump(__day, entry.outcome === 'fail' ? 'execfail' : 'exec', __executor)
+  __bump(__day, entry.outcome === 'fail' ? 'failhour' : 'hour', __hour)
+  if (entry.outcome === 'fail' && entry.code) __bump(__day, 'code', entry.code)
+  if (entry.script_name) __bump(__day, 'script', entry.script_name)
+  if (entry.loader_version != null) __bump(__day, 'lver', String(entry.loader_version))
 
   void (async () => {
     try {
@@ -194,6 +321,10 @@ export function record_loader_error(e: Omit<loader_error_entry, 'ts'>): void {
   // - evicts, so it can't answer "how many failures on 2026-07-28" — this counter can.                 - \\
   dbg_cache.record_failure(new Date(__entry.ts))
 
+  const __err_day = dbg_cache.wib_day(new Date(__entry.ts))
+  __bump(__err_day, 'err', __entry.reason)
+  __bump(__err_day, 'errep', __entry.endpoint)
+
   void (async () => {
     try {
       await __redis.lpush(__ERRLOG_KEY, __payload)
@@ -261,6 +392,10 @@ export function record_loader_kick(e: Omit<loader_kick_entry, 'ts'>): void {
   const __entry: loader_kick_entry = { ts: Date.now(), ...e }
   const __payload = JSON.stringify(__entry)
 
+  const __kick_day = dbg_cache.wib_day(new Date(__entry.ts))
+  __bump(__kick_day, 'kick', __entry.reason)
+  __bump(__kick_day, 'kickkind', __entry.kind)
+
   void (async () => {
     try {
       await __redis.lpush(__KICKLOG_KEY, __payload)
@@ -322,6 +457,10 @@ export function record_ws_event(e: Omit<ws_event_entry, 'ts'>): void {
   const __entry: ws_event_entry = { ts: Date.now(), ...e }
   const __payload = JSON.stringify(__entry)
 
+  const __ws_day = dbg_cache.wib_day(new Date(__entry.ts))
+  __bump(__ws_day, 'ws', __entry.event)
+  __bump(__ws_day, 'wsreason', __entry.reason)
+
   void (async () => {
     try {
       await __redis.lpush(__WSLOG_KEY, __payload)
@@ -381,6 +520,8 @@ export function record_ws_msg(e: Omit<ws_msg_entry, 'ts'>): void {
 
   const __entry: ws_msg_entry = { ts: Date.now(), ...e, message: (e.message ?? '').slice(0, 600) }
   const __payload = JSON.stringify(__entry)
+
+  __bump(dbg_cache.wib_day(new Date(__entry.ts)), 'wsmsg', __entry.direction)
 
   void (async () => {
     try {
