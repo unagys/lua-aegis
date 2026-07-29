@@ -190,9 +190,9 @@ export function RegionMap({ data }: region_map_props) {
         {/* - degrades to the same icon + explanation used by the chart panels, not an all-grey world. - */}
         {region_total === 0 ? (
           <div className="flex flex-col items-center justify-center gap-2 h-[280px] px-6 text-center">
-            <div className="flex items-center justify-center size-9 rounded-lg border border-foreground/[0.08] text-foreground/30">
-              <MapPoint size={16} color="currentColor" />
-            </div>
+            <span className="flex items-center justify-center text-foreground/30">
+              <MapPoint size={20} color="currentColor" weight="Bold" />
+            </span>
             <p className="text-[12px] text-foreground/45 leading-tight">No regions yet</p>
             <p className="text-[11px] text-foreground/25 leading-snug max-w-[230px]">
               Countries light up here as visitors open your reward link.

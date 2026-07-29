@@ -318,9 +318,10 @@ function ChartEmpty({ height, icon, title, hint }: { height: number; icon: React
       className="flex flex-col items-center justify-center gap-2 px-6 text-center"
       style    ={{ height }}
     >
-      <div className="flex items-center justify-center size-9 rounded-lg border border-foreground/[0.08] text-foreground/30">
+      {/* - bare solid glyph, same treatment as the sidebar nav icons. no outline box. - */}
+      <span className="flex items-center justify-center text-foreground/30">
         {icon}
-      </div>
+      </span>
       <p className="text-[12px] text-foreground/45 leading-tight">{title}</p>
       {hint && height >= 180 && (
         <p className="text-[11px] text-foreground/25 leading-snug max-w-[210px]">{hint}</p>
@@ -855,7 +856,7 @@ export default function RewardsPage() {
           <Card.Content>
             {bar_total === 0 ? <ChartEmpty
               height={220}
-              icon  ={<Hourglass size={16} color="currentColor" />}
+              icon  ={<Hourglass size={20} color="currentColor" weight="Bold" />}
               title ="No checkpoint activity yet"
               hint  ="Finished and canceled runs appear here once visitors start your reward link."
             /> : (
@@ -938,7 +939,7 @@ export default function RewardsPage() {
           <Card.Content>
             {__pie_total(charts.pie_result) === 0 ? <ChartEmpty
               height={180}
-              icon  ={<CheckCircle size={16} color="currentColor" />}
+              icon  ={<CheckCircle size={20} color="currentColor" weight="Bold" />}
               title ="No completions yet"
               hint  ="The finished vs canceled split shows up after the first run."
             /> : (
@@ -990,7 +991,7 @@ export default function RewardsPage() {
             <Card.Description className="mt-0.5">Normal vs Incognito</Card.Description>
           </Card.Header>
           <Card.Content>
-            {__pie_total(charts.tab_type) === 0 ? <ChartEmpty height={160} icon={<UserRounded size={16} color="currentColor" />} title="No tab data yet" /> : (
+            {__pie_total(charts.tab_type) === 0 ? <ChartEmpty height={160} icon={<UserRounded size={20} color="currentColor" weight="Bold" />} title="No tab data yet" /> : (
             <div className="flex justify-center">
               <ResponsiveContainer width="100%" height={160}>
                 <PieChart>
@@ -1030,7 +1031,7 @@ export default function RewardsPage() {
             <Card.Description className="mt-0.5">Clean traffic vs VPN / Proxy</Card.Description>
           </Card.Header>
           <Card.Content>
-            {__pie_total(charts.vpn) === 0 ? <ChartEmpty height={160} icon={<ForbiddenCircle size={16} color="currentColor" />} title="No traffic to score" /> : (
+            {__pie_total(charts.vpn) === 0 ? <ChartEmpty height={160} icon={<ForbiddenCircle size={20} color="currentColor" weight="Bold" />} title="No traffic to score" /> : (
             <div className="flex justify-center">
               <ResponsiveContainer width="100%" height={160}>
                 <PieChart>
@@ -1065,7 +1066,7 @@ export default function RewardsPage() {
             <Card.Description className="mt-0.5">Browser distribution</Card.Description>
           </Card.Header>
           <Card.Content>
-            {__pie_total(charts.browser) === 0 ? <ChartEmpty height={160} icon={<UserRounded size={16} color="currentColor" />} title="No browsers seen" /> : (
+            {__pie_total(charts.browser) === 0 ? <ChartEmpty height={160} icon={<UserRounded size={20} color="currentColor" weight="Bold" />} title="No browsers seen" /> : (
             <div className="flex justify-center">
               <ResponsiveContainer width="100%" height={160}>
                 <PieChart>
