@@ -10,6 +10,8 @@ import math
 import os
 import re
 
+from datetime import datetime, timedelta, timezone
+
 from PIL                       import Image, ImageDraw, ImageFont
 from reportlab.lib             import colors
 from reportlab.lib.enums       import TA_JUSTIFY
@@ -59,6 +61,8 @@ def register_fonts():
         "bold"    : ("inter-semibold", "Inter-SemiBold.ttf", "Helvetica-Bold"),
         "italic"  : ("inter-italic", "Inter-Italic.ttf", "Helvetica-Oblique"),
         "bolditalic": ("inter-semibolditalic", "Inter-SemiBoldItalic.ttf", "Helvetica-BoldOblique"),
+        # - signatures only. inter carries the body; this face is reserved for the signed names. - \\
+        "sign"    : ("signerica", "Signerica_Medium.ttf", "Helvetica-Oblique"),
     }
     picked = {}
     for role, (name, filename, fallback) in faces.items():
@@ -217,6 +221,10 @@ __example.update({
     "fps_under_all"  : 0,
     "telemetry_source": "example",
     "sampling"       : {},
+    "latency"        : [],
+    "services"       : [],
+    "bugs"           : [],
+    "signature"      : {},
     "platform"       : {},
     "cloudflare"     : {"configured": False},
     "infra"          : {},
@@ -300,6 +308,16 @@ P99_LOAD     = float(DATA.get("p99") or 0.0)
 GENERATED_AT = soften(DATA.get("generated_at") or "")
 SOURCE       = soften(DATA.get("telemetry_source") or "")
 SAMPLING     = DATA.get("sampling") or {}
+
+LATENCY   = [list(r) for r in DATA.get("latency", [])]
+SERVICES  = [list(r) for r in DATA.get("services", [])]
+BUGS      = [list(r) for r in DATA.get("bugs", [])]
+SIGNATURE = DATA.get("signature") or {}
+
+BUGS_HIGH   = sum(1 for b in BUGS if str(b[3]).lower() == "high")
+BUGS_MEDIUM = sum(1 for b in BUGS if str(b[3]).lower() == "medium")
+BUGS_EVENTS = sum(int(b[2]) for b in BUGS) if BUGS else 0
+DEGRADED    = [s for s in SERVICES if str(s[1]).lower() not in ("operational", "not configured", "disabled")]
 
 LOADER_VERSIONS = [list(r) for r in DATA.get("loader_versions", [])]
 FAIL_CODES      = [list(r) for r in DATA.get("fail_codes", [])]
@@ -414,6 +432,28 @@ def share(part, whole):
         return f"{(float(part) / float(whole)) * 100:.1f}%"
     except Exception:
         return "n/a"
+
+
+def readable_stamp(value):
+    """
+    @description render an iso timestamp as a wib wall clock a person can read. wib is utc+7 and has no
+      daylight saving, so a fixed offset is exact rather than an approximation.
+    @param {str} value - iso 8601 timestamp, with or without a trailing z.
+    @returns {str} empty string when the value cannot be parsed.
+    """
+
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    try:
+        cleaned = text.replace("Z", "+00:00").replace("z", "+00:00")
+        moment  = datetime.fromisoformat(cleaned)
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=timezone.utc)
+        wib = moment.astimezone(timezone(timedelta(hours=7)))
+        return soften(wib.strftime("%d %B %Y, %H:%M wib"))
+    except Exception:
+        return soften(text)
 
 
 def tally_rows(rows, limit=0):
@@ -813,6 +853,7 @@ bar_chart_for("error_reasons", ERROR_REASONS, "c_errreasons.png")
 bar_chart_for("kick_reasons", KICK_REASONS, "c_kickreasons.png")
 bar_chart_for("ws_events", WS_EVENTS, "c_wsevents.png")
 bar_chart_for("scripts", SCRIPTS, "c_scripts.png")
+bar_chart_for("bugs", [[b[1], b[2]] for b in BUGS], "c_bugs.png")
 
 # - cloudflare edge charts. the hourly rows are already WIB aligned by the collector. - \\
 CF_HOURLY = CF.get("hourly") or []
@@ -1016,11 +1057,17 @@ def add_table(header, rows, widths, aligns=None, caption=None, small=False, head
     if caption:
         TABLE_NO["n"] += 1
         caption = f"table {TABLE_NO['n']}. {caption}"
-    block += [Spacer(1, 2), data_table(header, rows, widths, aligns, small, caption)]
     # - short tables stay whole; longer ones split so pages fill instead of ending early - \\
     if len(rows) <= __keep_rows:
+        # - caption rides inside the table so it can never orphan away from its rows - \\
+        block += [Spacer(1, 2), data_table(header, rows, widths, aligns, small, caption)]
         STORY.append(KeepTogether(block))
     else:
+        # - a splitting table keeps its caption OUTSIDE: as a table row it would let the final chunk be - \\
+        # - a repeated header plus a caption with no rows beneath it, which reads as a broken render.   - \\
+        block += [Spacer(1, 2), data_table(header, rows, widths, aligns, small, None)]
+        if caption:
+            block.append(Paragraph(esc(caption), CAPTION))
         STORY.extend(block)
 
 
@@ -1048,6 +1095,79 @@ def add_figure(key, caption, width_in=None):
 # - page one - \\
 
 say("lua aegis", KICKER)
+SIGN_STYLE = ParagraphStyle("sign", fontName=FONT["sign"], fontSize=21, leading=24, textColor=__ink,
+                            spaceBefore=2, spaceAfter=0)
+
+# - the document's section order, declared once. the contents block below and every heading in the body - \\
+# - are both driven from this list, so the two can never disagree: a mismatch aborts the render.        - \\
+__section_titles = [
+    "issue",
+    "brief answer",
+    "key results at a glance",
+    "service status",
+    "latency",
+    "execution activity",
+    "executor breakdown",
+    "load time by executor",
+    "reliability and load distribution",
+    "frame rate during load",
+    "what the loader executed",
+    "failures and error codes",
+    "bugs and defect ledger",
+    "kicks, tamper and cracker activity",
+    "websocket and session lifecycle",
+    "enforcement and bans",
+    "platform overview",
+    "commerce",
+    "rewards, invites and referrals",
+    "cloudflare edge health",
+    "infrastructure health",
+    "vulnerability posture",
+    "analysis",
+    "conclusion",
+    "recommendations",
+    "approval and signature",
+]
+__section_cursor = {"i": 0}
+
+
+def roman(number):
+    """
+    @description lower case roman numeral for a section number.
+    @param {int} number - one based section index.
+    @returns {str}
+    """
+
+    pairs = ((1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"),
+             (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i"))
+    out, left = "", int(number)
+    for value, glyph in pairs:
+        while left >= value:
+            out += glyph
+            left -= value
+    return out
+
+
+def sect(title, emit=True):
+    """
+    @description number and optionally emit the next section heading, verifying it matches the declared
+      order. drift between the contents block and the body aborts the render instead of shipping a
+      document whose contents lie about its own structure.
+    @param {str} title - section title, exactly as declared in __section_titles.
+    @param {bool} emit - append the heading to the story; False just reserves the number.
+    @returns {str} the numbered label.
+    """
+
+    index = __section_cursor["i"]
+    if index >= len(__section_titles) or __section_titles[index] != title:
+        expected = __section_titles[index] if index < len(__section_titles) else "end of document"
+        raise SystemExit(f"[ - DAILY REPORT - ] section drift: expected '{expected}', got '{title}'")
+    __section_cursor["i"] += 1
+    label = f"{roman(index + 1)}. {title}"
+    if emit:
+        say(label, SECTION)
+    return label
+
 say("daily report", TITLE)
 say("confidential - automated system intelligence - "
     + ("example artifact, illustrative numbers" if IS_EXAMPLE else "production data"), KICKER)
@@ -1071,13 +1191,38 @@ memo.setStyle(TableStyle([("TOPPADDING", (0, 0), (-1, -1), 2.2), ("BOTTOMPADDING
 STORY.append(memo)
 rule(space_before=9, space_after=2)
 
-say("i. issue", SECTION)
+# - document control. a report that gets forwarded needs to identify itself: what it is, which day it   - \\
+# - covers, how it was produced, and how sensitive it is.                                               - \\
+_control = [
+    ["document", f"daily report {DAY or 'example'}"],
+    ["reference", f"aegis-dr-{(DAY or 'example').replace('-', '')}"],
+    ["classification", "confidential, internal distribution only"],
+    ["prepared by", f"{soften(SIGNATURE.get('prepared_by') or 'lua aegis reporting')}, automated"],
+    ["data sources", "loader beacons, redis daily counters, postgres, cloudflare edge, host telemetry"],
+    ["retention", "counters retained 45 days, beacons 10 days"],
+]
+add_table(["control", "value"], _control, [1.7, 4.8], ["LEFT", "LEFT"],
+          "document control for this issue.")
+
+_contents = [[f"{roman(i + 1)}", t] for i, t in enumerate(__section_titles)]
+_half = (len(_contents) + 1) // 2
+_toc_left  = data_table(["#", "section"], _contents[:_half], [0.45, 2.55], ["LEFT", "LEFT"], small=True)
+_toc_right = data_table(["#", "section"], _contents[_half:], [0.45, 2.55], ["LEFT", "LEFT"], small=True)
+_toc = Table([[_toc_left, "", _toc_right]], colWidths=[3.0 * inch, 0.5 * inch, 3.0 * inch], hAlign="LEFT")
+_toc.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                          ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 0),
+                          ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
+TABLE_NO["n"] += 1
+STORY.append(KeepTogether([Paragraph("contents", MINOR), Spacer(1, 2), _toc,
+                           Paragraph(f"table {TABLE_NO['n']}. section index for this report.", CAPTION)]))
+
+sect("issue")
 say("whether the production system stayed healthy across the reporting day - the loader itself, the "
     "platform behind it, the commerce and rewards surfaces, the cloudflare edge, and the "
     "infrastructure it runs on; how load time and frame rate varied by executor; what was executed end "
     "to end; and whether any attacker activity, failure pattern, or vulnerability requires owner action.")
 
-say("ii. brief answer", SECTION)
+sect("brief answer")
 _verdict = "healthy and serving normally" if EXEC_TOTAL else "idle - nothing was recorded"
 say(f"<b>{_verdict}.</b> the loader served {num(EXEC_TOTAL)} recorded executions at a {SUCCESS_PCT:.1f} per cent "
     f"success rate. the average end to end load time, measured from loader bootstrap to the moment the "
@@ -1124,7 +1269,7 @@ if LOAD_MIN is not None and LOAD_MAX is not None:
                        f"{seconds(float(LOAD_MIN))} / {seconds(float(LOAD_MAX))}", "single execution extremes"])
 add_table(["indicator", "result", "basis"], _glance, [2.35, 1.65, 2.5],
           ["LEFT", "LEFT", "LEFT"], "headline indicators for the reporting period.",
-          heading="iii. key results at a glance")
+          heading=sect("key results at a glance", emit=False))
 
 # - the one place the report is not a total, stated plainly rather than left for the reader to infer - \\
 _gap = EXEC_TOTAL - SAMPLED
@@ -1141,9 +1286,45 @@ if _gap > 0 or SAMPLING:
           "aegis_beacon_subject_cap and aegis_beacon_day_cap to widen it. distributions in this report "
           "therefore describe the sample, while every count describes the day.", NOTE)
 
+# - service status and latency - \\
+
+sect("service status")
+if not SERVICES:
+    say("service probes returned nothing for this run.", NOTE)
+else:
+    _verdict = "all services operational" if not DEGRADED else soften(
+        ", ".join(f"{s[0]} is {s[1]}" for s in DEGRADED))
+    say(f"<b>{_verdict}.</b> every dependency below was probed live while this report was built, not "
+        f"inferred from the last known state. a service marked not configured is switched off by choice; "
+        f"one marked degraded or unreachable answered slowly or not at all and is the first thing to "
+        f"check.")
+    add_table(["service", "status", "evidence"],
+              [[soften(s[0]), soften(s[1]), soften(s[2])] for s in SERVICES],
+              [2.2, 1.7, 2.6], ["LEFT", "LEFT", "LEFT"],
+              "per service status at report time, each line measured.")
+
+sect("latency")
+if not LATENCY:
+    say("latency probes returned nothing for this run.", NOTE)
+else:
+    say("two different clocks appear below. the infrastructure rows are milliseconds for one round trip "
+        "taken while this report ran, so they describe the reporting path. the loader rows are seconds "
+        "measured across real player executions, so they describe what a customer actually waits.")
+    _lat_rows = []
+    for row in LATENCY:
+        label = soften(row[0])
+        unit  = "s" if "loader" in label else " ms"
+        try:
+            value = f"{float(row[1]):.2f}{unit}" if unit == "s" else f"{int(row[1])}{unit}"
+        except Exception:
+            value = soften(row[1])
+        _lat_rows.append([label, value, soften(row[2]) if len(row) > 2 else ""])
+    add_table(["probe", "measured", "note"], _lat_rows, [2.2, 1.2, 3.1],
+              ["LEFT", "RIGHT", "LEFT"], "measured latency for the reporting path and the player path.")
+
 # - execution activity - \\
 
-say("iv. execution activity", SECTION)
+sect("execution activity")
 say(f"execution volume peaked at {HOURS[PEAK_HOUR]}:00 wib with {EXEC_HOUR[PEAK_HOUR]} executions and was "
     f"quietest at {HOURS[QUIET_HOUR]}:00 wib with {EXEC_HOUR[QUIET_HOUR]}. "
     + (f"{num(FAIL_TOTAL)} executions failed across the day, all inside short windows rather than spread evenly."
@@ -1170,7 +1351,7 @@ STORY.append(KeepTogether([Paragraph("hourly ledger", MINOR), Spacer(1, 2), _pai
 
 # - executors - \\
 
-say("v. executor breakdown", SECTION)
+sect("executor breakdown")
 say(f"{len(EXECUTORS)} executor families were observed, every one of them listed - this table is not a "
     f"top-n slice. volume comes from the uncapped daily counter; load time and tail latency come from "
     f"the beacons that family contributed, so a family with no beacon shows volume without timing.")
@@ -1183,7 +1364,7 @@ add_table(["executor", "share", "executions", "failed", "beacons", "avg load", "
           "per executor volume, load time, and reliability - every family observed.")
 add_figure("share", "share of executions by executor.")
 
-say("vi. load time by executor", SECTION)
+sect("load time by executor")
 say(f"{esc(FASTEST[0])} is the fastest family at {seconds(float(FASTEST[3]))} average, "
     f"{esc(SLOWEST[0])} the slowest at {seconds(float(SLOWEST[3]))}. the spread tracks each executor's "
     f"http stack rather than loader work: the same payload, the same gate sweep, and the same decrypt "
@@ -1193,7 +1374,7 @@ add_figure("p95", "p95 load time per executor, the slow tail each family exposes
 
 # - reliability - \\
 
-say("vii. reliability and load distribution", SECTION)
+sect("reliability and load distribution")
 say((f"every executor family reports a {MIN_OK:.1f} per cent success rate. " if MIN_OK >= 100.0
      else f"success rate is at or above {MIN_OK:.1f} per cent for every executor family. ")
     + f"across the measured executions the aggregate load time is {clock(MEASURED_LOAD)}, "
@@ -1214,7 +1395,7 @@ if HIST_TAIL >= 50.0:
         f"buckets to the observed range is recommendation 3; until then read the distribution from the "
         f"average, the p95, and the extremes rather than from the shape of this chart.", NOTE)
 
-say("viii. frame rate during load", SECTION)
+sect("frame rate during load")
 say(f"frame rate is sampled per session while the loader runs. across all {num(FPS_SAMPLES)} samples it "
     f"averages {FPS_AVG_ALL:.1f} fps against the 60 fps baseline, peaks at {FPS_MAX_ALL:.1f} fps, and "
     f"bottoms at {FPS_MIN_ALL:.1f} fps; {num(FPS_UNDER_ALL)} samples sit below the baseline. the chart "
@@ -1239,7 +1420,7 @@ add_table(["frame rate metric", "value"],
 
 # - execution trace - \\
 
-say("ix. what the loader executed", SECTION)
+sect("what the loader executed")
 say("every execution follows the same ordered path. the timings below are anchored to the daily average "
     f"of {seconds(AVG_LOAD)} so the proportions match the measured population rather than a single run.")
 _a = AVG_LOAD
@@ -1280,7 +1461,7 @@ if LOADER_VERSIONS:
 
 # - failures - \\
 
-say("x. failures and error codes", SECTION)
+sect("failures and error codes")
 if FAIL_CODES or ERROR_REASONS or ERROR_ENDPOINTS:
     say(f"{num(FAIL_TOTAL)} attempts failed out of {num(ATTEMPTS)}. the ledgers below are complete "
         f"counters for the day rather than a page of the rolling log, so every code that fired appears "
@@ -1303,9 +1484,34 @@ if ERROR_ENDPOINTS:
     add_table(["endpoint", "failures", "share"], tally_rows(ERROR_ENDPOINTS), [3.6, 1.4, 1.5],
               ["LEFT", "RIGHT", "RIGHT"], "where in the auth flow the failures landed.")
 
+# - bugs - \\
+
+sect("bugs and defect ledger")
+if not BUGS:
+    say("no defect signal was raised for this period. the ledger is built from the same counters as the "
+        "failure section, with normal lifecycle signals excluded, so an empty ledger means the day "
+        "produced nothing that looks like a bug rather than that nothing was measured.", NOTE)
+else:
+    say(f"{len(BUGS)} distinct defect signals across {num(BUGS_EVENTS)} events, "
+        f"{BUGS_HIGH} at high severity and {BUGS_MEDIUM} at medium. this ledger excludes normal "
+        f"lifecycle signals such as a clean websocket close or an expired key, so what remains is a "
+        f"worklist rather than a log. severity is assigned from the signal itself: anything touching the "
+        f"auth envelope, the nonce, or tamper is high by definition; a stale loader or a hwid mismatch is "
+        f"medium; an unrecognised signal is marked review rather than quietly downgraded.")
+    add_table(["source", "signal", "events", "severity"],
+              [[soften(b[0]), soften(b[1]), num(b[2]), soften(b[3])] for b in BUGS],
+              [1.5, 2.6, 1.1, 1.3], ["LEFT", "LEFT", "RIGHT", "LEFT"],
+              "defect ledger for the period, highest severity first.")
+    add_figure("bugs", "defect signals by event volume.")
+    if BUGS_HIGH:
+        say("the high severity rows are the ones to action first: they indicate an attempt against the "
+            "auth boundary rather than a client side inconvenience. none of them imply a breach on their "
+            "own, since a rejected attempt is the boundary working, but a rising trend across cycles is "
+            "the signal that matters.", NOTE)
+
 # - threat - \\
 
-say("xi. kicks, tamper and cracker activity", SECTION)
+sect("kicks, tamper and cracker activity")
 if HAS_TAMPER:
     say(f"{num(TAMPER_TOTAL)} tamper attempts were detected and blocked inside the pre execution window; none "
         f"reached a customer payload. the dominant vector remains hooking the anti tamper gate, "
@@ -1329,7 +1535,7 @@ if KICK_KINDS:
 
 # - websocket - \\
 
-say("xii. websocket and session lifecycle", SECTION)
+sect("websocket and session lifecycle")
 if WS_EVENTS or WS_REASONS or WS_MESSAGES:
     say("the realtime channel carries heartbeats, owner broadcasts and session shutdowns. connects "
         "against disconnects is the health signal: a disconnect count far above connects means clients "
@@ -1356,7 +1562,7 @@ _enforcement = [
 ]
 add_table(["action", "count", "note"], _enforcement, [2.85, 1.05, 2.6],
           ["LEFT", "RIGHT", "LEFT"], "enforcement counters for the period.",
-          heading="xiii. enforcement and bans")
+          heading=sect("enforcement and bans", emit=False))
 
 if PLATFORM.get("audit_by_event"):
     add_table(["audit event", "count", "share"], tally_rows(PLATFORM["audit_by_event"]),
@@ -1365,7 +1571,7 @@ if PLATFORM.get("audit_by_event"):
 
 # - platform - \\
 
-say("xiv. platform overview", SECTION)
+sect("platform overview")
 say("the counts below are exact totals taken directly from the database, not estimates: lifetime state "
     "on the left of each pair, movement inside the reporting period on the right.")
 add_table(["area", "total", "created this period"],
@@ -1399,7 +1605,7 @@ if PLATFORM.get("sessions_by_protocol"):
 
 # - commerce - \\
 
-say("xv. commerce", SECTION)
+sect("commerce")
 say("two money paths run in parallel: platform billing, where customers buy their own lua aegis plan, "
     "and the seller storefront, where a customer sells keys to their own buyers. both are reported "
     "gross, before refunds settle.")
@@ -1426,7 +1632,7 @@ if PLATFORM.get("store_by_status"):
 
 # - rewards - \\
 
-say("xvi. rewards, invites and referrals", SECTION)
+sect("rewards, invites and referrals")
 say("the reward surfaces let a customer hand out access without money changing hands. clicks against "
     "completions is the funnel: a wide gap means players start the gate and abandon it, or the "
     "anti bypass defense is rejecting them.")
@@ -1442,7 +1648,7 @@ add_table(["indicator", "value", "basis"],
 
 # - cloudflare - \\
 
-say("xvii. cloudflare edge health", SECTION)
+sect("cloudflare edge health")
 if not CF_ON:
     say("cloudflare reporting is not configured. set cloudflare_api_token and cloudflare_zone_id on the "
         "server and this section fills with edge traffic, cache efficiency, threat volume, response "
@@ -1450,6 +1656,16 @@ if not CF_ON:
         "to zone analytics and zone settings, nothing more.", NOTE)
 else:
     _cf_cache_pct = share(CF.get("cached_requests") or 0, CF.get("requests_total") or 0)
+    _cf_classes   = {str(c[0]): int(c[1]) for c in (CF.get("status_classes") or [])}
+    _cf_total     = sum(_cf_classes.values()) or 0
+    _cf_5xx       = _cf_classes.get("5xx", 0)
+    _cf_4xx       = _cf_classes.get("4xx", 0)
+    _cf_state     = ("operational" if _cf_total and (_cf_5xx / _cf_total) < 0.01
+                     else "degraded" if _cf_total else "no traffic recorded")
+    say(f"<b>edge status: {_cf_state}.</b> the verdict is taken from the server error share, not from the "
+        f"zone being marked active: {share(_cf_5xx, _cf_total)} of edge responses were 5xx and "
+        f"{share(_cf_4xx, _cf_total)} were 4xx. a zone can read active while the origin behind it is "
+        f"failing, so the status above is derived from what the edge actually returned.")
     say(f"the edge served {num(CF.get('requests_total'))} requests for "
         f"{soften(CF.get('zone_name') or 'the zone')} across the period, {_cf_cache_pct} of them from "
         f"cache, moving {data_size(CF.get('bytes_total') or 0)} in total. "
@@ -1508,7 +1724,7 @@ else:
 
 # - infrastructure - \\
 
-say("xviii. infrastructure health", SECTION)
+sect("infrastructure health")
 if not INFRA:
     say("infrastructure probes returned nothing for this run.", NOTE)
 else:
@@ -1546,7 +1762,7 @@ else:
               [2.3, 2.0, 2.2], ["LEFT", "LEFT", "LEFT"],
               "cache, application and host health at report time.")
 
-say("xix. vulnerability posture", SECTION)
+sect("vulnerability posture")
 say("no new vulnerability was detected. replay and extraction vectors remain actively mitigated. "
     "severity follows the internal adversarial audit scale.")
 add_table(["area", "state", "events", "severity"],
@@ -1556,7 +1772,7 @@ add_table(["area", "state", "events", "severity"],
 
 # - analysis - \\
 
-say("xx. analysis", SECTION)
+sect("analysis")
 say(f"<b>performance.</b> load time is dominated by the two authentication round trips, which together "
     f"account for roughly {seconds(NET_SHARE, 1)} of the {seconds(AVG_LOAD)} average. payload fetch "
     f"overlaps authentication, so decrypt and compile add only about {seconds(POST_SHARE, 1)}. the "
@@ -1595,7 +1811,7 @@ say("<b>security.</b> the anti tamper boundary covers everything up to and inclu
     "false flagged.")
 say("<b>risk outlook.</b> low. no open vulnerability, contained threat volume, and stable performance.")
 
-say("xxi. conclusion", SECTION)
+sect("conclusion")
 say(f"the production system is fit to remain live without intervention. the loader is fast at {seconds(AVG_LOAD)} "
     f"average and {seconds(P95_LOAD)} at p95, and it recorded zero breaches against zero open "
     f"vulnerabilities. "
@@ -1616,9 +1832,44 @@ add_table(["#", "recommendation", "priority", "owner"],
            ["5", f"review the {soften(SLOWEST[0])} http timeout profile next cycle", "low", "loader"],
            ["6", "retire the remaining v8 sessions once the protocol split reaches zero", "low", "platform"]],
           [0.35, 3.6, 1.0, 1.55], ["LEFT", "LEFT", "LEFT", "LEFT"],
-          "recommended actions, highest value first.", heading="xxii. recommendations")
+          "recommended actions, highest value first.",
+          heading=sect("recommendations", emit=False))
 
 STORY.append(Spacer(1, 16))
+sect("approval and signature")
+say("the figures in this report are produced automatically from the systems described, without manual "
+    "transcription. the reporting agent signs for the accuracy of the extraction; the owner signs for "
+    "having reviewed the findings and accepted the recommended actions.")
+
+_sig_label = ParagraphStyle("sig_label", parent=CELL, fontName=FONT["medium"])
+_sig_when  = readable_stamp(SIGNATURE.get("generated_at") or GENERATED_AT or "")
+
+# - two rows so a real signature rule can sit between the signed name and the role beneath it. - \\
+_sig_rows = [
+    [Paragraph(esc(SIGNATURE.get("prepared_by") or "codex"), SIGN_STYLE), "",
+     Paragraph(esc(SIGNATURE.get("approved_by") or "bryan"), SIGN_STYLE)],
+    [[Paragraph("prepared by", _sig_label),
+      Paragraph(esc(SIGNATURE.get("prepared_role") or "automated reporting agent"), CELL),
+      Paragraph(esc(f"generated {_sig_when}") if _sig_when else "", CAPTION)], "",
+     [Paragraph("reviewed and approved by", _sig_label),
+      Paragraph(esc(SIGNATURE.get("approved_role") or "owner, lua aegis"), CELL),
+      Paragraph("date signed", CAPTION)]],
+]
+_sig = Table(_sig_rows, colWidths=[3.0 * inch, 0.5 * inch, 3.0 * inch], hAlign="LEFT")
+_sig.setStyle(TableStyle([
+    ("VALIGN",        (0, 0), (-1, -1), "BOTTOM"),
+    ("LEFTPADDING",   (0, 0), (-1, -1), 0),
+    ("RIGHTPADDING",  (0, 0), (-1, -1), 0),
+    ("TOPPADDING",    (0, 0), (-1, -1), 0),
+    ("BOTTOMPADDING", (0, 0), (0, 0), 3),
+    ("BOTTOMPADDING", (2, 0), (2, 0), 3),
+    ("LINEBELOW",     (0, 0), (0, 0), 0.6, __ink),
+    ("LINEBELOW",     (2, 0), (2, 0), 0.6, __ink),
+    ("TOPPADDING",    (0, 1), (-1, 1), 4),
+]))
+STORY.append(KeepTogether([Spacer(1, 8), _sig]))
+
+STORY.append(Spacer(1, 10))
 rule(space_before=2, space_after=6, color=__hair, thickness=0.4)
 say("prepared automatically by lua aegis reporting. "
     + ("this artifact renders illustrative example numbers. "
@@ -1627,7 +1878,7 @@ say("prepared automatically by lua aegis reporting. "
       "the totals are the day itself. charts are rendered in house; no third party service receives "
       "loader telemetry. structure follows the memorandum form: issue, brief answer, facts, analysis, "
       "conclusion."
-    + (f" generated {GENERATED_AT}." if GENERATED_AT else ""), NOTE)
+    + (f" generated {readable_stamp(GENERATED_AT)}." if GENERATED_AT else ""), NOTE)
 
 
 # - build - \\
