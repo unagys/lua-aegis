@@ -54,6 +54,9 @@ export interface edit_reward_modal_props {
   projects : { uuid: string; name: string }[]
   owner_id : string | undefined
   on_saved : () => void | Promise<void>
+  // - 'create' reuses this whole form for a brand-new reward: the owner sets every rule up front - \\
+  // - instead of creating a bare row and reopening to configure it. defaults to 'edit'.          - \\
+  mode    ?: 'edit' | 'create'
 }
 
 type edit_tab = 'basic' | 'access' | 'behavior' | 'filters'
@@ -273,8 +276,9 @@ function AnimatedTabContent({ children, tab_key }: { children: ReactNode; tab_ke
  * @param {edit_reward_modal_props} props
  * @returns {JSX.Element}
  */
-export function EditRewardModal({ state, reward, projects, owner_id, on_saved }: edit_reward_modal_props) {
+export function EditRewardModal({ state, reward, projects, owner_id, on_saved, mode = 'edit' }: edit_reward_modal_props) {
 
+  const is_create = mode === 'create'
   const [tab, set_tab] = useState<edit_tab>('basic')
 
   // - form state (mirrors columns on the reward row) - \\
@@ -312,7 +316,22 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
   // - reset on every open + when the target reward changes - \\
   useEffect(() => {
 
-    if (!state.isOpen || !reward) return
+    if (!state.isOpen) return
+
+    // - create mode has no row to read from: start from the same defaults a fresh reward gets, - \\
+    // - preselect the first project so the owner can submit without hunting for the dropdown.  - \\
+    if (is_create) {
+      set_tab('basic')
+      set_name('')
+      set_target_proj(projects[0]?.uuid ?? null)
+      set_settings(__default_settings)
+      set_dur_str (String(+(__default_settings.reward_duration / 3600).toFixed(4)))
+      set_cool_str(String(+(__default_settings.cooldown        / 3600).toFixed(4)))
+      set_mh_str  (String(__default_settings.max_hours))
+      return
+    }
+
+    if (!reward) return
     set_tab('basic')
     set_name(reward.name)
     set_target_proj(reward.target_project?.uuid ?? null)
@@ -326,7 +345,7 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
     set_cool_str(String(+(next_settings.cooldown        / 3600).toFixed(4)))
     set_mh_str  (String(next_settings.max_hours))
 
-  }, [state.isOpen, reward])
+  }, [state.isOpen, reward, is_create, projects])
 
   useEffect(() => {
 
@@ -379,7 +398,10 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
   // - save: PUT then call parent refetch and close - \\
   const handle_save = async () => {
 
-    if (!owner_id || !reward) return
+    if (!owner_id) return
+    if (!is_create && !reward) return
+    if (is_create && !name.trim())  { toast.danger('Reward name is required'); return }
+    if (is_create && !target_proj)  { toast.danger('Pick a project first');    return }
     const next_settings: reward_settings = {
       ...settings,
       discord_server_id     : settings.discord_server_id?.trim()     || null,
@@ -393,13 +415,33 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
     }
     set_saving(true)
     try {
+      // - create needs the row to exist before settings can be written, so POST first and reuse - \\
+      // - the returned id for the same PUT the edit path uses. one submit, no half-configured row. - \\
+      let __target_id = reward?.id ?? null
+      if (is_create) {
+        const __create_res = await csrf_fetch(`/api/v3/rewards/${owner_id}`, {
+          method : 'POST',
+          headers: { 'content-type': 'application/json' },
+          body   : JSON.stringify({ project_id: target_proj, name: name.trim() }),
+        })
+        // - the API shape keys the row as `uuid`, not `id` — reading `id` here silently left the - \\
+        // - reward created but unconfigured, because the settings PUT below never ran.            - \\
+        const __create_json = await __create_res.json().catch(() => null) as { success?: boolean; error?: string; data?: { uuid?: string } } | null
+        if (!__create_json?.success || !__create_json.data?.uuid) {
+          toast.danger(__create_json?.error ?? 'Failed to create reward')
+          return
+        }
+        __target_id = __create_json.data.uuid
+      }
+      if (!__target_id) return
+
       const body: Record<string, unknown> = {
-        name    : name.trim() || reward.name,
+        name    : name.trim() || reward?.name || 'Untitled reward',
         settings: next_settings,
       }
       if (target_proj) body.target_project = { uuid: target_proj }
 
-      const res  = await csrf_fetch(`/api/v3/rewards/${owner_id}/${reward.id}`, {
+      const res  = await csrf_fetch(`/api/v3/rewards/${owner_id}/${__target_id}`, {
         method : 'PUT',
         headers: { 'content-type': 'application/json' },
         body   : JSON.stringify(body),
@@ -407,17 +449,17 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
       let json: { success?: boolean; error?: string; code?: string } | null = null
       try { json = await res.json() }
       catch {
-        toast.danger('Save failed')
+        toast.danger(is_create ? 'Reward created, but settings did not save' : 'Save failed')
         return
       }
       if (!json?.success) {
         if (json?.code === 'DISCORD_SERVER_NOT_CONNECTED') {
           set_guilds_error('Connect this server in Discord Bot integrations first')
         }
-        toast.danger(json?.error ?? 'Save failed')
+        toast.danger(json?.error ?? (is_create ? 'Reward created, but settings did not save' : 'Save failed'))
         return
       }
-      toast.success('Reward updated')
+      toast.success(is_create ? 'Reward created' : 'Reward updated')
       state.close()
       await on_saved()
     } catch {
@@ -475,7 +517,7 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
       <HuiModal.Backdrop isDismissable>
         <HuiModal.Container placement="center">
           <HuiModal.Dialog className="!p-0 overflow-hidden liquid-glass-border sm:!max-w-[560px] max-h-[calc(100dvh-2rem)] sm:max-h-[640px] flex flex-col">
-            {reward && (
+            {(reward || is_create) && (
               <div className="flex flex-col relative flex-1 min-h-0">
 
                 {/* close button: absolute top-right, frosted-glass — matches manage_users_modal */}
@@ -493,10 +535,12 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
                 {/* header: title + description, pr-10 leaves room for the close button */}
                 <div className="px-5 pt-5 pb-3">
                   <p className="text-[17px] font-normal text-foreground/95 truncate leading-tight pr-10" style={{ letterSpacing: '-0.2px' }}>
-                    Edit Reward — {reward.name}
+                    {is_create ? 'Create Reward' : `Edit Reward — ${reward?.name ?? ''}`}
                   </p>
                   <p className="text-[12px] text-foreground/40 mt-0.5">
-                    Edit access rules and visitor filters
+                    {is_create
+                      ? 'Name it, pick a project, then set access rules and visitor filters'
+                      : 'Edit access rules and visitor filters'}
                   </p>
                 </div>
 
@@ -1013,7 +1057,9 @@ export function EditRewardModal({ state, reward, projects, owner_id, on_saved }:
                     isDisabled={saving}
                     onPress   ={handle_save}
                   >
-                    {saving ? 'Saving...' : 'Save Changes'}
+                    {saving
+                      ? (is_create ? 'Creating...' : 'Saving...')
+                      : (is_create ? 'Create Reward' : 'Save Changes')}
                   </Button>
                 </div>
 

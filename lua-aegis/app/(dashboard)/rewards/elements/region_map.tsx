@@ -187,9 +187,17 @@ export function RegionMap({ data }: region_map_props) {
       <Card.Content>
 
         {/* - same choropleth stack, palette and framing as the overview map. an empty dataset      - */}
-        {/* - degrades to the shared "no data yet" note instead of an all-grey world.                - */}
+        {/* - degrades to the same icon + explanation used by the chart panels, not an all-grey world. - */}
         {region_total === 0 ? (
-          <div className="flex items-center justify-center h-[280px] text-xs text-foreground/25">no data yet</div>
+          <div className="flex flex-col items-center justify-center gap-2 h-[280px] px-6 text-center">
+            <div className="flex items-center justify-center size-9 rounded-lg border border-foreground/[0.08] text-foreground/30">
+              <MapPoint size={16} color="currentColor" />
+            </div>
+            <p className="text-[12px] text-foreground/45 leading-tight">No regions yet</p>
+            <p className="text-[11px] text-foreground/25 leading-snug max-w-[230px]">
+              Countries light up here as visitors open your reward link.
+            </p>
+          </div>
         ) : (
           <ChoroplethChart
             data             ={choropleth_fc}

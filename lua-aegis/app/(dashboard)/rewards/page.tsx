@@ -2,6 +2,7 @@
 
 // - lua-aegis rewards page — checkpoint analytics + reward management - \\
 import { useState, useEffect, useCallback } from 'react'
+import type { ReactNode }         from 'react'
 import Image                   from 'next/image'
 import { BarChart, Bar,
          PieChart, Pie, Cell,
@@ -34,7 +35,6 @@ import { Tabs }                 from '@hui-component/tabs'
 import { AppModal,
          useOverlayState }      from '@hui-component/modal'
 import { Dropdown, Label }      from '@hui-component/dropdown'
-import { Input }               from '@hui-component/input'
 import { ProgressCircle }      from '@hui-component/progress'
 import { useSession }           from '@/components/layout/layout_components'
 import { usePreviewSeed }       from '@/components/marketing/preview_seed'
@@ -304,18 +304,27 @@ function PieLegend({ items }: { items: { name: string; value: number; color: str
 const __pie_total = (rows: reward_pie_stat[]) => rows.reduce((s, r) => s + r.value, 0)
 
 /**
- * @description placeholder shown in place of a chart when its dataset carries no values
- * @param {{ height: number }} props
+ * @description placeholder shown in place of a chart when its dataset carries no values. says
+ *   what the chart will show once traffic arrives instead of a bare "no data yet", so an owner
+ *   who just created a reward can tell the panel is waiting rather than broken. the hint line is
+ *   dropped under 180px because the short pie panels have no room for it.
+ * @param {{ height: number; icon: ReactNode; title: string; hint?: string }} props
  * @returns {JSX.Element}
  */
-function ChartEmpty({ height }: { height: number }) {
+function ChartEmpty({ height, icon, title, hint }: { height: number; icon: ReactNode; title: string; hint?: string }) {
 
   return (
     <div
-      className="flex items-center justify-center text-xs text-foreground/25"
+      className="flex flex-col items-center justify-center gap-2 px-6 text-center"
       style    ={{ height }}
     >
-      no data yet
+      <div className="flex items-center justify-center size-9 rounded-lg border border-foreground/[0.08] text-foreground/30">
+        {icon}
+      </div>
+      <p className="text-[12px] text-foreground/45 leading-tight">{title}</p>
+      {hint && height >= 180 && (
+        <p className="text-[11px] text-foreground/25 leading-snug max-w-[210px]">{hint}</p>
+      )}
     </div>
   )
 
@@ -682,8 +691,6 @@ export default function RewardsPage() {
   // - one-time beta info modal · localStorage-gated so returning users aren't nagged - \\
   useRewardsBetaModalOnFirstVisit(beta_info_state)
 
-  const [create_rw_name,       set_create_rw_name]       = useState('')
-  const [create_rw_project_id, set_create_rw_project_id] = useState<string | null>(null)
 
   // - derive period-sliced bar data from api response - \\
   const bar_data = bar_period === '7d'
@@ -846,7 +853,12 @@ export default function RewardsPage() {
             </div>
           </Card.Header>
           <Card.Content>
-            {bar_total === 0 ? <ChartEmpty height={220} /> : (
+            {bar_total === 0 ? <ChartEmpty
+              height={220}
+              icon  ={<Hourglass size={16} color="currentColor" />}
+              title ="No checkpoint activity yet"
+              hint  ="Finished and canceled runs appear here once visitors start your reward link."
+            /> : (
             <ChartContainer config={__bar_config} className="h-[220px] w-full">
               <BarChart
                 data={bar_data}
@@ -924,7 +936,12 @@ export default function RewardsPage() {
             <Card.Description className="mt-0.5">Finished vs Canceled</Card.Description>
           </Card.Header>
           <Card.Content>
-            {__pie_total(charts.pie_result) === 0 ? <ChartEmpty height={180} /> : (
+            {__pie_total(charts.pie_result) === 0 ? <ChartEmpty
+              height={180}
+              icon  ={<CheckCircle size={16} color="currentColor" />}
+              title ="No completions yet"
+              hint  ="The finished vs canceled split shows up after the first run."
+            /> : (
             <div className="flex justify-center">
               <ResponsiveContainer width="100%" height={180}>
                 <PieChart>
@@ -973,7 +990,7 @@ export default function RewardsPage() {
             <Card.Description className="mt-0.5">Normal vs Incognito</Card.Description>
           </Card.Header>
           <Card.Content>
-            {__pie_total(charts.tab_type) === 0 ? <ChartEmpty height={160} /> : (
+            {__pie_total(charts.tab_type) === 0 ? <ChartEmpty height={160} icon={<UserRounded size={16} color="currentColor" />} title="No tab data yet" /> : (
             <div className="flex justify-center">
               <ResponsiveContainer width="100%" height={160}>
                 <PieChart>
@@ -1013,7 +1030,7 @@ export default function RewardsPage() {
             <Card.Description className="mt-0.5">Clean traffic vs VPN / Proxy</Card.Description>
           </Card.Header>
           <Card.Content>
-            {__pie_total(charts.vpn) === 0 ? <ChartEmpty height={160} /> : (
+            {__pie_total(charts.vpn) === 0 ? <ChartEmpty height={160} icon={<ForbiddenCircle size={16} color="currentColor" />} title="No traffic to score" /> : (
             <div className="flex justify-center">
               <ResponsiveContainer width="100%" height={160}>
                 <PieChart>
@@ -1048,7 +1065,7 @@ export default function RewardsPage() {
             <Card.Description className="mt-0.5">Browser distribution</Card.Description>
           </Card.Header>
           <Card.Content>
-            {__pie_total(charts.browser) === 0 ? <ChartEmpty height={160} /> : (
+            {__pie_total(charts.browser) === 0 ? <ChartEmpty height={160} icon={<UserRounded size={16} color="currentColor" />} title="No browsers seen" /> : (
             <div className="flex justify-center">
               <ResponsiveContainer width="100%" height={160}>
                 <PieChart>
@@ -1306,8 +1323,6 @@ export default function RewardsPage() {
           variant="primary"
           size   ="md"
           onPress={() => {
-            set_create_rw_name('')
-            set_create_rw_project_id(projects[0]?.uuid ?? null)
             create_rw_state.open()
           }}
         >
@@ -1318,85 +1333,15 @@ export default function RewardsPage() {
 
       </>)}
 
-      {/* - create reward modal - */}
-      <AppModal
-        state          ={create_rw_state}
-        title          ="Create Reward"
-        size           ="sm"
-        footer={
-          <>
-            <Button slot="close" variant="secondary">Cancel</Button>
-            <Button
-              variant="primary"
-              onPress={async () => {
-                if (!user?.sub || !create_rw_name.trim() || !create_rw_project_id) return
-                const res = await csrf_fetch(`/api/v3/rewards/${user.sub}`, {
-                  method : 'POST',
-                  headers: { 'content-type': 'application/json' },
-                  body   : JSON.stringify({
-                    project_id: create_rw_project_id,
-                    name      : create_rw_name.trim(),
-                  }),
-                }).catch(() => null)
-                if (!res || !res.ok) {
-                  const __json = await res?.json().catch(() => null) as { error?: string } | null
-                  toast.danger(__json?.error ?? 'Failed to create reward')
-                  return
-                }
-                toast.success('Reward created')
-                create_rw_state.close()
-                await refetch()
-              }}
-            >
-              Create
-            </Button>
-          </>
-        }
-      >
-        <div className="flex flex-col gap-4 [&_input:focus]:ring-0 [&_input:focus]:!border-foreground/[0.08]">
-
-          <div className="flex flex-col gap-1.5">
-            <label className="text-xs text-foreground/50">Reward Name</label>
-            <Input
-              variant    ="secondary"
-              value      ={create_rw_name}
-              onChange   ={e => set_create_rw_name(e.target.value)}
-              placeholder="e.g. Access to Free"
-            />
-            <p className="text-[11px] text-foreground/25">This name shows up on every checkpoint page your visitors see.</p>
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <label className="text-xs text-foreground/50">Project</label>
-            <Dropdown>
-              <Button
-                variant  ="secondary"
-                className="w-full justify-between text-sm font-normal px-3 h-9 border border-foreground/[0.08]"
-              >
-                <span className="truncate text-foreground/60">
-                  {create_rw_project_id
-                    ? (projects.find(p => p.uuid === create_rw_project_id)?.name ?? 'Select project...')
-                    : 'Select project...'}
-                </span>
-                <AltArrowDown size={13} className="shrink-0 opacity-40" />
-              </Button>
-              <Dropdown.Popover>
-                <Dropdown.Menu
-                  selectionMode    ="single"
-                  selectedKeys     ={create_rw_project_id ? new Set([create_rw_project_id]) : new Set()}
-                  onSelectionChange={keys => set_create_rw_project_id(Array.from(keys as Set<string>)[0] ?? null)}
-                >
-                  {projects.map(p => (
-                    <Dropdown.Item key={p.uuid} id={p.uuid} textValue={p.name}><Label>{p.name}</Label></Dropdown.Item>
-                  ))}
-                </Dropdown.Menu>
-              </Dropdown.Popover>
-            </Dropdown>
-            <p className="text-[11px] text-foreground/25">Issued keys will be bound to this project.</p>
-          </div>
-
-        </div>
-      </AppModal>
+      {/* - create reward modal — same tabbed surface as edit, so every rule is set up front - */}
+      <EditRewardModal
+        state    ={create_rw_state}
+        reward   ={null}
+        projects ={projects}
+        owner_id ={user?.sub}
+        on_saved ={refetch}
+        mode     ="create"
+      />
 
       {/* - create checkpoint modal — same shell + provider panels as edit. parent reward's    - */}
       {/* - start_token feeds the (post-create) callback URL note; postback_token feeds the      - */}
