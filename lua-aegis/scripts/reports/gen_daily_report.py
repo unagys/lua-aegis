@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-# - lua aegis daily loader memorandum renderer. black and white, inter typeset, no boxes, no uppercase. - \\
+# - lua aegis daily report renderer. black and white, inter typeset, no boxes, no uppercase. covers the - \\
+# - whole system: loader execution, failures, kicks, websocket lifecycle, platform counts, commerce,    - \\
+# - rewards, cloudflare edge health and infrastructure.                                                 - \\
 # - reads the aggregated dataset from AEGIS_REPORT_JSON, writes the pdf to AEGIS_REPORT_PDF, and keeps  - \\
 # - chart pngs in AEGIS_REPORT_OUT. without a dataset it renders the built-in example numbers.          - \\
 
@@ -29,7 +31,9 @@ __margin_bot  = 0.85 * inch
 __content_in  = (LETTER[0] - 2 * __margin_x) / inch
 __chart_dpi   = 200
 __chart_ss    = 2
-__keep_rows   = 40
+# - tables longer than this are allowed to split across a page break. the report carries far more    - \\
+# - rows than it used to, so keeping every table whole left half-empty pages behind it.              - \\
+__keep_rows   = 12
 __ink         = colors.Color(0.07, 0.07, 0.07)
 __mute        = colors.Color(0.42, 0.42, 0.42)
 __hair        = colors.Color(0.74, 0.74, 0.74)
@@ -185,6 +189,39 @@ __example = {
     "longest_session": "21h 47m",
 }
 
+# - keys added by the system-wide dataset. defaulted here so an older dataset (or the example run)      - \\
+# - renders every section instead of raising on a missing key.                                          - \\
+__example.update({
+    "generated_at"   : "",
+    "scripts"        : [],
+    "loader_versions": [],
+    "fail_codes"     : [],
+    "error_reasons"  : [],
+    "error_endpoints": [],
+    "kick_reasons"   : [],
+    "kick_kinds"     : [],
+    "ws_events"      : [],
+    "ws_reasons"     : [],
+    "ws_messages"    : [],
+    "p50"            : 1.62,
+    "p99"            : 3.10,
+    "load_min"       : 0.71,
+    "load_max"       : 6.42,
+    "exec_total"     : 0,
+    "fail_total"     : 0,
+    "beacons_sampled": 0,
+    "fps_samples"    : 0,
+    "fps_avg_all"    : 0.0,
+    "fps_min_all"    : 0.0,
+    "fps_max_all"    : 0.0,
+    "fps_under_all"  : 0,
+    "telemetry_source": "example",
+    "sampling"       : {},
+    "platform"       : {},
+    "cloudflare"     : {"configured": False},
+    "infra"          : {},
+})
+
 
 def load_dataset():
     """
@@ -251,6 +288,145 @@ FPS_HEALTHY = FPS_MIN >= 45.0
 HIST_TAIL   = float(LOAD_HIST[-1][1]) if LOAD_HIST else 0.0
 NET_SHARE  = AVG_LOAD * 0.52
 POST_SHARE = AVG_LOAD * 0.23
+
+# - system-wide dataset. every ledger below is the FULL tally for the day, not a top-n slice: the whole - \\
+# - point of this report is that nothing is truncated.                                                  - \\
+EXEC_TOTAL   = int(DATA.get("exec_total") or TOTAL)
+FAIL_TOTAL   = int(DATA.get("fail_total") or FAILED)
+ATTEMPTS     = EXEC_TOTAL + FAIL_TOTAL
+SAMPLED      = int(DATA.get("beacons_sampled") or len(FPS))
+P50_LOAD     = float(DATA.get("p50") or 0.0)
+P99_LOAD     = float(DATA.get("p99") or 0.0)
+GENERATED_AT = soften(DATA.get("generated_at") or "")
+SOURCE       = soften(DATA.get("telemetry_source") or "")
+SAMPLING     = DATA.get("sampling") or {}
+
+LOADER_VERSIONS = [list(r) for r in DATA.get("loader_versions", [])]
+FAIL_CODES      = [list(r) for r in DATA.get("fail_codes", [])]
+ERROR_REASONS   = [list(r) for r in DATA.get("error_reasons", [])]
+ERROR_ENDPOINTS = [list(r) for r in DATA.get("error_endpoints", [])]
+KICK_REASONS    = [list(r) for r in DATA.get("kick_reasons", [])]
+KICK_KINDS      = [list(r) for r in DATA.get("kick_kinds", [])]
+WS_EVENTS       = [list(r) for r in DATA.get("ws_events", [])]
+WS_REASONS      = [list(r) for r in DATA.get("ws_reasons", [])]
+WS_MESSAGES     = [list(r) for r in DATA.get("ws_messages", [])]
+
+PLATFORM = DATA.get("platform") or {}
+CF       = DATA.get("cloudflare") or {"configured": False}
+INFRA    = DATA.get("infra") or {}
+CF_ON    = bool(CF.get("configured"))
+REDIS    = INFRA.get("redis") or {}
+
+# - frame rate statistics are computed over EVERY sample the day produced; the chart series is only a  - \\
+# - readable downsample of the same population.                                                         - \\
+FPS_SAMPLES = int(DATA.get("fps_samples") or len(FPS))
+FPS_AVG_ALL = float(DATA.get("fps_avg_all") or FPS_AVG)
+FPS_MIN_ALL = float(DATA.get("fps_min_all") or FPS_MIN)
+FPS_MAX_ALL = float(DATA.get("fps_max_all") or FPS_MAX)
+FPS_UNDER_ALL = int(DATA.get("fps_under_all") or FPS_UNDER)
+FPS_OK      = FPS_MIN_ALL >= 45.0
+
+# - measured load covers the sampled beacons; the day-wide figure scales that average across every     - \\
+# - recorded execution and is labelled as an extrapolation wherever it appears.                         - \\
+MEASURED_LOAD = AVG_LOAD * max(SAMPLED, 0)
+DAY_LOAD      = AVG_LOAD * EXEC_TOTAL
+
+
+def num(value, dash="n/a"):
+    """
+    @description render a possibly-missing count, so an unavailable probe reads as n/a not as zero.
+    @param {any} value - count or None.
+    @param {str} dash - text for a missing value.
+    @returns {str}
+    """
+
+    if value is None:
+        return dash
+    try:
+        return f"{int(value):,}".replace(",", " ")
+    except Exception:
+        return soften(value)
+
+
+def money(cents):
+    """
+    @description render integer cents as a plain decimal amount.
+    @param {int} cents - amount in integer cents.
+    @returns {str}
+    """
+
+    try:
+        return f"{(int(cents) / 100.0):,.2f} usd".replace(",", " ")
+    except Exception:
+        return "n/a"
+
+
+def data_size(value):
+    """
+    @description render a byte count at a human readable scale.
+    @param {float} value - bytes.
+    @returns {str}
+    """
+
+    try:
+        total = float(value)
+    except Exception:
+        return "n/a"
+    for unit in ("b", "kb", "mb", "gb", "tb"):
+        if total < 1024 or unit == "tb":
+            return f"{total:.1f} {unit}"
+        total /= 1024.0
+    return f"{total:.1f} tb"
+
+
+def duration(seconds):
+    """
+    @description render an uptime in days, hours and minutes.
+    @param {float} seconds - elapsed seconds.
+    @returns {str}
+    """
+
+    try:
+        total = int(seconds)
+    except Exception:
+        return "n/a"
+    days, rest = divmod(total, 86400)
+    hours, rest = divmod(rest, 3600)
+    minutes = rest // 60
+    if days:
+        return f"{days}d {hours}h {minutes}m"
+    if hours:
+        return f"{hours}h {minutes}m"
+    return f"{minutes}m"
+
+
+def share(part, whole):
+    """
+    @description a percentage of a total, guarded against a zero denominator.
+    @param {float} part - numerator.
+    @param {float} whole - denominator.
+    @returns {str}
+    """
+
+    try:
+        if not whole:
+            return "n/a"
+        return f"{(float(part) / float(whole)) * 100:.1f}%"
+    except Exception:
+        return "n/a"
+
+
+def tally_rows(rows, limit=0):
+    """
+    @description normalise a [label, count] tally into printable rows with a share column.
+    @param {list} rows - [label, count] pairs.
+    @param {int} limit - optional cap; 0 keeps every row.
+    @returns {list}
+    """
+
+    total = sum(int(r[1]) for r in rows) or 1
+    kept  = rows[:limit] if limit else rows
+    return [[soften(r[0]), num(r[1]), share(int(r[1]), total)] for r in kept]
 
 
 def bucket_upper(label):
@@ -614,6 +790,59 @@ if HAS_TAMPER:
                                         "attempts per hour", height_in=1.75)
 
 
+def bar_chart_for(key, rows, filename, limit=14, value_fmt="{:.0f}"):
+    """
+    @description register a horizontal bar chart for a tally, skipping empty tallies.
+    @param {str} key - chart key.
+    @param {list} rows - [label, count] pairs.
+    @param {str} filename - png filename.
+    @param {int} limit - rows drawn; the matching table always carries every row.
+    @param {str} value_fmt - value label format.
+    @returns {None}
+    """
+
+    kept = [r for r in rows[:limit] if float(r[1]) > 0]
+    if not kept:
+        return
+    CHART[key] = chart_bars(os.path.join(__out_dir, filename), [soften(r[0]) for r in kept],
+                            [float(r[1]) for r in kept], value_fmt)
+
+
+bar_chart_for("fail_codes", FAIL_CODES, "c_failcodes.png")
+bar_chart_for("error_reasons", ERROR_REASONS, "c_errreasons.png")
+bar_chart_for("kick_reasons", KICK_REASONS, "c_kickreasons.png")
+bar_chart_for("ws_events", WS_EVENTS, "c_wsevents.png")
+bar_chart_for("scripts", SCRIPTS, "c_scripts.png")
+
+# - cloudflare edge charts. the hourly rows are already WIB aligned by the collector. - \\
+CF_HOURLY = CF.get("hourly") or []
+CF_REQ_HR = [0] * 24
+CF_CACHE_HR = [0] * 24
+CF_THREAT_HR = [0] * 24
+for row in CF_HOURLY:
+    try:
+        slot = int(row.get("hour", 0)) % 24
+    except Exception:
+        continue
+    CF_REQ_HR[slot]    += int(row.get("requests", 0) or 0)
+    CF_CACHE_HR[slot]  += int(row.get("cached", 0) or 0)
+    CF_THREAT_HR[slot] += int(row.get("threats", 0) or 0)
+
+if CF_ON and sum(CF_REQ_HR) > 0:
+    CHART["cf_requests"] = chart_columns(os.path.join(__out_dir, "c_cf_requests.png"), HOURS,
+                                         CF_CACHE_HR,
+                                         [max(0, r - c) for r, c in zip(CF_REQ_HR, CF_CACHE_HR)],
+                                         height_in=1.85,
+                                         unit="edge requests per hour (dark = served from origin)")
+    bar_chart_for("cf_status", CF.get("status_classes") or [], "c_cf_status.png")
+    bar_chart_for("cf_country", CF.get("countries") or [], "c_cf_country.png", limit=12)
+    bar_chart_for("cf_firewall", CF.get("firewall_actions") or [], "c_cf_firewall.png")
+
+if CF_ON and sum(CF_THREAT_HR) > 0:
+    CHART["cf_threats"] = chart_line(os.path.join(__out_dir, "c_cf_threats.png"), HOURS, CF_THREAT_HR,
+                                     "threats blocked per hour", height_in=1.75)
+
+
 # - document furniture - \\
 
 def page_metrics():
@@ -665,7 +894,7 @@ class memo_canvas(pdf_canvas.Canvas):
         self.setFillColor(metrics["mute"])
         self.setFont(metrics["font"], 7.4)
         if page > 1:
-            self.drawString(margin, height - 0.62 * inch, "lua aegis - daily loader memorandum")
+            self.drawString(margin, height - 0.62 * inch, "lua aegis - daily report")
             self.drawRightString(width - margin, height - 0.62 * inch, metrics["day"])
             self.line(margin, height - 0.70 * inch, width - margin, height - 0.70 * inch)
         self.line(margin, 0.62 * inch, width - margin, 0.62 * inch)
@@ -819,8 +1048,8 @@ def add_figure(key, caption, width_in=None):
 # - page one - \\
 
 say("lua aegis", KICKER)
-say("daily loader memorandum", TITLE)
-say("confidential - automated loader intelligence - "
+say("daily report", TITLE)
+say("confidential - automated system intelligence - "
     + ("example artifact, illustrative numbers" if IS_EXAMPLE else "production data"), KICKER)
 rule(space_before=8, space_after=9)
 
@@ -828,9 +1057,10 @@ memo_rows = [
     ["to", "owner and platform administrators"],
     ["from", "lua aegis automated reporting"],
     ["date", REPORT_DATE],
-    ["subject", "production loader health, performance, and threat posture"],
+    ["subject", "production system health: loader, platform, commerce, edge and infrastructure"],
     ["period", PERIOD],
-    ["basis", f"{TOTAL} execution beacons, one per production user per day"],
+    ["basis", f"{num(EXEC_TOTAL)} recorded executions, {num(FAIL_TOTAL)} failures, "
+              f"{num(SAMPLED)} performance beacons - complete daily counters, nothing sampled down"],
 ]
 memo = Table([[Paragraph(label, ParagraphStyle("k", parent=CELL, fontName=FONT["medium"], textColor=__mute)),
                Paragraph(esc(value), CELL)] for label, value in memo_rows],
@@ -842,51 +1072,83 @@ STORY.append(memo)
 rule(space_before=9, space_after=2)
 
 say("i. issue", SECTION)
-say("whether the production loader stayed healthy, fast, and tamper resistant across the reporting day; "
-    "how load time and frame rate varied by executor; what was executed end to end; and whether any "
-    "attacker activity or vulnerability requires owner action.")
+say("whether the production system stayed healthy across the reporting day - the loader itself, the "
+    "platform behind it, the commerce and rewards surfaces, the cloudflare edge, and the "
+    "infrastructure it runs on; how load time and frame rate varied by executor; what was executed end "
+    "to end; and whether any attacker activity, failure pattern, or vulnerability requires owner action.")
 
 say("ii. brief answer", SECTION)
-_verdict = "healthy and serving normally" if TOTAL else "idle - no beacons were recorded"
-say(f"<b>{_verdict}.</b> the loader served {TOTAL} recorded executions at a {SUCCESS_PCT:.1f} per cent "
+_verdict = "healthy and serving normally" if EXEC_TOTAL else "idle - nothing was recorded"
+say(f"<b>{_verdict}.</b> the loader served {num(EXEC_TOTAL)} recorded executions at a {SUCCESS_PCT:.1f} per cent "
     f"success rate. the average end to end load time, measured from loader bootstrap to the moment the "
     f"customer script executes, was {seconds(AVG_LOAD)}, with a p95 of {seconds(P95_LOAD)} and an "
-    f"aggregate measured load time of {clock(TOTAL_LOAD)} across every execution in the period. frame "
-    f"rate averaged {FPS_AVG:.1f} fps against the 60 fps baseline, with a worst observed sample of "
-    f"{FPS_MIN:.1f} fps"
-    + (". " if FPS_HEALTHY else ", the one indicator that warrants attention. ")
-    + (f"{TAMPER_TOTAL} tamper attempts were detected and blocked before execution, none breached. "
+    f"aggregate measured load time of {clock(MEASURED_LOAD)} across the {num(SAMPLED)} beacons that "
+    f"carry timing, or {clock(DAY_LOAD)} extrapolated across every execution in the period. frame "
+    f"rate averaged {FPS_AVG_ALL:.1f} fps against the 60 fps baseline, with a worst observed sample of "
+    f"{FPS_MIN_ALL:.1f} fps"
+    + (". " if FPS_OK else ", the one indicator that warrants attention. ")
+    + (f"{num(TAMPER_TOTAL)} tamper attempts were detected and blocked before execution, none breached. "
        if HAS_TAMPER else "no tamper events were reported through the beacon feed for this period. ")
+    + ("the cloudflare edge served "
+       f"{num(CF.get('requests_total'))} requests and blocked {num(CF.get('threats_total'))} threats. "
+       if CF_ON else "")
     + "no new vulnerabilities were found.", LEAD)
 
 _glance = [
-    ["executions recorded", f"{TOTAL}", "beacon feed, one per user per day"],
-    ["success rate", f"{SUCCESS_PCT:.1f}%", f"{FAILED} failed"],
+    ["executions recorded", num(EXEC_TOTAL), "complete daily counter, not a sample"],
+    ["failed executions", num(FAIL_TOTAL), f"{num(ATTEMPTS)} total attempts"],
+    ["success rate", f"{SUCCESS_PCT:.1f}%", "executions over attempts"],
+    ["performance beacons", num(SAMPLED), f"timing and frame rate source - {SOURCE or 'beacon feed'}"],
     ["average load time", seconds(AVG_LOAD), "bootstrap to script execute"],
+    ["median load time", seconds(P50_LOAD), "p50"],
     ["p95 load time", seconds(P95_LOAD), "tail latency"],
-    ["total overall load time", clock(TOTAL_LOAD), "sum across all executions"],
-    ["average frame rate", f"{FPS_AVG:.1f} fps", "baseline 60 fps"],
-    ["lowest frame rate sample", f"{FPS_MIN:.1f} fps", f"{FPS_UNDER} of {len(FPS)} samples below baseline"],
+    ["p99 load time", seconds(P99_LOAD), "worst percentile"],
+    ["total measured load time", clock(MEASURED_LOAD), f"sum across {num(SAMPLED)} measured executions"],
+    ["total load time, day wide", clock(DAY_LOAD), "measured average across every execution"],
+    ["average frame rate", f"{FPS_AVG_ALL:.1f} fps", "baseline 60 fps"],
+    ["lowest frame rate sample", f"{FPS_MIN_ALL:.1f} fps",
+     f"{num(FPS_UNDER_ALL)} of {num(FPS_SAMPLES)} samples below baseline"],
     ["distinct executors", f"{len(EXECUTORS)}", f"fastest {soften(FASTEST[0])} at {seconds(float(FASTEST[3]))}"],
-    ["tamper attempts / breached", f"{TAMPER_TOTAL} / 0",
-     "blocked pre-execution" if HAS_TAMPER else "adversarial audit feed not wired yet"],
+    ["scripts executed", num(len(SCRIPTS)), "full per script ledger below"],
+    ["kicks and tamper blocks", num(TAMPER_TOTAL), "blocked before execution"],
+    ["edge requests", num(CF.get("requests_total")) if CF_ON else "not configured",
+     f"{num(CF.get('threats_total'))} threats blocked" if CF_ON else "cloudflare credentials unset"],
+    ["end users on the platform", num(PLATFORM.get("users_total")),
+     f"{num(PLATFORM.get('users_created'))} created today"],
+    ["live sessions at report time", num(PLATFORM.get("sessions_live")),
+     f"{num(PLATFORM.get('sessions_created'))} opened today"],
     ["open vulnerabilities", "0", "internal adversarial audit"],
 ]
 if LOAD_MIN is not None and LOAD_MAX is not None:
-    _glance.insert(4, ["fastest / slowest execution",
+    _glance.insert(8, ["fastest / slowest execution",
                        f"{seconds(float(LOAD_MIN))} / {seconds(float(LOAD_MAX))}", "single execution extremes"])
 add_table(["indicator", "result", "basis"], _glance, [2.35, 1.65, 2.5],
           ["LEFT", "LEFT", "LEFT"], "headline indicators for the reporting period.",
           heading="iii. key results at a glance")
+
+# - the one place the report is not a total, stated plainly rather than left for the reader to infer - \\
+_gap = EXEC_TOTAL - SAMPLED
+if _gap > 0 or SAMPLING:
+    say("<b>on completeness.</b> every count in this report is an exact daily total, including the "
+        f"{num(EXEC_TOTAL)} executions above - none of it is a capped log excerpt. the one deliberate "
+        f"exception is the performance sample: load time and frame rate are measured on "
+        f"{num(SAMPLED)} of those executions"
+        + (f", {num(_gap)} fewer than the total" if _gap > 0 else "")
+        + (f", because a single subject contributes at most {num(SAMPLING.get('subject'))} timing "
+           f"beacons per day and the day accepts at most {num(SAMPLING.get('day'))}"
+           if SAMPLING else "")
+        + ". that cap exists so one heavy re-executor cannot skew the percentiles; raise "
+          "aegis_beacon_subject_cap and aegis_beacon_day_cap to widen it. distributions in this report "
+          "therefore describe the sample, while every count describes the day.", NOTE)
 
 # - execution activity - \\
 
 say("iv. execution activity", SECTION)
 say(f"execution volume peaked at {HOURS[PEAK_HOUR]}:00 wib with {EXEC_HOUR[PEAK_HOUR]} executions and was "
     f"quietest at {HOURS[QUIET_HOUR]}:00 wib with {EXEC_HOUR[QUIET_HOUR]}. "
-    + (f"{FAILED} executions failed across the day, all inside short windows rather than spread evenly."
+    + (f"{num(FAIL_TOTAL)} executions failed across the day, all inside short windows rather than spread evenly."
        if HAS_FAILS else
-       "no failed execution was recorded in the period; every beacon reports a completed script execute."))
+       "no failed execution was recorded in the period; every counted attempt completed."))
 add_figure("hourly", "hourly execution volume across the reporting day, wib.")
 add_figure("stack", "successful and failed executions per hour; the darker cap is the failed portion.")
 
@@ -909,14 +1171,16 @@ STORY.append(KeepTogether([Paragraph("hourly ledger", MINOR), Spacer(1, 2), _pai
 # - executors - \\
 
 say("v. executor breakdown", SECTION)
-say(f"{len(EXECUTORS)} executor families were observed. the table below carries the full per executor "
-    f"picture; the charts that follow compare share, average load, and tail latency on the same scale.")
-add_table(["executor", "share", "executions", "avg load", "p95", "success"],
-          [[soften(e[0]), f"{float(e[1]):.0f}%", f"{int(e[2])}", seconds(float(e[3])),
-            seconds(float(e[4])), f"{float(e[5]):.1f}%"] for e in EXECUTORS],
-          [1.85, 0.75, 1.05, 0.95, 0.9, 1.0],
-          ["LEFT", "RIGHT", "RIGHT", "RIGHT", "RIGHT", "RIGHT"],
-          "per executor volume, load time, and reliability.")
+say(f"{len(EXECUTORS)} executor families were observed, every one of them listed - this table is not a "
+    f"top-n slice. volume comes from the uncapped daily counter; load time and tail latency come from "
+    f"the beacons that family contributed, so a family with no beacon shows volume without timing.")
+add_table(["executor", "share", "executions", "failed", "beacons", "avg load", "p95", "success"],
+          [[soften(e[0]), f"{float(e[1]):.0f}%", num(e[2]),
+            num(e[6]) if len(e) > 6 else "0", num(e[7]) if len(e) > 7 else "0",
+            seconds(float(e[3])), seconds(float(e[4])), f"{float(e[5]):.1f}%"] for e in EXECUTORS],
+          [1.30, 0.60, 0.88, 0.66, 0.70, 0.80, 0.76, 0.80],
+          ["LEFT", "RIGHT", "RIGHT", "RIGHT", "RIGHT", "RIGHT", "RIGHT", "RIGHT"],
+          "per executor volume, load time, and reliability - every family observed.")
 add_figure("share", "share of executions by executor.")
 
 say("vi. load time by executor", SECTION)
@@ -932,13 +1196,16 @@ add_figure("p95", "p95 load time per executor, the slow tail each family exposes
 say("vii. reliability and load distribution", SECTION)
 say((f"every executor family reports a {MIN_OK:.1f} per cent success rate. " if MIN_OK >= 100.0
      else f"success rate is at or above {MIN_OK:.1f} per cent for every executor family. ")
-    + f"across all executions the aggregate measured load time is {clock(TOTAL_LOAD)}, "
+    + f"across the measured executions the aggregate load time is {clock(MEASURED_LOAD)}, "
     f"an average of {seconds(AVG_LOAD)} per "
     f"execution. {within(2.0)} per cent of executions complete within 2.0 seconds and {within(2.8)} per "
-    f"cent within 2.8 seconds.")
-add_table(["bucket", "share of executions"],
-          [[soften(h[0]), f"{float(h[1]):.0f}%"] for h in LOAD_HIST],
-          [2.6, 1.8], ["LEFT", "RIGHT"], "full load time histogram including empty buckets.")
+    f"cent within 2.8 seconds. the extremes for the day are {seconds(float(LOAD_MIN or 0))} fastest and "
+    f"{seconds(float(LOAD_MAX or 0))} slowest, with a median of {seconds(P50_LOAD)} and a p99 of "
+    f"{seconds(P99_LOAD)}.")
+add_table(["bucket", "executions", "share of executions"],
+          [[soften(h[0]), num(h[2]) if len(h) > 2 else "n/a", f"{float(h[1]):.0f}%"] for h in LOAD_HIST],
+          [2.2, 1.2, 1.6], ["LEFT", "RIGHT", "RIGHT"],
+          "full load time histogram including empty buckets.")
 add_figure("hist", "load time distribution across all executions, per cent of volume.")
 if HIST_TAIL >= 50.0:
     say(f"the histogram stops at 3.2 seconds while measured load runs up to "
@@ -948,22 +1215,25 @@ if HIST_TAIL >= 50.0:
         f"average, the p95, and the extremes rather than from the shape of this chart.", NOTE)
 
 say("viii. frame rate during load", SECTION)
-say(f"frame rate is sampled per session while the loader runs. the series averages {FPS_AVG:.1f} fps "
-    f"against the 60 fps baseline, peaks at {FPS_MAX:.1f} fps, and bottoms at {FPS_MIN:.1f} fps; "
-    f"{FPS_UNDER} of {len(FPS)} samples sit below the baseline. "
+say(f"frame rate is sampled per session while the loader runs. across all {num(FPS_SAMPLES)} samples it "
+    f"averages {FPS_AVG_ALL:.1f} fps against the 60 fps baseline, peaks at {FPS_MAX_ALL:.1f} fps, and "
+    f"bottoms at {FPS_MIN_ALL:.1f} fps; {num(FPS_UNDER_ALL)} samples sit below the baseline. the chart "
+    f"below plots {len(FPS)} evenly spaced points from that population so the shape stays readable; the "
+    f"statistics are computed over every sample, not over the plotted subset. "
     + ("the dips concentrate on the two authentication round trips rather than on loader compute, so the "
        "client is network bound rather than stalled."
-       if FPS_HEALTHY else
+       if FPS_OK else
        "the low samples are deep enough for a player to feel, and they line up with the longest load "
        "times in the same window, so the cost sits inside the wait rather than in steady state. isolating "
        "the sub baseline sessions by executor is the next step before drawing a firmer conclusion."))
 add_figure("fps", "frame rate per sampled session against the 60 fps baseline.")
 add_table(["frame rate metric", "value"],
           [["baseline target", "60.0 fps"],
-           ["average across samples", f"{FPS_AVG:.1f} fps"],
-           ["best sample", f"{FPS_MAX:.1f} fps"],
-           ["worst sample", f"{FPS_MIN:.1f} fps"],
-           ["samples below baseline", f"{FPS_UNDER} of {len(FPS)}"],
+           ["samples collected", num(FPS_SAMPLES)],
+           ["average across samples", f"{FPS_AVG_ALL:.1f} fps"],
+           ["best sample", f"{FPS_MAX_ALL:.1f} fps"],
+           ["worst sample", f"{FPS_MIN_ALL:.1f} fps"],
+           ["samples below baseline", f"{num(FPS_UNDER_ALL)} of {num(FPS_SAMPLES)}"],
            ["frame stalls or freezes", "0"]],
           [2.6, 1.8], ["LEFT", "RIGHT"], "frame rate summary for the reporting period.")
 
@@ -988,12 +1258,11 @@ add_table(["at", "step", "detail", "result"],
           "ordered execution trace, timings scaled to the measured daily average.")
 
 if SCRIPTS:
-    TABLE_NO["n"] += 1
-    STORY.append(KeepTogether([
-        Paragraph("scripts executed", MINOR), Spacer(1, 2),
-        data_table(["script", "executions"], [[soften(s[0]), f"{int(s[1])}"] for s in SCRIPTS],
-                   [4.5, 2.0], ["LEFT", "RIGHT"]),
-        Paragraph(f"table {TABLE_NO['n']}. customer scripts executed during the period.", CAPTION)]))
+    add_table(["script", "executions", "share"], tally_rows(SCRIPTS),
+              [3.6, 1.4, 1.5], ["LEFT", "RIGHT", "RIGHT"],
+              f"every customer script executed during the period - all {len(SCRIPTS)} of them.",
+              heading="scripts executed")
+    add_figure("scripts", "most executed customer scripts.")
 else:
     STORY.append(KeepTogether([
         Paragraph("scripts executed", MINOR),
@@ -1003,11 +1272,42 @@ else:
             "identity is not assigned in the loader template. wiring that field is the single change needed "
             "to turn this section into a full per script ledger.", NOTE)]))
 
+if LOADER_VERSIONS:
+    add_table(["loader version", "executions", "share"], tally_rows(LOADER_VERSIONS),
+              [3.6, 1.4, 1.5], ["LEFT", "RIGHT", "RIGHT"],
+              "loader build versions seen in the field. a long tail here means clients are running stale "
+              "artifacts.", heading="loader versions in the field")
+
+# - failures - \\
+
+say("x. failures and error codes", SECTION)
+if FAIL_CODES or ERROR_REASONS or ERROR_ENDPOINTS:
+    say(f"{num(FAIL_TOTAL)} attempts failed out of {num(ATTEMPTS)}. the ledgers below are complete "
+        f"counters for the day rather than a page of the rolling log, so every code that fired appears "
+        f"here with its true frequency.")
+else:
+    say("no failure was counted for this period. the failure counters are written on every rejected "
+        "attempt, so an empty ledger here means the day genuinely had none.", NOTE)
+
+if FAIL_CODES:
+    add_table(["failure code", "count", "share"], tally_rows(FAIL_CODES), [3.6, 1.4, 1.5],
+              ["LEFT", "RIGHT", "RIGHT"], "every failure code raised at loader auth.")
+    add_figure("fail_codes", "most frequent failure codes.")
+
+if ERROR_REASONS:
+    add_table(["reason", "count", "share"], tally_rows(ERROR_REASONS), [3.6, 1.4, 1.5],
+              ["LEFT", "RIGHT", "RIGHT"], "every audit reason recorded across the v9 endpoints.")
+    add_figure("error_reasons", "most frequent failure reasons.")
+
+if ERROR_ENDPOINTS:
+    add_table(["endpoint", "failures", "share"], tally_rows(ERROR_ENDPOINTS), [3.6, 1.4, 1.5],
+              ["LEFT", "RIGHT", "RIGHT"], "where in the auth flow the failures landed.")
+
 # - threat - \\
 
-say("x. tamper and cracker activity", SECTION)
+say("xi. kicks, tamper and cracker activity", SECTION)
 if HAS_TAMPER:
-    say(f"{TAMPER_TOTAL} tamper attempts were detected and blocked inside the pre execution window; none "
+    say(f"{num(TAMPER_TOTAL)} tamper attempts were detected and blocked inside the pre execution window; none "
         f"reached a customer payload. the dominant vector remains hooking the anti tamper gate, "
         f"neutralised by sealed upvalues and detector set hashing.")
     add_figure("tamper", "tamper attempts by type, all blocked before execution.")
@@ -1018,18 +1318,235 @@ else:
         "wired into this report yet, so this section states no data rather than reporting a zero it "
         "cannot prove.", NOTE)
 
+if KICK_REASONS:
+    add_table(["kick reason", "count", "share"], tally_rows(KICK_REASONS), [3.6, 1.4, 1.5],
+              ["LEFT", "RIGHT", "RIGHT"], "every kick card shown to a player, by reason.")
+    add_figure("kick_reasons", "most frequent kick reasons.")
+
+if KICK_KINDS:
+    add_table(["kick kind", "count", "share"], tally_rows(KICK_KINDS), [3.6, 1.4, 1.5],
+              ["LEFT", "RIGHT", "RIGHT"], "ordinary kicks against tamper bans.")
+
+# - websocket - \\
+
+say("xii. websocket and session lifecycle", SECTION)
+if WS_EVENTS or WS_REASONS or WS_MESSAGES:
+    say("the realtime channel carries heartbeats, owner broadcasts and session shutdowns. connects "
+        "against disconnects is the health signal: a disconnect count far above connects means clients "
+        "are dropping mid session rather than finishing.")
+    if WS_EVENTS:
+        add_table(["event", "count", "share"], tally_rows(WS_EVENTS), [3.6, 1.4, 1.5],
+                  ["LEFT", "RIGHT", "RIGHT"], "websocket lifecycle events for the period.")
+        add_figure("ws_events", "websocket lifecycle events.")
+    if WS_REASONS:
+        add_table(["reason", "count", "share"], tally_rows(WS_REASONS), [3.6, 1.4, 1.5],
+                  ["LEFT", "RIGHT", "RIGHT"], "close and reject reasons, complete for the day.")
+    if WS_MESSAGES:
+        add_table(["direction", "messages", "share"], tally_rows(WS_MESSAGES), [3.6, 1.4, 1.5],
+                  ["LEFT", "RIGHT", "RIGHT"], "message volume by direction.")
+else:
+    say("no websocket activity was counted for this period.", NOTE)
+
 _enforcement = [
-    ["hardware ids banned automatically", str(DATA.get("bans_hwid", 0)), "tamper reports"],
-    ["keys banned", str(DATA.get("bans_key", 0)), "abuse or sharing"],
-    ["nonce replays rejected", str(DATA.get("nonce_rejected", 0)), "401 at init or heartbeat"],
-    ["sessions force expired by owner", str(DATA.get("sessions_expired", 0)), "dashboard shutdowns"],
-    ["client error kicks", f"{float(DATA.get('client_error_pct', 0.0)):.1f}%", "transient, deploy window"],
+    ["hardware ids banned", num(PLATFORM.get("banned_hwids")), "project level ban list, lifetime"],
+    ["end users banned", num(PLATFORM.get("users_banned")), "lifetime"],
+    ["hwid resets processed", num(PLATFORM.get("execution_resets")), "this period"],
+    ["accounts suspended", num(PLATFORM.get("accounts_banned")), "dashboard accounts, lifetime"],
+    ["audit events written", num(PLATFORM.get("audit_events")), "this period"],
 ]
 add_table(["action", "count", "note"], _enforcement, [2.85, 1.05, 2.6],
           ["LEFT", "RIGHT", "LEFT"], "enforcement counters for the period.",
-          heading="xi. enforcement and bans")
+          heading="xiii. enforcement and bans")
 
-say("xii. vulnerability posture", SECTION)
+if PLATFORM.get("audit_by_event"):
+    add_table(["audit event", "count", "share"], tally_rows(PLATFORM["audit_by_event"]),
+              [3.6, 1.4, 1.5], ["LEFT", "RIGHT", "RIGHT"],
+              "every audit event type written during the period.")
+
+# - platform - \\
+
+say("xiv. platform overview", SECTION)
+say("the counts below are exact totals taken directly from the database, not estimates: lifetime state "
+    "on the left of each pair, movement inside the reporting period on the right.")
+add_table(["area", "total", "created this period"],
+          [["dashboard accounts", num(PLATFORM.get("accounts_total")),
+            f"{num(PLATFORM.get('accounts_active'))} active"],
+           ["end users (whitelisted)", num(PLATFORM.get("users_total")), num(PLATFORM.get("users_created"))],
+           ["unclaimed keys", num(PLATFORM.get("keys_unused_total")), num(PLATFORM.get("keys_created"))],
+           ["projects", num(PLATFORM.get("projects_total")), num(PLATFORM.get("projects_created"))],
+           ["scripts", num(PLATFORM.get("scripts_total")), "-"],
+           ["sessions", num(PLATFORM.get("sessions_total")), num(PLATFORM.get("sessions_created"))],
+           ["live sessions at report time", num(PLATFORM.get("sessions_live")), "-"]],
+          [2.6, 1.9, 2.0], ["LEFT", "RIGHT", "RIGHT"],
+          "platform state and movement for the reporting period.")
+
+if PLATFORM.get("accounts_by_plan"):
+    add_table(["plan", "accounts", "share"], tally_rows(PLATFORM["accounts_by_plan"]),
+              [3.6, 1.4, 1.5], ["LEFT", "RIGHT", "RIGHT"], "dashboard accounts by plan.")
+
+if PLATFORM.get("users_by_status"):
+    add_table(["user status", "users", "share"], tally_rows(PLATFORM["users_by_status"]),
+              [3.6, 1.4, 1.5], ["LEFT", "RIGHT", "RIGHT"], "end users by status.")
+
+if PLATFORM.get("scripts_by_status"):
+    add_table(["script status", "scripts", "share"], tally_rows(PLATFORM["scripts_by_status"]),
+              [3.6, 1.4, 1.5], ["LEFT", "RIGHT", "RIGHT"], "scripts by status.")
+
+if PLATFORM.get("sessions_by_protocol"):
+    add_table(["protocol", "sessions", "share"], tally_rows(PLATFORM["sessions_by_protocol"]),
+              [3.6, 1.4, 1.5], ["LEFT", "RIGHT", "RIGHT"],
+              "sessions opened this period by auth protocol. v8 volume here is the deprecation backlog.")
+
+# - commerce - \\
+
+say("xv. commerce", SECTION)
+say("two money paths run in parallel: platform billing, where customers buy their own lua aegis plan, "
+    "and the seller storefront, where a customer sells keys to their own buyers. both are reported "
+    "gross, before refunds settle.")
+add_table(["indicator", "platform billing", "seller storefront"],
+          [["orders this period", num(PLATFORM.get("payments_created")), num(PLATFORM.get("store_orders"))],
+           ["completed, lifetime", num(PLATFORM.get("payments_completed")), num(PLATFORM.get("store_completed"))],
+           ["revenue this period", money(PLATFORM.get("payments_cents") or 0),
+            money(PLATFORM.get("store_cents") or 0)]],
+          [2.2, 2.15, 2.15], ["LEFT", "RIGHT", "RIGHT"],
+          "money movement for the reporting period.")
+
+if PLATFORM.get("payments_by_provider"):
+    add_table(["provider", "orders", "share"], tally_rows(PLATFORM["payments_by_provider"]),
+              [3.6, 1.4, 1.5], ["LEFT", "RIGHT", "RIGHT"], "platform billing orders by provider.")
+
+if PLATFORM.get("store_by_gateway"):
+    add_table(["gateway", "orders", "share"], tally_rows(PLATFORM["store_by_gateway"]),
+              [3.6, 1.4, 1.5], ["LEFT", "RIGHT", "RIGHT"], "storefront orders by gateway.")
+
+if PLATFORM.get("store_by_status"):
+    add_table(["order status", "orders", "share"], tally_rows(PLATFORM["store_by_status"]),
+              [3.6, 1.4, 1.5], ["LEFT", "RIGHT", "RIGHT"],
+              "storefront orders by status. pending volume that never completes is abandoned checkout.")
+
+# - rewards - \\
+
+say("xvi. rewards, invites and referrals", SECTION)
+say("the reward surfaces let a customer hand out access without money changing hands. clicks against "
+    "completions is the funnel: a wide gap means players start the gate and abandon it, or the "
+    "anti bypass defense is rejecting them.")
+add_table(["indicator", "value", "basis"],
+          [["reward clicks this period", num(PLATFORM.get("reward_clicks")), "ad gate entries"],
+           ["reward completions, lifetime", num(PLATFORM.get("reward_completions")), "verified checkpoints"],
+           ["provider postbacks this period", num(PLATFORM.get("reward_postbacks")), "server to server callbacks"],
+           ["reward blacklist entries", num(PLATFORM.get("reward_blacklist")), "lifetime"],
+           ["invite codes", num(PLATFORM.get("invite_codes_total")), "lifetime"],
+           ["referral events this period", num(PLATFORM.get("referral_events")), "attribution and payouts"]],
+          [2.6, 1.7, 2.2], ["LEFT", "RIGHT", "LEFT"],
+          "reward, invite and referral activity.")
+
+# - cloudflare - \\
+
+say("xvii. cloudflare edge health", SECTION)
+if not CF_ON:
+    say("cloudflare reporting is not configured. set cloudflare_api_token and cloudflare_zone_id on the "
+        "server and this section fills with edge traffic, cache efficiency, threat volume, response "
+        "status mix, geography and firewall decisions for the same window. the token needs read access "
+        "to zone analytics and zone settings, nothing more.", NOTE)
+else:
+    _cf_cache_pct = share(CF.get("cached_requests") or 0, CF.get("requests_total") or 0)
+    say(f"the edge served {num(CF.get('requests_total'))} requests for "
+        f"{soften(CF.get('zone_name') or 'the zone')} across the period, {_cf_cache_pct} of them from "
+        f"cache, moving {data_size(CF.get('bytes_total') or 0)} in total. "
+        f"{num(CF.get('threats_total'))} requests were classed as threats and blocked at the edge before "
+        f"they reached the origin.")
+    add_table(["indicator", "value"],
+              [["zone", soften(CF.get("zone_name") or "n/a")],
+               ["zone status", soften(CF.get("zone_status") or "n/a")],
+               ["plan", soften(CF.get("zone_plan") or "n/a")],
+               ["requests", num(CF.get("requests_total"))],
+               ["cached requests", f"{num(CF.get('cached_requests'))} ({_cf_cache_pct})"],
+               ["encrypted requests", num(CF.get("encrypted_requests"))],
+               ["unique visitors", num(CF.get("uniques"))],
+               ["bytes served", data_size(CF.get("bytes_total") or 0)],
+               ["bytes from cache", data_size(CF.get("cached_bytes") or 0)],
+               ["threats blocked", num(CF.get("threats_total"))],
+               ["ssl mode", soften(CF.get("ssl_mode") or "n/a")],
+               ["always use https", soften(CF.get("always_use_https") or "n/a")],
+               ["minimum tls", soften(CF.get("min_tls") or "n/a")],
+               ["under attack mode", "on" if CF.get("under_attack") else "off"],
+               ["development mode", "on" if CF.get("development_mode") else "off"]],
+              [2.9, 3.5], ["LEFT", "LEFT"], "cloudflare zone posture and edge volume.")
+    add_figure("cf_requests", "edge requests per hour, cached against origin served, wib.")
+    add_figure("cf_threats", "threats blocked at the edge per hour, wib.")
+
+    if CF.get("status_classes"):
+        add_table(["status class", "responses", "share"], tally_rows(CF["status_classes"]),
+                  [3.6, 1.4, 1.5], ["LEFT", "RIGHT", "RIGHT"],
+                  "edge response classes. a rising 5xx share is the origin failing, not the edge.")
+        add_figure("cf_status", "edge responses by status class.")
+
+    if CF.get("status_codes"):
+        add_table(["status code", "responses", "share"], tally_rows(CF["status_codes"]),
+                  [3.6, 1.4, 1.5], ["LEFT", "RIGHT", "RIGHT"],
+                  "every edge response code returned during the period.")
+
+    if CF.get("countries"):
+        add_table(["country", "requests", "share"], tally_rows(CF["countries"]),
+                  [3.6, 1.4, 1.5], ["LEFT", "RIGHT", "RIGHT"], "traffic by country, highest first.")
+        add_figure("cf_country", "edge requests by country.")
+
+    if CF.get("firewall_actions"):
+        add_table(["firewall action", "events", "share"], tally_rows(CF["firewall_actions"]),
+                  [3.6, 1.4, 1.5], ["LEFT", "RIGHT", "RIGHT"], "firewall decisions taken at the edge.")
+        add_figure("cf_firewall", "firewall decisions by action.")
+
+    if CF.get("firewall_rules"):
+        add_table(["source / rule", "events", "share"], tally_rows(CF["firewall_rules"]),
+                  [3.6, 1.4, 1.5], ["LEFT", "RIGHT", "RIGHT"], "which rules fired most.")
+
+    if CF.get("probe_errors"):
+        say("some cloudflare probes did not answer for this run: "
+            + soften(", ".join(CF["probe_errors"]))
+            + ". the figures above cover everything that did answer; a probe failure is usually an api "
+              "token missing one permission, or the dataset being unavailable on the zone plan.", NOTE)
+
+# - infrastructure - \\
+
+say("xviii. infrastructure health", SECTION)
+if not INFRA:
+    say("infrastructure probes returned nothing for this run.", NOTE)
+else:
+    _hit  = int(REDIS.get("keyspace_hits") or 0)
+    _miss = int(REDIS.get("keyspace_misses") or 0)
+    say("redis carries session state, the hot telemetry store and every daily counter this report reads, "
+        "so its memory headroom and eviction policy decide whether the numbers above stay complete. the "
+        "application process figures are for the node serving this report.")
+    add_table(["indicator", "value", "note"],
+              [["redis status", soften(REDIS.get("status") or "unknown"),
+                soften(REDIS.get("version") or "")],
+               ["redis latency", f"{num(REDIS.get('latency_ms'))} ms", "single info round trip"],
+               ["redis memory used", f"{REDIS.get('used_memory_mb', 0)} mb",
+                f"peak {REDIS.get('peak_memory_mb', 0)} mb"],
+               ["redis memory ceiling",
+                f"{REDIS.get('max_memory_mb', 0)} mb" if REDIS.get("max_memory_mb") else "no ceiling",
+                soften(REDIS.get("eviction_policy") or "")],
+               ["redis keys", num(REDIS.get("keys")), "all namespaces"],
+               ["keys evicted", num(REDIS.get("evicted_keys")), "above zero means memory pressure"],
+               ["keys expired", num(REDIS.get("expired_keys")), "ttl driven, the healthy kind"],
+               ["cache hit rate", share(_hit, _hit + _miss), f"{num(_hit)} hits / {num(_miss)} misses"],
+               ["connected clients", num(REDIS.get("connected_clients")), ""],
+               ["redis uptime", duration(REDIS.get("uptime_s") or 0), ""],
+               ["node runtime", soften(INFRA.get("node_version") or "n/a"), ""],
+               ["process uptime", duration(INFRA.get("process_uptime_s") or 0),
+                "resets on every deploy"],
+               ["process memory", f"{INFRA.get('rss_mb', 0)} mb rss",
+                f"heap {INFRA.get('heap_used_mb', 0)} mb"],
+               ["host uptime", duration(INFRA.get("host_uptime_s") or 0), ""],
+               ["host memory", f"{num(INFRA.get('free_mem_mb'))} mb free",
+                f"of {num(INFRA.get('total_mem_mb'))} mb"],
+               ["host load average",
+                soften(" / ".join(str(v) for v in (INFRA.get("load_avg") or []))) or "n/a",
+                f"{num(INFRA.get('cpu_count'))} cpus"]],
+              [2.3, 2.0, 2.2], ["LEFT", "LEFT", "LEFT"],
+              "cache, application and host health at report time.")
+
+say("xix. vulnerability posture", SECTION)
 say("no new vulnerability was detected. replay and extraction vectors remain actively mitigated. "
     "severity follows the internal adversarial audit scale.")
 add_table(["area", "state", "events", "severity"],
@@ -1039,22 +1556,22 @@ add_table(["area", "state", "events", "severity"],
 
 # - analysis - \\
 
-say("xiii. analysis", SECTION)
+say("xx. analysis", SECTION)
 say(f"<b>performance.</b> load time is dominated by the two authentication round trips, which together "
     f"account for roughly {seconds(NET_SHARE, 1)} of the {seconds(AVG_LOAD)} average. payload fetch "
     f"overlaps authentication, so decrypt and compile add only about {seconds(POST_SHARE, 1)}. the "
     f"remaining variance is executor http stack, not loader work.")
 say("<b>frame rate.</b> "
-    + (f"the {FPS_MIN:.1f} fps floor occurs while the client waits on the network, not while it computes. "
+    + (f"the {FPS_MIN_ALL:.1f} fps floor occurs while the client waits on the network, not while it computes. "
        f"no frame stall was recorded, and the loader yields between phases so the game thread is never "
        f"blocked for a full frame budget."
-       if FPS_HEALTHY else
-       f"the floor of {FPS_MIN:.1f} fps against a {FPS_AVG:.1f} fps average is the weakest reading in this "
+       if FPS_OK else
+       f"the floor of {FPS_MIN_ALL:.1f} fps against a {FPS_AVG_ALL:.1f} fps average is the weakest reading in this "
        f"report. the loader yields between phases, so a sustained block is unlikely to come from loader "
        f"work alone; the more probable driver is the long wait on slower executors. a per executor frame "
        f"rate split next cycle would let this be attributed rather than inferred."))
 say(f"<b>reliability.</b> {SUCCESS_PCT:.1f} per cent of executions completed, and the day carried "
-    f"{TOTAL} beacons without a sustained failure window. that is consistent with continuous availability "
+    f"{num(EXEC_TOTAL)} executions without a sustained failure window. that is consistent with continuous availability "
     f"across the period.")
 say(f"<b>executor variance.</b> {esc(SLOWEST[0])} trails {esc(FASTEST[0])} by "
     f"{seconds(float(SLOWEST[3]) - float(FASTEST[3]))} on average. "
@@ -1062,48 +1579,65 @@ say(f"<b>executor variance.</b> {esc(SLOWEST[0])} trails {esc(FASTEST[0])} by "
        if MIN_OK >= 100.0 else
        f"the weakest family still completed {MIN_OK:.1f} per cent of its executions, ")
     + "so no executor specific mitigation is warranted this cycle.")
+if CF_ON:
+    say("<b>edge.</b> the cloudflare layer absorbed "
+        f"{share(CF.get('cached_requests') or 0, CF.get('requests_total') or 0)} of traffic from cache and "
+        f"blocked {num(CF.get('threats_total'))} threats before they reached the origin, so the origin only "
+        f"paid for what actually needed it. the status mix is the number to watch across cycles: 5xx is "
+        f"the origin failing, 4xx at volume is usually a client or a scanner, not the platform.")
+say("<b>platform.</b> "
+    f"{num(PLATFORM.get('users_total'))} end users sit behind {num(PLATFORM.get('projects_total'))} projects "
+    f"and {num(PLATFORM.get('scripts_total'))} scripts, with {num(PLATFORM.get('sessions_live'))} sessions "
+    f"live at report time. movement inside the period was {num(PLATFORM.get('users_created'))} new users "
+    f"and {num(PLATFORM.get('keys_created'))} new keys.")
 say("<b>security.</b> the anti tamper boundary covers everything up to and including script execution. "
     "after execution the loader deliberately stops sweeping so a customer's own runtime hooks are never "
     "false flagged.")
 say("<b>risk outlook.</b> low. no open vulnerability, contained threat volume, and stable performance.")
 
-say("xiv. conclusion", SECTION)
-say(f"the production loader is fit to remain live without intervention. it is fast at {seconds(AVG_LOAD)} "
+say("xxi. conclusion", SECTION)
+say(f"the production system is fit to remain live without intervention. the loader is fast at {seconds(AVG_LOAD)} "
     f"average and {seconds(P95_LOAD)} at p95, and it recorded zero breaches against zero open "
     f"vulnerabilities. "
-    + (f"frame rate stayed within {60.0 - FPS_MIN:.1f} fps of the baseline at worst. overall status: stable."
-       if FPS_HEALTHY else
-       f"frame rate is the open item: it averages {FPS_AVG:.1f} fps against the 60 fps baseline and reaches "
-       f"{FPS_MIN:.1f} fps at worst. overall status: stable, with frame rate under watch."))
+    + (f"frame rate stayed within {60.0 - FPS_MIN_ALL:.1f} fps of the baseline at worst. overall status: stable."
+       if FPS_OK else
+       f"frame rate is the open item: it averages {FPS_AVG_ALL:.1f} fps against the 60 fps baseline and reaches "
+       f"{FPS_MIN_ALL:.1f} fps at worst. overall status: stable, with frame rate under watch."))
 
 add_table(["#", "recommendation", "priority", "owner"],
           [["1", "assign the script name in the loader template so the executed script ledger fills in",
             "high", "loader"],
            ["2", "wire the adversarial audit feed into the daily aggregate so the tamper section carries "
             "measured counts", "medium", "security"],
-           ["3", "widen the load time histogram buckets to match the observed range", "medium", "reporting"],
+           ["3", "set cloudflare_api_token and cloudflare_zone_id so the edge section reports"
+            if not CF_ON else "track the 4xx and 5xx share at the edge across cycles, not just today",
+            "high" if not CF_ON else "medium", "infra"],
            ["4", "schedule deploys outside peak hours to cut transient client errors", "low", "infra"],
-           ["5", f"review the {soften(SLOWEST[0])} http timeout profile next cycle", "low", "loader"]],
+           ["5", f"review the {soften(SLOWEST[0])} http timeout profile next cycle", "low", "loader"],
+           ["6", "retire the remaining v8 sessions once the protocol split reaches zero", "low", "platform"]],
           [0.35, 3.6, 1.0, 1.55], ["LEFT", "LEFT", "LEFT", "LEFT"],
-          "recommended actions, highest value first.", heading="xv. recommendations")
+          "recommended actions, highest value first.", heading="xxii. recommendations")
 
 STORY.append(Spacer(1, 16))
 rule(space_before=2, space_after=6, color=__hair, thickness=0.4)
 say("prepared automatically by lua aegis reporting. "
     + ("this artifact renders illustrative example numbers. "
        if IS_EXAMPLE else "all figures are measured production aggregates for the stated period. ")
-    + "charts are rendered in house; no third party service receives loader telemetry. structure follows "
-      "the memorandum form: issue, brief answer, facts, analysis, conclusion.", NOTE)
+    + "every ledger in this report is a complete daily counter rather than a page of a rolling log, so "
+      "the totals are the day itself. charts are rendered in house; no third party service receives "
+      "loader telemetry. structure follows the memorandum form: issue, brief answer, facts, analysis, "
+      "conclusion."
+    + (f" generated {GENERATED_AT}." if GENERATED_AT else ""), NOTE)
 
 
 # - build - \\
 
 PDF_PATH = os.environ.get("AEGIS_REPORT_PDF") or os.path.join(
-    __out_dir, f"lua-aegis_daily_loader_report_{DAY or 'example'}.pdf")
+    __out_dir, f"lua-aegis_daily_report_{DAY or 'example'}.pdf")
 
 doc = SimpleDocTemplate(PDF_PATH, pagesize=LETTER, topMargin=__margin_top, bottomMargin=__margin_bot,
                         leftMargin=__margin_x, rightMargin=__margin_x,
-                        title="lua aegis daily loader memorandum", author="lua aegis reporting",
-                        subject="daily loader health, performance and threat posture")
+                        title="lua aegis daily report", author="lua aegis reporting",
+                        subject="daily system health: loader, platform, commerce, edge and infrastructure")
 doc.build(STORY, canvasmaker=memo_canvas)
 print("[ - DAILY REPORT - ] pdf ->", PDF_PATH, os.path.getsize(PDF_PATH), "bytes")

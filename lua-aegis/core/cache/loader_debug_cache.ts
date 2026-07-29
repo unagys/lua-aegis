@@ -32,8 +32,37 @@ export interface dbg_sample {
 }
 
 const __TTL_S          = 10 * 24 * 60 * 60        // - 10 days: covers the 08:00 job + a few missed runs  - \\
-const __SUBJECT_CAP    = 20                       // - max samples kept per subject per day               - \\
-const __DAY_CAP        = 50000                    // - hard ceiling on samples per day (memory guard)     - \\
+
+/**
+ * @description a positive integer env override, falling back to the built-in default.
+ * @param {string} name - env var name.
+ * @param {number} fallback - default when unset or unparseable.
+ * @returns {number}
+ */
+function __cap(name: string, fallback: number): number {
+
+  const __n = parseInt((process.env[name] ?? '').trim(), 10)
+  return Number.isFinite(__n) && __n > 0 ? __n : fallback
+
+}
+
+// - sampling caps for the PERFORMANCE beacons only. execution/failure counts are exact regardless (see - \\
+// - the uncapped tallies in core/cache/exec_log.ts) — these bound how many timing/FPS samples one day  - \\
+// - and one subject may contribute, so a single heavy re-executor cannot skew the percentiles and one  - \\
+// - busy day cannot exhaust memory. raise them via env when a wider sample is worth the memory.        - \\
+const __SUBJECT_CAP    = __cap('AEGIS_BEACON_SUBJECT_CAP', 20)
+const __DAY_CAP        = __cap('AEGIS_BEACON_DAY_CAP', 50000)
+
+/**
+ * @description the active beacon sampling caps, so the daily report can state them instead of leaving
+ *   the reader to guess why the beacon count is below the execution count.
+ * @returns {{ subject: number; day: number }}
+ */
+export function sampling_caps(): { subject: number; day: number } {
+
+  return { subject: __SUBJECT_CAP, day: __DAY_CAP }
+
+}
 
 function __day_key(day: string): string {
 
