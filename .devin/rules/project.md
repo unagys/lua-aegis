@@ -85,9 +85,12 @@ Rules:
 
 ### Loader pipeline (`/scripts/v4/loaders/[id].lua`)
 
-- `__loader_allowed_ua_patterns` (in `lib/constants.ts`) gates the Roblox client + whitelisted executors.
-- Browsers get rewritten by `middleware.ts` to `/forbidden`; non-browser non-executors get plain
-  `-- forbidden_ua`.
+- The gate is browser-only: `middleware.ts` rewrites browsers (`Accept: text/html`) to `/forbidden`,
+  and every non-browser caller is served the loader — `curl` and no-User-Agent requests included.
+- `__loader_allowed_ua_patterns` (in `lib/constants.ts`) still exists for
+  `/api/executor-compability.lua`, but is no longer wired into loader serve: the executor allowlist
+  was dropped in `bfb023bd` because it false-blocked real executors. The artifact is obfuscated and
+  holds no secrets; the auth boundary is server-side (v9 envelope + nonce + per-session key).
 - `npm run loader-safe` bails if `loader.template.lua` has dev-mode artifacts or weak fallback secrets.
 
 ## Secrets & crypto (STRICT)

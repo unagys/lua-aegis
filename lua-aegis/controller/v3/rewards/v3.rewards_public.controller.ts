@@ -803,8 +803,8 @@ export async function handle_start(req: NextRequest, params: { slug: string }): 
     if (verdict === 'vpn_blocked') {
       // - console.error survives prod removeConsole → reveals the VPN-vs-incognito block split and    - \\
       // - whether the trigger was proxy (high confidence) or hosting (datacenter ASN, rare on mobile). - \\
-      console.error(`[ - REWARDS - ] /start VPN_BLOCKED reward=${r.slug} device=${device} proxy=${vpn.proxy} hosting=${vpn.hosting} asn=${vpn.asn ?? '-'}`)
-      __dbg_start_block('adreward.start_vpn_blocked', 'VPN_BLOCKED', { vpn_score: vpn.score, proxy: vpn.proxy, hosting: vpn.hosting, asn: vpn.asn ?? null })
+      console.error(`[ - REWARDS - ] /start VPN_BLOCKED reward=${r.slug} device=${device} proxy=${vpn.proxy} hosting=${vpn.hosting} datacenter=${vpn.datacenter} asn=${vpn.asn ?? '-'} (${vpn.asn_name ?? '-'})`)
+      __dbg_start_block('adreward.start_vpn_blocked', 'VPN_BLOCKED', { vpn_score: vpn.score, proxy: vpn.proxy, hosting: vpn.hosting, datacenter: vpn.datacenter, asn: vpn.asn ?? null })
       return enc(models.err_response('VPN / proxy traffic is not allowed on this reward', 'VPN_BLOCKED'), { status: 403 })
     }
     if (verdict === 'high_risk') {

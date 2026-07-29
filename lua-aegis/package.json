@@ -13,7 +13,7 @@
     "start:ws": "NODE_ENV=production PORT=\"${PORT:-3001}\" tsx server.boot.ts",
     "lint": "eslint .",
     "type-check": "tsc --noEmit",
-    "test": "tsx --test test/**/*.test.ts",
+    "test": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.env --test test/**/*.test.ts",
     "loader-safe": "tsx scripts/assert_loader_safe.ts",
     "build-loader": "tsx scripts/build_loader.ts",
     "audit:edge": "tsx scripts/cf_edge_audit.ts",

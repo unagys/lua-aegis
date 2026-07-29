@@ -122,9 +122,9 @@ err_response(error, code?)   → { success: false, error, code, requestid }
 - Loader auth (v9): `ak1_encrypt` payload + nonce store + per-session ws_token. See `core/auth/`, `core/crypto/ak1`, `core/security/nonce_store`.
 
 ### Loader pipeline (`/scripts/v4/loaders/[id].lua`)
-- `__loader_allowed_ua_patterns` (in `lib/constants.ts`) gates Roblox client + whitelisted executors.
 - Browsers (`Accept: text/html` with non-executor UA) are **rewritten** by middleware to `/forbidden` so the URL bar stays the same but the React 403 page renders.
-- Non-browser non-executor callers get plain `-- forbidden_ua\n` text from the route handler.
+- The gate is **browser-only**. `__loader_allowed_ua_patterns` (in `lib/constants.ts`) still exists and feeds `/api/executor-compability.lua`, but it is **not** wired into the loader-serve path — the executor allowlist was dropped in `bfb023bd` because it false-blocked real executors and broke paying customers.
+- Any non-browser caller is served the loader, including `curl` and requests with no User-Agent. That is deliberate: executors and the Roblox client never send `Accept: text/html`, so a browser-only check cannot false-block them. The artifact is obfuscated and carries no secrets, and the real auth boundary is server-side (v9 envelope + nonce + per-session key), so downloading it grants nothing.
 - `npm run loader-safe` (and the prebuild hook) bails if `loader.template.lua` has dev-mode artifacts or known-weak fallback secrets.
 
 ### WebSocket (`server.ts`)

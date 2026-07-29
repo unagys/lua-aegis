@@ -34,6 +34,7 @@ const __dc_asns = new Set<number>([
   16713,  211720, 50673,  31034,  207990,                          // - BTC Communications, Datapacket, Serverius, Aruba IT, Eonix - \\
   133752, 18450,  35415,  47764,                                    // - Leaseweb-HK, WebNX, Webzilla, Mail.ru/VK - \\
   202018, 31034,  213032, 16125,                                    // - Net-Glob, Aruba IT (dup-safe), Hivelocity, Cherry Servers - \\
+  58172,                                                            // - Freedom Data Centers LLP (confirmed via RIPE, seen in prod) - \\
 ])
 
 const __cache = new Map<string, { verdict: vpn_result; expires_at: number }>()
@@ -44,6 +45,9 @@ export interface vpn_result {
   is_vpn  : boolean
   proxy   : boolean
   hosting : boolean
+  // - true only when the ASN is on our curated datacenter list. `hosting` above is ip-api's raw   - \\
+  // - flag, which misclassifies mobile carriers, so blocking decisions read this field instead.   - \\
+  datacenter: boolean
   asn     : number | null
   asn_name: string | null
   country : string | null
@@ -139,7 +143,7 @@ export async function check_vpn(ip: string): Promise<vpn_result> {
     if (process.env.NODE_ENV !== 'production') {
       console.log(`[ - REWARDS - ] vpn check skipped: private/loopback ip=${ip}. set DEV_VPN_OVERRIDE_IP to a public IP to exercise the Block VPNs path.`)
     }
-    return { is_vpn: false, proxy: false, hosting: false, asn: null, asn_name: null, country: null, source: 'unavailable', score: 0 }
+    return { is_vpn: false, proxy: false, hosting: false, datacenter: false, asn: null, asn_name: null, country: null, source: 'unavailable', score: 0 }
   }
 
   const cached = __cache_get(ip)
@@ -157,20 +161,24 @@ export async function check_vpn(ip: string): Promise<vpn_result> {
 
   if (ip_api && ip_api.status === 'success') {
     const asn      = __parse_asn(ip_api.as)
-    const is_dc    = asn !== null && __dc_asns.has(asn)
     const proxy    = ip_api.proxy   === true
-    const hosting  = ip_api.hosting === true || is_dc
-    const is_vpn   = proxy || hosting
-    const score    = proxy ? 95 : (hosting ? 80 : 0)
+    // - ip-api's `hosting` flag alone is not trustworthy: it marks whole mobile carriers as       - \\
+    // - hosting. AS23693 (Telkomsel) produced 73 blocks of real phone users in one log window,    - \\
+    // - every one with proxy=false. only the curated ASN list decides a datacenter now; the raw   - \\
+    // - flag stays as a scoring hint so the signal is still visible without blocking on its own.  - \\
+    const datacenter = asn !== null && __dc_asns.has(asn)
+    const hosting    = ip_api.hosting === true
+    const is_vpn     = proxy || datacenter
+    const score      = proxy ? 95 : (datacenter ? 80 : (hosting ? 40 : 0))
     const verdict: vpn_result = {
-      is_vpn, proxy, hosting,
+      is_vpn, proxy, hosting, datacenter,
       asn, asn_name: ip_api.asname ?? null,
       country: ip_api.countryCode ?? null,
       source: 'ip-api',
       score,
     }
     __cache_put(ip, verdict)
-    console.log(`[ - REWARDS - ] vpn check ip=${ip} source=ip-api is_vpn=${is_vpn} proxy=${proxy} hosting=${hosting} asn=${asn} (${ip_api.asname ?? '-'}) score=${score}`)
+    console.log(`[ - REWARDS - ] vpn check ip=${ip} source=ip-api is_vpn=${is_vpn} proxy=${proxy} hosting=${hosting} datacenter=${datacenter} asn=${asn} (${ip_api.asname ?? '-'}) score=${score}`)
     return verdict
   }
 
@@ -178,7 +186,7 @@ export async function check_vpn(ip: string): Promise<vpn_result> {
   // - ASN to check; without it we can't decide, so return source='unavailable' and let the    - \\
   // - caller treat it as a soft pass.                                                          - \\
   const verdict: vpn_result = {
-    is_vpn: false, proxy: false, hosting: false,
+    is_vpn: false, proxy: false, hosting: false, datacenter: false,
     asn: null, asn_name: null, country: null,
     source: 'unavailable',
     score: 0,
@@ -202,7 +210,7 @@ export function vpn_verdict(
   if (!block_vpn)             return 'pass'
   if (vpn.source === 'unavailable') return 'unavailable'
   if (vpn.proxy)              return 'vpn_blocked'
-  if (vpn.hosting)            return 'vpn_blocked'    // - datacenter IP = effectively VPN for reward-fraud - \\
+  if (vpn.datacenter)         return 'vpn_blocked'    // - curated datacenter ASN = effectively VPN for reward-fraud - \\
   if (vpn.score >= 90)        return 'high_risk'
   return 'pass'
 
