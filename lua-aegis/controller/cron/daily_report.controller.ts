@@ -386,14 +386,25 @@ export async function aggregate_report_data(day: string): Promise<report_dataset
 }
 
 /**
- * @description resolve the DM bot token (designated → legacy pool). empty when none configured.
- * @returns {string}
+ * @description resolve which bot delivers the report. the admin bot comes first on purpose: it is the
+ *   bot that already shares a guild with the administrators, so its DMs land. the legacy pool below it
+ *   is a fallback, and one of those tokens has been quarantined by discord anti-spam before, which 403s
+ *   every DM silently.
+ * @returns {{ token: string; source: string }}
  */
-function __dm_token(): string {
+function __dm_token(): { token: string; source: string } {
 
-  return ((process.env.DEBUG_DM_BOT_TOKEN ?? '').trim())
-    || ((process.env.DISCORD_BOT_TOKEN ?? '').trim())
-    || ((process.env.DISCORD_BOT_TOKEN_1 ?? '').trim())
+  const __candidates: [string, string][] = [
+    ['ADMIN_BOT_TOKEN',     (process.env.ADMIN_BOT_TOKEN ?? '').trim()],
+    ['DEBUG_DM_BOT_TOKEN',  (process.env.DEBUG_DM_BOT_TOKEN ?? '').trim()],
+    ['DISCORD_BOT_TOKEN',   (process.env.DISCORD_BOT_TOKEN ?? '').trim()],
+    ['DISCORD_BOT_TOKEN_1', (process.env.DISCORD_BOT_TOKEN_1 ?? '').trim()],
+  ]
+
+  for (const [__name, __value] of __candidates) {
+    if (__value) return { token: __value, source: __name }
+  }
+  return { token: '', source: 'none' }
 
 }
 
@@ -570,7 +581,8 @@ export async function handle_daily_report(req: NextRequest, check_cron_auth: (r:
       __pdf ? 'Full report attached.' : 'PDF render unavailable on host — summary only (install python3 + reportlab).',
     ].join('\n')
 
-    const __token = __dm_token()
+    const __dm    = __dm_token()
+    const __token = __dm.token
     const __ids   = ((process.env.DAILY_REPORT_DM_IDS ?? '').split(',').map((s) => s.trim()).filter(Boolean))
     const __recipients = __ids.length ? __ids : __DEFAULT_DM_IDS
 
@@ -608,7 +620,7 @@ export async function handle_daily_report(req: NextRequest, check_cron_auth: (r:
 
     const __failures = __outcomes.filter((__o) => __o.stage !== 'delivered')
     if (!__token && !__dry) {
-      console.log('[ - DAILY REPORT - ] no dm bot token configured; set DEBUG_DM_BOT_TOKEN or DISCORD_BOT_TOKEN')
+      console.log('[ - DAILY REPORT - ] no dm bot token configured; set ADMIN_BOT_TOKEN to the admin bot token')
     }
     for (const __f of __failures) {
       console.log(`[ - DAILY REPORT - ] dm to ${__f.user_id} failed at ${__f.stage} with status ${__f.status} ${__f.detail ?? ''}`)
@@ -627,7 +639,7 @@ export async function handle_daily_report(req: NextRequest, check_cron_auth: (r:
       pdf         : __pdf != null,
       dm_delivered: __dry ? 0 : __delivered,
       dm_targets  : __recipients.length,
-      dm_token    : __token ? 'configured' : 'missing',
+      dm_token    : __token ? __dm.source : 'missing',
       webhook     : __hook ? 'configured' : 'missing',
       dm_failures : __failures,
     })
