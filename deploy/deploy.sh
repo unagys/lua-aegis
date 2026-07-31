@@ -32,6 +32,7 @@ HAS_ROOT=$(echo "$CHANGED" | grep -cE '^(package\.json|\.env|ecosystem\.config)'
 # - source template hasn't moved. committed loader.obfuscated.luau is reused on skip.               - \\
 # - FORCE_LOADER_REBUILD=1 (env) bypasses the check, e.g. after rotating BOOTSTRAP_SECRET / APP_URL. - \\
 HAS_LOADER_TPL=$(echo "$CHANGED" | grep -c '^lua-aegis/core/loader/loader\.template\.lua$' || true)
+HAS_RELEASE_MIGRATIONS=$(echo "$CHANGED" | grep -cE '^lua-aegis/core/database/migrations/(130_store_banner|131_invite_reversal|132_loader_debug_perf_split)\.sql$' || true)
 
 # - deploy/workflow or root config changed → rebuild all to be safe.                               - \\
 if [ "$HAS_DEPLOY" -gt 0 ] || [ "$HAS_ROOT" -gt 0 ]; then
@@ -49,6 +50,12 @@ fi
 # - fallback: if nothing matched (e.g. CLAUDE.md only), skip all builds.                           - \\
 if [ "$HAS_WEB" -eq 0 ] && [ "$HAS_BOT" -eq 0 ] && [ "$HAS_UBOT" -eq 0 ]; then
   echo "[ - DEPLOY - ] no package changes detected — skipping builds"
+fi
+
+# - Apply forward-compatible schema before any process can start serving the new release. - \\
+if [ "$HAS_RELEASE_MIGRATIONS" -gt 0 ]; then
+  echo "[ - DEPLOY - ] applying 2026-08-01 additive release migrations"
+  ( cd lua-aegis && node scripts/db_migrate_release_20260801.js )
 fi
 
 # !!! ZERO-DOWNTIME WEBSITE BUILD !!! \\

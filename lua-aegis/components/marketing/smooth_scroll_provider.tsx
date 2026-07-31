@@ -24,6 +24,11 @@ export function SmoothScrollProvider({ children }: PropsWithChildren) {
 
   useEffect(() => {
 
+    // - reduced motion means no interpolated scroll at all: skipping the instance also stops the - \\
+    // -  permanent raf loop. the helpers in lib/marketing_scroll already fall back to native      - \\
+    // -  scrolling whenever window.__lenis is absent, so anchors keep working.                    - \\
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+
     const lenis = new Lenis({
       duration       : 1.2,
       easing         : (t: number) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),

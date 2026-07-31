@@ -49,7 +49,7 @@ export const __rl_execute        = { window_ms: 10_000, max: 5  }  // - 5 execut
 export const __rl_execute_script = { window_ms: 10_000, max: 100 } // - 100 attempts / 10s per script (across all sources) - \\
 export const __rl_execute_key    = { window_ms: 10_000, max: 20  } // - 20 attempts / 10s per key prefix (12 chars)         - \\
 // - /keys/check per-IP: mobile CGNAT puts many players behind one IP, and the SDK's home_base       - \\
-// - fallback doubles hits into the same bucket — 5/10s caused mass false "gagal cek" (429). the      - \\
+// - fallback doubles hits into the same bucket; 5/10s caused widespread false check failures (429). - \\
 // - endpoint is read-only + signed + latency-floored, and the per-script/per-key buckets above       - \\
 // - still gate enumeration, so a looser per-IP bucket is safe.                                        - \\
 export const __rl_key_check      = { window_ms: 10_000, max: 30  } // - 30 checks / 10s per-IP (CGNAT-tolerant) - \\
@@ -65,6 +65,10 @@ export const __rl_admin_invite   = { window_ms: 60_000, max: 30 }  // - 30 invit
 export const __rl_admin_account  = { window_ms: 60_000, max: 60 }  // - 60 account-admin ops / min (bot) - \\
 export const __rl_ads_callback   = { window_ms: 10_000, max: 5  }  // - 5 callbacks / 10s per ip — protects /ads/callback - \\
 export const __rl_ads_postback   = { window_ms: 10_000, max: 30 }  // - 30 postbacks / 10s per ip — Lootlabs can fire bursty - \\
+// - owner-triggered provider connection test. each run makes an outbound call to a third party, so   - \\
+// - the ceiling is deliberately low: it exists to stop the button from being used as an SSRF-ish      - \\
+// - request amplifier, not to inconvenience an owner debugging their setup.                            - \\
+export const __rl_reward_selftest = { window_ms: 60_000, max: 10 }  // - 10 provider self-tests / min per ip - \\
 
 // - reward public funnel (/b, /i, /s, /f). these four ran with NO rate limit at all, which is what   - \\
 // - made a reused session token cheap to scale. ceilings sit far above a real visitor: a human loads  - \\
@@ -76,6 +80,9 @@ export const __rl_rwd_bootstrap  = { window_ms: 60_000,    max: 20 }  // - 20 bo
 export const __rl_rwd_init       = { window_ms: 60_000,    max: 30 }  // - 30 inits / min per ip - \\
 export const __rl_rwd_start      = { window_ms: 60_000,    max: 10 }  // - 10 starts / min per ip - \\
 export const __rl_rwd_finish     = { window_ms: 60_000,    max: 10 }  // - 10 finishes / min per ip - \\
+// - one attestation per checkpoint hop, so the ceiling tracks the checkpoint chain length rather - \\
+// - than the flow count. generous enough for a long chain, tight enough to stop a spray.          - \\
+export const __rl_rwd_attest     = { window_ms: 60_000,    max: 40 }  // - 40 attestations / min per ip - \\
 // - the farm-hostile one: keyed on the SERVER-DERIVED network prefix + reward, so rotating cookies,   - \\
 // - visitor ids or fingerprints does not move the bucket. only changing network does.                  - \\
 export const __rl_rwd_start_pfx  = { window_ms: 3_600_000, max: 20 }  // - 20 starts / hour per ip-prefix + reward - \\
@@ -101,6 +108,32 @@ export const __bypass_referer_hosts: readonly string[] = [
 // - is log-only and cannot false-block anyone. matched case-insensitively, exact OR parent domain.        - \\
 export const __provider_referer_allow: Readonly<Record<string, readonly string[]>> = {
   'Lockr.so': ['lockr.so', 'lockr.net'],
+  // - the GPL shorteners (Shrtfly / ShortJambo / Cuty.io / ShrinkEarn) are deliberately ABSENT.       - \\
+  // - their apex domain is where the locker lives, not necessarily where the FINAL hop is issued from: - \\
+  // - the last redirect often comes from a rotating ad-network host, so an apex-only allowlist rejects  - \\
+  // - honest completions. a provider with no entry here is never flagged, which is the correct posture  - \\
+  // - until real ref_host values are read off SIGNAL_LOG_VERBOSE traffic.                               - \\
+}
+
+// - per-provider locker-link host allowlist, enforced when an owner SAVES a checkpoint.                - \\
+// -                                                                                                    - \\
+// - without this, the provider field is a label and nothing more: an owner (or anyone who reaches an     - \\
+// - owner session) could pick 'Lockr.so' and point the checkpoint at a url that redirects straight to    - \\
+// - our own /ads/callback. the visitor would then satisfy a "locker" without a locker existing, and       - \\
+// - because the trust-redirect providers have no completion api there would be nothing downstream to     - \\
+// - contradict it. binding the saved url to the provider's real domains removes that whole class.         - \\
+// -                                                                                                       - \\
+// - a provider with NO entry here is not host-checked. matching is case-insensitive and accepts           - \\
+// - subdomains, because every one of these providers serves lockers from per-campaign subdomains.         - \\
+export const __provider_link_hosts: Readonly<Record<string, readonly string[]>> = {
+  'Linkvertise': ['linkvertise.com', 'linkvertise.net', 'link-to.net', 'up-to-down.net', 'direct-link.net'],
+  'Work.ink'   : ['work.ink', 'workink.net'],
+  'Lootlabs'   : ['lootlabs.gg', 'loot-links.com', 'loot-link.com', 'lootdest.com', 'lootdest.org', 'links-loot.com'],
+  'Lockr.so'   : ['lockr.so', 'lockr.net'],
+  'Shrtfly'    : ['shrtfly.com'],
+  'ShortJambo' : ['shortjambo.com'],
+  'Cuty.io'    : ['cuty.io'],
+  'ShrinkEarn' : ['shrinkearn.com'],
 }
 
 // - replay protection window - \\

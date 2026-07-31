@@ -19,6 +19,7 @@ import { DiscordLogo } from '@/components/icons/discord_logo'
 import { ThemeToggle } from './_theme_toggle'
 import { discord_avatar_url, normalise_discord_avatar } from '@/lib/discord_avatar'
 import { public_asset_path, public_asset_url } from '@/lib/public_asset_url'
+import { position_from_step_url, send_attest } from './_attest'
 
 // - public /r/<slug> — key management surface for the visitor. shows the reward header  - \\
 // - with a START button and a list of keys this visitor has earned for this reward.       - \\
@@ -428,6 +429,9 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
   // - + show a recoverable error panel. set from the URL in a mount effect (see hydration note     - \\
   // - above) rather than a lazy initializer.                                                        - \\
   const [flow_error, set_flow_error] = useState<string | null>(null)
+  // - heading that goes with flow_error. one panel serves every ?err= code, so the title has to move - \\
+  // - with the body or a browser-check failure reads as "Session expired".                            - \\
+  const [flow_title, set_flow_title] = useState<string>('Session expired')
 
   // - result modal — opens when the callback handler redirected us back with ?ct=<click_token>. - \\
   // - that means the visitor just finished the chain. we POST /finish, render the issued key in   - \\
@@ -509,10 +513,16 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
   useEffect(() => {
 
     if (!checkpoint_done) return
-    const t = setTimeout(() => { window.location.href = checkpoint_done.next_url }, 2000)
+    // - attest for the NEXT checkpoint before handing the tab to the provider. the 2s beat that   - \\
+    // - already exists gives the post room to land, and a failure just leaves no record — which     - \\
+    // - the callback treats as a block, so this stays fail-closed without stalling the visitor.     - \\
+    const t = setTimeout(() => {
+      void send_attest(slug_token, position_from_step_url(checkpoint_done.next_url))
+        .finally(() => { window.location.href = checkpoint_done.next_url })
+    }, 2000)
     return () => clearTimeout(t)
 
-  }, [checkpoint_done])
+  }, [checkpoint_done, slug_token])
 
   // - flow error (client-only): detect ?err=, map it to a friendly message, strip ?err= from the - \\
   // - URL so a refresh doesn't re-show the error panel. runs once on mount.                        - \\
@@ -533,13 +543,22 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
       return
     }
 
-    // - provider_setup is the owner's problem, not the visitor's — retrying can't help, so say so. - \\
-    const __flow_messages: Record<string, string> = {
-      session_expired: 'Your session expired or was already completed. Start over to try again.',
-      verify_failed  : 'The ad provider could not confirm that checkpoint. Start over and complete it in one go.',
-      provider_setup : 'This reward is not finished being set up. Please let the owner know — retrying will not help yet.',
+    // - one heading + message per failure cause. the callback used to bounce EVERY hard-probe block to  - \\
+    // - the "Bypassing Detected!" panel, so a dropped browser check or an expired session read as an    - \\
+    // - accusation. provider_setup stays the owner's problem — retrying can't help, so say so.          - \\
+    const __flow_messages: Record<string, { title: string; body: string }> = {
+      session_expired   : { title: 'Session expired',           body: 'Your session expired or was already completed. Start over to try again.' },
+      verify_failed     : { title: 'Checkpoint not confirmed',  body: 'The ad provider could not confirm that checkpoint. Start over and complete it in one go.' },
+      provider_setup    : { title: 'Reward not ready',          body: 'This reward is not finished being set up. Please let the owner know — retrying will not help yet.' },
+      verify_browser    : { title: 'Browser check incomplete',  body: 'We could not finish the browser check for that step. Start over and keep this page open until the ad sends you back.' },
+      verify_unavailable: { title: 'Verification unavailable',  body: 'Our verification service is briefly unavailable. Wait a moment, then start over.' },
+      too_fast          : { title: 'That went too fast',        body: 'That checkpoint completed too quickly to be counted. Start over and let the ad page finish loading.' },
+      browser_changed   : { title: 'Different browser',         body: 'That step finished in a different browser than the one that started it. Start over and complete the whole reward in one browser.' },
+      network_changed   : { title: 'Network changed',           body: 'Your network changed in the middle of that step. Turn off any VPN or data saver, then start over.' },
     }
-    set_flow_error(__flow_messages[code] ?? 'Something went wrong. Start over to try again.')
+    const __flow = __flow_messages[code]
+    set_flow_title(__flow?.title ?? 'Something went wrong')
+    set_flow_error(__flow?.body  ?? 'Something went wrong. Start over to try again.')
 
   }, [])
 
@@ -1195,6 +1214,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
         set_starting(false)
         return
       }
+      await send_attest(slug_token, position_from_step_url(json.data.step_url))
       window.location.href = json.data.step_url
     } catch {
       set_err('Network error')
@@ -1316,7 +1336,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
   return (
     <div
       className={`relative isolate h-dvh w-full overflow-hidden ${__page} ${__t_head}`}
-      style={{ '--font-sans': "'Cursor Gothic', ui-sans-serif, system-ui, sans-serif", fontSynthesis: 'none', letterSpacing: '-0.5px' } as React.CSSProperties}
+      style={{ '--font-sans': "'SF Pro', ui-sans-serif, system-ui, sans-serif", fontSynthesis: 'none', letterSpacing: '-0.5px' } as React.CSSProperties}
     >
 
       {/* SPLIT LAYOUT — Monet hero card (left) + content panel (right); stacks vertically on mobile. */}
@@ -1412,7 +1432,7 @@ export default function RewardLandingClient({ slug, slug_token, not_found = fals
           ) : flow_error ? (
             <div className="flex-1 flex flex-col justify-center px-9 sm:px-14">
               <DangerCircle size={50} color="currentColor" weight="Bold" className={`${__t_head} opacity-80`} aria-hidden />
-              <h1 className={`mt-4 text-[20px] sm:text-[24px] font-medium ${__t_head} tracking-[-1px]`}>Session expired</h1>
+              <h1 className={`mt-4 text-[20px] sm:text-[24px] font-medium ${__t_head} tracking-[-1px]`}>{flow_title}</h1>
               <p className={`mt-2 text-[15px] sm:text-[17px] ${__t_sub} max-w-[420px]`}>{flow_error}</p>
               <motion.button
                 onClick={() => window.location.reload()}

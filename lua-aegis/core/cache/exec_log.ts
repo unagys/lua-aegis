@@ -1,5 +1,6 @@
 import { get_redis }         from '@core/cache/redis'
 import * as dbg_cache        from '@core/cache/loader_debug_cache'
+import { __auth_uuid_re }    from '@/lib/constants'
 
 // - executor-fingerprint execution log. a capped rolling log of every /v9/auth_init attempt        - \\
 // - (success + failure), grouped by the executor's `<name>-fingerprint` header, for the operator   - \\
@@ -51,10 +52,53 @@ export const __EXEC_LOG_CHANNEL = 'execlog:new'    // - pub/sub channel (tagged 
 const __TALLY_TTL_S = 45 * 24 * 60 * 60            // - 45 days of daily counters, then self-expire      - \\
 const __TALLY_FIELD_MAX = 64                       // - max field length; labels come from client headers - \\
 const __TALLY_CARD_MAX  = 400                      // - max distinct fields per bucket per day            - \\
+// - max distinct scripts that may open per-script buckets in one day. the field cap above bounds a       - \\
+// - single hash; this bounds how many hashes exist, because the script id is taken from the request      - \\
+// - body BEFORE it is verified — a uuid-shaped id an attacker invents must not mint keys forever.         - \\
+const __TALLY_SCRIPT_MAX = 1000
 
 function __tally_key(day: string, bucket: string): string {
 
   return `tally:${day}:${bucket}`
+
+}
+
+// - bucket prefix for one script's daily counters. same tally namespace as the global buckets, so the - \\
+// - 45-day TTL and the cardinality cap in __bump apply unchanged.                                     - \\
+function __script_bucket(script_id: string): string {
+
+  return `s:${script_id}`
+
+}
+
+/**
+ * @description bump one script's daily counters, but only for scripts already admitted to today's
+ *   bounded registry (or while the registry still has room). fire-and-forget, no-ops without Redis.
+ * @param {string} day - WIB `YYYY-MM-DD`.
+ * @param {string} script_id - uuid-shaped script id (caller validates the shape).
+ * @param {[string, string][]} pairs - `[bucket_suffix, field]` tuples to increment by one.
+ * @returns {void}
+ */
+function __bump_script(day: string, script_id: string, pairs: [string, string][]): void {
+
+  const __redis = get_redis()
+  if (!__redis) return
+
+  void (async () => {
+    try {
+      const __registry = __tally_key(day, 'sset')
+      if (!(await __redis.sismember(__registry, script_id))) {
+        if ((await __redis.scard(__registry)) >= __TALLY_SCRIPT_MAX) return
+        await __redis.sadd(__registry, script_id)
+        await __redis.expire(__registry, __TALLY_TTL_S)
+      }
+      for (const [__suffix, __field] of pairs) {
+        __bump(day, `${__script_bucket(script_id)}:${__suffix}`, __field)
+      }
+    } catch {
+      // - non-fatal: a counter write must never affect the auth path. - \\
+    }
+  })()
 
 }
 
@@ -162,6 +206,83 @@ export async function read_daily_tally(day: string): Promise<daily_tally> {
 
 }
 
+// - one script's rolled-up counters over a day window. `codes` is the failure funnel (fail code -> - \\
+// - count), `executors` every executor that attempted a run, ok/fail the success-rate numerator.    - \\
+export interface script_tally {
+  ok       : number
+  fail     : number
+  codes    : Record<string, number>
+  executors: Record<string, number>
+}
+
+// - the same counters for a single WIB day, so a caller can plot a per-day series instead of a total. - \\
+export interface script_tally_day extends script_tally {
+  day: string
+}
+
+/**
+ * @description read one script's counters for each of the last `days` WIB days, oldest first. empty
+ *   maps per day when Redis is unavailable or the window predates the per-script counters, so a caller
+ *   renders an empty state instead of failing. never touches Postgres.
+ * @param {string} script_id - script uuid; anything not uuid-shaped yields an empty series.
+ * @param {number} days - window size in WIB days, including today. clamped to 1-45 (the tally TTL).
+ * @returns {Promise<script_tally_day[]>}
+ */
+export async function read_script_tally_days(script_id: string, days: number): Promise<script_tally_day[]> {
+
+  const __window = Math.min(Math.max(Math.trunc(days), 1), 45)
+  if (!__auth_uuid_re.test(script_id)) return []
+
+  const __bucket = __script_bucket(script_id.toLowerCase())
+  const __days: string[] = []
+  for (let __i = __window - 1; __i >= 0; __i--) {
+    __days.push(dbg_cache.wib_day(new Date(Date.now() - __i * 24 * 60 * 60 * 1000)))
+  }
+
+  const __reads = await Promise.all(__days.flatMap(__day => [
+    __read_tally(__day, `${__bucket}:exec`),
+    __read_tally(__day, `${__bucket}:code`),
+    __read_tally(__day, `${__bucket}:xbe`),
+  ]))
+
+  return __days.map((__day, __i) => {
+    const __exec = __reads[__i * 3]
+    return {
+      day      : __day,
+      ok       : __exec.ok   ?? 0,
+      fail     : __exec.fail ?? 0,
+      codes    : __reads[__i * 3 + 1],
+      executors: __reads[__i * 3 + 2],
+    }
+  })
+
+}
+
+/**
+ * @description sum one script's daily counters across the window. thin wrapper over
+ *   read_script_tally_days so the totals and the per-day series can never disagree.
+ * @param {string} script_id
+ * @param {number} days - window size in WIB days, including today.
+ * @returns {Promise<script_tally>}
+ */
+export async function read_script_tally(script_id: string, days: number): Promise<script_tally> {
+
+  const __out: script_tally = { ok: 0, fail: 0, codes: {}, executors: {} }
+  const __merge = (into: Record<string, number>, from: Record<string, number>): void => {
+    for (const [__field, __count] of Object.entries(from)) into[__field] = (into[__field] ?? 0) + __count
+  }
+
+  for (const __day of await read_script_tally_days(script_id, days)) {
+    __out.ok   += __day.ok
+    __out.fail += __day.fail
+    __merge(__out.codes,     __day.codes)
+    __merge(__out.executors, __day.executors)
+  }
+
+  return __out
+
+}
+
 function __key(executor: string): string {
 
   return `execlog:${executor}`
@@ -198,6 +319,19 @@ export function record(entry: exec_log_entry): void {
   if (entry.outcome === 'fail' && entry.code) __bump(__day, 'code', entry.code)
   if (entry.script_name) __bump(__day, 'script', entry.script_name)
   if (entry.loader_version != null) __bump(__day, 'lver', String(entry.loader_version))
+
+  // - per-script mirror of the counters above, so the owner-facing script panel reads its own funnel    - \\
+  // - straight from Redis instead of scanning raw activity. script_id comes off the request body before - \\
+  // - the row is resolved: the uuid shape gate plus the bounded day registry in __bump_script are what   - \\
+  // - stop a forged id from minting keys.                                                                - \\
+  if (entry.script_id && __auth_uuid_re.test(entry.script_id)) {
+    const __pairs: [string, string][] = [
+      ['exec', entry.outcome === 'fail' ? 'fail' : 'ok'],
+      ['xbe',  __executor],
+    ]
+    if (entry.outcome === 'fail' && entry.code) __pairs.push(['code', entry.code])
+    __bump_script(__day, entry.script_id.toLowerCase(), __pairs)
+  }
 
   void (async () => {
     try {
@@ -359,7 +493,7 @@ export async function read_loader_errors(): Promise<loader_error_entry[]> {
 // - a stricter subset of the error log: ONLY entries that produced a user-facing `! <message>` kick    - \\
 // - card generated by Lua Aegis itself (v9_user_kick + v9_tamper_kick). v9_unauthorized (generic opaque - \\
 // - error) and customer-script errors (never reach the server) are intentionally excluded — this is the - \\
-// - "hanya accept dari error Lua Aegis di loader" guard. message = exact kick text shown to the player.  - \\
+// - Accept only Lua Aegis loader errors. Message is the exact kick text shown to the player. - \\
 
 export interface loader_kick_entry {
   ts          : number
@@ -421,6 +555,94 @@ export async function read_loader_kicks(): Promise<loader_kick_entry[]> {
   const __out: loader_kick_entry[] = []
   for (const __s of __raw) {
     try { __out.push(JSON.parse(__s) as loader_kick_entry) } catch { /* skip corrupt - \\ */ }
+  }
+  return __out
+
+}
+
+// !!! GAME KICK LOG — kicks the customer SCRIPT itself issued, reported via the v9 heartbeat !!! \\
+// - distinct from the loader kick log above (that is Lua Aegis's OWN auth kicks). these are the kicks - \\
+// - the game / script produced (Player:Kick), batched onto the heartbeat envelope. per-script capped   - \\
+// - list so the analytics "top kick messages" can aggregate them. the message is client-controlled, so - \\
+// - it is length-capped on write and the list is bounded + TTL'd — no unbounded keyspace.               - \\
+
+const __GKICK_CAP      = 500                        // - recent game kicks kept per script (rolling)      - \\
+const __GKICK_TTL_S    = 45 * 24 * 60 * 60          // - self-expire after 45 days of silence             - \\
+const __GKICK_MSG_MAX  = 300                        // - hard cap on the client-supplied kick text        - \\
+const __GKICK_NAME_MAX = 120                        // - hard cap on the client-supplied place name       - \\
+const __GKICK_CODE_MAX = 64
+
+const __gkick_key = (script_id: string): string => `gkicklog:${script_id.toLowerCase()}`
+
+export interface game_kick_entry {
+  ts        : number                              // - unix ms - \\
+  place_id  : number | null                       // - Roblox PlaceId the kick came from - \\
+  place_name: string                              // - place name reported by the loader ('' when unknown) - \\
+  message   : string                              // - the kick text the player saw (client-supplied) - \\
+  error_code: string | null                       // - Roblox client error code, if any (e.g. '267') - \\
+  kicked_by : 'client' | 'server'
+}
+
+/**
+ * @description append one game-issued kick for a script to its capped Redis list. fire-and-forget and
+ *   null-safe — a reporting failure must never affect the heartbeat. everything client-supplied is
+ *   length-capped because the message + place name are attacker-controllable.
+ * @param {string} script_id - uuid-shaped script id (gated here).
+ * @param {Omit<game_kick_entry, 'ts'>} e
+ * @returns {void}
+ */
+export function record_game_kick(script_id: string, e: Omit<game_kick_entry, 'ts'>): void {
+
+  if (!__auth_uuid_re.test(script_id)) return
+  const __redis = get_redis()
+  if (!__redis) return
+
+  const __message = (e.message || '').slice(0, __GKICK_MSG_MAX)
+  if (__message.length === 0) return
+
+  const __entry: game_kick_entry = {
+    ts        : Date.now(),
+    place_id  : typeof e.place_id === 'number' && Number.isFinite(e.place_id) ? e.place_id : null,
+    place_name: (e.place_name || '').slice(0, __GKICK_NAME_MAX),
+    message   : __message,
+    error_code: e.error_code ? String(e.error_code).slice(0, __GKICK_CODE_MAX) : null,
+    kicked_by : e.kicked_by === 'client' ? 'client' : 'server',
+  }
+
+  const __key = __gkick_key(script_id)
+  void (async () => {
+    try {
+      await __redis.lpush(__key, JSON.stringify(__entry))
+      await __redis.ltrim(__key, 0, __GKICK_CAP - 1)
+      await __redis.expire(__key, __GKICK_TTL_S)
+    } catch {
+      // - non-fatal. - \\
+    }
+  })()
+
+}
+
+/**
+ * @description read a script's recent game kicks, newest-first, within a day window. [] when Redis is
+ *   unavailable or the id is not uuid-shaped.
+ * @param {string} script_id - uuid-shaped script id.
+ * @param {number} days - window in days; clamped to the 45-day list retention.
+ * @returns {Promise<game_kick_entry[]>}
+ */
+export async function read_game_kicks(script_id: string, days: number): Promise<game_kick_entry[]> {
+
+  if (!__auth_uuid_re.test(script_id)) return []
+  const __redis = get_redis()
+  if (!__redis) return []
+
+  const __since = Date.now() - Math.min(Math.max(Math.trunc(days), 1), 45) * 24 * 60 * 60 * 1000
+  const __raw   = await __redis.lrange(__gkick_key(script_id), 0, __GKICK_CAP - 1).catch(() => [] as string[])
+  const __out: game_kick_entry[] = []
+  for (const __s of __raw) {
+    try {
+      const __e = JSON.parse(__s) as game_kick_entry
+      if (typeof __e.ts === 'number' && __e.ts >= __since) __out.push(__e)
+    } catch { /* skip corrupt - \\ */ }
   }
   return __out
 

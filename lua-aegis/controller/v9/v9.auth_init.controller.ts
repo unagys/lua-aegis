@@ -5,6 +5,7 @@ import * as audit                     from '@core/logger/audit'
 import * as session_store             from '@core/security/session_store'
 import type { whitelist_init_response } from '@/models'
 import * as projects_dal              from '@core/database/dal/projects'
+import { prime_start_payload }        from './_v9_precompute'
 import * as users_dal                 from '@core/database/dal/users'
 import * as sessions_dal              from '@core/database/dal/sessions'
 import * as activity_dal              from '@core/database/dal/activity'
@@ -149,10 +150,17 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
   // - __MIN_LOADER_VERSION = 0 (default) means all loaders are accepted until build-loader writes    - \\
   // - core/loader/.min_loader_version. plain text body OUTDATED_LOADER so the loader can detect it. - \\
   const __loader_ver = typeof body.lv === 'number' ? body.lv : 0
+
+  // - attribute the exec log to the script BEFORE the version gate: the kicks below are exactly the  - \\
+  // - ones the owner needs to see per script. uuid-shape gate because this value is still unverified. - \\
+  const __claimed_script = body.p.split('|')[0]
+  if (__auth_uuid_re.test(__claimed_script)) __exec_ctx.script_id = __claimed_script
+  __exec_ctx.loader_version = __loader_ver
+
   if (__loader_ver < read_min_loader_version()) {
     return v9.v9_user_kick('outdated_loader', opts, ip_hash,
       'OUTDATED_LOADER',
-      { script_uuid: body.p.split('|')[0], lv: __loader_ver })
+      { script_uuid: __claimed_script, lv: __loader_ver })
   }
 
   const __pipe_idx = body.p.indexOf('|')
@@ -663,6 +671,13 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
   }
 
   const __session_env_key = derive_envelope_key(__bs_secret, session_id, 'session')
+
+  // - PIPELINING: /start's heaviest work (decrypt CORE with the inner key, re-encrypt the whole body   - \\
+  // - under rk) depends only on session_id + hwid + the script row, all of which are settled right here. - \\
+  // - kick it off now so it overlaps the client's own gate work and the /start round-trip instead of     - \\
+  // - sitting on /start's critical path. fire-and-forget: /start recomputes inline on any miss, so the   - \\
+  // - protocol, the wire, and the fallback behaviour are all unchanged.                                  - \\
+  prime_start_payload(script_row, session_id, hwid, __bs_secret)
 
   // - operator testing-mode: stream verbose flow when it's the operator's own session OR a marked script/key. - \\
   // - both reads are independent + cached (3s TTL); resolve together to save a serialized RTT on the   - \\

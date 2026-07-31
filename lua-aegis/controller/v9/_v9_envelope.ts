@@ -67,7 +67,7 @@ export interface v9_parse_opts {
 // - one wire response for every v9 auth failure. status 401, plain text, no body detail. matches    - \\
 // - the existing v8 plain-text style so loaders that fall through to the generic-error kick path     - \\
 // - get the same UX. real reason lives only in the audit log.                                         - \\
-const __ERR_BODY = '! auth error - 认证出问题了'
+const __ERR_BODY = '! authentication error'
 
 // - belt-and-suspenders cache kill on every v9 response. middleware already sets these for /api/v9/* - \\
 // - but stamping them on the controller response too means a CF Page Rule / Origin Rule misconfig    - \\
@@ -207,6 +207,14 @@ export function v9_user_kick(
   // - hwid mismatch only: the bound (before) + presented (after) HWID hashes, threaded from the call site. - \\
   const __prev_hwid = typeof meta?.prev_hwid_hash === 'string' ? meta.prev_hwid_hash : undefined
   const __new_hwid  = typeof meta?.new_hwid_hash  === 'string' ? meta.new_hwid_hash  : undefined
+  // - thread the loader version into the ERRLOG detail only (never into user_message, which is the      - \\
+  // - literal wire body the loader substring-matches to trigger self-heal). without this an              - \\
+  // - outdated_loader entry records only 'OUTDATED_LOADER', so an operator cannot tell whether the       - \\
+  // - client sent a genuinely old version or sent no parseable lv at all (which lands as 0). that gap    - \\
+  // - is what made the 2026-07-29 incident un-diagnosable from the logs alone. - \\
+  const __detail = (typeof meta?.lv === 'number')
+    ? `${user_message} lv=${meta.lv}`
+    : user_message
   exec_log.record_loader_error({
     endpoint     : opts.endpoint,
     reason,
@@ -217,7 +225,7 @@ export function v9_user_kick(
     prev_hwid_hash: __prev_hwid,
     new_hwid_hash : __new_hwid,
     script_uuid  : __script,
-    detail       : user_message,
+    detail       : __detail,
   })
   // - kick-log: a real Aegis kick card the player saw (`! <message>`). message-centric operator view. - \\
   exec_log.record_loader_kick({

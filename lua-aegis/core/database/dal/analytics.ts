@@ -58,7 +58,7 @@ interface __activity_hour_row {
   metadata  : Record<string, unknown> | null
 }
 
-interface __reset_snapshot_row extends __analytics_row {}
+type __reset_snapshot_row = __analytics_row
 
 function __reset_day(reset: execution_reset_row): string {
   return new Date(reset.reset_at).toISOString().slice(0, 10)
@@ -483,4 +483,40 @@ function __build_empty_hourly_daily(): exec_daily_point[] {
       unique: 0,
     }
   })
+}
+
+/**
+ * @description per-day execution counts for ONE script, read straight off the daily rollup. narrow
+ *   select (day + by_script only) and no activity scan, so the cost is one indexed range read over a
+ *   project's rollup rows. missing days are simply absent — the caller zero-fills.
+ * @param {string} project_id
+ * @param {string} script_id
+ * @param {string} from_day - inclusive ISO date 'YYYY-MM-DD'.
+ * @param {string} to_day - inclusive ISO date 'YYYY-MM-DD'.
+ * @returns {Promise<Map<string, number>>} day -> executions
+ */
+export async function analytics_script_daily(
+  project_id: string,
+  script_id : string,
+  from_day  : string,
+  to_day    : string,
+): Promise<Map<string, number>> {
+
+  const { data, error } = await get_supabase()
+    .from('analytics')
+    .select('day, by_script')
+    .eq('project_id', project_id)
+    .gte('day', from_day)
+    .lte('day', to_day)
+    .order('day', { ascending: true })
+
+  if (error) throw error
+
+  const __out = new Map<string, number>()
+  for (const __row of (data as { day: string; by_script: Record<string, number> | null }[] | null) ?? []) {
+    __out.set(__row.day, __row.by_script?.[script_id] ?? 0)
+  }
+
+  return __out
+
 }

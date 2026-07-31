@@ -102,7 +102,7 @@ export const metadata: Metadata = {
 }
 
 
-// - marketing surface font: Cursor Gothic (goth), same brand face as the rest of the app. inherited - \\
+// - marketing surface font: SF Pro, same brand face as the rest of the app. inherited - \\
 // - from the root layout's --font-sans (app/styles/fonts.style.css) via `font-sans` on <body> — no  - \\
 // - separate font wiring needed here.                                                                - \\
 export default function MarketingLayout({ children }: { children: React.ReactNode }) {

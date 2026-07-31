@@ -4,7 +4,7 @@
 -- - AK1 decrypt / HMAC / anti-tamper / heartbeat / handoff all run for real.                    - \\
 -- -                                                                                              - \\
 -- - usage: luau bench.luau <loader.template.lua> <script_bytes> <scenario> > result.json          - \\
--- -   scenario: clean | tamper_loadstring | crack_replay | bad_key | corrupt_blob                  - \\
+-- -   scenario: clean | warm_cache | tamper_loadstring | bad_key | corrupt_blob                   - \\
 
 -- - params + loader source are injected as globals by the runner (luau standalone has no `io`), - \\
 -- - so the loader template is embedded verbatim as a long-string and read here.                  - \\
@@ -16,9 +16,7 @@ local __scenario  = __SCENARIO or 'clean'
 local __real_clock = os.clock
 local __real_time  = os.time
 
--- ─────────────────────────────────────────────────────────────────────────────────────────────
--- minimal helpers
--- ─────────────────────────────────────────────────────────────────────────────────────────────
+-- - Minimal helpers. - \\
 local __b64alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 local function b64_encode(bytes)
     local out = {}
@@ -180,9 +178,7 @@ local function uuid4()
     return string.format('%s-%s-%s-%s-%s', rand_hex(8), rand_hex(4), rand_hex(4), rand_hex(4), rand_hex(12))
 end
 
--- ─────────────────────────────────────────────────────────────────────────────────────────────
--- 60fps cooperative scheduler (models task.* + RunService.Heartbeat with real-work-aware dt)
--- ─────────────────────────────────────────────────────────────────────────────────────────────
+-- - 60fps cooperative scheduler with real-work-aware frame timing. - \\
 local FRAME = 1 / 60
 local sched = {
     frame       = 0,
@@ -289,17 +285,13 @@ local function run_frame()
     sched.fps_samples[#sched.fps_samples + 1] = 1 / dt
 end
 
--- ─────────────────────────────────────────────────────────────────────────────────────────────
--- event log (what the loader actually executed, wall-clock stamped in hybrid seconds)
--- ─────────────────────────────────────────────────────────────────────────────────────────────
+-- - Wall-clock event log for operations the loader executed. - \\
 local EVENTS = {}
 local function ev(kind, detail)
     EVENTS[#EVENTS + 1] = { t = tonumber(string.format('%.4f', hybrid_now())), kind = kind, detail = detail }
 end
 
--- ─────────────────────────────────────────────────────────────────────────────────────────────
--- simulated Roblox executor environment (installed as globals so the loader chunk sees them)
--- ─────────────────────────────────────────────────────────────────────────────────────────────
+-- - Simulated Roblox executor environment exposed as loader-visible globals. - \\
 local __genv = {}
 local FS     = {}
 
@@ -307,17 +299,42 @@ local FS     = {}
 local ROUTES = { init = nil, start = nil, pl = nil }
 local BEACON = nil   -- - captured /api/v9/dbg POST body (the loader's own reported metrics) - \\
 local KICK   = nil   -- - captured kick reason via LocalPlayer:Kick (harness observes the anti-tamper trip) - \\
+local HB_TOKENS = {} -- - every /v9/heartbeat `t` token seen, so the kick report can be decoded - \\
 
 local function http_route(url, method, body)
     ev('http', method .. ' ' .. (url:match('https?://[^?]+') or url):gsub('^https?://[^/]+', ''))
     dbg('http ' .. method .. ' ' .. url:sub(1, 70))
-    if url:find('/server/sync', 1, true)     then return { Success = true, StatusCode = 200, Body = '{}', Headers = {} } end
+    if url:find('/server/sync', 1, true) then
+        if __scenario:find('regional_outdated', 1, true) or __scenario == 'genuine_outdated' then
+            return { Success = true, StatusCode = 200, Body = '{"nodes":["https://sg11-auth.bench.luaegis.local"],"nodes_full":[]}', Headers = {} }
+        end
+        return { Success = true, StatusCode = 200, Body = '{}', Headers = {} }
+    end
     if url:find('/system/health', 1, true)   then return { Success = true, StatusCode = 200, Body = '{"isdown":false}', Headers = {} } end
-    if url:find('/api/v9/auth/init', 1, true) then return { Success = true, StatusCode = 200, Body = ROUTES.init or '', Headers = {} } end
-    if url:find('/api/v9/auth/start', 1, true)then return { Success = true, StatusCode = 200, Body = ROUTES.start or '', Headers = {} } end
+    if url:find('/api/v9/auth/init', 1, true) then
+        local __regional = url:find('sg11-auth.bench.luaegis.local', 1, true) ~= nil
+        if (__scenario == 'regional_outdated_init' and __regional) or __scenario == 'genuine_outdated' then
+            return { Success = false, StatusCode = 403, Body = '! OUTDATED_LOADER', Headers = {} }
+        end
+        return { Success = true, StatusCode = 200, Body = ROUTES.init or '', Headers = {} }
+    end
+    if url:find('/api/v9/auth/start', 1, true) then
+        local __regional = url:find('sg11-auth.bench.luaegis.local', 1, true) ~= nil
+        if __scenario == 'regional_outdated_start' and __regional then
+            return { Success = false, StatusCode = 403, Body = '! OUTDATED_LOADER', Headers = {} }
+        end
+        return { Success = true, StatusCode = 200, Body = ROUTES.start or '', Headers = {} }
+    end
+    if url:find('/scripts/v4/req/luaegisinit.luau', 1, true) and __scenario == 'genuine_outdated' then
+        return { Success = false, StatusCode = 503, Body = 'http_503', Headers = {} }
+    end
     if url:find('/api/v9/pl', 1, true)        then return { Success = true, StatusCode = 200, Body = ROUTES.pl or '', Headers = {} } end
     if url:find('/api/v9/dbg', 1, true)       then BEACON = body; ev('beacon', 'daily-debug beacon sent'); return { Success = true, StatusCode = 200, Body = '', Headers = {} } end
     if url:find('/api/v9/tlog', 1, true)      then return { Success = true, StatusCode = 200, Body = '', Headers = {} } end
+    if url:find('/api/v9/heartbeat', 1, true) then
+        HB_TOKENS[#HB_TOKENS + 1] = url:match('[?&]t=([^&]+)') or ''
+        return { Success = true, StatusCode = 200, Body = '{}', Headers = {} }
+    end
     -- - heartbeat + anything else: benign transient (envelope.open rejects → treated as a blip, - \\
     -- - post-handoff so it never affects load metrics). - \\
     return { Success = true, StatusCode = 200, Body = '{}', Headers = {} }
@@ -376,10 +393,30 @@ local function make_env()
     }
     local run_service   = { Heartbeat = heartbeat, RenderStepped = heartbeat, Stepped = heartbeat,
                             IsStudio = function() return false end }
-    local local_player  = { Name = 'BenchPlayer', UserId = 123456789, DisplayName = 'BenchPlayer',
+    -- - namecall bridge: the loader's game-kick detector installs hookmetamethod(game,'__namecall') - \\
+    -- - and reads getnamecallmethod(). without a dispatcher a :Kick call never reaches it, so the    - \\
+    -- - kick-report path could not be exercised. `__nc_base` is the "real" method behind the hook.    - \\
+    local __nc_method   = ''
+    local local_player
+    local __nc_hook
+    local __nc_base     = function(_self, reason)
+        if __nc_method ~= 'Kick' then return nil end
+        if KICK == nil then KICK = tostring(reason or '') end
+        ev('kick', tostring(reason or ''))
+        return nil
+    end
+    local function __nc_dispatch(method, self, ...)
+        local __prev  = __nc_method
+        __nc_method   = method
+        local __fn    = __nc_hook or __nc_base
+        local __ok, __res = pcall(__fn, self, ...)
+        __nc_method   = __prev
+        if not __ok then return nil end
+        return __res
+    end
+    local_player        = { Name = 'BenchPlayer', UserId = 123456789, DisplayName = 'BenchPlayer',
                             Kick = function(_self, reason)
-                                if KICK == nil then KICK = tostring(reason or '') end
-                                ev('kick', tostring(reason or ''))
+                                return __nc_dispatch('Kick', local_player, reason)
                             end }
     local players       = { LocalPlayer = local_player, GetPlayers = function() return { local_player } end,
                             LocalPlayerChanged = { Connect = function() return { Disconnect = function() end } end } }
@@ -394,7 +431,7 @@ local function make_env()
     }
     local game_obj
     game_obj = {
-        PlaceId = 987654321, JobId = uuid4(), GameId = 987654321,
+        PlaceId = 987654321, JobId = uuid4(), GameId = 987654321, Name = 'Bench Hub Place',
         GetService  = function(_self, name) return services[name] or {} end,
         HttpGet     = function(_self, url) local r = http_route(url, 'GET'); return r.Body end,
         HttpGetAsync= function(_self, url) local r = http_route(url, 'GET'); return r.Body end,
@@ -423,7 +460,14 @@ local function make_env()
     ENV.ColorSequence  = { new = function() return {} end }
     ENV.Drawing = { new = function() return loose() end, Fonts = { UI = 0, System = 1, Plex = 2, Monospace = 3 } }
     ENV.cloneref  = function(x) return x end
-    ENV.getnamecallmethod = function() return '' end
+    ENV.getnamecallmethod = function() return __nc_method end
+    -- - only __namecall is bridged; any other metamethod returns an inert original. - \\
+    ENV.hookmetamethod    = function(_obj, mm, fn)
+        if mm ~= '__namecall' then return function() end end
+        local __old = __nc_hook or __nc_base
+        __nc_hook   = fn
+        return __old
+    end
     -- - neutralise ONLY the anti-tamper prong-2 global-env trap `setfenv(0, trap)` whose __index does - \\
     -- - `while true do end`. that trap freezes non-cooperatively so the harness could never report the - \\
     -- - kick reason. legit loader use is always setfenv(<function>, env), never level 0, so gating on   - \\
@@ -441,13 +485,13 @@ local function make_env()
     return ENV, genv
 end
 
--- ─────────────────────────────────────────────────────────────────────────────────────────────
--- placeholder substitution + oracle/client source variants
--- ─────────────────────────────────────────────────────────────────────────────────────────────
-local BS_HMAC_KEY   = rand_hex(64)
-local BS_CIPHER_KEY = rand_hex(64)
-local BASE_URL      = 'https://bench.luaegis.local'
-local LOADER_VER    = tostring(math.floor(__real_time()) + 3600)
+-- - Placeholder substitution and oracle/client source variants. - \\
+-- - an already-substituted artifact (the Luraph-obfuscated bench build) carries no placeholders, so - \\
+-- - the harness must reuse the values that were baked into it. run.sh injects them as __BAKED_*.     - \\
+local BS_HMAC_KEY   = __BAKED_BS_HMAC   or rand_hex(64)
+local BS_CIPHER_KEY = __BAKED_BS_CIPHER or rand_hex(64)
+local BASE_URL      = __BAKED_BASE_URL  or 'https://bench.luaegis.local'
+local LOADER_VER    = __BAKED_LOADER_VER and tostring(__BAKED_LOADER_VER) or tostring(math.floor(__real_time()) + 3600)
 
 local raw_src = __LOADER_SRC or error('no __LOADER_SRC injected')
 local function substitute(src)
@@ -480,8 +524,13 @@ local function substitute(src)
 end
 local subbed = substitute(raw_src)
 
+-- - the oracle only needs the loader's crypto to mint self-consistent server responses. an obfuscated - \\
+-- - artifact cannot be patched by source gsub, so run.sh also injects the PLAIN template as the oracle - \\
+-- - source; both carry the same baked keys, so the minted responses stay valid for the client pass.    - \\
+local oracle_base = __ORACLE_SRC and substitute(__ORACLE_SRC) or subbed
+
 -- oracle variant: neutralise the orchestrator run() and expose the chunk-local lua_aegis
-local oracle_src = subbed:gsub(
+local oracle_src = oracle_base:gsub(
     'lua_aegis%.bootstrapper%.run = function%(%)',
     'lua_aegis.bootstrapper.run = function() if _G.__AEGIS_ORACLE__ then return true end',
     1
@@ -489,7 +538,7 @@ local oracle_src = subbed:gsub(
 
 sched.real0 = __real_clock()
 
--- ── ORACLE PASS: get the loader's own crypto to mint self-consistent server responses ──────────
+-- - Oracle pass uses the loader crypto to mint self-consistent server responses. - \\
 local ENV_o = make_env()
 ENV_o.__AEGIS_ORACLE__ = true
 ENV_o._7sync = nil
@@ -569,9 +618,41 @@ local START_PLAIN = {
 ROUTES.init  = mint_v9(INIT_PLAIN, BS_HMAC_KEY, USER_KEY)
 ROUTES.start = mint_v9(START_PLAIN, SESSION_KEY, USER_KEY)
 ROUTES.pl    = mint_pl_blob(USER_SCRIPT, CDN_KEY, __scenario == 'corrupt_blob')
+if __scenario == 'warm_cache' then LA.blob_cache.write(SCRIPT_UUID, ROUTES.pl) end
+if __scenario == 'warm_cache_v1' then
+    local function __a85_encode(__s)
+        local __out = {}
+        for __i = 1, #__s, 4 do
+            local __count = math.min(4, #__s - __i + 1)
+            local __num = (string.byte(__s, __i) or 0) * 16777216
+                + (string.byte(__s, __i + 1) or 0) * 65536
+                + (string.byte(__s, __i + 2) or 0) * 256
+                + (string.byte(__s, __i + 3) or 0)
+            local __digits = {}
+            for __j = 5, 1, -1 do
+                __digits[__j] = __num % 85
+                __num = math.floor(__num / 85)
+            end
+            for __j = 1, __count + 1 do __out[#__out + 1] = string.char(__digits[__j] + 33) end
+        end
+        return table.concat(__out)
+    end
+    local function __hex_encode(__s)
+        return (__s:gsub('.', function(__c) return string.format('%02x', string.byte(__c)) end))
+    end
+    local __payload = __a85_encode(ROUTES.pl)
+    local __meta = json_encode({
+        v = 1,
+        n = 1,
+        len = #__payload,
+        h = LA.hmac_sha256.hex('lua_aegis::blobcache::integrity::v1', __payload):sub(1, 32),
+    })
+    local __id = LA.hmac_sha256.hex('lua_aegis::blobcache::v1', SCRIPT_UUID):sub(1, 32)
+    FS['lua_aegis/' .. __id .. '.sync7lgs.json'] = json_encode({ { __hex_encode(__meta) }, __payload })
+end
 dbg('routes minted: init=' .. #ROUTES.init .. ' start=' .. #ROUTES.start .. ' pl=' .. #ROUTES.pl)
 
--- ── bsdata snapshot (the entry-loader globals) + slot-21 HMAC via the loader's own key ──────────
+-- - Build the entry-loader bsdata snapshot and its slot-21 HMAC. - \\
 local function bs_dec(v)
     if type(v) == 'table' then
         local o = {}
@@ -586,7 +667,7 @@ local snapshot = {
     [5]  = math.floor(__real_time()),   -- bootstrap_timestamp (fresh)
     [6]  = 111,                         -- verifier_a
     [7]  = 222,                         -- verifier_b
-    [10] = 0,                           -- feature_flags (whitelist, non-ffa, consoles on)
+    [10] = (__scenario == 'warm_cache' or __scenario == 'warm_cache_v1') and 32 or 0,
     [13] = SCRIPT_UUID,                 -- script_uuid
     [14] = '',
     [15] = '1.0.0',                     -- version
@@ -609,9 +690,7 @@ end
 snapshot[21] = LA._bs_hmac_hex(table.concat(canon_parts))
 dbg('snapshot hmac ready')
 
--- ─────────────────────────────────────────────────────────────────────────────────────────────
--- CLIENT PASS: run the REAL loader end-to-end and measure
--- ─────────────────────────────────────────────────────────────────────────────────────────────
+-- - Client pass runs and measures the real loader end to end. - \\
 local ENV_c, genv_c = make_env()
 ENV_c._7sync   = snapshot
 ENV_c._bsdata0 = snapshot
@@ -635,6 +714,15 @@ sched.fps_samples = {}
 sched.real0 = __real_clock()
 local ldr_t0_hybrid = hybrid_now()
 
+-- - Swap the executor loadstring reference immediately before /start's second tamper gate. - \\
+local function apply_tamper()
+    if __scenario == 'tamper_loadstring' then
+        local __orig = ENV_c.loadstring or loadstring
+        ENV_c.loadstring = function(...) return __orig(...) end
+    end
+end
+ENV_c.__AEGIS_APPLY_TAMPER = apply_tamper
+
 -- - debug-only: instrument the CLIENT copy (never the artifact) with trace markers at the step - \\
 -- - boundaries + kick/crash entries so a non-cooperative freeze localises to a named phase.     - \\
 local function instrument(src)
@@ -649,13 +737,12 @@ local function instrument(src)
     return src
 end
 local client_src = instrument(subbed)
--- tamper scenario: swap the executor loadstring ref AFTER the loader snapshots it, simulating a
--- mid-session dumper hook. the loader's identity battery / unhook-loaders must catch it.
-local function apply_tamper()
-    if __scenario == 'tamper_loadstring' then
-        local __orig = ENV_c.loadstring or loadstring
-        ENV_c.loadstring = function(...) return __orig(...) end
-    end
+if __scenario == 'tamper_loadstring' then
+    client_src = client_src:gsub(
+        '__auth_start = function%(ctx%)',
+        '__auth_start = function(ctx) if __AEGIS_APPLY_TAMPER then __AEGIS_APPLY_TAMPER() end',
+        1
+    )
 end
 
 local run_err = nil
@@ -675,6 +762,7 @@ local MAX_FRAMES = 1800   -- - 30s virtual - \\
 local handoff_frame = nil
 local extra_after = 0
 local kick_after  = 0
+local game_kick_fired = false
 while sched.frame < MAX_FRAMES do
     run_frame()
     if not handoff_frame and (genv_c.__AEGIS_USER_EXECUTED == true or BEACON ~= nil) then
@@ -689,16 +777,39 @@ while sched.frame < MAX_FRAMES do
     end
     if handoff_frame then
         extra_after = extra_after + 1
+        -- - game_kick scenario: the detector only exists post-execution, so fire the kick a few - \\
+        -- - frames after handoff and keep driving so the spawned report can hit /v9/heartbeat.   - \\
+        if __scenario == 'game_kick' and not game_kick_fired and extra_after > 5 then
+            game_kick_fired = true
+            local __plr = ENV_c.game:GetService('Players').LocalPlayer
+            pcall(function() __plr:Kick('You were kicked for exploiting') end)
+            ev('game_kick', 'LocalPlayer:Kick fired by the game')
+        end
         -- run ~120 extra frames post-handoff so heartbeat + beacon fire, then stop
         if extra_after > 120 and BEACON then break end
         if extra_after > 300 then break end
     end
 end
 
--- ─────────────────────────────────────────────────────────────────────────────────────────────
--- collect + emit metrics
--- ─────────────────────────────────────────────────────────────────────────────────────────────
+-- - Collect and emit metrics. - \\
 local executed   = (genv_c.__AEGIS_USER_EXECUTED == true) or (BEACON ~= nil)
+
+-- - decode every heartbeat token with the session material the harness itself minted, and keep - \\
+-- - the first beat that actually carries a kick report (`k`). this is the real proof the loader  - \\
+-- - shipped the kick over the existing v9 envelope.                                              - \\
+local KICK_REPORT = nil
+for _, __tok in ipairs(HB_TOKENS) do
+    if KICK_REPORT == nil and #__tok > 0 then
+        local __ok, __inner = pcall(function()
+            local __env = LA.ak1.decrypt(__tok, USER_KEY)
+            return LA.envelope.open(__env, SESSION_KEY)
+        end)
+        if __ok and type(__inner) == 'table' and type(__inner.k) == 'table' and #__inner.k > 0 then
+            KICK_REPORT = __inner.k
+        end
+    end
+end
+
 local exec_at    = genv_c.__AEGIS_EXEC_AT
 local load_s     = (exec_at) and (exec_at - ldr_t0_hybrid) or nil
 
@@ -726,6 +837,8 @@ local result = {
     ok            = executed and (run_err == nil),
     run_err       = run_err,
     kick_reason   = KICK,
+    kick_report   = KICK_REPORT,
+    heartbeats    = #HB_TOKENS,
     script_bytes  = __scr_bytes,
     executed      = executed,
     frames_total  = sched.frame,

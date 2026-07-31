@@ -1,9 +1,35 @@
 // - server-only: reads .min_loader_version from disk at module init. NOT imported by middleware. - \\
 
-import { existsSync, readFileSync } from 'node:fs'
+import { createHash }               from 'node:crypto'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join }                     from 'node:path'
 
 const __min_lv_path = join(process.cwd(), 'core', 'loader', '.min_loader_version')
+const __loader_artifact_path = join(
+  process.cwd(),
+  'core',
+  'loader',
+  process.env.NODE_ENV === 'production' ? 'loader.obfuscated.luau' : 'loader.template.lua',
+)
+
+let __artifact_hash_cache: { tag: string; value: string } | null = null
+
+function __loader_artifact_sha256(): string {
+
+  try {
+    const __stat = statSync(__loader_artifact_path)
+    const __tag  = `${__stat.mtimeMs}:${__stat.size}`
+    if (__artifact_hash_cache?.tag === __tag) return __artifact_hash_cache.value
+
+    const __value = createHash('sha256').update(readFileSync(__loader_artifact_path)).digest('hex')
+    __artifact_hash_cache = { tag: __tag, value: __value }
+    return __value
+  } catch {
+    __artifact_hash_cache = null
+    return 'missing'
+  }
+
+}
 
 // - per-script format-2 (server re-key) gate. a loader is only allowed to receive a format-2 body  - \\
 // - if its baked loader_version >= this value (i.e. it's new enough to decode the re-keyed inner    - \\
@@ -100,23 +126,30 @@ export const __BODY_TRAILER_MIN_LOADER_VERSION: number = (() => {
 })()
 
 export interface loader_contract_snapshot {
+  contract_version                : number
   min_loader_version              : number
   format2_min_loader_version      : number
   weave_min_loader_version        : number
   body_trailer_min_loader_version : number
+  loader_artifact_sha256          : string
+  contract_id                     : string
 }
 
 /**
- * @description return the loader compatibility gates enforced by this running auth node.
+ * @description return the exact loader gates and artifact identity enforced by this auth node.
  * @returns {loader_contract_snapshot}
  */
 export function loader_contract(): loader_contract_snapshot {
 
-  return {
+  const __values = {
+    contract_version                : 1,
     min_loader_version              : read_min_loader_version(),
     format2_min_loader_version      : __FORMAT2_MIN_LOADER_VERSION,
     weave_min_loader_version        : __WEAVE_MIN_LOADER_VERSION,
     body_trailer_min_loader_version : __BODY_TRAILER_MIN_LOADER_VERSION,
+    loader_artifact_sha256          : __loader_artifact_sha256(),
   }
+  const contract_id = createHash('sha256').update(JSON.stringify(__values)).digest('hex')
+  return { ...__values, contract_id }
 
 }

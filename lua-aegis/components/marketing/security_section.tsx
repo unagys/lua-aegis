@@ -24,9 +24,9 @@ const __line_variants = {
 // - REAL deployment regions. coords mirror app/(dashboard)/sync/system/_globe/system_globe.tsx        - \\
 // -  __region_coords — Singapore is the hub, US East + Europe are the edge nodes (from AUTH_NODES).     - \\
 const __region = {
-  sg: { lat: 1.29, lng: 103.85 }, // - Singapore (hub) - \\
-  us: { lat: 39.0, lng: -77.0  }, // - US East          - \\
-  eu: { lat: 50.1, lng: 8.7    }, // - Europe           - \\
+  sg: { lat: 1.29, lng: 103.85, label: 'Singapore'     },
+  us: { lat: 39.0, lng: -77.0,  label: 'United States' },
+  eu: { lat: 50.1, lng: 8.7,    label: 'Germany'       },
 }
 
 // - dotted-map links: the three real nodes, fully meshed. - \\

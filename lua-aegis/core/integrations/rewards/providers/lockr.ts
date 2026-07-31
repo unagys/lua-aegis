@@ -1,4 +1,7 @@
-import type { provider_adapter } from '@core/integrations/rewards/types'
+import type { provider_adapter, selftest_result } from '@core/integrations/rewards/types'
+import { verdict }               from '@core/integrations/rewards/types'
+import { probe_locker_link,
+         probe_provider_host }   from '@core/integrations/rewards/providers/_trust_redirect'
 
 // - Lockr (lockr.so / lockr.net) adapter. trust-the-redirect model.                                  - \\
 // -                                                                                                    - \\
@@ -37,7 +40,24 @@ export const lockr: provider_adapter = {
     // - no Lockr API to verify against · trust-the-redirect. real anti-bypass enforcement happens   - \\
     // - upstream via the always-on userscript_defense evaluator. returning true here is intentional, - \\
     // - not a stub.                                                                                   - \\
-    return true
+    return verdict('verified')
+
+  },
+
+  async selftest(cp): Promise<selftest_result> {
+
+    const checks = [
+      probe_provider_host(cp.provider, cp.url),
+      await probe_locker_link(cp.provider, cp.url),
+      {
+        id    : 'verification',
+        label : 'Completion verification',
+        status: 'warn' as const,
+        detail: 'Lockr exposes no verification API. Completions are protected by the built-in bypass probes and the minimum-time floor only.',
+      },
+    ]
+
+    return { ok: checks.every(c => c.status === 'pass'), checks }
 
   },
 

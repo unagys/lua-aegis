@@ -61,3 +61,11 @@ core/loader/loader_builds/
 # committed/served; keep the multi-MB .mov local — never commit/deploy it.
 public/assets/content/*.mov
 
+# Raw SF font sources are local conversion inputs. Only the web-ready subsets are deployable.
+public/fonts/SF/*
+!public/fonts/SF/web/
+!public/fonts/SF/web/*.woff2
+
+# Loader benchmark signing material and generated payloads are local-only artifacts.
+scripts/loader_bench/out_matrix/loader.bench.keys.json
+scripts/loader_bench/out_matrix/loader.bench.obfuscated.luau

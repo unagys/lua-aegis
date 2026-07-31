@@ -196,7 +196,10 @@ export async function handle_bot_redeem(
     })
 
     // - invite rewards: a fresh whitelist redeem is the qualify trigger for redeem-mode configs. - \\
-    void qualify_invite(project.id, discord_id, 'redeem')
+    // - the HWID is the anti-alt signal the cluster cap counts on. it is null until the first        - \\
+    // - execution binds it, so it only bites in redeem_exec mode — which is exactly the mode an      - \\
+    // - owner picks when they care. awaited so a failure logs instead of vanishing.                   - \\
+    await qualify_invite(project.id, discord_id, 'redeem', { visitor_hash: redeemed_user.fingerprint ?? null })
 
     return NextResponse.json(
       models.ok_response({
@@ -279,7 +282,7 @@ export async function handle_bot_redeem(
   })
 
   // - invite rewards: binding a key to a discord id also counts as the redeem qualify trigger. - \\
-  void qualify_invite(project.id, discord_id, 'redeem')
+  await qualify_invite(project.id, discord_id, 'redeem', { visitor_hash: claimed_user.fingerprint ?? null })
 
   return NextResponse.json(
     models.ok_response({

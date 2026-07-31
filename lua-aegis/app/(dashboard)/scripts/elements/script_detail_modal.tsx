@@ -2,7 +2,8 @@
 
 // - script detail modal — overview + manage tabs (same shape as users/elements/user_detail_modal). - \\
 import { useState, useEffect,
-         useRef }                from 'react'
+         useRef, useCallback }   from 'react'
+import { useRouter }             from 'next/navigation'
 import { Modal as HuiModal,
          useOverlayState }       from '@hui-component/modal'
 import { Button }                from '@hui-component/button'
@@ -22,6 +23,8 @@ import { UsersGroupTwoRounded,
          AlarmAdd,
          DownloadMinimalistic,
          ChatRound,
+         Restart,
+         GraphNewUp,
          Copy,
          CheckCircle }           from '@solar-icons/react'
 import { Xmark }                 from '@gravity-ui/icons'
@@ -110,7 +113,7 @@ function AnimatedTabContent({ children, tab_key, max_height_offset = 0 }: {
     ro.observe(el)
     return () => ro.disconnect()
 
-  }, [])
+  }, [tab_key])
 
   return (
     <div
@@ -159,8 +162,11 @@ function StatValue({ value, error }: { value: number | null; error: boolean }) {
  */
 export function ScriptDetailModal({ script, project_uuid, state }: script_detail_modal_props) {
 
-  const { can } = useWorkspace()
-  const can_manage_scripts = can('scripts_manage')
+  const { can }              = useWorkspace()
+  const router               = useRouter()
+  const can_manage_scripts   = can('scripts_manage')
+  const can_view_analytics   = can('analytics_view')
+  const can_clear_executions = can('executions_clear')
 
   const [view_tab,    set_view_tab]    = useState<'overview' | 'manage'>('overview')
 
@@ -178,24 +184,8 @@ export function ScriptDetailModal({ script, project_uuid, state }: script_detail
   const schedule_restart_state = useOverlayState()
   const broadcast_state        = useOverlayState()
 
-  // - reset + fetch stats whenever the modal opens for a (new) script - \\
-  useEffect(() => {
-
-    if (!state.isOpen || !script || !project_uuid) return
-
-    set_view_tab('overview')
-    set_stats({ active_sessions: null, total_executions: null, executions_24h: null, next_scheduled_restart_at: null })
-    set_stats_error(false)
-    set_show_dl_bar(false)
-    set_dl_progress(0)
-    set_uuid_copied(false)
-
-    fetch_stats()
-
-  }, [state.isOpen, script?.uuid, project_uuid])
-
   // - GET stats endpoint — also called from on_done after restart so the count refreshes - \\
-  const fetch_stats = () => {
+  const fetch_stats = useCallback(() => {
 
     if (!script || !project_uuid) return
 
@@ -216,7 +206,23 @@ export function ScriptDetailModal({ script, project_uuid, state }: script_detail
       })
       .catch(() => set_stats_error(true))
 
-  }
+  }, [project_uuid, script])
+
+  // - reset + fetch stats whenever the modal opens for a new script - \\
+  useEffect(() => {
+
+    if (!state.isOpen || !script || !project_uuid) return
+
+    set_view_tab('overview')
+    set_stats({ active_sessions: null, total_executions: null, executions_24h: null, next_scheduled_restart_at: null })
+    set_stats_error(false)
+    set_show_dl_bar(false)
+    set_dl_progress(0)
+    set_uuid_copied(false)
+
+    fetch_stats()
+
+  }, [state.isOpen, script, project_uuid, fetch_stats])
 
   // - download loader (with progress bar overlay in the manage tab) - \\
   const handle_download = async () => {
@@ -486,26 +492,40 @@ export function ScriptDetailModal({ script, project_uuid, state }: script_detail
                           </button>
                         </div>
 
-                        <div className="flex items-center justify-between gap-4 px-5 py-3">
-                          <div>
-                            <p className="text-[13px] text-foreground/55">Execution statistics</p>
-                            <p className="text-[11px] text-foreground/30">Raw activity remains in Audit.</p>
-                          </div>
-                          <ExecutionResetDialog
-                            scope_type ="script"
-                            target_name={script.name}
-                            project_id ={project_uuid ?? undefined}
-                            script_id  ={script.uuid}
-                            on_complete={() => fetch_stats()}
-                          />
-                        </div>
-
                       </div>
                     )}
 
                     {/* MANAGE tab */}
                     {view_tab === 'manage' && can_manage_scripts && (
                       <div className="px-5 pt-4 pb-5 space-y-5">
+
+                        {/* ANALYTICS — leaves the modal for the script-scoped analytics view */}
+                        {can_view_analytics && (
+                          <section className="space-y-1.5">
+                            <p className="px-1 text-[11px] text-foreground/40">Analytics</p>
+                            <div className="rounded-2xl bg-default/30 border border-separator overflow-hidden">
+                              <div className="px-4 py-3 flex items-center justify-between gap-3">
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <GraphNewUp size={15} color="currentColor" weight="Bold" className="text-foreground/45 shrink-0" />
+                                  <div className="min-w-0">
+                                    <p className="text-[13px] text-foreground/85">Script Analytics</p>
+                                    <p className="text-[11px] text-foreground/40">Executions, why users fail to run, and performance</p>
+                                  </div>
+                                </div>
+                                <Button
+                                  variant="primary"
+                                  size   ="sm"
+                                  onPress={() => {
+                                    state.close()
+                                    router.push(`/scripts/${script.uuid}/analytics`)
+                                  }}
+                                >
+                                  Open
+                                </Button>
+                              </div>
+                            </div>
+                          </section>
+                        )}
 
                         {/* SESSIONS — restart now + schedule restart */}
                         <section className="space-y-1.5">
@@ -612,6 +632,31 @@ export function ScriptDetailModal({ script, project_uuid, state }: script_detail
                             )}
                           </div>
                         </section>
+
+                        {/* DATA — logical execution counter reset (dialog self-gates too) */}
+                        {can_clear_executions && (
+                          <section className="space-y-1.5">
+                            <p className="px-1 text-[11px] text-foreground/40">Data</p>
+                            <div className="rounded-2xl bg-default/30 border border-separator overflow-hidden">
+                              <div className="px-4 py-3 flex items-center justify-between gap-3">
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <Restart size={15} color="currentColor" weight="Bold" className="text-foreground/45 shrink-0" />
+                                  <div className="min-w-0">
+                                    <p className="text-[13px] text-foreground/85">Clear executions</p>
+                                    <p className="text-[11px] text-foreground/40">Resets the counters. Raw activity stays in Audit.</p>
+                                  </div>
+                                </div>
+                                <ExecutionResetDialog
+                                  scope_type ="script"
+                                  target_name={script.name}
+                                  project_id ={project_uuid ?? undefined}
+                                  script_id  ={script.uuid}
+                                  on_complete={() => fetch_stats()}
+                                />
+                              </div>
+                            </div>
+                          </section>
+                        )}
 
                       </div>
                     )}

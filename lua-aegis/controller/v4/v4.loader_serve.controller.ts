@@ -4,8 +4,11 @@
 import { NextRequest, NextResponse }      from 'next/server'
 import * as projects_dal                   from '@core/database/dal/projects'
 import { build_bootstrap }                from '@core/loader/build_bootstrap'
-import { is_cache_enabled }               from '../v9/_v9_rekey'
+import { inspect_auth_nodes }             from '@core/loader/auth_nodes'
+import { is_cache_enabled,
+         is_fmt1_rekey_enabled }          from '../v9/_v9_rekey'
 import { env }                            from '@/lib/env'
+import { select_geo_nodes }               from '@/lib/geo_nodes'
 import { is_dev_enabled }                 from '@core/cache/loader_dev'
 import { verify_dev_token }               from '@core/auth/dev_loader_token'
 
@@ -29,6 +32,7 @@ const __BOOTSTRAP_CACHE_LIMIT = 256
 interface __bootstrap_cache_entry {
   src       : string
   expires_at: number
+  node_key  : string
 }
 
 const __bootstrap_cache = new Map<string, __bootstrap_cache_entry>()
@@ -74,11 +78,16 @@ export async function handle_loader_serve(
   // - DEV LOADER routing flag: an operator dev snippet hits this with ?dev=1&t=<token>. it must NOT use - \\
   // - the shared bootstrap cache (per-token, low-volume, and caching it would pollute what normal users  - \\
   // - get). resolved below, after the script row is fetched.                                              - \\
-  const __want_dev = req.nextUrl.searchParams.get('dev') === '1' && !!req.nextUrl.searchParams.get('t')
+  const __want_dev  = req.nextUrl.searchParams.get('dev') === '1' && !!req.nextUrl.searchParams.get('t')
+  const __country   = (req.headers.get('cf-ipcountry') ?? 'XX').toUpperCase()
+  const __nodes     = await inspect_auth_nodes(env.auth_nodes, env.auth_nodes_drained)
+  const __geo_nodes = select_geo_nodes(__country, __nodes.live)
+  const __node_key  = `${__nodes.contract_id}|${__geo_nodes.join(',')}|${__nodes.unavailable.join(',')}`
+  const __cache_key = `${script_id}|${__country}`
 
   const __now_ms = Date.now()
-  const __cached = __want_dev ? undefined : __bootstrap_cache.get(script_id)
-  if (__cached && __now_ms < __cached.expires_at) {
+  const __cached = __want_dev ? undefined : __bootstrap_cache.get(__cache_key)
+  if (__cached && __cached.node_key === __node_key && __now_ms < __cached.expires_at) {
     return new NextResponse(__cached.src, {
       status : 200,
       headers: {
@@ -122,7 +131,14 @@ export async function handle_loader_serve(
       // - cached). tells the loader the blob is cacheable (build-stable cdn_key). /pl + /start derive   - \\
       // - the matching key via the same is_cache_enabled. kill via LUA_AEGIS_CACHE_DISABLE=1.           - \\
       cacheable      : is_cache_enabled() && (script_row.obf_format ?? 1) < 2,
+      // - bit 6: the real body rides the /start response for a re-keyed script, so /pl only returns a - \\
+      // - marker. same predicate the rekey module uses, so the two can never disagree.                 - \\
+      deferred_body  : (script_row.obf_format ?? 1) >= 2 || is_fmt1_rekey_enabled(),
     },
+    // - The exact compatible node set rides the signed bootstrap, eliminating discovery latency. - \\
+    auth_nodes         : __geo_nodes,
+    auth_nodes_drained : __nodes.unavailable,
+    auth_nodes_contract: __nodes.contract_id,
   }
 
   // - DEV path: dev mode ON + valid operator token → serve a bootstrap whose init-fetch points at the  - \\
@@ -160,7 +176,11 @@ export async function handle_loader_serve(
     const __oldest = __bootstrap_cache.keys().next().value
     if (__oldest !== undefined) __bootstrap_cache.delete(__oldest)
   }
-  __bootstrap_cache.set(script_id, { src: bootstrap_src, expires_at: __now_ms + __BOOTSTRAP_TTL_MS })
+  __bootstrap_cache.set(__cache_key, {
+    src       : bootstrap_src,
+    expires_at: __now_ms + __BOOTSTRAP_TTL_MS,
+    node_key  : __node_key,
+  })
 
   return new NextResponse(bootstrap_src, {
     status : 200,
@@ -182,6 +202,8 @@ export async function handle_loader_serve(
  */
 export function invalidate_bootstrap_cache(script_id: string): void {
 
-  __bootstrap_cache.delete(script_id)
+  for (const __key of __bootstrap_cache.keys()) {
+    if (__key.startsWith(`${script_id}|`)) __bootstrap_cache.delete(__key)
+  }
 
 }

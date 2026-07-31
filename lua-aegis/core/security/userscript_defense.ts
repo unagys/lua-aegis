@@ -7,6 +7,9 @@ import { sha256 }                   from '@core/crypto/hash'
 import { normalize_browser,
          detect_device_type }       from '@core/integrations/rewards/ua_detect'
 import { step_nonce_peek }          from '@core/security/reward_step_nonce'
+import { attest_enabled,
+         attest_strict,
+         attest_peek }              from '@core/security/reward_attest'
 import { __bypass_referer_hosts,
          __provider_referer_allow } from '@/lib/constants'
 
@@ -48,14 +51,29 @@ const __soft_block_threshold = 0.85
 const __session_min_ms = 4 * 1000
 const __session_max_ms = 70 * 60 * 1000
 
-// - time-on-provider min. < 2s between /step redirect and /callback is impossible for a real - \\
-// - ad watch. lower-bound only so legit users who close the tab quickly still pass other probes. - \\
-const __time_on_provider_min_ms = 2 * 1000
+// - time-on-provider min. no real locker completion round-trips in under 5s — the provider's own - \\
+// - page load alone costs more than that. lower-bound only, so a legit user who closes the tab     - \\
+// - quickly still passes every other probe. raised from 2s: the old floor was inside the noise of  - \\
+// - an automated hop and never fired on anything a bypass tool actually did.                       - \\
+const __time_on_provider_min_ms = 5 * 1000
 
-// - sv-step-issued floor. the gap between our 302 out to the provider and the callback coming back. - \\
-// - kept at the same 2s as time-on-provider: this probe's job is proving the dispatch happened, not - \\
-// - policing watch duration (the velocity floor in /finish owns that).                              - \\
-const __step_issued_min_age_ms = 2 * 1000
+// - sv-step-issued floor: the gap between our 302 out to the provider and the callback coming back.   - \\
+// -                                                                                                    - \\
+// - this is the ONLY per-checkpoint dwell measurement in the system. sv-time-min and sv-session-window  - \\
+// - both measure from click.started_at, so on a multi-checkpoint chain every hop after the first        - \\
+// - satisfies them for free; the /finish velocity floor is an aggregate over the whole chain. so a      - \\
+// - fast-clicked hop is only ever caught here.                                                          - \\
+// -                                                                                                      - \\
+// - two tiers, because the two provider classes carry different evidence. a VERIFIED provider hands      - \\
+// - back a proof a replayer cannot forge, so a short floor is enough to prove the dispatch happened. a    - \\
+// - TRUST-REDIRECT provider (lockr and the shorteners) hands back nothing at all, so this dwell is the    - \\
+// - closest thing to evidence that the locker was actually walked - it gets the longer floor.            - \\
+// - tune via REWARDS_MIN_HOP_SECONDS and REWARDS_MIN_HOP_SECONDS_TRUST. the trust floor is 12s, not the   - \\
+// - 20s first shipped: a two-page shortener with two 10s counters lands right on 20s, so the floor was     - \\
+// - deciding honest completions on network jitter. the aggregate /finish velocity floor is the wide net;   - \\
+// - this one only has to make an instant machine hop impossible.                                           - \\
+const __hop_min_verified_ms = Math.max(0, parseInt(process.env.REWARDS_MIN_HOP_SECONDS       ?? '5',  10) || 5)  * 1000
+const __hop_min_trust_ms    = Math.max(0, parseInt(process.env.REWARDS_MIN_HOP_SECONDS_TRUST ?? '12', 10) || 12) * 1000
 
 /**
  * @description parse the host out of a Referer header, lowercased. returns '' when the header is
@@ -89,6 +107,72 @@ function __host_matches(host: string, list: readonly string[]): boolean {
 
 }
 
+export interface origin_verdict {
+  tier1      : boolean                  // - hard block on navigation provenance - \\
+  tier2      : boolean                  // - referer host outside the provider allowlist (log-only by default) - \\
+  is_bypass  : boolean                  // - Referer is a known link-unlocker host - \\
+  sfs_absent : boolean                  // - client never sent Sec-Fetch-Site at all - \\
+  in_page_nav: boolean                  // - same-origin / same-site jump straight to /ads/callback - \\
+  ref_unknown: boolean                  // - present Referer that is not on the provider's allowlist - \\
+  sfs        : string
+  ref_host   : string
+}
+
+/**
+ * @description decide the navigation provenance of an /ads/callback hit. pulled out of the probe so
+ *   the rule can be asserted directly: this is the one gate that reads headers the visitor's client
+ *   may simply not send, and getting it wrong blocks honest traffic on every single attempt.
+ *
+ *   Tier-1 reads only values a browser actively SET — 'none' (no initiator: typed, pasted or
+ *   bookmarked), a same-origin/same-site jump on a trust-redirect checkpoint (an in-page userscript
+ *   that never visited the provider), or a Referer from a known unlocker. an ABSENT Sec-Fetch-Site
+ *   describes the client, not the visitor, so it is reported and not blocked unless the owner opts
+ *   in with REWARDS_ORIGIN_REQUIRE_SFS=1.
+ *
+ *   Tier-2 is log-only until REWARDS_PROVIDER_REFERER_ENFORCE=1, because every allowlist entry is a
+ *   guess about which host a provider issues its final hop from.
+ * @param {object} input  raw header values plus the checkpoint's provider class
+ * @returns {origin_verdict}
+ */
+export function evaluate_origin(input: {
+
+  sfs               : string
+  referer           : string
+  provider          : string
+  is_trust_redirect ?: boolean
+
+}): origin_verdict {
+
+  const sfs      = input.sfs.trim().toLowerCase()
+  const ref_host = __referer_host(input.referer)
+  const trust    = input.is_trust_redirect === true && input.provider !== 'Demo'
+
+  const is_bypass   = ref_host !== '' && __host_matches(ref_host, __bypass_referer_hosts)
+  const sfs_absent  = sfs === ''
+  const in_page_nav = trust && (sfs === 'same-origin' || sfs === 'same-site')
+  const strict_sfs  = trust && sfs_absent && process.env.REWARDS_ORIGIN_REQUIRE_SFS === '1'
+
+  const __allow_raw = __provider_referer_allow[input.provider]
+  const __allow     = Array.isArray(__allow_raw) ? __allow_raw : null
+  const ref_unknown = trust
+                      && ref_host !== ''
+                      && !is_bypass
+                      && __allow !== null
+                      && !__host_matches(ref_host, __allow)
+
+  return {
+    tier1: sfs === 'none' || in_page_nav || is_bypass || strict_sfs,
+    tier2: ref_unknown && process.env.REWARDS_PROVIDER_REFERER_ENFORCE === '1',
+    is_bypass,
+    sfs_absent,
+    in_page_nav,
+    ref_unknown,
+    sfs,
+    ref_host,
+  }
+
+}
+
 /**
  * @description run all 10 server-side probes and return an aggregated verdict.
  *   the controller persists every `probes[]` row to reward_signal_log regardless of shadow mode.
@@ -112,7 +196,7 @@ export async function evaluate_signals(input: {
 
   // - `reward` stays on the input interface for call-site compatibility but is no longer read: the - \\
   // - only consumer was the retired sv-hmac signature check.                                        - \\
-  const { req, checkpoint, click, request_ip_hash, request_ip_prefix_hash, expected_sig, callback_sig, enforce, is_trust_redirect } = input
+  const { req, checkpoint, click, request_ip_prefix_hash, expected_sig, callback_sig, enforce, is_trust_redirect } = input
   const probes: probe_result[] = []
 
   // - shadow_mode: every probe runs + logs, but block is forced false in shadow. the CALLER owns - \\
@@ -174,14 +258,64 @@ export async function evaluate_signals(input: {
       raw       = { reason: 'no_dispatch_record' }
     } else {
       const age_ms = Date.now() - rec.issued_at_ms
+      // - the trust-redirect tier carries the longer dwell, because for those providers this measurement - \\
+      // - is the completion evidence rather than a sanity check on top of it.                            - \\
+      const min_age_ms = is_trust_redirect === true ? __hop_min_trust_ms : __hop_min_verified_ms
       // - empty stored value = record written by an older build; skip that leg instead of false-blocking. - \\
       const ip_ok  = rec.ip_prefix_hash === '' || request_ip_prefix_hash == null || rec.ip_prefix_hash === request_ip_prefix_hash
       const ua_ok  = rec.ua_hash        === '' || rec.ua_hash === __ua_hash_now
-      const age_ok = age_ms >= __step_issued_min_age_ms
+      const age_ok = age_ms >= min_age_ms
       triggered    = !age_ok || !ip_ok || !ua_ok
-      raw          = { age_ms, age_ok, ip_ok, ua_ok, min_age_ms: __step_issued_min_age_ms }
+      raw          = { age_ms, age_ok, ip_ok, ua_ok, min_age_ms, tier: is_trust_redirect === true ? 'trust' : 'verified' }
     }
     probes.push({ probe_id: 'sv-step-issued', mode: 'hard', triggered, score_contrib: 0, raw })
+  }
+
+  // ============================================================================
+  // sv-client-attest — fresh client evidence collected on THIS hop, not at /init
+  // ============================================================================
+  // - the /init fingerprint is a one-shot snapshot taken before the visitor ever leaves our page, so - \\
+  // - a bypass tool that stays dormant until after it passes cleanly. the landing client re-probes    - \\
+  // - immediately before each hop out and posts the verdict to /a; this probe blocks when that record - \\
+  // - actively reports a webdriver / userscript, or when it is bound to a different network prefix or - \\
+  // - browser class than the callback.                                                                 - \\
+  // -                                                                                                   - \\
+  // - a MISSING record is NOT a block by default. the POST to /a is a best-effort beacon on the way out  - \\
+  // - to the provider: mobile in-app webviews, aggressive content blockers and flaky networks all drop   - \\
+  // - it without the visitor doing anything wrong, and a dropped beacon would then brand every one of    - \\
+  // - them a bypasser. positive evidence blocks; absent evidence only logs. set REWARDS_ATTEST=strict    - \\
+  // - to also fail closed on a missing record, REWARDS_ATTEST=off to skip the probe entirely.            - \\
+  {
+    let triggered = false
+    let raw: Record<string, unknown> = {}
+
+    if (!attest_enabled()) {
+      raw = { reason: 'disabled' }
+    } else {
+      const rec = await attest_peek(click.click_token, checkpoint.position)
+      if (rec === 'unavailable') {
+        // - our own store being down is never the visitor's fault. sv-step-issued still fails closed on - \\
+        // - trust-only checkpoints for the same outage, so the funnel is not left unguarded.             - \\
+        triggered = attest_strict() && is_trust_redirect === true
+        raw       = { reason: 'store_unavailable', posture: triggered ? 'fail_closed' : 'fail_open' }
+      } else if (rec === null) {
+        triggered = attest_strict()
+        raw       = { reason: 'no_attestation', posture: triggered ? 'fail_closed' : 'fail_open' }
+      } else {
+        const ip_ok = rec.ip_prefix_hash === '' || request_ip_prefix_hash == null || rec.ip_prefix_hash === request_ip_prefix_hash
+        const ua_ok = rec.ua_hash        === '' || rec.ua_hash === __ua_hash_now
+        triggered   = rec.webdriver || rec.userscript || !ip_ok || !ua_ok
+        raw         = {
+          age_ms    : Date.now() - rec.at_ms,
+          webdriver : rec.webdriver,
+          userscript: rec.userscript,
+          tells     : rec.tells,
+          ip_ok,
+          ua_ok,
+        }
+      }
+    }
+    probes.push({ probe_id: 'sv-client-attest', mode: 'hard', triggered, score_contrib: 0, raw })
   }
 
   // ============================================================================
@@ -193,61 +327,29 @@ export async function evaluate_signals(input: {
   // - a redirect is NEVER 'none') or CLICKS it from the unlocker page (Referer = the unlocker host).  - \\
   // - Sec-Fetch-* are forbidden headers — page JS can't forge them, the browser sets them from the    - \\
   // - real navigation — so this is the one provenance signal a bypass can't fake.                     - \\
-  // -   Tier-1 (zero-FP, always hard): direct-hit ('none') OR a known bypass-host Referer.            - \\
-  // -   Tier-2 (shadow unless REWARDS_PROVIDER_REFERER_ENFORCE=1): trust-redirect callback whose       - \\
-  // -   Referer is present but isn't the provider's own domain. an ABSENT Referer is never flagged.    - \\
+  // - the rule itself lives in evaluate_origin() so it can be asserted without a request; see there   - \\
+  // - for why an ABSENT Sec-Fetch-Site is reported rather than blocked.                                - \\
   {
-    const sfs       = (req.headers.get('sec-fetch-site') ?? '').toLowerCase()
-    const ref_host  = __referer_host(req.headers.get('referer') ?? '')
-    const is_bypass = ref_host !== '' && __host_matches(ref_host, __bypass_referer_hosts)
-
-    // - Tier-1 (zero-FP, hard): a real trust-redirect completion ALWAYS arrives as a CROSS-SITE         - \\
-    // - provider redirect — the navigation chain crosses out to the provider (Lockr/Linkvertise/…) and  - \\
-    // - back, so the browser stamps Sec-Fetch-Site: cross-site. every other value is a bypass:           - \\
-    // -   'none'        → visitor typed/pasted/bookmarked the callback URL (izen.lol: unlock → copy →    - \\
-    // -                   paste the resolved /ads/callback link).                                        - \\
-    // -   'same-origin' / 'same-site' → an in-page userscript navigated straight to /ads/callback from   - \\
-    // -                   our own page, never visiting the provider.                                     - \\
-    // -   '' (absent)   → stripped header / non-browser client.                                          - \\
-    // - so fail CLOSED on anything that isn't 'cross-site'. Sec-Fetch-* are forbidden headers (page JS   - \\
-    // - can't forge them), so a bypass can't fake 'cross-site'. only the dev-only Demo provider (no real - \\
-    // - ad hop) legitimately lands non-cross-site → exempt it. real external providers are ALWAYS        - \\
-    // - cross-site, so this never false-blocks a genuine completion. bypass-host Referer caught too.     - \\
-    const direct_hit = sfs === 'none'
-                       || (is_trust_redirect === true && sfs !== 'cross-site' && checkpoint.provider !== 'Demo')
-    const tier1 = direct_hit || is_bypass
-
-    // - Tier-2: shadow by default. only meaningful for trust-redirect checkpoints (verified providers  - \\
-    // - have the provider hash as the gate). a present Referer that's neither a bypass host nor the     - \\
-    // - provider's own domain is suspicious — but providers vary, so don't enforce until the owner      - \\
-    // - confirms the real domains from SIGNAL_LOG_VERBOSE logs and flips the env flag. providers with   - \\
-    // - no allowlist entry are never flagged here.                                                      - \\
-    // - NOTE: Tier-2 needs its OWN gate, it can't ride the shared shadow_mode — trust-redirect already  - \\
-    // - runs shadow_mode=false (enforce=true), so folding Tier-2 into `triggered` unconditionally would - \\
-    // - hard-block Lockr on the UNVALIDATED allowlist immediately. the env flag keeps Tier-1 enforced   - \\
-    // - while Tier-2 stays log-only (ref_unknown still rides `raw` for SIGNAL_LOG_VERBOSE review).      - \\
-    // - default ON (fail-closed). a provider with no __provider_referer_allow entry is never flagged, - \\
-    // - so enabling this cannot touch providers whose allowlist has not been validated yet. set the   - \\
-    // - env to '0' to fall back to log-only.                                                           - \\
-    const __t2_on     = process.env.REWARDS_PROVIDER_REFERER_ENFORCE !== '0'
-    // - Array.isArray guard, not `?? null`: checkpoint.provider is a dynamic key, so a non-own/proto - \\
-    // - key ('__proto__') would resolve to a non-array and throw on .some(). isArray collapses both   - \\
-    // - "no entry" and "weird key" to null safely.                                                    - \\
-    const __allow_raw = __provider_referer_allow[checkpoint.provider]
-    const __allow     = Array.isArray(__allow_raw) ? __allow_raw : null
-    const ref_unknown = is_trust_redirect === true
-                        && ref_host !== ''
-                        && !is_bypass
-                        && __allow !== null
-                        && !__host_matches(ref_host, __allow)
-    const tier2 = __t2_on && ref_unknown
-
+    const origin = evaluate_origin({
+      sfs              : req.headers.get('sec-fetch-site') ?? '',
+      referer          : req.headers.get('referer')        ?? '',
+      provider         : checkpoint.provider,
+      is_trust_redirect,
+    })
     probes.push({
       probe_id     : 'sv-provider-origin',
       mode         : 'hard',
-      triggered    : tier1 || tier2,
+      triggered    : origin.tier1 || origin.tier2,
       score_contrib: 0,
-      raw          : { sfs: sfs || null, ref_host: ref_host || null, is_bypass, ref_unknown, tier: tier1 ? 1 : (tier2 ? 2 : 0) },
+      raw          : {
+        sfs        : origin.sfs      || null,
+        ref_host   : origin.ref_host || null,
+        is_bypass  : origin.is_bypass,
+        sfs_absent : origin.sfs_absent,
+        in_page_nav: origin.in_page_nav,
+        ref_unknown: origin.ref_unknown,
+        tier       : origin.tier1 ? 1 : (origin.tier2 ? 2 : 0),
+      },
     })
   }
 
@@ -407,5 +509,49 @@ export async function evaluate_signals(input: {
   }
 
   return { block: false, reason: 'pass', score: soft_sum, shadow_mode, probes }
+
+}
+
+/**
+ * @description translate a blocking verdict into the ?err= code the landing page shows the visitor.
+ *   not every hard probe means "you cheated": a stale session, a device switch, a network hand-off
+ *   and one of our own stores being down all fail closed for good reasons, and each deserves copy
+ *   that tells the visitor what to actually do. only the probes that describe deliberate tampering
+ *   keep the accusatory 'bypass' panel. the block itself is unchanged — this is purely what we say.
+ * @param {defense_verdict} verdict  the verdict returned by evaluate_signals
+ * @returns {string} landing-page error code, e.g. 'bypass' | 'session_expired' | 'verify_browser'
+ */
+export function visitor_err_code(verdict: defense_verdict): string {
+
+  const probe_id = verdict.reason.startsWith('hard:') ? verdict.reason.slice(5) : verdict.reason
+  const probe    = verdict.probes.find(p => p.probe_id === probe_id)
+  const raw      = (probe?.raw ?? {}) as Record<string, unknown>
+
+  switch (probe_id) {
+    case 'sv-session-window': {
+      const elapsed = typeof raw.elapsed_ms === 'number' ? raw.elapsed_ms : 0
+      const min_ms  = typeof raw.min_ms     === 'number' ? raw.min_ms     : 0
+      return elapsed < min_ms ? 'too_fast' : 'session_expired'
+    }
+    case 'sv-time-min':
+      return 'too_fast'
+    case 'sv-step-issued':
+      if (raw.reason === 'store_unavailable') return 'verify_unavailable'
+      if (raw.age_ok  === false)              return 'too_fast'
+      if (raw.ua_ok   === false)              return 'browser_changed'
+      if (raw.ip_ok   === false)              return 'network_changed'
+      return 'bypass'
+    case 'sv-client-attest':
+      // - a present record reporting a webdriver or a userscript is real evidence; everything else - \\
+      // - this probe fires on is a missing / unbindable beacon, which is a retry, not a verdict.    - \\
+      if (raw.webdriver === true || raw.userscript === true) return 'bypass'
+      return 'verify_browser'
+    case 'sv-header-consistency':
+      return 'browser_changed'
+    case 'sv-ip-binding':
+      return 'network_changed'
+    default:
+      return 'bypass'
+  }
 
 }

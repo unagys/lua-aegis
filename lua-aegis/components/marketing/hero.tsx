@@ -101,10 +101,24 @@ export function MarketingHero() {
     if (!__node) return
     if (typeof IntersectionObserver === 'undefined') { __set_mount_preview(true); return }
 
+    // - the preview frame is above the fold, so the observer fires while the poster is still the - \\
+    // -  LCP candidate. deferring the mount to idle keeps the heavy chunk from competing with the  - \\
+    // -  poster for bandwidth; the poster already holds the exact frame size, so nothing reflows.  - \\
+    let __idle_handle = 0
+    const __schedule_mount = () => {
+
+      const __idle = (window as Window & { requestIdleCallback?: typeof requestIdleCallback }).requestIdleCallback
+      // - safari has no requestIdleCallback — a macrotask is close enough to yield past the LCP paint. - \\
+      __idle_handle = __idle
+        ? __idle(() => __set_mount_preview(true), { timeout: 1200 })
+        : window.setTimeout(() => __set_mount_preview(true), 200)
+
+    }
+
     const __io = new IntersectionObserver(
       ([__entry]) => {
         if (__entry.isIntersecting) {
-          __set_mount_preview(true)
+          __schedule_mount()
           __io.disconnect()
         }
       },
@@ -113,7 +127,16 @@ export function MarketingHero() {
 
     __io.observe(__node)
 
-    return () => __io.disconnect()
+    return () => {
+
+      __io.disconnect()
+      if (!__idle_handle) return
+
+      const __cancel_idle = (window as Window & { cancelIdleCallback?: typeof cancelIdleCallback }).cancelIdleCallback
+      if (__cancel_idle) __cancel_idle(__idle_handle)
+      else               window.clearTimeout(__idle_handle)
+
+    }
 
   }, [])
 

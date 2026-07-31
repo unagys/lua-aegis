@@ -23,10 +23,12 @@
     --chart-5: #10b981;
     --chart-line-primary      : var(--chart-1);
     --chart-line-secondary    : var(--chart-2);
-    --chart-tooltip-background: color-mix(in oklab, #16181d 88%, transparent);
-    --chart-tooltip-foreground: oklch(0.985 0 0);
-    --chart-tooltip-muted     : oklch(0.70 0.01 260);
-    --chart-tooltip-border    : color-mix(in oklab, var(--chart-tooltip-foreground) 10%, transparent);
+    /* - tooltip surface follows the same tokens as modals / dropdowns (HeroUI overlay + separator) - */
+    /* - instead of a hardcoded slate, so chart popovers read as part of the app in both themes.    - */
+    --chart-tooltip-background: color-mix(in oklab, var(--overlay) 92%, transparent);
+    --chart-tooltip-foreground: var(--foreground);
+    --chart-tooltip-muted     : color-mix(in oklab, var(--foreground) 55%, transparent);
+    --chart-tooltip-border    : var(--separator);
     --chart-marker-foreground : var(--foreground);
     --shimmering-color        : color-mix(in oklab, var(--foreground) 65%, transparent);
   }

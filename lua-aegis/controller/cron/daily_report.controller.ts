@@ -451,7 +451,8 @@ export async function aggregate_report_data(day: string): Promise<report_dataset
     ? __hourly(__tally.hour_fail)
     : __beacon_fail_hourly
 
-  const __exec_total = __tally_ok > 0 ? __tally_ok : __sampled
+  // - a counter can start mid-day after deploy, so it cannot undercut the durable beacon floor. - \\
+  const __exec_total = Math.max(__tally_ok, __sampled)
   const __fail_total = __tally_fail > 0 ? __tally_fail : __beacon_fail_hourly.reduce((a, b) => a + b, 0)
   const __attempts   = __exec_total + __fail_total
   const __success    = __attempts > 0 ? Number(((__exec_total / __attempts) * 100).toFixed(1)) : 100.0
@@ -760,12 +761,12 @@ async function __post_webhook(url: string, summary: string, pdf: Buffer | null, 
 }
 
 /**
- * @description render the report PDF with the bundled python generator. resolves to the PDF path on
- *   success or null (python / reportlab missing, timeout, non-zero exit). never throws.
+ * @description render the report PDF with the bundled python generator. returns the PDF bytes on
+ *   success and always removes the temporary dataset and chart directory before returning.
  * @param {report_dataset} data - aggregated dataset.
- * @returns {Promise<string | null>}
+ * @returns {Promise<Buffer | null>}
  */
-async function __render_pdf(data: report_dataset): Promise<string | null> {
+async function __render_pdf(data: report_dataset): Promise<Buffer | null> {
 
   const __dir      = await fs.mkdtemp(path.join(os.tmpdir(), 'aegis_report_'))
   const __json     = path.join(__dir, 'data.json')
@@ -773,22 +774,26 @@ async function __render_pdf(data: report_dataset): Promise<string | null> {
   const __gen      = path.join(process.cwd(), 'scripts', 'reports', 'gen_daily_report.py')
   const __python   = (process.env.AEGIS_PYTHON ?? '').trim() || 'python3'
 
-  await fs.writeFile(__json, JSON.stringify(data), 'utf8')
+  try {
+    await fs.writeFile(__json, JSON.stringify(data), 'utf8')
 
-  const __ok = await new Promise<boolean>((resolve) => {
-    let __settled = false
-    const __done  = (v: boolean) => { if (!__settled) { __settled = true; resolve(v) } }
-    const __child = spawn(__python, [__gen], {
-      env: { ...process.env, AEGIS_REPORT_JSON: __json, AEGIS_REPORT_PDF: __pdf, AEGIS_REPORT_OUT: __dir },
-      stdio: 'ignore',
+    const __ok = await new Promise<boolean>((resolve) => {
+      let __settled = false
+      const __done  = (v: boolean) => { if (!__settled) { __settled = true; resolve(v) } }
+      const __child = spawn(__python, [__gen], {
+        env: { ...process.env, AEGIS_REPORT_JSON: __json, AEGIS_REPORT_PDF: __pdf, AEGIS_REPORT_OUT: __dir },
+        stdio: 'ignore',
+      })
+      const __timer = setTimeout(() => { try { __child.kill('SIGKILL') } catch { /* drop */ } __done(false) }, __PY_TIMEOUT_MS)
+      __child.on('error', () => { clearTimeout(__timer); __done(false) })
+      __child.on('exit', (code) => { clearTimeout(__timer); __done(code === 0) })
     })
-    const __timer = setTimeout(() => { try { __child.kill('SIGKILL') } catch { /* drop */ } __done(false) }, __PY_TIMEOUT_MS)
-    __child.on('error', () => { clearTimeout(__timer); __done(false) })
-    __child.on('exit', (code) => { clearTimeout(__timer); __done(code === 0) })
-  })
 
-  if (!__ok) return null
-  return (await fs.stat(__pdf).then(() => __pdf).catch(() => null))
+    if (!__ok) return null
+    return await fs.readFile(__pdf).catch(() => null)
+  } finally {
+    await fs.rm(__dir, { recursive: true, force: true }).catch(() => undefined)
+  }
 
 }
 
@@ -812,9 +817,8 @@ export async function handle_daily_report(req: NextRequest, check_cron_auth: (r:
   const __dry      = req.nextUrl.searchParams.get('dry') === '1'
 
   try {
-    const __data     = await aggregate_report_data(__day)
-    const __pdf_path = await __render_pdf(__data)
-    const __pdf      = __pdf_path ? await fs.readFile(__pdf_path).catch(() => null) : null
+    const __data = await aggregate_report_data(__day)
+    const __pdf  = await __render_pdf(__data)
 
     const __cf = __data.cloudflare as { configured?: boolean; requests_total?: number; threats_total?: number }
     const __summary = [

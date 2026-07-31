@@ -5,12 +5,17 @@ import * as env                         from '@/lib/env'
 import * as rate_limit                  from '@core/security/rateLimit'
 import * as middleware                  from '@core/security/requestGuard'
 import { __rl_api_public }              from '@/lib/constants'
+import { __rl_reward_selftest }         from '@/lib/constants'
+import { get_provider_adapter,
+         is_retired_provider,
+         check_provider_link_host }     from '@core/integrations/rewards'
 import * as projects                    from '@core/database/dal/projects'
 import * as rewards                     from '@core/database/dal/rewards'
 import * as reward_checkpoints          from '@core/database/dal/reward_checkpoints'
 import * as reward_credentials          from '@core/database/dal/reward_provider_credentials'
 import * as reward_blacklist            from '@core/database/dal/reward_blacklist'
 import * as reward_postbacks            from '@core/database/dal/reward_postbacks'
+import * as reward_signal_log           from '@core/database/dal/reward_signal_log'
 import * as account_registry            from '@core/database/dal/account_registry'
 import { bot_guild_config_get }         from '@core/database/dal/bot_guild_configs'
 import { plan_checkpoint_cap }          from '@/lib/plan_limits'
@@ -663,6 +668,30 @@ const __gpl_api_base: Record<string, string> = {
 const __token_required_when_anti_bypass = new Set(['Linkvertise'])
 
 /**
+ * @description reject a locker url that does not belong to the provider it is filed under. the
+ *   provider field decides how a completion is verified, so if the url could point anywhere then a
+ *   trust-redirect provider becomes a free key: point it at something that bounces to our own
+ *   callback and no provider is ever in the loop. providers with no known domain list are accepted.
+ * @param {string}                    provider  resolved reward provider id
+ * @param {string | null | undefined} url       resolved locker url
+ * @returns {string | null}                     error message, or null when the url is acceptable
+ */
+function __provider_link_error(provider: string, url: string | null | undefined): string | null {
+
+  const verdict = check_provider_link_host(provider, url ?? '')
+  if (verdict.ok) return null
+
+  if (verdict.reason === 'not_http') {
+    return 'The link must be an http or https url'
+  }
+  if (verdict.reason === 'unparseable') {
+    return 'The link is not a valid url'
+  }
+  return `This link is not on a ${provider} domain. Expected one of: ${verdict.expected.join(', ')}`
+
+}
+
+/**
  * @description reject the one checkpoint combination that is silently unusable: a provider whose
  *   completion check needs a provider-side token, anti_bypass on, and no token from either the
  *   inline field or a linked credential. left unchecked it saves fine and then hard-blocks every
@@ -781,6 +810,9 @@ export async function handle_checkpoint_create(
   const token_err = __anti_bypass_token_error(body.provider, body.anti_bypass, body.provider_token, body.credential_id)
   if (token_err) return NextResponse.json(models.err_response(token_err, 'BAD_REQUEST'), { status: 400 })
 
+  const link_err = __provider_link_error(body.provider, body.url)
+  if (link_err) return NextResponse.json(models.err_response(link_err, 'BAD_REQUEST'), { status: 400 })
+
   const finish_token = generate_hex_token()
   let   flags        = await __maybe_encrypt_lootlabs_destination(
     body.provider,
@@ -863,6 +895,12 @@ export async function handle_checkpoint_update(
   const resolved_credential = body.credential_id  !== undefined ? body.credential_id  : cp.credential_id
   const token_err           = __anti_bypass_token_error(next_provider, next_anti_bypass, resolved_token, resolved_credential)
   if (token_err) return NextResponse.json(models.err_response(token_err, 'BAD_REQUEST'), { status: 400 })
+
+  // - guard the post-patch url, so switching provider without touching the url (or the reverse) is - \\
+  // - checked as the combination the visitor will actually walk.                                    - \\
+  const resolved_url = body.url !== undefined ? body.url : cp.url
+  const link_err     = __provider_link_error(next_provider, resolved_url)
+  if (link_err) return NextResponse.json(models.err_response(link_err, 'BAD_REQUEST'), { status: 400 })
 
   if (
     next_provider === 'Lootlabs' &&
@@ -1192,6 +1230,130 @@ export async function handle_postbacks_recent(
       consumed_at  : r.consumed_at,
       created_at   : r.created_at,
     })),
+  }))
+
+}
+
+// !!! PROVIDER SELF-TEST !!! \\
+
+/**
+ * @description POST /api/v3/rewards/:uuid/:reward_id/checkpoints/:cp_id/selftest — run the provider's
+ *   connection test with the checkpoint's saved credentials. read-only against our own data: it probes
+ *   the third party with throwaway input and never mutates reward, click, or completion state. always
+ *   answers 200 with a per-check breakdown so the dashboard can render partial results; a failing
+ *   provider is data, not an HTTP error.
+ * @param {NextRequest}                                        req
+ * @param {{ uuid: string; reward_id: string; cp_id: string }} params
+ * @returns {Promise<NextResponse>}
+ */
+export async function handle_checkpoint_selftest(
+  req   : NextRequest,
+  params: { uuid: string; reward_id: string; cp_id: string },
+): Promise<NextResponse> {
+
+  const auth = await verify_owner(req, params.uuid)
+  if (!auth.ok) return deny(auth)
+
+  // - tighter than the shared CRUD bucket: every call leaves our network. - \\
+  const __ip = middleware.get_client_ip(req)
+  const __rl = rate_limit.check_rate_limit(`rwd_selftest:${__ip}`, __rl_reward_selftest.window_ms, __rl_reward_selftest.max)
+  if (!__rl.allowed) return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429 })
+
+  const cp = await reward_checkpoints.checkpoint_by_id(params.cp_id).catch(() => null)
+  if (!cp || cp.reward_id !== params.reward_id) {
+    return NextResponse.json(models.err_response('Checkpoint not found', 'NOT_FOUND'), { status: 404 })
+  }
+  const r = await rewards.reward_by_id(cp.reward_id).catch(() => null)
+  if (!__reward_in_scope(auth, r)) return NextResponse.json(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 })
+
+  if (is_retired_provider(cp.provider)) {
+    return NextResponse.json(models.ok_response({
+      provider: cp.provider,
+      ok      : false,
+      checks  : [{
+        id    : 'provider',
+        label : 'Provider support',
+        status: 'fail',
+        detail: `${cp.provider} is no longer supported. Pick another provider for this checkpoint — visitors cannot complete it.`,
+      }],
+    }))
+  }
+
+  const adapter = get_provider_adapter(cp.provider)
+  if (!adapter) {
+    return NextResponse.json(models.ok_response({
+      provider: cp.provider,
+      ok      : false,
+      checks  : [{ id: 'provider', label: 'Provider support', status: 'fail', detail: 'Unknown provider. Pick another provider for this checkpoint.' }],
+    }))
+  }
+  if (!adapter.selftest) {
+    return NextResponse.json(models.ok_response({
+      provider: cp.provider,
+      ok      : true,
+      checks  : [{ id: 'provider', label: 'Provider support', status: 'warn', detail: 'This provider has nothing that can be tested from our side.' }],
+    }))
+  }
+
+  const cred   = cp.credential_id
+    ? await reward_credentials.credential_by_id(cp.credential_id).catch(() => null)
+    : null
+  // - mirror the shape the visitor flow builds so the test exercises the same credentials a real - \\
+  // - callback would use. an inline token maps onto all three provider key names, exactly like    - \\
+  // - resolve_provider_config does in the public controller.                                       - \\
+  const token  = (cp.provider_token ?? '').trim()
+  const config: Record<string, unknown> = {
+    ...(cred?.config ?? {}),
+    ...(token.length > 0 ? { anti_bypass_token: token, api_key: token, api_token: token } : {}),
+    ...(cp.provider_flags ?? {}),
+    owner_id          : r.owner_id,
+    reward_start_token: r.start_token,
+  }
+
+  const result = await adapter.selftest(cp, config).catch(e => ({
+    ok    : false,
+    checks: [{ id: 'provider', label: 'Provider support', status: 'fail' as const, detail: `The test could not run: ${(e as Error).message}` }],
+  }))
+
+  return NextResponse.json(models.ok_response({ provider: cp.provider, ok: result.ok, checks: result.checks }))
+
+}
+
+// !!! BYPASS-SIGNAL SUMMARY !!! \\
+
+/**
+ * @description GET /api/v3/rewards/:uuid/:reward_id/signals — per-probe block counts for the last
+ *   24 hours. gives the owner the one number that matters after the defense moved to enforce: how
+ *   many visitors it actually stopped, and which probe stopped them. read-only.
+ * @param {NextRequest}                        req
+ * @param {{ uuid: string; reward_id: string }} params
+ * @returns {Promise<NextResponse>}
+ */
+export async function handle_reward_signals(
+  req   : NextRequest,
+  params: { uuid: string; reward_id: string },
+): Promise<NextResponse> {
+
+  const auth = await verify_owner(req, params.uuid)
+  if (!auth.ok) return deny(auth)
+
+  const r = await rewards.reward_by_id(params.reward_id).catch(() => null)
+  if (!__reward_in_scope(auth, r)) return NextResponse.json(models.err_response('Reward not found', 'NOT_FOUND'), { status: 404 })
+
+  const summary = await reward_signal_log.signal_log_summary(r.id, 24)
+    .catch(() => ({ window_hours: 24, rows: 0, blocked: 0, probes: [] }))
+
+  // - block_rate is over rows that reached the probe evaluator, not over all traffic — a clean     - \\
+  // - visitor never writes a row. a high rate means the probes are firing on real people OR a farm  - \\
+  // - is hammering this reward; either way it is the signal that deserves the owner's attention.    - \\
+  const block_rate = summary.rows > 0 ? summary.blocked / summary.rows : 0
+
+  return NextResponse.json(models.ok_response({
+    window_hours: summary.window_hours,
+    flagged     : summary.rows,
+    blocked     : summary.blocked,
+    block_rate  : Math.round(block_rate * 1000) / 1000,
+    probes      : summary.probes,
   }))
 
 }

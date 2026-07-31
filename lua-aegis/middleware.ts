@@ -169,6 +169,7 @@ const __bot_route_patterns: RegExp[] = [
   /^\/api\/v3\/projects\/[^/]+\/(analytics|audit|webhooks)$/,                     // - per-project add-ons                     -\\
   /^\/api\/v3\/projects\/[^/]+\/users\/keys\/mass_generate$/,                     // - bot /bulk_key — bulk key generation (dual-auth) -\\
   /^\/api\/v3\/projects\/[^/]+\/invites\/attribute$/,                             // - user-bot invite-join attribution (Bearer)        -\\
+  /^\/api\/v3\/projects\/[^/]+\/invites\/reverse$/,                               // - user-bot invite reversal on leave / ban (Bearer) -\\
 ]
 
 // - http methods that modify state and require csrf validation - \\

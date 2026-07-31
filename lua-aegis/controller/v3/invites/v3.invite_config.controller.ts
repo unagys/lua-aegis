@@ -58,6 +58,10 @@ const __config_schema = z.object({
   payout_enabled              : z.boolean().optional(),
   min_payout_threshold        : z.number().int().min(0).max(1000000000).optional(),
   maturation_days             : z.number().int().min(0).max(365).optional(),
+  // - farm caps (migration 131). 0 disables a cap; both degrade the payout to zero rather than       - \\
+  // - rejecting the attribution, so an invitee is never punished for the inviter's behaviour.        - \\
+  max_per_ip_prefix           : z.number().int().min(0).max(1000).optional(),
+  max_qualify_per_hour        : z.number().int().min(0).max(10000).optional(),
 })
 
 // - owner-side settlement of a cash payout request. provider_ref is the external transfer id the owner  - \\
@@ -100,6 +104,8 @@ function __present(row: invite_reward_config_row | null) {
       payout_enabled              : false,
       min_payout_threshold        : 0,
       maturation_days             : __invite_default_maturation_days,
+      max_per_ip_prefix           : 3,
+      max_qualify_per_hour        : 10,
       page_url                    : null,
     }
   }
@@ -127,6 +133,8 @@ function __present(row: invite_reward_config_row | null) {
     payout_enabled              : row.payout_enabled,
     min_payout_threshold        : row.min_payout_threshold,
     maturation_days             : row.maturation_days,
+    max_per_ip_prefix           : row.max_per_ip_prefix,
+    max_qualify_per_hour        : row.max_qualify_per_hour,
     page_url                    : invite_page_url(row.slug),
   }
 
@@ -208,6 +216,37 @@ export async function handle_invite_config_put(req: NextRequest, params: { proje
   }
 
   const existing = await invite_config_get(project.id).catch(() => null)
+
+  // - PAYOUT GUARDRAILS. resolve against the post-patch state, not the request body: turning payout on   - \\
+  // - while leaving an old zero budget cap or a zero maturation window in place is the same broken combo - \\
+  // - as sending them together.                                                                          - \\
+  const __payout_on   = parsed.data.payout_enabled  ?? existing?.payout_enabled  ?? false
+  const __budget_cap  = parsed.data.budget_cap      ?? existing?.budget_cap      ?? 0
+  const __maturation  = parsed.data.maturation_days ?? existing?.maturation_days ?? 0
+  const __mode        = parsed.data.qualify_mode    ?? existing?.qualify_mode    ?? 'redeem'
+  const __type        = parsed.data.reward_type     ?? existing?.reward_type     ?? 'whitelist_days'
+
+  if (__payout_on) {
+    if (__budget_cap <= 0) {
+      return NextResponse.json(models.err_response('Set a positive budget cap before enabling payouts', 'VALIDATION'), { status: 422, headers: hdrs })
+    }
+    // - the maturation window is the only thing standing between a farm and irreversible cash. a - \\
+    // - reversal after payout cannot claw money back out of someone's bank account.               - \\
+    if (__maturation < 7) {
+      return NextResponse.json(models.err_response('Payouts require a maturation hold of at least 7 days', 'VALIDATION'), { status: 422, headers: hdrs })
+    }
+  }
+
+  // - 'join' mode pays the instant an account joins the guild, and never sees the invitee's browser —  - \\
+  // - so neither the cluster cap nor any device signal can apply. it stays available for points, but    - \\
+  // - cash and payouts are off the table: that combination is a free money printer for alt farms.       - \\
+  if (__mode === 'join' && (__type === 'cash' || __payout_on)) {
+    return NextResponse.json(
+      models.err_response('Join mode cannot pay cash or enable payouts — it has no way to tell alt accounts apart. Use Redeem mode for cash rewards.', 'VALIDATION'),
+      { status: 422, headers: hdrs },
+    )
+  }
+
   const patch: Partial<Omit<invite_reward_config_row, 'project_id' | 'created_at' | 'updated_at'>> = { ...parsed.data }
 
   // - reward_currency is derived, never client-set: cash reward_type → cash wallet, everything else       - \\

@@ -8,7 +8,8 @@ import { __rl_ads_callback,
          __rl_rwd_init,
          __rl_rwd_start,
          __rl_rwd_start_pfx,
-         __rl_rwd_finish }                  from '@/lib/constants'
+         __rl_rwd_finish,
+         __rl_rwd_attest }                  from '@/lib/constants'
 import * as env                             from '@/lib/env'
 import * as rewards                         from '@core/database/dal/rewards'
 import * as reward_checkpoints              from '@core/database/dal/reward_checkpoints'
@@ -20,7 +21,8 @@ import * as blacklist_config                from '@core/blacklist/blacklist_conf
 import * as reward_postbacks                from '@core/database/dal/reward_postbacks'
 import * as reward_signal_log               from '@core/database/dal/reward_signal_log'
 import { read_visitor_discord }             from '@/controller/v3/rewards/v3.rewards_oauth.controller'
-import { evaluate_signals }                 from '@core/security/userscript_defense'
+import { evaluate_signals,
+         visitor_err_code }                 from '@core/security/userscript_defense'
 import { detect_bot_signals,
          type bot_verdict }                  from '@core/security/bot_signals'
 import { proj_users_cache_invalidate }       from '@core/cache/projects_users_cache'
@@ -35,7 +37,10 @@ import * as reward_session_store            from '@core/security/reward_session_
 import * as reward_step_nonce               from '@core/security/reward_step_nonce'
 import * as reward_prefix_ledger            from '@core/security/reward_prefix_ledger'
 import { hash_ip }                          from '@core/crypto/hash'
-import { get_provider_adapter }             from '@core/integrations/rewards'
+import { get_provider_adapter,
+         is_retired_provider }              from '@core/integrations/rewards'
+import type { verify_result }               from '@core/integrations/rewards'
+import * as reward_attest                   from '@core/security/reward_attest'
 import { check_vpn, vpn_verdict }            from '@core/integrations/rewards/vpn_custom'
 import { verify_turnstile }                  from '@core/integrations/rewards/turnstile'
 import { check_guild_member,
@@ -420,6 +425,13 @@ function redirect(req: NextRequest, url: string): NextResponse {
   if (/^https?:\/\//.test(url)) {
     return NextResponse.redirect(url, { status: 302 })
   }
+
+  // - production redirects must use the configured ads origin. trusting Host or X-Forwarded-Host - \\
+  // - there lets a forged header turn every relative error redirect into an external redirect.    - \\
+  if (env.env.is_production) {
+    return NextResponse.redirect(new URL(url.startsWith('/') ? url : `/${url}`, env.env.ads_url), { status: 302 })
+  }
+
   const fwd_host  = req.headers.get('x-forwarded-host')
   const fwd_proto = req.headers.get('x-forwarded-proto')
   const host      = fwd_host ?? req.headers.get('host') ?? req.nextUrl.host
@@ -434,6 +446,41 @@ function redirect(req: NextRequest, url: string): NextResponse {
   const proto    = fwd_proto ?? (is_private ? 'http' : 'https')
   const absolute = `${proto}://${host}${url.startsWith('/') ? url : `/${url}`}`
   return NextResponse.redirect(absolute, { status: 302 })
+
+}
+
+/**
+ * @description whether this request is a browser top-level navigation rather than an XHR. providers
+ *   redirect the visitor's whole tab into /ads/*, so an error there must render a page, not JSON.
+ * @param {NextRequest} req
+ * @returns {boolean}
+ */
+function __wants_html(req: NextRequest): boolean {
+
+  return (req.headers.get('accept') ?? '').toLowerCase().includes('text/html')
+
+}
+
+/**
+ * @description fail a public /ads/* request in the shape the caller can actually use: a themed
+ *   landing-page redirect for a browser navigation, the normal JSON envelope for everything else.
+ *   an unknown slug falls back to /ad-reward/not-found, which renders the themed "Reward not found"
+ *   state rather than leaking raw JSON into the visitor's tab.
+ * @param {NextRequest}   req
+ * @param {string | null} slug     reward slug when known
+ * @param {string}        code     machine code, also used as the ?err= value
+ * @param {string}        message  human message for the JSON envelope
+ * @param {number}        status   HTTP status for the JSON envelope
+ * @returns {NextResponse}
+ */
+function __public_fail(req: NextRequest, slug: string | null, code: string, message: string, status: number): NextResponse {
+
+  if (__wants_html(req)) {
+    const err  = encodeURIComponent(code.toLowerCase())
+    const path = slug ? `/ad-reward/${slug}?err=${err}` : `/ad-reward/not-found?err=${err}`
+    return redirect(req, path)
+  }
+  return NextResponse.json(models.err_response(message, code), { status })
 
 }
 
@@ -1113,6 +1160,11 @@ export async function handle_step(req: NextRequest, params: { slug: string; idx:
 
   const adapter = get_provider_adapter(cp.provider)
   if (!adapter) {
+    // - a retired integration is an owner-fixable configuration problem, not an internal fault. - \\
+    if (is_retired_provider(cp.provider)) {
+      console.error(`[ - REWARDS - ] retired provider "${cp.provider}" on checkpoint ${cp.id} (reward=${r.slug}) — owner must pick a supported provider`)
+      return NextResponse.json(models.err_response('This checkpoint uses a provider that is no longer supported', 'PROVIDER_RETIRED'), { status: 409 })
+    }
     return NextResponse.json(models.err_response('Provider adapter missing', 'INTERNAL'), { status: 500 })
   }
 
@@ -1163,6 +1215,9 @@ export async function handle_callback_opaque(
   const ip = middleware.get_client_ip(req)
   const rl = rate_limit.check_rate_limit(`ads_cb:${ip}`, __rl_ads_callback.window_ms, __rl_ads_callback.max)
   if (!rl.allowed) {
+    // - a browser landed here from the provider, so a raw JSON 429 would be a dead end. send the - \\
+    // - navigation to the themed landing page and keep the envelope for programmatic callers.    - \\
+    if (__wants_html(req)) return __public_fail(req, null, 'RATE_LIMIT', 'Rate limit exceeded', 429)
     return NextResponse.json(
       models.err_response('Rate limit exceeded', 'RATE_LIMIT'),
       { status: 429, headers: rate_limit.rate_limit_headers(__rl_ads_callback.max, rl.remaining, rl.reset_ms) },
@@ -1174,11 +1229,11 @@ export async function handle_callback_opaque(
   // - one valid start_token and one valid finish_token from a different reward could      - \\
   // - splice them.                                                                         - \\
   const r = await rewards.reward_by_start_token(params.start_token).catch(() => null)
-  if (!r) return NextResponse.json(models.err_response('Callback not found', 'NOT_FOUND'), { status: 404 })
+  if (!r) return __public_fail(req, null, 'NOT_FOUND', 'Callback not found', 404)
 
   const cp = await reward_checkpoints.checkpoint_by_finish_token(params.finish_token).catch(() => null)
   if (!cp || cp.reward_id !== r.id) {
-    return NextResponse.json(models.err_response('Callback mismatch', 'NOT_FOUND'), { status: 404 })
+    return __public_fail(req, null, 'NOT_FOUND', 'Callback mismatch', 404)
   }
 
   // - ct can come from query (legacy stepping) or from the cookie set at /start (the      - \\
@@ -1229,11 +1284,20 @@ export async function handle_callback_opaque(
     __stored_prefix !== __cur_prefix_hash
   ) {
     await reward_clicks.click_update(click.id, { status: 'blocked', abandoned_at: new Date().toISOString() })
-    return NextResponse.json(models.err_response('Origin mismatch', 'BLOCKED'), { status: 403 })
+    // - a roaming phone hits this legitimately, so name the cause instead of the generic blocked panel. - \\
+    return __public_fail(req, r.slug, 'NETWORK_CHANGED', 'Network changed mid-session', 403)
   }
 
   const adapter = get_provider_adapter(cp.provider)
-  if (!adapter) return NextResponse.json(models.err_response('Provider adapter missing', 'INTERNAL'), { status: 500 })
+  if (!adapter) {
+    // - retired integration: the owner has to swap the provider. never mint a key, never blame the - \\
+    // - visitor, and give the dashboard a code it can explain.                                     - \\
+    if (is_retired_provider(cp.provider)) {
+      console.error(`[ - REWARDS - ] retired provider "${cp.provider}" on checkpoint ${cp.id} (reward=${r.slug}) — callback refused`)
+      return __public_fail(req, r.slug, 'PROVIDER_RETIRED', 'This checkpoint uses a provider that is no longer supported', 409)
+    }
+    return __public_fail(req, r.slug, 'INTERNAL', 'Provider adapter missing', 500)
+  }
 
   // - IDEMPOTENT REPLAY: a completion row for (click, checkpoint) is durable proof this checkpoint - \\
   // - was ALREADY legitimately cleared (we only insert after a passing verify). on a refresh, a    - \\
@@ -1280,7 +1344,8 @@ export async function handle_callback_opaque(
   if (__defense_mode === 'off' && __trust_only) {
     console.error(`[ - REWARDS - ] CRITICAL: REWARDS_USERSCRIPT_DEFENSE=off on trust-only checkpoint (cp=${cp.position} provider=${cp.provider}) — refusing the callback instead of minting a key with no ad evidence`)
     await reward_clicks.click_update(click.id, { status: 'blocked', abandoned_at: new Date().toISOString() })
-    return redirect(req, `/ad-reward/${r.slug}?err=bypass`)
+    // - owner misconfiguration, not visitor behaviour: retrying cannot help, so don't accuse them. - \\
+    return redirect(req, `/ad-reward/${r.slug}?err=provider_setup`)
   }
   // - default ENFORCE for every checkpoint. the old default left VERIFIED checkpoints in shadow, so  - \\
   // - a probe that fired there logged and passed; now only an explicit 'shadow'/'off' does that.      - \\
@@ -1383,8 +1448,10 @@ export async function handle_callback_opaque(
   if (verdict.block) {
     await reward_clicks.click_update(click.id, { status: 'blocked', abandoned_at: new Date().toISOString() })
     __dbg_callback_block('adreward.callback_hard_probe', 'BLOCKED', `Hard-probe block: ${verdict.reason}`, { reason: verdict.reason, score: verdict.score, triggered_probes: __triggered_probes })
-    // - bounce to the friendly "Bypassing Detected!" panel instead of dumping raw JSON on this top-level nav. - \\
-    return redirect(req, `/ad-reward/${r.slug}?err=bypass`)
+    // - bounce to the landing page instead of dumping raw JSON on this top-level nav. only the probes that - \\
+    // - actually describe tampering land on the "Bypassing Detected!" panel; the rest get copy that says   - \\
+    // - what went wrong and whether retrying helps. the block is identical either way.                      - \\
+    return redirect(req, `/ad-reward/${r.slug}?err=${visitor_err_code(verdict)}`)
   }
 
   const cred = cp.credential_id
@@ -1437,13 +1504,25 @@ export async function handle_callback_opaque(
     return redirect(req, `/ad-reward/${r.slug}?err=provider_setup`)
   }
 
-  let ok = true
-  if (should_verify) {
-    ok = await adapter.verify_completion(click.click_token, hash, effective_config).catch(() => false)
+  // - THREE outcomes, not two. an adapter that throws is 'unavailable', never a silent rejection:  - \\
+  // -   verified    → continue                                                                      - \\
+  // -   rejected    → the provider actively said no. burn the click as 'blocked'.                    - \\
+  // -   unavailable → we never got a usable answer (provider down, token wrong, contract drifted).   - \\
+  // -                 STILL fail closed (no key), but do not brand the visitor a bypasser: leave the - \\
+  // -                 click in_progress so an honest retry works once the owner fixes the setup.     - \\
+  const verify: verify_result = should_verify
+    ? await adapter.verify_completion(click.click_token, hash, effective_config)
+        .catch(e => ({ status: 'unavailable' as const, detail: `threw:${(e as Error).message}` }))
+    : { status: 'verified' as const }
+
+  if (verify.status === 'unavailable') {
+    console.error(`[ - REWARDS - ] provider UNAVAILABLE provider=${cp.provider} detail=${verify.detail ?? '-'} (click_token=${click.click_token}) — no key issued, click left retryable`)
+    __dbg_callback_block('adreward.provider_unavailable', 'PROVIDER_UNAVAILABLE', 'Provider verification could not run', { provider: cp.provider, detail: verify.detail ?? null })
+    return redirect(req, `/ad-reward/${r.slug}?err=provider_unavailable`)
   }
-  if (!ok) {
+  if (verify.status === 'rejected') {
     await reward_clicks.click_update(click.id, { status: 'blocked', abandoned_at: new Date().toISOString() })
-    __dbg_callback_block('adreward.provider_verify_fail', 'BLOCKED', 'Provider completion verification failed', { provider: cp.provider, should_verify })
+    __dbg_callback_block('adreward.provider_verify_fail', 'BLOCKED', 'Provider completion verification failed', { provider: cp.provider, should_verify, detail: verify.detail ?? null })
     // - top-level navigation (the provider redirected the browser here), so bounce to the landing  - \\
     // - page like every other failure branch instead of dumping raw JSON in the visitor's tab.     - \\
     return redirect(req, `/ad-reward/${r.slug}?err=verify_failed`)
@@ -1473,6 +1552,9 @@ export async function handle_callback_opaque(
   // - exists a refresh short-circuits into the idempotent replay path above — which returns before    - \\
   // - the probe runs. so the record is still strictly single-use per successful checkpoint.           - \\
   await reward_step_nonce.step_nonce_consume(click.click_token, cp.id)
+  // - the client attestation is single-use per checkpoint for the same reason: once this hop is    - \\
+  // - banked its evidence must not vouch for the next one.                                          - \\
+  await reward_attest.attest_consume(click.click_token, cp.position)
 
   const total = await reward_checkpoints.checkpoint_count(r.id)
   if (cp.position < total) {
@@ -1589,6 +1671,31 @@ export async function handle_postback(
   // - IP cross-check is a hash-to-hash comparison. raw IP never persists.                    - \\
   const ip_hash = ip_raw ? await hash_ip(ip_raw, __SESSION_SECRET()) : null
 
+  // - DISPATCH BINDING: the visitor must currently be sitting on a Lootlabs checkpoint of THIS reward, - \\
+  // - proven by the step-dispatch record /p/[idx] writes just before the 302 out. the owner + click     - \\
+  // - checks above already stop cross-owner forgery, but they leave the owner's OWN rewards open: the    - \\
+  // - postback token is pasted into a third-party dashboard and shown in ours, so a leak lets somebody   - \\
+  // - start a flow and immediately post their own completion without ever loading a locker. requiring a  - \\
+  // - live dispatch record closes that, because only our own step handler writes one.                    - \\
+  // - a redis outage degrades to the previous behaviour rather than dropping real postbacks on the floor. - \\
+  const __cps_for_click = await reward_checkpoints.checkpoints_by_reward(click.reward_id).catch(() => [])
+  const __lootlabs_cps  = __cps_for_click.filter(c => c.provider === 'Lootlabs')
+  if (__lootlabs_cps.length === 0) {
+    console.error(`[ - REWARDS - ] postback rejected: reward has no lootlabs checkpoint (click=${click_id})`)
+    return new NextResponse('ok', { status: 200 })
+  }
+  let __dispatch_seen  = false
+  let __store_degraded = false
+  for (const c of __lootlabs_cps) {
+    const rec = await reward_step_nonce.step_nonce_peek(click.click_token, c.id)
+    if (rec === 'unavailable') { __store_degraded = true; break }
+    if (rec !== null)          { __dispatch_seen  = true; break }
+  }
+  if (!__dispatch_seen && !__store_degraded) {
+    console.error(`[ - REWARDS - ] postback rejected: no live lootlabs dispatch for this click (click=${click_id})`)
+    return new NextResponse('ok', { status: 200 })
+  }
+
   await reward_postbacks.postback_insert_or_ignore({
     owner_id,
     provider : 'Lootlabs',
@@ -1692,7 +1799,7 @@ export async function handle_finish(req: NextRequest, params: { slug: string }):
     }
 
     // - Tier-1 observability: a /finish failure means the visitor completed the ENTIRE ad chain (all   - \\
-    // - checkpoints done) and STILL couldn't claim — the strongest "legit user gagal claim" signal. no  - \\
+    // - checkpoints done) and still could not claim: the strongest legitimate claim-failure signal.    - \\
     // - extra gate needed; flag every claim-stage failure below.                                        - \\
     const __dbg_finish_fail = (event: string, code: string, message: string, extra?: Record<string, unknown>): void => {
 
@@ -1754,23 +1861,23 @@ export async function handle_finish(req: NextRequest, params: { slug: string }):
     // - (start_token, finish_token) pairs from one legit run and then fire /ads/callback for each on  - \\
     // - subsequent runs without ever visiting the provider. they DID hit /s (so click_token is real)   - \\
     // - but the elapsed time between /s and /f reveals it — a human can't watch 3 ads in 2 seconds.    - \\
-    // - the floor is N seconds per checkpoint. tune via env REWARDS_MIN_SECONDS_PER_CHECKPOINT.        - \\
-    // - the floor only defends CAPTURE-REPLAY, which is only POSSIBLE against checkpoints with no    - \\
-    // - server-side completion proof. for VERIFIED checkpoints (Linkvertise / Work.ink with          - \\
-    // - anti_bypass on, Lootlabs Advanced) the provider hash already proves the visit happened — a    - \\
-    // - replayer can't forge a fresh valid hash. applying the floor there only false-positives legit  - \\
-    // - FAST completions (e.g. Linkvertise / Work.ink Premium users who pay to skip the timer). so    - \\
-    // - scope the floor to rewards that have at least one TRUST-ONLY checkpoint.                       - \\
-    const __cps           = await reward_checkpoints.checkpoints_by_reward(r.id).catch(() => [])
-    const __has_trustonly = __cps.length === 0 || __cps.some(cp => !__is_verified_checkpoint(cp))
-    // - raised 5s -> 15s. 5s per checkpoint was low enough that a scripted run through the funnel     - \\
-    // - cleared it comfortably; 15s is still well under a real ad watch, so it costs honest visitors  - \\
-    // - nothing. verified checkpoints stay exempt (see __min_per_cp_s) because Premium users who pay  - \\
-    // - to skip the provider timer legitimately finish fast, and sv-step-issued covers replay there.  - \\
-    const __floor_per_cp_s = Math.max(0, parseInt(process.env.REWARDS_MIN_SECONDS_PER_CHECKPOINT ?? '15', 10) || 15)
-    const __min_per_cp_s = __has_trustonly ? __floor_per_cp_s : 0
-    const __elapsed_s    = Math.floor((Date.now() - new Date(click.started_at).getTime()) / 1000)
-    const __min_total_s  = total * __min_per_cp_s
+    // - the floor is now PER CHECKPOINT rather than all-or-nothing per reward, and no checkpoint is  - \\
+    // - exempt. trust-only checkpoints carry the full floor because the probes are their only         - \\
+    // - evidence; verified ones carry a smaller floor because the provider hash already proves the    - \\
+    // - visit, but zero was too generous — a mixed chain used to let the verified legs contribute      - \\
+    // - nothing at all to the required elapsed time.                                                   - \\
+    // - tune via REWARDS_MIN_SECONDS_PER_CHECKPOINT (trust-only) and                                    - \\
+    // - REWARDS_MIN_SECONDS_PER_CHECKPOINT_VERIFIED. the verified floor stays low enough that Premium   - \\
+    // - users who pay to skip the provider timer still clear it.                                        - \\
+    const __cps            = await reward_checkpoints.checkpoints_by_reward(r.id).catch(() => [])
+    const __floor_trust_s  = Math.max(0, parseInt(process.env.REWARDS_MIN_SECONDS_PER_CHECKPOINT          ?? '25', 10) || 25)
+    const __floor_verif_s  = Math.max(0, parseInt(process.env.REWARDS_MIN_SECONDS_PER_CHECKPOINT_VERIFIED ?? '10', 10) || 10)
+    // - no checkpoint rows (shouldn't happen, but the read can fail) → assume the strictest floor for - \\
+    // - every step rather than silently waiving the gate.                                              - \\
+    const __min_total_s    = __cps.length === 0
+      ? total * __floor_trust_s
+      : __cps.reduce((sum, cp) => sum + (__is_verified_checkpoint(cp) ? __floor_verif_s : __floor_trust_s), 0)
+    const __elapsed_s      = Math.floor((Date.now() - new Date(click.started_at).getTime()) / 1000)
     if (__elapsed_s < __min_total_s) {
       await reward_clicks.click_update(click.id, { status: 'blocked', abandoned_at: new Date().toISOString() })
       // - velocity fail = TEMPORARY blacklist only, never a total/permanent ban. duration + reason   - \\
@@ -2064,6 +2171,64 @@ export async function handle_membership(req: NextRequest, params: { slug: string
   const member = !need_join || member_res === 'member'
   const tag_ok = !need_tag  || tag_res === 'wearing'
   return enc(models.ok_response({ satisfied: member && tag_ok, member, tag_ok }))
+
+}
+
+// !!! /api/v3/r/<slug>/a — client attestation !!! \\
+
+/**
+ * @description POST /api/v3/r/<slug>/a — record the visitor's pre-hop client attestation for one
+ *   checkpoint. the landing page calls this immediately before navigating out to the provider, so
+ *   /ads/callback can require evidence that was collected on THIS hop rather than trusting the
+ *   one-shot /init snapshot. auth is the httpOnly click-token cookie, exactly like /callback.
+ *   always answers 200 so a probe failure can never strand the visitor mid-flow — the callback is
+ *   the gate, not this endpoint.
+ * @param {NextRequest}         req
+ * @param {{ slug: string }}    params
+ * @returns {Promise<NextResponse>}
+ */
+export async function handle_attest(req: NextRequest, params: { slug: string }): Promise<NextResponse> {
+
+  const ip = middleware.get_client_ip(req)
+  const rl = rate_limit.check_rate_limit(`rwd_at:${ip}`, __rl_rwd_attest.window_ms, __rl_rwd_attest.max)
+  if (!rl.allowed) {
+    return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429 })
+  }
+
+  const found = await load_reward_or_404(params.slug)
+  if ('error' in found) return found.error
+  const r = found
+
+  const ct = __ct_from_cookie(req, params.slug)
+  if (!ct) return NextResponse.json(models.ok_response({ stored: false }))
+
+  const click = await reward_clicks.click_by_token(ct).catch(() => null)
+  if (!click || click.status !== 'in_progress' || click.reward_id !== r.id) {
+    return NextResponse.json(models.ok_response({ stored: false }))
+  }
+
+  let body: unknown
+  try { body = await req.json() }
+  catch { return NextResponse.json(models.ok_response({ stored: false })) }
+
+  const raw      = (body ?? {}) as Record<string, unknown>
+  const position = Number(raw.position)
+  if (!Number.isInteger(position) || position < 1 || position > 50) {
+    return NextResponse.json(models.ok_response({ stored: false }))
+  }
+
+  // - bind the attestation to the network prefix + browser class that produced it, so a record   - \\
+  // - minted on one machine cannot vouch for a callback arriving from another.                    - \\
+  const stored = await reward_attest.attest_put(click.click_token, position, {
+    at_ms         : Date.now(),
+    webdriver     : raw.webdriver  === true,
+    userscript    : raw.userscript === true,
+    tells         : Array.isArray(raw.tells) ? raw.tells.filter((t): t is string => typeof t === 'string').slice(0, 12) : [],
+    ip_prefix_hash: await __prefix_hash_of(req),
+    ua_hash       : await compute_ua_hash(req.headers.get('user-agent') ?? '', ''),
+  })
+
+  return NextResponse.json(models.ok_response({ stored }))
 
 }
 

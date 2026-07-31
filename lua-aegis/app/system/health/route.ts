@@ -58,7 +58,7 @@ async function __probe_redis(): Promise<boolean> {
  *   `healthy` follows the probes; `message` names the first component that is down. `secrets`
  *   reports whether the at-rest cipher has a master key — it is deliberately NOT folded into
  *   `healthy`, because loader routing must not swing on a payments-side misconfiguration.
- *   `loader_contract` exposes only non-secret compatibility gates for regional routing checks.
+ *   `loader_contract` exposes only non-secret loader compatibility values for node routing.
  * @returns {NextResponse}
  */
 export async function GET(): Promise<NextResponse> {

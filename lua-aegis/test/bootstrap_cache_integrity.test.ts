@@ -1,0 +1,55 @@
+import assert                    from 'node:assert/strict'
+import test                      from 'node:test'
+import { createHash, createHmac } from 'node:crypto'
+import { readFile }              from 'node:fs/promises'
+import { resolve }               from 'node:path'
+import * as luaparse             from 'luaparse'
+import { build_bootstrap }       from '@core/loader/build_bootstrap'
+import { env, req_secret }       from '@/lib/env'
+
+function bootstrap_source(): string {
+
+  return build_bootstrap({
+    script_uuid       : '11111111-1111-4111-8111-111111111111',
+    project_id        : '22222222-2222-4222-8222-222222222222',
+    app_url           : env.loader_url,
+    version           : '1',
+    heartbeat_interval: 20,
+    flags_src         : {
+      ffa_mode       : false,
+      dev_consoles   : false,
+      heartbeat      : true,
+      fast_mode      : false,
+      auto_sec_update: true,
+      cacheable      : true,
+      deferred_body  : false,
+    },
+  })
+
+}
+
+test('shared loader bootstrap embeds the exact served digest and parses as Lua', async () => {
+  const secret = req_secret('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
+  const master = createHmac('sha256', secret).update('bsdata-master-v1').digest('hex')
+  const cipher = createHmac('sha256', secret).update('bsdata-cipher-v1').digest('hex')
+  const raw    = await readFile(resolve(process.cwd(), 'core/loader/loader.template.lua'), 'utf8')
+  const served = raw
+    .replace(/__AEGIS_BASE_URL__/g, env.app_url.replace(/'/g, "\\'"))
+    .replace(/__AEGIS_BSDATA_HMAC_KEY__/g, master)
+    .replace(/__AEGIS_BSDATA_CIPHER_KEY__/g, cipher)
+    .replace(/__AEGIS_LOADER_VERSION__/g, '0')
+  const digest = createHash('sha256').update(served).digest('hex')
+  const source = bootstrap_source()
+
+  assert.ok(source.includes(digest))
+  assert.ok(source.includes('sha256'))
+  assert.doesNotThrow(() => luaparse.parse(source, { luaVersion: '5.3' }))
+})
+
+test('workspace source is accepted only after a positive digest result', () => {
+  const source = bootstrap_source()
+
+  assert.match(source, /0x200000 and _[0-9a-f]+\(_[0-9a-f]+\)==true then local/)
+  assert.match(source, /==false then error\(/)
+  assert.match(source, /==true and _[0-9a-f]+\(_[0-9a-f]+\)==_[0-9a-f]+ then _[0-9a-f]+\(/)
+})

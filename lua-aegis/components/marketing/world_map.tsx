@@ -1,15 +1,19 @@
 'use client'
 
-import { useRef }  from 'react'
-import { motion }  from 'motion/react'
-import DottedMap   from 'dotted-map'
-import { cn }      from '@/lib/utils'
+import { useRef }           from 'react'
+import { motion }           from 'motion/react'
+import { cn }               from '@/lib/utils'
+import { public_asset_url } from '@/lib/public_asset_url'
+import { __world_map_view_w,
+         __world_map_view_h,
+         __world_map_pins } from '@/lib/world_map_projection'
 
 // - dotted world-map with animated great-circle arcs between region anchors. adapted from the Aceternity - \\
 // -  world-map, with two fixes: (1) dark-only theme (next-themes dropped) for the black marketing bg,     - \\
 // -  (2) dots are placed via dotted-map's own getPin() projection — the original hand-rolled equirect      - \\
-// -  projectPoint() didn't line up with the generated basemap. the overlay svg shares the basemap's        - \\
-// -  viewBox so pins land exactly on the dotted countries.                                                  - \\
+// -  projectPoint() didn't line up with the generated basemap. that projection now runs at build time      - \\
+// -  (see lib/world_map_projection.ts). the overlay svg shares the basemap's viewBox so pins land exactly  - \\
+// -  on the dotted countries.                                                                              - \\
 
 export interface WorldMapDot {
   start: { lat: number; lng: number; label?: string }
@@ -22,24 +26,25 @@ interface WorldMapProps {
   className?: string
 }
 
-const __map_height = 100
+// - the dotted basemap is fully static (no props), so it is pre-rendered at build time by            - \\
+// -  scripts/build_dotted_map.ts. generating it here instead pulled dotted-map -> proj4 (~391 KB)     - \\
+// -  into the landing bundle and inlined a ~1 MB data-URI into the HTML on every request. the svg is  - \\
+// -  byte-identical to the old getSVG() output; regenerate it whenever the map parameters change.     - \\
+const __view_w      = __world_map_view_w
+const __view_h      = __world_map_view_h
+const __basemap_src = public_asset_url('/assets/marketing/world_map/basemap.svg')
 
-// - the dotted basemap is fully static (no props) and EXPENSIVE: getSVG() emits a ~1 MB string of    - \\
-// -  thousands of <circle>. the old per-instance useMemo([]) still re-ran on EVERY SSR request (a      - \\
-// -  fresh component instance per request → memo cache never reused), burning ~1.9s CPU + inlining a   - \\
-// -  1.1 MB data-URI on every hit, which saturated the server under load. build it ONCE per process    - \\
-// -  at module scope and reuse the string, the projection instance, and the pre-encoded data-URI.       - \\
-const __dotted = new DottedMap({ height: __map_height, grid: 'diagonal' })
-const __svg_map = __dotted.getSVG({
-  radius         : 0.22,
-  color          : '#FFFFFF80',
-  shape          : 'circle',
-  backgroundColor: 'transparent',
-})
-const __vb_match     = __svg_map.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/)
-const __view_w       = __vb_match ? +__vb_match[1] : 210
-const __view_h       = __vb_match ? +__vb_match[2] : __map_height
-const __svg_data_uri = `data:image/svg+xml;utf8,${encodeURIComponent(__svg_map)}`
+/**
+ * @description look up a pre-projected basemap coordinate — mirrors __pin_key in the build script
+ * @param {number} lat - latitude of the anchor
+ * @param {number} lng - longitude of the anchor
+ * @returns {string} lookup key into the generated projection table
+ */
+function world_map_pin_key(lat: number, lng: number): string {
+
+  return `${lat},${lng}`
+
+}
 
 /**
  * @description dotted-basemap with animated connection arcs, aligned to the basemap projection. all
@@ -51,9 +56,19 @@ export function WorldMap({ dots = [], lineColor = '#3ddc97', className }: WorldM
 
   const svg_ref = useRef<SVGSVGElement>(null)
 
+  const labeled_points = [...new Map<string, WorldMapDot['start']>(
+    dots
+      .flatMap(dot => [dot.start, dot.end])
+      .filter(point => Boolean(point.label))
+      .map(point => [world_map_pin_key(point.lat, point.lng), point]),
+  ).values()]
+
   const project_point = (lat: number, lng: number) => {
 
-    const pin = __dotted.getPin({ lat, lng })
+    // - coordinates are resolved at build time. an unlisted anchor means __anchors in - \\
+    // -  scripts/build_dotted_map.ts needs the same coordinate added, then a rebuild.  - \\
+    const pin = __world_map_pins[world_map_pin_key(lat, lng)]
+    if (!pin) return { x: 0, y: 0 }
 
     return { x: pin.x, y: pin.y }
 
@@ -79,7 +94,7 @@ export function WorldMap({ dots = [], lineColor = '#3ddc97', className }: WorldM
     <div className={cn('relative aspect-[2/1] w-full font-sans', className)}>
 
       <img
-        src       ={__svg_data_uri}
+        src       ={__basemap_src}
         className ="pointer-events-none h-full w-full select-none [mask-image:linear-gradient(to_bottom,transparent,white_10%,white_90%,transparent)]"
         alt       ="world map"
         draggable ={false}
@@ -141,6 +156,30 @@ export function WorldMap({ dots = [], lineColor = '#3ddc97', className }: WorldM
             })}
           </g>
         ))}
+
+        {labeled_points.map(point => {
+
+          const { x, y } = project_point(point.lat, point.lng)
+          const align_left = x > __view_w * 0.72
+
+          return (
+            <text
+              key        ={`label-${world_map_pin_key(point.lat, point.lng)}`}
+              x          ={x + (align_left ? -2 : 2)}
+              y          ={y - 1.8}
+              fill       ="rgba(255,255,255,0.72)"
+              stroke     ="rgba(0,0,0,0.92)"
+              strokeWidth={1.1}
+              paintOrder ="stroke"
+              textAnchor ={align_left ? 'end' : 'start'}
+              fontSize   ={3}
+              fontWeight ={500}
+            >
+              {point.label}
+            </text>
+          )
+
+        })}
       </svg>
 
     </div>

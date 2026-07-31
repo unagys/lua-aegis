@@ -31,7 +31,7 @@ export async function handle_system_sync(req: NextRequest): Promise<NextResponse
   const __cf      = (__cf_ray.includes('-') ? __cf_ray.split('-').pop()! : __country).toUpperCase()
   const __nodes   = await inspect_auth_nodes(env.auth_nodes, env.auth_nodes_drained)
 
-  // - geo-route: return the nearest compatible relay and mark every unavailable node as full. - \\
+  // - Return only nodes whose live loader contract matches this origin. - \\
   const __status: sync_status = {
     st        : Math.floor(Date.now() / 1000),
     cf        : __cf,

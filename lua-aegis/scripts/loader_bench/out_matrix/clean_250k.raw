@@ -1,19 +1,23 @@
-[debug_run] assembled -> /var/folders/p1/xd3q3n195y721whmbxj726g40000gn/T/bench_run.XXXXXX.WedpgnyHPg.luau (scenario=clean bytes=250000 timeout=18s)
+[debug_run] assembled -> /var/folders/p1/xd3q3n195y721whmbxj726g40000gn/T/bench_run.XXXXXX.SHr3pC2rpC.luau (scenario=clean bytes=250000 timeout=18s)
 ^D#EMIT flow/bsdata validated
+#EMIT timing/bootstrap +1ms
 #EMIT flow/user key resolved
 #EMIT tamper/anti-tamper passed
+#EMIT timing/anti_tamper_gate +0ms
 #EMIT timing/read_pin +0ms
-#EMIT flow/node sync done · base=https://bench.luaegis.local
+#EMIT flow/node ready · base=https://bench.luaegis.local (synced)
+#EMIT timing/node_ready +0ms
 #EMIT flow/cdn preload fetched
 #EMIT init/auth complete · Bench Hub · region=ID
 #EMIT flow//start ok · session active
+#EMIT timing/auth +4ms
 #EMIT timing/cdn_join +0ms
 #EMIT timing/anti_tamper_full +0ms
-#EMIT timing/decrypt_loadstring +79ms
+#EMIT timing/decrypt_loadstring +109ms
 #EMIT execute/script compiled (250011 bytes) · executing
-#HANDOFF fenv=table: 0x000000070b298d00
-#USERHEAD k=07d02c383ed52887d45557896b7de52c
-#USEREXEC set genv=table: 0x000000070bcb0310
+#HANDOFF fenv=table: 0x00000007313d45e0
+#USERHEAD k=83eadb7262488bf3240e7fe89924d496
+#USEREXEC set genv=table: 0x000000073137ca60
 #EMIT flow/heartbeat started · run complete
-{"driver_fps_min":60,"scenario":"clean","driver_fps_avg":60,"handoff_frame":1,"load_s":0.0905,"ok":true,"frames_total":121,"frames_below_60":0,"fps_series":[60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60],"beacon_load_s":0.081,"executed":true,"beacon_sent":true,"events":[{"t":0.0093,"kind":"http","detail":"GET /server/sync"},{"t":0.0096,"kind":"http","detail":"GET /api/v9/pl"},{"t":0.01,"kind":"http","detail":"GET /api/v9/auth/init"},{"t":0.0113,"kind":"http","detail":"GET /api/v9/auth/start/a50875d4-7338-a039-eebf-ad713c48d39d"},{"t":0.0905,"kind":"http","detail":"POST /api/v9/dbg"},{"t":0.0905,"kind":"beacon","detail":"daily-debug beacon sent"},{"t":0.1073,"kind":"handoff","detail":"user script executed / beacon fired"}],"key_len_seen":32,"script_bytes":250000}
-[debug_run] exit_rc=0 out_file=/var/folders/p1/xd3q3n195y721whmbxj726g40000gn/T/bench_run.XXXXXX.WedpgnyHPg.luau
+{"driver_fps_min":60,"scenario":"clean","driver_fps_avg":60,"handoff_frame":1,"load_s":0.1247,"ok":true,"fps_series":[60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60],"frames_total":300,"frames_below_60":0,"heartbeats":0,"beacon_load_s":0.114,"executed":true,"beacon_sent":true,"events":[{"t":0.0114,"kind":"http","detail":"GET /server/sync"},{"t":0.012,"kind":"http","detail":"GET /api/v9/pl"},{"t":0.0128,"kind":"http","detail":"GET /api/v9/auth/init"},{"t":0.0151,"kind":"http","detail":"GET /api/v9/auth/start/36f3f6c4-c735-4832-2a1a-5645b2fb2167"},{"t":0.1416,"kind":"handoff","detail":"user script executed / beacon fired"},{"t":5.1092,"kind":"http","detail":"POST /api/v9/dbg"},{"t":5.1092,"kind":"beacon","detail":"daily-debug beacon sent"}],"key_len_seen":32,"script_bytes":250000}
+[debug_run] exit_rc=0 out_file=/var/folders/p1/xd3q3n195y721whmbxj726g40000gn/T/bench_run.XXXXXX.SHr3pC2rpC.luau

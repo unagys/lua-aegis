@@ -16,6 +16,7 @@ import { usePathname }         from 'next/navigation'
 import { useManageGuildLink }  from '@/lib/use_manage_guild_link'
 import { useProjectSubNav }    from '@/lib/use_project_sub_nav'
 import { useRewardsSubNav }    from '@/lib/use_rewards_sub_nav'
+import { useScriptsSubNav }    from '@/lib/use_scripts_sub_nav'
 import { useSettingsSubNav }   from '@/lib/use_settings_sub_nav'
 import { useStorefrontSubNav } from '@/lib/use_storefront_sub_nav'
 import { useVersionsSubNav }   from '@/lib/use_versions_sub_nav'
@@ -49,6 +50,7 @@ export function useResolvedNav(): resolved_nav {
   const manage_guild    = useManageGuildLink()
   const project_nav     = useProjectSubNav()
   const rewards_nav     = useRewardsSubNav()
+  const scripts_nav     = useScriptsSubNav()
   const settings_nav    = useSettingsSubNav()
   const storefront_nav  = useStorefrontSubNav()
   const versions_nav    = useVersionsSubNav()
@@ -66,8 +68,9 @@ export function useResolvedNav(): resolved_nav {
         }]
       : null,
 
-    // - Projects parent expands into either the project-editor tabs (/project/*) OR a single - \\
-    // - "Version History" child when viewing a script's versions (/versions/[p]/[s]).         - \\
+    // - Projects parent expands into the project-editor tabs (/project/*), or a single child while a - \\
+    // - script-scoped view is open: Version History (/versions/[p]/[s]) or Script Analytics. neither  - \\
+    // - is a permanent sidebar row — both are opened from a script and only show while on-screen.     - \\
     '/scripts': project_nav
       ? project_nav.tabs.map(t => ({
           id    : t.id,
@@ -82,7 +85,14 @@ export function useResolvedNav(): resolved_nav {
             href  : versions_nav.href,
             active: pathname === versions_nav.href,
           }]
-        : null,
+        : scripts_nav
+          ? [{
+              id    : 'script-analytics',
+              label : scripts_nav.label,
+              href  : scripts_nav.href,
+              active: pathname.startsWith(scripts_nav.href),
+            }]
+          : null,
 
     '/settings/profile': settings_nav
       ? settings_nav.tabs.map(t => ({

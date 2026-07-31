@@ -66,6 +66,18 @@ function __substitute(raw: string, is_prod: boolean): string {
     __src = __src.replace(/__AEGIS_LOADER_VERSION__/g, '0')
   }
 
+  // - bsdata v2 slot cipher: build_bootstrap ALWAYS emits v2 (ak1-encrypted slots) in dev, so the dev - \\
+  // - body must carry the same key or every slot decrypts to garbage and the loader dies before it     - \\
+  // - reaches auth. derived identically to build_bootstrap.ts (HMAC(secret,'bsdata-cipher-v1')); prod   - \\
+  // - has it pre-baked by build_loader.                                                                 - \\
+  if (__src.includes('__AEGIS_BSDATA_CIPHER_KEY__')) {
+    const __bs_secret_c = req_secret('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
+    const __cipher      = createHmac('sha256', __bs_secret_c).update('bsdata-cipher-v1').digest('hex')
+    __src = __src.replace(/__AEGIS_BSDATA_CIPHER_KEY__/g, __cipher)
+  } else if (!is_prod) {
+    throw new Error('dev template missing __AEGIS_BSDATA_CIPHER_KEY__ placeholder')
+  }
+
   return __src
 
 }
@@ -77,13 +89,11 @@ function __substitute(raw: string, is_prod: boolean): string {
  * @param {NextRequest} _req
  * @returns {NextResponse} 200 lua source | 500 | 503
  */
-// - CF edge cache strategy: short s-maxage (5 min) + ETag from file mtime. CF revalidates with the      - \\
-// - origin via If-None-Match → 304 NOT MODIFIED is sub-10ms compared to full origin RTT. deploys      - \\
-// - propagate within s-maxage window, or instantly via `wrangler cache purge` / dashboard purge.       - \\
-// - previous strategy (1h s-maxage, no ETag) caused deploy lag; current strategy (no-store, Redis-only) - \\
-// - made CF cache hit rate ~0% → 1M+ uncached requests/day hit VPS. this fixes the imbalance.           - \\
-const __EDGE_MAX_AGE_S      = 60      // - browser cache 60s — Roblox HttpGet in-game caches per-place. - \\
-const __EDGE_CDN_MAX_AGE_S  = 300     // - CF edge 5 min — soft deploy-lag ceiling.                      - \\
+// - The route ignores `v` as an artifact selector and always reads the latest promoted file. Caches   - \\
+// - may retain the body but must revalidate every request, so an old query value cannot keep a retired - \\
+// - loader alive after the minimum version changes. Redis absorbs the origin file-read hot path.       - \\
+const __EDGE_MAX_AGE_S      = 0
+const __EDGE_CDN_MAX_AGE_S  = 0
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
 
@@ -155,12 +165,9 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     headers: {
       'Content-Type'     : 'text/plain; charset=utf-8',
       'x-lg-sig'         : __body_sig,
-      // - Cache-Control: public lets CF + Roblox HttpGet cache the body. s-maxage scopes the 5-min     - \\
-      // - edge TTL specifically to CDNs (browsers still respect max-age=60). must-revalidate forces    - \\
-      // - a conditional GET (If-None-Match) at expiry instead of silently serving stale.                - \\
+      // - Caches may store the latest body, but max-age=0 requires origin revalidation before reuse. - \\
       'Cache-Control'    : `public, max-age=${__EDGE_MAX_AGE_S}, s-maxage=${__EDGE_CDN_MAX_AGE_S}, must-revalidate`,
-      // - CDN-Cache-Control (RFC 9213) takes precedence on Cloudflare; explicit s-maxage here in case - \\
-      // - middleware future-proofs a default that conflicts.                                           - \\
+      // - CDN-Cache-Control also disables a stale Cloudflare hit for an old `v` query value. - \\
       'CDN-Cache-Control': `public, s-maxage=${__EDGE_CDN_MAX_AGE_S}`,
       'ETag'             : __etag,
       // - Server-Timing exposes per-phase ms breakdown to anyone with the response. safe to ship:    - \\

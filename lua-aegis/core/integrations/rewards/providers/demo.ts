@@ -1,4 +1,5 @@
 import type { provider_adapter } from '@core/integrations/rewards/types'
+import { verdict }               from '@core/integrations/rewards/types'
 
 // - Demo provider — DEV-ONLY. skips the third-party ad hop entirely. visitor's browser is        - \\
 // - redirected straight to our /ads/callback URL, so the flow advances without anybody having    - \\
@@ -38,7 +39,7 @@ export const demo: provider_adapter = {
 
     // - always pass. when anti_bypass=true on the cp, this still returns true, so adapter-gate - \\
     // - flows complete instantly. when anti_bypass=false, the controller doesn't even call us.  - \\
-    return true
+    return verdict('verified')
 
   },
 

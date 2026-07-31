@@ -1,7 +1,7 @@
 'use client'
 
 // - collaboration invitation "redeem" page. shares the /login split via AuthShell so it reads exactly   - \\
-// - like sign-in / the ad-reward surfaces (painting hero + panel, theme-aware, Cursor Gothic). on a      - \\
+// - like sign-in / the ad-reward surfaces (painting hero + panel, theme-aware, SF Pro). on a      - \\
 // - successful accept it shows a success state and auto-redirects to /dashboard after a 5s countdown.     - \\
 import { Suspense, useCallback, useEffect, useState } from 'react'
 import { useSearchParams }                            from 'next/navigation'

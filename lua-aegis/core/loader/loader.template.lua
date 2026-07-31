@@ -148,10 +148,9 @@ lua_aegis.config = {
     key_length         = 32,
     dev_mode           = false,  -- - true = skip anti_tamper / unhook / tracing. MUST be false in prod. - \\
 
-    -- - dev-zone advisory saklar. true (default) = hook ke fungsi biasa (bit32/tostring/type/setmetatable) - \\
-    -- - cuma DICATET ke telemetry, GAK banned (anti false-ban farming). real protection (loadstring/ak1/    - \\
-    -- - swap _G/end-to-end self-test) tetep hard-kick. set FALSE = balik perilaku lama (dev-zone hook =     - \\
-    -- - hard ban) buat emergency revert; butuh rebuild loader.                                               - \\
+    -- - dev-zone advisory switch. true (default) reports hooks on ordinary functions to telemetry only. - \\
+    -- - it does not ban, which avoids false-ban farming. loadstring, AK1, global-environment swaps, and   - \\
+    -- - end-to-end self-test failures still hard-kick. set false for an emergency return to hard bans.    - \\
     devzone_advisory   = true,
 
     -- - weave env-logger LEAK kill-switch. true (default) = publish woven decoder __uw to getgenv/_G  - \\
@@ -181,7 +180,7 @@ lua_aegis.config = {
 
     -- - SECURITY 2026-07-24: continuous post-handoff anti-tamper re-verification watchdog. the Step 3 - \\
     -- - preflight is ONE-SHOT — an attacker who ref-swaps the hook detector AFTER the handoff slips     - \\
-    -- - past it. this saklar spawns a watchdog on its OWN thread AFTER the user script is handed off, so - \\
+    -- - past it. this switch spawns a watchdog on its own thread after the user script is handed off, so - \\
     -- - it adds ZERO to the load window (no freeze). it re-hashes the sealed isfunctionhooked every      - \\
     -- - runtime_reverify_interval_s. true (default) = watchdog runs in REPORT mode (a confirmed mid-      - \\
     -- - session detector ref-swap only fires a tamper report → server bans on next auth; NO client kick, - \\
@@ -218,7 +217,7 @@ lua_aegis.config = {
 -- !!! sealed dev_mode — captured once as upvalue, so a mid-session flip can't disable anti_tamper. !!! \
 local __sealed_dev_mode = (lua_aegis.config.dev_mode == true)
 
--- !!! sealed dev-zone advisory saklar — upvalue so a runtime flip can't turn dev-zone hooks back into bans. !!! \
+-- !!! sealed dev-zone advisory switch — a runtime flip cannot turn dev-zone hooks back into bans. !!! \
 local __sealed_devzone_advisory = (lua_aegis.config.devzone_advisory ~= false)
 
 -- !!! sealed weave-publish kill-switch — upvalue, same as dev_mode; runtime flip can't re-open leak. !!! \
@@ -233,7 +232,7 @@ local __sealed_heavy_preexec = (lua_aegis.config.heavy_preexec_scan == true)
 -- !!! sealed self-heal signature enforcement — upvalue; runtime flip can't disable it. default off. !!! \
 local __sealed_require_bootstrap_sig = (lua_aegis.config.require_bootstrap_sig == true)
 
--- !!! sealed runtime-reverify saklar — upvalues so a mid-session flip can't disable the watchdog or   !!! \
+-- !!! sealed runtime-reverify switches prevent a mid-session flip from disabling the watchdog or      !!! \
 -- !!! silently downgrade enforce. same sealing pattern as dev_mode / heavy_preexec / strict_probe.     !!! \
 local __sealed_reverify_enabled  = (lua_aegis.config.runtime_reverify ~= false)
 local __sealed_reverify_enforce  = (lua_aegis.config.runtime_reverify_enforce == true)
@@ -262,6 +261,87 @@ end
 
 -- - server_time − os.time() offset, filled by __sync_nodes from the `st` payload. 0 = local clock. - \\
 local __clock_offset = 0
+
+-- - host gate for every node candidate, whatever its source (bsdata trailer or /server/sync body).   - \\
+-- - forces https + a suffix match against __sealed_base_host, which comes from the BAKED base_url —   - \\
+-- - so a tampered node can only ever name a host we already own. hoisted to module scope because the  - \\
+-- - bsdata seeding below runs long before __sync_nodes does. - \\
+local function __gate_node(raw)
+    local node = tostring(raw)
+    if node:sub(-1) == '/' then node = node:sub(1, -2) end
+    if not (__sealed_base_host and node:sub(1, 8) == 'https://') then return nil end
+    local __nh = node:sub(9):match('^([^/]+)')
+    if type(__nh) ~= 'string' then return nil end
+    __nh = __nh:gsub(':%d+$', ''):lower()
+    -- - exact match (e.g. luaegis.net) OR subdomain (e.g. sg1-auth.luaegis.net). - \\
+    if __nh == __sealed_base_host
+        or __nh:sub(-(#__sealed_base_host + 1)) == ('.' .. __sealed_base_host)
+    then
+        return node
+    end
+    return nil
+end
+
+-- - node list baked into the bootstrap the client already fetched, so the session host resolves with - \\
+-- - ZERO network. this is what lets run() drop the serial /server/sync JOIN in front of cdn_preload.  - \\
+-- - The dedicated HMAC binds the contract, live set, and unavailable set. __gate_node additionally - \\
+-- - bounds every entry to the sealed registrable domain. Exactly one verified live node is applied. - \\
+-- !!! the parse happens here at chunk load, but the RESULT IS NOT APPLIED until __validate_bsdata !!! \\
+-- !!! has verified the slot-1..20 HMAC. __nd/__ndf are trailer fields OUTSIDE that signature, so    !!! \\
+-- !!! applying them before verification would let an unverified bootstrap steer the session host    !!! \\
+-- !!! (still domain-bounded by __gate_node, but earlier in the timeline than the old /server/sync    !!! \\
+-- !!! swap, which only ran AFTER validation). __apply_seeded_nodes is the single apply point.        !!! \\
+local __nodes_seeded   = false
+local __pending_nodes  = nil
+do
+    local __raw_nd  = lua_aegis_bsdata_snapshot.__nd
+    local __raw_ndf = lua_aegis_bsdata_snapshot.__ndf
+    local __raw_ndc = lua_aegis_bsdata_snapshot.__ndc
+    local __raw_nds = lua_aegis_bsdata_snapshot.__nds
+    if type(__raw_nd) == 'string' and type(__raw_ndf) == 'string'
+        and type(__raw_ndc) == 'string' and type(__raw_nds) == 'string'
+    then
+        __pending_nodes = {
+            live      = __raw_nd,
+            unavailable = __raw_ndf,
+            contract  = __raw_ndc,
+            signature = __raw_nds,
+        }
+    end
+end
+
+-- - apply the parsed node. called ONLY from __validate_bsdata, after the HMAC check passed. - \\
+local function __apply_seeded_nodes()
+    if type(__pending_nodes) ~= 'table' then return end
+    local __p = __pending_nodes
+    __pending_nodes = nil
+
+    local __payload = 'auth-nodes-v1' .. string.char(0)
+        .. __p.contract .. string.char(0)
+        .. __p.live .. string.char(0)
+        .. __p.unavailable
+    local __actual = lua_aegis._bs_hmac_hex(__payload)
+    if not lua_aegis.hmac_sha256.eq_ct(__actual, __p.signature) then
+        lua_aegis.dev.log('sync', 'seeded node signature rejected; using /server/sync')
+        return
+    end
+
+    local __drained = {}
+    for __u in __p.unavailable:gmatch('[^,]+') do
+        local __g = __gate_node(__u)
+        if __g then __drained[__g] = true end
+    end
+
+    local __live = {}
+    for __u in __p.live:gmatch('[^,]+') do
+        local __g = __gate_node(__u)
+        if __g and not __drained[__g] then __live[#__live + 1] = __g end
+    end
+
+    if #__live < 1 then return end
+    __resolved_base_url  = __live[1]
+    __nodes_seeded       = true
+end
 
 --#endregion ═══════════════════════════════════════════════════════════════════════════════
 --#region ══╗ Roblox Services ╔═════════════════════════════════════════════════════════════
@@ -539,7 +619,7 @@ local function __ncl_wrap(__fn)
     return __fn
 end
 
--- - max wait (s) buat race-probe node di __sync_nodes pas region punya >1 relay. - \\
+-- - Maximum wait in seconds for the node race when a region has more than one relay. - \\
 local __sync_probe_timeout_s = 2.5
 
 -- - region probe overlap: GetCountryRegionForPlayerAsync yields (∞ on some executors). kick it off   - \\
@@ -571,8 +651,8 @@ do
     end
 end
 
--- - stdlib fn-hash snapshot dihapus bareng per-fn getfunctionhash check (false-pos Luraph). - \
--- - __sealed_getfunctionhash tetap di bawah utk VULN-002 isfunctionhooked self-hash check.   - \
+-- - The standard-library hash snapshot and per-function checks were removed due to Luraph false positives. - \
+-- - __sealed_getfunctionhash remains for the VULN-002 isfunctionhooked self-hash check.                  - \
 
 -- !!! VULN-002 fix — anti_tamper trusts __sealed_isfunctionhooked; an attacker could hook it to lie. !!! \\
 -- - (a) snapshot getfunctionhash(isfunctionhooked) at load, re-hash + compare (catches ref swap).     - \\
@@ -836,41 +916,11 @@ do
              and type(readfile)  == 'function'
              and type(isfile)    == 'function'
     -- - folder is relative to the executor workspace/ sandbox. - \\
-    local __dir   = 'lua_aegis'
-    -- - chunk size: the ascii85 payload is split into ~6.2KB pieces so a single huge JSON string - \\
-    -- - value never trips an executor's writefile / JSONEncode length cap. - \\
-    local __chunk = 6250
+    local __dir             = 'lua_aegis'
+    local __has_folder_fs   = type(isfolder) == 'function' and type(makefolder) == 'function'
+    local __max_cache_bytes = 16 * 1024 * 1024
     -- - format tag stamped in the header → a future layout change rejects old files cleanly. - \\
-    local __ver   = 1
-
-    -- - ascii85 (btoa variant, charset '!'..'u' = 0x21..0x75): 4 bytes → 5 chars. makes the cached    - \\
-    -- - chunks look like an opaque obfuscated artifact, not an obvious base64 blob. input is the      - \\
-    -- - base64 ciphertext STRING (dense ascii → never a null run → no 'z' shorthand needed). - \\
-    local function __a85_encode(__s)
-        local __out = {}
-        local __n   = #__s
-        local __i   = 1
-        while __i <= __n do
-            local __count = __n - __i + 1
-            if __count > 4 then __count = 4 end
-            local __b0  = string.byte(__s, __i)     or 0
-            local __b1  = string.byte(__s, __i + 1) or 0
-            local __b2  = string.byte(__s, __i + 2) or 0
-            local __b3  = string.byte(__s, __i + 3) or 0
-            local __num = (__b0 * 16777216) + (__b1 * 65536) + (__b2 * 256) + __b3
-            local __d5  = __num % 85 ; __num = (__num - __d5) / 85
-            local __d4  = __num % 85 ; __num = (__num - __d4) / 85
-            local __d3  = __num % 85 ; __num = (__num - __d3) / 85
-            local __d2  = __num % 85 ; __num = (__num - __d2) / 85
-            local __d1  = __num % 85
-            local __dig = { __d1, __d2, __d3, __d4, __d5 }
-            for __j = 1, __count + 1 do
-                __out[#__out + 1] = string.char(__dig[__j] + 33)
-            end
-            __i = __i + 4
-        end
-        return table.concat(__out)
-    end
+    local __ver   = 2
 
     -- - ascii85 decode: 5 chars → 4 bytes, partial final group → count-1 bytes. nil on bad char / - \\
     -- - overflow (malformed) → caller treats it as a cache miss and refetches. - \\
@@ -904,32 +954,43 @@ do
     end
 
     -- - hex helpers for the [0] header (matches example.lrm.json's ["<hex>"] shape). - \\
-    local function __hex_encode(__s)
-        return (__s:gsub('.', function(__c) return string.format('%02x', string.byte(__c)) end))
-    end
     local function __hex_decode(__h)
         if type(__h) ~= 'string' or #__h % 2 ~= 0 or __h:match('[^0-9a-fA-F]') then return nil end
         return (__h:gsub('%x%x', function(__b) return string.char(tonumber(__b, 16)) end))
     end
 
-    -- - integrity tag over the stored ascii85 payload — fast-fails corrupt/truncated files. NOT a MAC - \\
-    -- - (an attacker with FS-write can recompute it) and that's fine: FS-write = already RCE via       - \\
+    -- - Integrity tag over the stored ciphertext fast-fails corrupt or truncated files. It is not a - \\
+    -- - security MAC because a writer can recompute it; filesystem write already implies code access. - \\
     -- - autoexec, and the real gate is AK1 decrypt needing the live /start cdn_key. - \\
-    local function __integrity(__payload)
-        return lua_aegis.hmac_sha256.hex('lua_aegis::blobcache::integrity::v1', __payload):sub(1, 32)
+    local function __fast_checksum(__payload)
+        local __a = 1
+        local __b = 0
+        for __i = 1, #__payload do
+            __a = __a + string.byte(__payload, __i)
+            __b = __b + __a
+            if __i % 1024 == 0 then
+                __a = __a % 65521
+                __b = __b % 65521
+            end
+        end
+        return string.format('%08x', ((__b % 65521) * 65536) + (__a % 65521))
+    end
+
+    local function __integrity(__payload, __version)
+        if __version == 2 then return __fast_checksum(__payload) end
+        return lua_aegis.hmac_sha256.hex('lua_aegis::blobcache::integrity::v' .. tostring(__version), __payload):sub(1, 32)
     end
 
     -- - filename = hash(uuid) → fixed 32-hex .sync7lgs.json. hides which scripts the user runs AND - \\
     -- - removes path-traversal (pure hex → a hostile script_uuid can't escape __dir).             - \\
     local function __path(uuid)
         local __id = lua_aegis.hmac_sha256.hex('lua_aegis::blobcache::v1', tostring(uuid)):sub(1, 32)
-        return __dir .. '/' .. __id .. '.sync7lgs.json'
+        if __has_folder_fs then return __dir .. '/' .. __id .. '.sync7lgs.json' end
+        return 'lua_aegis_' .. __id .. '.sync7lgs.json'
     end
 
-    -- - read + reassemble cached ciphertext → base64 string (>34 bytes) or nil. on-disk file mirrors - \\
-    -- - example.lrm.json: JSON array [ ["<hex meta>"], a85_chunk, a85_chunk, ... ] holding ONLY the  - \\
-    -- - ascii85 of the AK1 ciphertext (still needs the live /start cdn_key to decrypt → inert        - \\
-    -- - offline). header/integrity/version mismatch or corrupt → nil → loader fetches /pl as normal. - \\
+    -- - Read v2 ciphertext directly and retain v1 ASCII85 compatibility. Both formats remain inert - \\
+    -- - offline because authenticated /start still supplies the only usable decryption key.         - \\
     lua_aegis.blob_cache.read = function(uuid)
 
         if not __fs or type(uuid) ~= 'string' or #uuid == 0 then return nil end
@@ -938,13 +999,25 @@ do
             local __p = __path(uuid)
             if not isfile(__p) then return end
             local __raw = readfile(__p)
-            if type(__raw) ~= 'string' or #__raw == 0 then return end
+            if type(__raw) ~= 'string' or #__raw == 0 or #__raw > __max_cache_bytes then return end
+            if __raw:sub(1, 4) == 'LG2|' then
+                local __line_end = __raw:find('\n', 5, true)
+                if not __line_end then return end
+                local __len, __sum = __raw:sub(5, __line_end - 1):match('^(%d+)|([0-9a-f]+)$')
+                local __payload = __raw:sub(__line_end + 1)
+                if tonumber(__len) ~= #__payload or #__payload > __max_cache_bytes then return end
+                if __integrity(__payload, __ver) ~= __sum then return end
+                __out = __payload
+                return
+            end
+
+            -- - V1 JSON and ASCII85 compatibility. New writes never use this slower representation. - \\
             local __arr = lua_aegis.json.decode(__raw)
             if type(__arr) ~= 'table' or type(__arr[1]) ~= 'table' then return end
             local __meta_str = __hex_decode(__arr[1][1])
             if type(__meta_str) ~= 'string' then return end
             local __meta = lua_aegis.json.decode(__meta_str)
-            if type(__meta) ~= 'table' or __meta.v ~= __ver then return end
+            if type(__meta) ~= 'table' or __meta.v ~= 1 then return end
             local __parts = {}
             for __i = 2, (__meta.n or 0) + 1 do
                 local __c = __arr[__i]
@@ -952,8 +1025,8 @@ do
                 __parts[#__parts + 1] = __c
             end
             local __payload = table.concat(__parts)
-            if #__payload ~= (__meta.len or -1) then return end
-            if __integrity(__payload) ~= __meta.h then return end
+            if #__payload ~= (__meta.len or -1) or #__payload > __max_cache_bytes then return end
+            if __integrity(__payload, __meta.v) ~= __meta.h then return end
             __out = __a85_decode(__payload)
         end)
         if type(__out) == 'string' and #__out > 34 then return __out end
@@ -961,28 +1034,18 @@ do
 
     end
 
-    -- - write the base64 ciphertext as ascii85 chunks (overwrite; one file per script). layout =      - \\
-    -- - [ ["<hex meta{v,n,len,h}>"], a85_chunk, ... ] — same shape as example.lrm.json, ciphertext only. - \\
+    -- - Write v2 base64 ciphertext directly. Removing ASCII85 cuts bytes and CPU without persisting - \\
+    -- - any additional secret or plaintext.                                                          - \\
     lua_aegis.blob_cache.write = function(uuid, cipher)
 
         if not __fs or type(uuid) ~= 'string' or #uuid == 0 then return end
-        if type(cipher) ~= 'string' or #cipher < 34 then return end
+        if type(cipher) ~= 'string' or #cipher < 34 or #cipher > __max_cache_bytes then return end
         pcall(function()
-            local __payload = __a85_encode(cipher)
+            local __payload = cipher
             local __plen    = #__payload
-            local __arr     = {}
-            local __n       = 0
-            local __pos     = 1
-            while __pos <= __plen do
-                __n            = __n + 1
-                __arr[__n + 1] = __payload:sub(__pos, __pos + __chunk - 1)
-                __pos          = __pos + __chunk
-            end
-            local __meta = lua_aegis.json.encode({ v = __ver, n = __n, len = __plen, h = __integrity(__payload) })
-            __arr[1] = { __hex_encode(__meta) }
-            local __doc = lua_aegis.json.encode(__arr)
+            local __doc     = 'LG2|' .. tostring(__plen) .. '|' .. __integrity(__payload, __ver) .. '\n' .. __payload
             if type(__doc) ~= 'string' or #__doc == 0 then return end
-            if type(isfolder) == 'function' and type(makefolder) == 'function' and not isfolder(__dir) then
+            if __has_folder_fs and not isfolder(__dir) then
                 makefolder(__dir)
             end
             writefile(__path(uuid), __doc)
@@ -1989,8 +2052,8 @@ end
 
 lua_aegis.http = {}
 
--- - server-corrected unix time (os.time() + offset dari /server/sync). pakai ini ganti os.time() - \\
--- - buat nilai yang dikirim ke server biar tahan clock skew. offset 0 sampai __sync_nodes jalan.  - \\
+-- - Server-corrected Unix time. Use this for values sent to the server so clock skew is tolerated. - \\
+-- - The offset remains zero until node synchronization completes.                                  - \\
 lua_aegis.server_time = function() return os.time() + __clock_offset end
 
 -- - 24/7 FIX (2026-07-24): re-anchor __clock_offset while a session is live. __sync_nodes fills - \\
@@ -2026,30 +2089,54 @@ lua_aegis.__ldr_t0 = tick()
 -- - handoff_s = wall-clock from chunk start to the moment the user script is handed off. this is the  - \\
 -- - REAL loader cost; load_s below also contains the customer script's own startup and is not a        - \\
 -- - loader metric. keeping both lets the report separate "our fault" from "their script is heavy".      - \\
-lua_aegis.__dbg    = { on = false, session = '', fps_min = nil, fps_sum = 0, fps_n = 0, done = false, handoff_s = nil }
+-- - phase = which FPS window is being filled: 'pre' until handoff (baseline, before the customer script - \\
+-- - runs), 'post' after it. post_done flips when the post window is full so __dbg_send can stop waiting. - \\
+lua_aegis.__dbg    = { on = false, session = '', fps_min = nil, fps_sum = 0, fps_n = 0, done = false, handoff_s = nil,
+                       phase = 'pre', fps_post_min = nil, fps_post_sum = 0, fps_post_n = 0, post_done = false }
 
--- - passive FPS sampler for the prod daily-debug beacon. reads Heartbeat dt (one division per frame, no - \\
--- - compute) from chunk load until user-script execute, tracking the min + a running mean. cost is       - \\
--- - negligible and a hard frame cap guarantees it self-stops even if `done` is never flagged → no freeze. - \\
--- - runs regardless of eligibility; only __dbg_send (gated by __dbg.on) ever transmits the numbers.       - \\
+-- - passive FPS sampler for the prod daily-debug beacon. reads Heartbeat dt (one division per frame, no  - \\
+-- - compute) and fills TWO windows: 'pre' from chunk load to handoff (baseline without the customer      - \\
+-- - script) and 'post' after the script executed, so the report can state the script's own FPS cost.      - \\
+-- - budgets: 900 pre frames, 300 post frames, 1500 iterations hard cap → always self-stops, no freeze.     - \\
+-- - /init disarms this (done = true) for every session that will not beacon, so a non-eligible session      - \\
+-- - stops paying per-frame work as soon as the server's answer lands.                                        - \\
 task.spawn(function()
     lua_aegis.stdlib.pcall(function()
         local __rs = lua_aegis.services and lua_aegis.services.run
         local __hb = __rs and __rs.Heartbeat
         if not __hb then return end
         local __d = lua_aegis.__dbg
-        for __i = 1, 900 do
+        local __pre_n, __post_n = 0, 0
+        for __i = 1, 1500 do
             if __d.done then break end
             local __dt = __hb:Wait()
+            local __ph = __d.phase
+            -- - post window full: nothing left to measure, let __dbg_send fire immediately. - \\
+            if __ph ~= 'pre' and __post_n >= 300 then
+                __d.post_done = true
+                break
+            end
             if type(__dt) == 'number' and __dt > 0 then
                 local __fps = 1 / __dt
                 if __fps > 0 and __fps < 1000 then
-                    if not __d.fps_min or __fps < __d.fps_min then __d.fps_min = __fps end
-                    __d.fps_sum = __d.fps_sum + __fps
-                    __d.fps_n   = __d.fps_n + 1
+                    if __ph == 'pre' then
+                        -- - baseline saturated: keep waiting for handoff, but stop accumulating. - \\
+                        if __pre_n < 900 then
+                            if not __d.fps_min or __fps < __d.fps_min then __d.fps_min = __fps end
+                            __d.fps_sum = __d.fps_sum + __fps
+                            __d.fps_n   = __d.fps_n + 1
+                            __pre_n     = __pre_n + 1
+                        end
+                    else
+                        if not __d.fps_post_min or __fps < __d.fps_post_min then __d.fps_post_min = __fps end
+                        __d.fps_post_sum = __d.fps_post_sum + __fps
+                        __d.fps_post_n   = __d.fps_post_n + 1
+                        __post_n         = __post_n + 1
+                    end
                 end
             end
         end
+        __d.post_done = true
     end)
 end)
 
@@ -2089,6 +2176,29 @@ local function __arm_testing(session_id, on)
     end
 end
 
+-- - per-phase load timing. one cursor from __boot_t0, stamped at every pipeline boundary, so a phase - \\
+-- - histogram (not just a total) is readable per execution. mirrors the same phase names the load     - \\
+-- - report uses. os.clock-stubbed executors simply record nothing — never errors, never blocks.        - \\
+lua_aegis.__phase = { order = {}, ms = {} }
+local __phase_prev = lua_aegis.__boot_t0
+local function __ts_boot(label)
+    local __clk = (type(os) == 'table' and type(os.clock) == 'function') and os.clock or nil
+    if not __clk or not __phase_prev then return end
+    local __now = __clk()
+    local __d   = (__now - __phase_prev) * 1000
+    __phase_prev = __now
+    local __p = lua_aegis.__phase
+    __p.order[#__p.order + 1] = label
+    __p.ms[label] = (__p.ms[label] or 0) + __d
+    local __line = string.format('%s +%.0fms', label, __d)
+    -- - lua_aegis.dev is defined further down the chunk; every call site runs long after that, but - \\
+    -- - stay defensive so an early call can never brick the pipeline for a cosmetic log. - \\
+    if type(lua_aegis.dev) == 'table' and type(lua_aegis.dev.log) == 'function' then
+        pcall(lua_aegis.dev.log, 'timing', __line)
+    end
+    __emit_test('info', 'timing', __line)
+end
+
 -- - send one daily-debug snapshot to /api/v9/dbg. fire-and-forget on a side thread + pcall-sealed - \\
 -- - so a slow/failed POST never blocks or errors the session. server decides eligibility (1x/day - \\
 -- - per user) via the __daily_debug flag on /init, so the client stays dumb. load_s is wall-clock - \\
@@ -2098,12 +2208,26 @@ end
 lua_aegis.__dbg_send = function(ctx)
     task.spawn(function()
         lua_aegis.stdlib.pcall(function()
+            local __d = lua_aegis.__dbg
+            -- - stamp load_s BEFORE waiting below, otherwise the wait itself would land in the number. - \\
             local __load_s = tick() - (lua_aegis.__ldr_t0 or tick())
-            -- - freeze the FPS sampler + fold its min / running-mean into the beacon (nil when unsampled). - \\
-            local __d       = lua_aegis.__dbg
-            __d.done        = true
-            local __fps_min = __d.fps_min
-            local __fps_avg = (__d.fps_n and __d.fps_n > 0) and (__d.fps_sum / __d.fps_n) or nil
+            -- - let the post-run FPS window close first (bounded ~5s on a side thread, so it costs the - \\
+            -- - session nothing). the sampler flips post_done when its budget is spent; a stubbed task - \\
+            -- - library simply skips the wait and reports whatever was sampled by now.                  - \\
+            local __wait = (type(task) == 'table' and type(task.wait) == 'function') and task.wait or nil
+            if __wait then
+                for __i = 1, 50 do
+                    if __d.post_done or __d.done then break end
+                    __wait(0.1)
+                end
+            end
+            -- - freeze the FPS sampler + fold both windows into the beacon (nil when unsampled). fps_min - \\
+            -- - / fps_avg are the PRE-handoff baseline; fps_post_* is the same after the script ran.      - \\
+            __d.done         = true
+            local __fps_min  = __d.fps_min
+            local __fps_avg  = (__d.fps_n and __d.fps_n > 0) and (__d.fps_sum / __d.fps_n) or nil
+            local __fps_pmin = __d.fps_post_min
+            local __fps_pavg = (__d.fps_post_n and __d.fps_post_n > 0) and (__d.fps_post_sum / __d.fps_post_n) or nil
             -- - fall back to the total when the handoff stamp is missing (older flow / early return). - \\
             local __loader_s = __d.handoff_s or __load_s
             lua_aegis.http_request({
@@ -2117,7 +2241,13 @@ lua_aegis.__dbg_send = function(ctx)
                     loader_s   = tonumber(string.format('%.3f', __loader_s)) or 0,
                     fps_min    = __fps_min and (tonumber(string.format('%.2f', __fps_min)) or nil) or nil,
                     fps_avg    = __fps_avg and (tonumber(string.format('%.2f', __fps_avg)) or nil) or nil,
+                    -- - FPS after the customer script executed. nil on an unsampled or very short run. - \\
+                    fps_post_min = __fps_pmin and (tonumber(string.format('%.2f', __fps_pmin)) or nil) or nil,
+                    fps_post_avg = __fps_pavg and (tonumber(string.format('%.2f', __fps_pavg)) or nil) or nil,
                     script     = ctx and ctx.script_name or nil,
+                    -- - per-phase ms so the server can build a phase histogram (p50/p95 per phase), - \\
+                    -- - not just a p50 of the total. nil when os.clock was stubbed. - \\
+                    phases     = (lua_aegis.__phase and #lua_aegis.__phase.order > 0) and lua_aegis.__phase.ms or nil,
                 }),
             })
         end)
@@ -2774,7 +2904,7 @@ lua_aegis.security.anti_tamper = function(__fast, __light)
     -- - lua_aegis.security.advisory_scan(). a transparent dev hook (logging wrapper, anti-cheat bypass) is   - \\
     -- - NOT a dump threat — any hook that actually CORRUPTS these is still caught HARD by the AK1/base64/    - \\
     -- - JSON/table/coroutine end-to-end self-tests below. running them here as instant bans false-banned     - \\
-    -- - legit devs mid-farm; advisory_scan reports them to telemetry instead (see devzone_advisory saklar).  - \\
+    -- - legitimate developers mid-session; advisory_scan reports them through the advisory switch.          - \\
 
     -- - loadstring behavioral probe — catches broken hooks and common dump-to-file wrappers - \
     local loadstring_probe_function, _ = loadstring('return 3 * 7')
@@ -2918,9 +3048,8 @@ lua_aegis.security.anti_tamper = function(__fast, __light)
 
     end
 
-    -- - layer 7 getfenv-comparison dihapus: false-pos di executor yang sandbox chunk-fenv (sah,   - \
-    -- - getfenv(print) != getfenv(loadstring) tanpa hook → false kick). loadstring-wrap tetap       - \
-    -- - ke-catch via wrapper L7 (compile probe) + __sealed_gated_unhook_loaders() sebelum loadstring. - \
+    -- - Layer 7 getfenv comparison was removed because legitimate sandboxed chunk environments      - \
+    -- - produced false kicks. The compile probe and gated loader unhook still catch loadstring wraps. - \
 
     -- - layer 8: getgc scan — even if the wrapper is opaque, the hook's inner Lua function - \
     -- - lives in GC as a regular Lua closure with inspectable constants/upvalues - \
@@ -3264,7 +3393,7 @@ end
 -- - on general stdlib (bit32/string/math/tostring/type/iter/setmetatable), INCLUDING transparent legit    - \\
 -- - hooks (logging wrappers, anti-cheat bypass) that don't corrupt output. NOT a script-dump threat       - \\
 -- - (that's loadstring/ak1 — stays HARD in anti_tamper), so a finding here is routed to telemetry, never  - \\
--- - an auto-ban (see the advisory routing at the pre-exec site + the devzone_advisory saklar). a hook      - \\
+-- - an auto-ban (see the advisory routing at the pre-exec site and the devzone_advisory switch). a hook   - \\
 -- - that ACTUALLY corrupts cipher/encode is still hard-killed by the AK1/base64/JSON self-tests in         - \\
 -- - anti_tamper. returns (true,nil) clean, (false,reason) on first dev-zone anomaly. cheap + deterministic - \\
 -- - → safe to call once at pre-exec (never per-frame, no getgc).                                           - \\
@@ -3469,6 +3598,10 @@ lua_aegis.security.kick = function(title, reason)
             end)
         end
     end)
+    -- - never let the platform's OWN kick enter the game-kick analytics. - \
+    if lua_aegis.kick_report and lua_aegis.kick_report.mark_aegis then
+        pcall(lua_aegis.kick_report.mark_aegis)
+    end
     pcall(function() game:GetService('Players').LocalPlayer:Kick(kick_reason) end)
 
     -- - prong 2: nuke global env — any subsequent global lookup hits __index that yields forever - \
@@ -3631,7 +3764,7 @@ lua_aegis.security.kick_by_server_code = function(server_code, fallback_key)
     -- - (4) "! <free text>" — server-sent user-readable message that isn't a known code.       - \
     -- - surface the text verbatim via access_denied so the player sees the actual reason —     - \
     -- - but ONLY when it's clean printable ASCII. the server's opaque auth catch-all            - \
-    -- - ("! auth error - 认证出问题了") and any locale-translated executor error carry bytes      - \
+    -- - Authentication and locale-translated executor errors may contain bytes outside ASCII.    - \
     -- - outside space..~; showing those rendered as mojibake (looked like "korean"). when the    - \
     -- - text isn't plain ASCII we DON'T override — fall through to the caller's proper English    - \
     -- - fallback (step 5) so the original message stays intact.                                  - \
@@ -3900,10 +4033,20 @@ lua_aegis.debug.apply = function()
 
     local state = lua_aegis.debug.state
     if state.label and state.text then
-        pcall(function()
-            state.label.Text = state.prefix .. state.text
-            if state.color then state.label.TextColor3 = state.color end
-        end)
+        -- - the anim loop ticks every 30ms for the whole load window, but the bar only has a few dozen - \\
+        -- - distinct rendered strings. writing an unchanged .Text still costs a CoreGui property set +  - \\
+        -- - a text re-layout each tick, which is a real frame cost on a weak device. skip the write when - \\
+        -- - nothing actually changed; the polling watcher re-applies via a forced path if Roblox         - \\
+        -- - overwrites the label, so a stale cache can never leave the bar wrong. - \\
+        local __next = state.prefix .. state.text
+        if __next ~= state.painted_text or state.color ~= state.painted_color then
+            pcall(function()
+                state.label.Text = __next
+                if state.color then state.label.TextColor3 = state.color end
+            end)
+            state.painted_text  = __next
+            state.painted_color = state.color
+        end
     end
 
 end
@@ -3957,6 +4100,8 @@ lua_aegis.debug.add = function(uuid)
                     state.label  = msg_label
                     -- - capture devconsole's timestamp prefix (e.g. "21:02:03 -- ") - \\
                     state.prefix = msg_label.Text:sub(1, uuid_position - 1)
+                    -- - fresh label → the paint cache describes the OLD one. clear it so apply() writes. - \\
+                    state.painted_text = nil
                     lua_aegis.debug.apply()
                     return true
                 end
@@ -3985,14 +4130,21 @@ lua_aegis.debug.add = function(uuid)
 
     -- - polling safety net: clears stale refs, re-applies text if roblox overwrote it. body pcall'd   - \\
     -- - so a restricted-CoreGui throw just skips a tick instead of killing the watcher thread.        - \\
+    -- - 2s instead of 0.5s: DescendantAdded above already catches every real rebind point, so this is - \\
+    -- - only a safety net for Roblox overwriting the text in place. 4x fewer IsDescendantOf calls.     - \\
     task.spawn(function()
-        while task.wait(0.5) do
+        while task.wait(2) do
             pcall(function()
                 local state = lua_aegis.debug.state
-                if state.label and not state.label:IsDescendantOf(game) then state.label = nil end
+                if state.label and not state.label:IsDescendantOf(game) then
+                    state.label        = nil
+                    state.painted_text = nil
+                end
                 if not state.label then
                     __try_bind()
                 elseif state.text and state.label.Text ~= (state.prefix .. state.text) then
+                    -- - something else rewrote the label; drop the paint cache so apply() really writes. - \\
+                    state.painted_text = nil
                     lua_aegis.debug.apply()
                 end
             end)
@@ -4301,8 +4453,8 @@ lua_aegis.bootstrapper.init_macros = function(ctx)
     -- - server contract emits `__key_expire` (see models/idx/whitelist.models.ts). historical bug:  - \\
     -- - this read `__auth_expire` which the server has never emitted, so every user saw math.huge.  - \\
     -- - anchor to __server_time (SAME response) not os.time(): a skewed client clock made TimeLeft   - \\
-    -- - read "masih ada waktu" while the server (jam bener) sudah lewat key_expire → kick key_expired. - \\
-    -- - keduanya dari server yang sama, jadi kebal skew jam device. fallback ke server_time() offset.  - \\
+    -- - Compare expiry against the server timestamp so device clock skew cannot keep expired keys live. - \\
+    -- - Both values come from the same server; the synchronized local clock is only a fallback.          - \\
     local __srv_now           = init_response.__server_time or lua_aegis.server_time()
     __m.LGS_TimeLeft          = init_response.__key_expire
         and stdlib.math.max(0, init_response.__key_expire - __srv_now)
@@ -4330,6 +4482,9 @@ lua_aegis.bootstrapper.init_macros = function(ctx)
     -- - arm the prod daily-debug beacon from the server flag (independent of testing/dev mode). - \\
     lua_aegis.__dbg.session = ctx.session_id or ''
     lua_aegis.__dbg.on      = (init_response.__daily_debug == true)
+    -- - not beaconing today: stop the FPS sampler now instead of letting it burn its frame budget. this - \\
+    -- - is the common case (the server arms roughly one session per user per day).                       - \\
+    if not lua_aegis.__dbg.on then lua_aegis.__dbg.done = true end
     if __dev_on == true then __emit_test('info', 'dev', 'development mode armed · custom-obf dev loader · verbose telemetry on') end
     __emit_test('info', 'init', 'auth complete · ' .. stdlib.tostring(__m.LGS_ScriptName or '') .. ' · region=' .. stdlib.tostring(init_response.__region or '?'))
 
@@ -4465,56 +4620,38 @@ do
 lua_aegis.bootstrapper.steps = {
 
     --#region ══╗ Step 0 — Sync Nodes ╔═════════════════════════════════════════════════════
-    --# sync: hit /server/sync, random-pick node regional + koreksi clock skew. jalan sekali sebelum
-    --#       request sesi pertama. selalu return true — gagal sync = home base + offset 0, flow lanjut.
+    --# Sync regional nodes and correct clock skew once before the first session request.
+    --#       First-session request. Always returns true; sync failure keeps home base and zero offset.
 
     __sync_nodes = function(ctx)
 
         local stdlib = ctx.stdlib
 
-        -- - GET /server/sync via base bawaan; ambil node regional + koreksi clock skew. - \\
+        -- - Fetch regional nodes and clock skew from the sealed base URL. - \\
         local body, err = lua_aegis.http.get_raw(__sealed_base_url .. '/server/sync')
         if not body then
-            lua_aegis.dev.log('sync', 'failed: ' .. stdlib.tostring(err) .. ' — pakai home base')
+            lua_aegis.dev.log('sync', 'failed: ' .. stdlib.tostring(err) .. '; using home base')
             return true
         end
 
         local ok, data = stdlib.pcall(lua_aegis.json.decode, body)
         if not ok or stdlib.type(data) ~= 'table' then
-            lua_aegis.dev.log('sync', 'decode gagal — pakai home base')
+            lua_aegis.dev.log('sync', 'decode failed; using home base')
             return true
         end
 
-        -- - clock offset dari `st` (server unix time). clamp skew absurd (>1h) biar sync node yang clock- - \\
-        -- - drift parah / di-substitusi ga bisa racun server_time() ke luar window freshness ±60s envelope - \\
-        -- - = false kick. ga ada device clock yang waras meleset >1 jam, jadi koreksi normal ga pernah     - \\
-        -- - ketolak. (skew sub-menit dari stale-CDN = urusan CF no-store, bukan di sini.) - \\
+        -- - Clamp the server-time correction to one hour so a poisoned sync response cannot push        - \\
+        -- - envelope timestamps outside the freshness window. Normal device skew stays within this cap. - \\
         local st = tonumber(data.st)
         if st then
             local __off = st - os.time()
             if __off > -3600 and __off < 3600 then __clock_offset = __off end
         end
 
-        -- - host gate: strip trailing slash; force https + host-suffix match vs __sealed_base_host.        - \\
-        -- - rejects http (non-https), malformed, hosts di luar registrable domain dari __sealed_base_url.  - \\
-        -- - even kalau /server/sync ke-compromise dan return "https://attacker.com", node ditolak.          - \\
-        local function __gate_node(raw)
-            local node = stdlib.tostring(raw)
-            if node:sub(-1) == '/' then node = node:sub(1, -2) end
-            if not (__sealed_base_host and node:sub(1, 8) == 'https://') then return nil end
-            local __nh = node:sub(9):match('^([^/]+)')
-            if type(__nh) ~= 'string' then return nil end
-            __nh = __nh:gsub(':%d+$', ''):lower()
-            -- - exact match (e.g. luaegis.net) OR subdomain (e.g. sg1-auth.luaegis.net). - \\
-            if __nh == __sealed_base_host
-                or __nh:sub(-(#__sealed_base_host + 1)) == ('.' .. __sealed_base_host)
-            then
-                return node
-            end
-            return nil
-        end
+        -- - host gate now lives at module scope (see __gate_node) so the bsdata seeding can reuse the - \\
+        -- - exact same check. behavior here is byte-for-byte what it was. - \\
 
-        -- - node penuh/maintenance yang di-skip (server: `nodes_full`). - \\
+        -- - Skip nodes marked full or under maintenance by the server. - \\
         local __full = {}
         if stdlib.type(data.nodes_full) == 'table' then
             for _, u in ipairs(data.nodes_full) do
@@ -4523,7 +4660,7 @@ lua_aegis.bootstrapper.steps = {
             end
         end
 
-        -- - kandidat: node yang lolos gate + bukan penuh. urutan server = geo-nearest first. - \\
+        -- - Keep gated, live candidates in the server's nearest-first order. - \\
         local __cands = {}
         if stdlib.type(data.nodes) == 'table' then
             for _, u in ipairs(data.nodes) do
@@ -4532,11 +4669,19 @@ lua_aegis.bootstrapper.steps = {
             end
         end
 
+        -- - bsdata already picked the host for THIS run. keep it: swapping mid-session would strand the - \\
+        -- - warm TLS connection and split traffic across two hosts for no gain. the refreshed list still - \\
+        -- - reaches the next execution through a newly-served bootstrap. clock offset above still applies. - \\
+        if __nodes_seeded then
+            lua_aegis.dev.log('sync', 'node already seeded from bsdata — refresh only, base=' .. __resolved_base_url)
+            return true
+        end
+
         if #__cands == 1 then
-            -- - satu kandidat: pakai langsung, jangan tambah round-trip probe ke startup. - \\
+            -- - Use the only candidate directly to avoid another startup probe round trip. - \\
             __resolved_base_url = __cands[1]
         elseif #__cands > 1 then
-            -- - banyak kandidat: race probe /system/health paralel, pilih yang tercepat sehat (fallback kandidat[1]). - \\
+            -- - Race health probes and use the first healthy node, falling back to the nearest one. - \\
             local __winner, __done = nil, 0
             for _, node in ipairs(__cands) do
                 task.spawn(__ncl_wrap(function()
@@ -4546,7 +4691,7 @@ lua_aegis.bootstrapper.steps = {
                         local dok, d = stdlib.pcall(lua_aegis.json.decode, b)
                         healthy = dok and stdlib.type(d) == 'table' and d.isdown ~= true
                     end
-                    -- - pemenang = responder sehat pertama = node tercepat. - \\
+                    -- - The first healthy response wins. - \\
                     if healthy and not __winner then __winner = node end
                     __done = __done + 1
                 end))
@@ -4650,6 +4795,11 @@ lua_aegis.bootstrapper.steps = {
             lua_aegis.debug.state.silent = true
         end
 
+        -- - bsdata is verified at this point, so the seeded node may now steer the session host. doing - \\
+        -- - it here (not at chunk load) keeps host selection strictly AFTER integrity verification,    - \\
+        -- - matching where the old /server/sync swap sat in the timeline. - \\
+        __apply_seeded_nodes()
+
         -- - anchor print + bind watchers: subsequent debug.edit calls will update this entry. pcall'd  - \\
         -- - as the hard guarantee — debug.add touches CoreGui (devconsole bind), and on executors that - \\
         -- - restrict CoreGui (Velocity dll) any throw here would otherwise stall the loader before     - \\
@@ -4745,7 +4895,12 @@ lua_aegis.bootstrapper.steps = {
         -- - LUA_AEGIS_FMT1_CACHEABLE + per-script flag are both on → this script's cdn_key is build-     - \\
         -- - stable (like FFA) so the blob_cache gate opens for it too. - \\
         local is_cacheable  = bit32.band(feature_flags, 32) ~= 0
-        lua_aegis.dev.log('key', string.format('feature_flags=%d ffa=%s fast=%s cacheable=%s', feature_flags, stdlib.tostring(is_ffa_mode), stdlib.tostring(is_fast_mode), stdlib.tostring(is_cacheable)))
+        -- - deferred_body (bit 6 / value 64): the executable bytes ride the /start response (format-2 or - \\
+        -- - fmt1-rekey), so /pl would only hand back a 41-byte marker. server sets this at bootstrap-build - \\
+        -- - time from the same predicate the rekey module uses, and it is inside the slot-1..20 HMAC. the  - \\
+        -- - resume path already had an equivalent hint; this gives the FRESH path the same knowledge.      - \\
+        local defer_body    = bit32.band(feature_flags, 64) ~= 0
+        lua_aegis.dev.log('key', string.format('feature_flags=%d ffa=%s fast=%s cacheable=%s defer_body=%s', feature_flags, stdlib.tostring(is_ffa_mode), stdlib.tostring(is_fast_mode), stdlib.tostring(is_cacheable), stdlib.tostring(defer_body)))
 
         local user_key
         if is_ffa_mode then
@@ -4798,6 +4953,7 @@ lua_aegis.bootstrapper.steps = {
         ctx.is_ffa_mode          = is_ffa_mode
         ctx.is_fast_mode         = is_fast_mode
         ctx.is_cacheable         = is_cacheable
+        ctx.defer_body           = defer_body
         __consumed_script_key    = nil
         return true
 
@@ -4860,28 +5016,27 @@ lua_aegis.bootstrapper.steps = {
         ctx.cdn_url     = __resolved_base_url .. '/api/v9/pl?s=' .. __cdn_s_param
         ctx.cdn_headers = { ['gyj'] = __cdn_gyj_param }
 
-        -- - WARM PATH: reuse a writefile-cached encrypted blob for THIS script + skip the /pl down-   - \\
-        -- - load. FFA-ONLY gate: FFA cdn_key is build-stable (derive_ffa_cdn_key) so the cache hits   - \\
-        -- - reliably; non-FFA cdn_key rotates ~5min (seed) → near-always miss + wrong-hit risk → gated - \\
-        -- - out (Phase 2 = opt-in is_cacheable). ciphertext only → still needs the live /start cdn_key - \\
-        -- - (inert offline); build rotation → decrypt fails in step 8 → refetch + recache there.      - \\
-        local __cached_blob = nil
-        if (ctx.is_ffa_mode or ctx.is_cacheable) then __cached_blob = lua_aegis.blob_cache.read(ctx.config.script_uuid) end
-        if __cached_blob then
-            ctx.cdn_blob       = __cached_blob
-            ctx.cdn_from_cache = true
-            ctx.cdn_done       = true
-            lua_aegis.dev.log('cdn', 'blob cache HIT (' .. stdlib.tostring(#__cached_blob) .. ' bytes) — /pl download skipped')
-            return true
-        end
-
-        -- - origin-host variant of /pl buat attempt terakhir kalau relay-nya flaky. - \\
+        -- - Use the origin-host preload URL for the last attempt when the relay is unstable. - \\
         local __cdn_url_origin = __sealed_base_url .. '/api/v9/pl?s=' .. __cdn_s_param
 
         ctx.cdn_done = false
-        local function __cdn_fetch()
-            -- - retry relay → origin biar relay blip ga langsung script_fetch_failed. side-thread jadi - \\
-            -- - retry ga nge-block; 2 attempt cukup di dalam budget join 25s (relay-down fail cepat).  - \\
+        local function __cdn_resolve()
+            -- - Workspace parsing runs inside the preload worker so /init starts immediately. The - \\
+            -- - cached value remains ciphertext-only and still needs the live /start key.          - \\
+            local __cached_blob = nil
+            if ctx.is_ffa_mode or ctx.is_cacheable then
+                __cached_blob = lua_aegis.blob_cache.read(ctx.config.script_uuid)
+            end
+            if __cached_blob then
+                ctx.cdn_blob       = __cached_blob
+                ctx.cdn_from_cache = true
+                ctx.cdn_done       = true
+                lua_aegis.dev.log('cdn', 'blob cache HIT (' .. stdlib.tostring(#__cached_blob) .. ' bytes) — /pl download skipped')
+                return
+            end
+
+            -- - Retry relay to origin so a brief relay failure does not immediately fail the script. - \\
+            -- - Two non-blocking attempts fit inside the 25-second join budget. - \\
             local __blob, __err
             for __try = 1, 2 do
                 local __u = (__try >= 2) and __cdn_url_origin or ctx.cdn_url
@@ -4895,7 +5050,7 @@ lua_aegis.bootstrapper.steps = {
             ctx.cdn_done  = true
         end
 
-        task.spawn(__ncl_wrap(__cdn_fetch))
+        task.spawn(__ncl_wrap(__cdn_resolve))
 
         return true
 
@@ -4960,26 +5115,40 @@ lua_aegis.bootstrapper.steps = {
         -- - AK1-encrypt the envelope with user_key — keeps the AK1 wire layer for backward-compat    - \
         -- - opacity, the envelope adds proper integrity inside. _bs_seal hides the key in a sealed    - \
         -- - newcclosure → debug.getupvalue can't extract it.                                            - \
-        local __init_envelope_str = lua_aegis._bs_seal(__init_body)
-        local __init_token        = lua_aegis.ak1.encrypt(__init_envelope_str, user_key)
+        local function __new_init_token()
+            local __init_envelope_str = lua_aegis._bs_seal(__init_body)
+            return lua_aegis.ak1.encrypt(__init_envelope_str, user_key)
+        end
+        local __init_token = __new_init_token()
         lua_aegis.dev.log('init', string.format('GET %s/api/v9/auth/init?k=...', __resolved_base_url))
 
         -- - response also envelope-wrapped (server signs with same bsdata-master key). _bs_init_get  - \\
         -- - is a get_v9 variant that uses the sealed bsdata_hmac_key internally instead of taking it - \\
         -- - as a parameter — closes the only remaining /init-key-on-stack window.                     - \\
-        -- - bounded retry on TRANSPORT/crypto failure (flaky atau stale relay node): mirror toleransi - \\
-        -- - multi-strike heartbeat biar 1 blip WiFi / edge / node-restart ga langsung nge-kick legit    - \\
-        -- - user. attempt ke-3 fallback ke sealed ORIGIN host. server rejection definitif ('! <code>',  - \\
-        -- - termasuk OUTDATED_LOADER) break early → langsung di-handle di bawah, ga buang retry.         - \\
+        -- - Retry bounded transport or crypto failures so one Wi-Fi, edge, or node blip does not kick - \\
+        -- - a legitimate user, matching the heartbeat multi-strike tolerance.                          - \\
+        -- - The third attempt falls back to the sealed origin host. Definitive server rejections such - \\
+        -- - as OUTDATED_LOADER stop the loop immediately and are handled below.                         - \\
         local init_response, init_error
         for __try = 1, 3 do
             local __base = (__try >= 3) and __sealed_base_url or __resolved_base_url
+            local __try_init_token = (__try == 1) and __init_token or __new_init_token()
             init_response, init_error = lua_aegis._bs_init_get(string.format(
                 '%s/api/v9/auth/init?t=%s&k=%s',
-                __base, __init_token, user_key
+                __base, __try_init_token, user_key
             ), user_key)
             if init_response then break end
-            if stdlib.tostring(init_error or ''):sub(1, 2) == '! ' then break end
+            local __try_error = stdlib.tostring(init_error or '')
+            if __base ~= __sealed_base_url and __try_error:find('OUTDATED_LOADER', 1, true) then
+                -- - A regional node can briefly retain an older gate during deployment. Confirm the - \
+                -- - rejection against the authoritative origin with a fresh nonce before self-heal. - \
+                init_response, init_error = lua_aegis._bs_init_get(string.format(
+                    '%s/api/v9/auth/init?t=%s&k=%s',
+                    __sealed_base_url, __new_init_token(), user_key
+                ), user_key)
+                break
+            end
+            if __try_error:sub(1, 2) == '! ' then break end
             if __try < 3 then task.wait(0.4 * __try) end
         end
         if not init_response then
@@ -5154,9 +5323,25 @@ lua_aegis.bootstrapper.steps = {
             ts       = os.time(),
         }
 
-        -- - encrypt session info with user_key → safe to send over wire - \\
+        -- - WIRE TRIM: /start only ever consumes executor / uid / device / region / pid from this blob. - \\
+        -- - the rest (script, version, discord, note) originated in the /init RESPONSE — echoing it back - \\
+        -- - costs URL length for data the server already holds, and AK1's wire form spends 2 chars per   - \\
+        -- - byte so the waste is doubled. session + hwid ride along because they cost little and keep the - \\
+        -- - blob self-describing for server-side logging. lua_aegis.session.info itself stays COMPLETE —  - \\
+        -- - it is the public surface user scripts read through LGS_*, so it must not shrink.              - \\
+        local __wire_info = {
+            session  = session_id,
+            uid      = __user_id_string,
+            pid      = __place_id,
+            hwid     = __hwid_string,
+            executor = ctx.executor_label,
+            device   = ctx.platform_string,
+            region   = __locale_string,
+            ffa      = ctx.is_ffa_mode,
+            ts       = lua_aegis.session.info.ts,
+        }
         local __encrypted_session_info = lua_aegis.ak1.encrypt(
-            lua_aegis.json.encode(lua_aegis.session.info),
+            lua_aegis.json.encode(__wire_info),
             user_key
         )
 
@@ -5234,18 +5419,39 @@ lua_aegis.bootstrapper.steps = {
         lua_aegis.dev.section('STEP 3 — /api/v9/auth/start')
         lua_aegis.dev.log('start', string.format('GET %s/api/v9/auth/start/%s?t=...&i=...', __resolved_base_url, ctx.session_id))
 
+        local function __new_start_token()
+            local __auth_envelope = lua_aegis.envelope.seal({
+                sd = ctx.bsdata_seed,
+                va = ctx.verifier_a,
+                vb = ctx.verifier_b,
+                h  = (type(ctx.local_hwid) == 'string' and ctx.local_hwid:match('^[0-9a-f]+$') and #ctx.local_hwid == 64) and ctx.local_hwid or nil,
+            }, ctx.session_envelope_key)
+            return lua_aegis.ak1.encrypt(__auth_envelope, user_key)
+        end
+
         -- - Retry transient transport failures. Attempt three uses the sealed origin, which can read - \\
         -- - sessions created by any node in the shared store.                                        - \\
         -- - Any authenticated response stops immediately because its request nonce is single-use.    - \\
         local start_response, start_error
         for __try = 1, 3 do
             local __base = (__try >= 3) and __sealed_base_url or __resolved_base_url
+            local __start_token = (__try == 1) and ctx.auth_token or __new_start_token()
             start_response, start_error = lua_aegis.http.get_v9(string.format(
                 '%s/api/v9/auth/start/%s?t=%s&i=%s',
-                __base, ctx.session_id, ctx.auth_token, ctx.encrypted_session_info
+                __base, ctx.session_id, __start_token, ctx.encrypted_session_info
             ), user_key, ctx.session_envelope_key)
             if start_response then break end
-            if stdlib.tostring(start_error or ''):sub(1, 2) == '! ' then break end
+            local __try_error = stdlib.tostring(start_error or '')
+            if __base ~= __sealed_base_url and __try_error:find('OUTDATED_LOADER', 1, true) then
+                -- - Session activation is idempotent. Confirm a regional OUTDATED response at origin - \
+                -- - with a fresh envelope before fetching a replacement loader.                      - \
+                start_response, start_error = lua_aegis.http.get_v9(string.format(
+                    '%s/api/v9/auth/start/%s?t=%s&i=%s',
+                    __sealed_base_url, ctx.session_id, __new_start_token(), ctx.encrypted_session_info
+                ), user_key, ctx.session_envelope_key)
+                break
+            end
+            if __try_error:sub(1, 2) == '! ' then break end
             if __try < 3 then task.wait(0.4 * __try) end
         end
 
@@ -5267,7 +5473,7 @@ lua_aegis.bootstrapper.steps = {
                     return false
                 end
                 local __cb        = stdlib.tostring(os.time()) .. stdlib.tostring(math.random(100000, 999999))
-                local __fresh_src, __fresh_err, __fresh_hdrs = lua_aegis.http.get_raw(__resolved_base_url .. '/scripts/v4/req/luaegisinit.luau?cb=' .. __cb)
+                local __fresh_src, __fresh_err, __fresh_hdrs = lua_aegis.http.get_raw(__sealed_base_url .. '/scripts/v4/req/luaegisinit.luau?cb=' .. __cb)
                 if __fresh_src and not lua_aegis._served_sig_ok(__fresh_src, __fresh_hdrs) then
                     lua_aegis.dev.log('selfheal', 'luaegisinit signature verify FAILED — refusing fetched bootstrap')
                     __fresh_src = nil
@@ -5535,6 +5741,15 @@ lua_aegis.bootstrapper.steps = {
 
         -- - Join preload only for format-1. Format-2 executes the authenticated reblob from /start, so - \\
         -- - waiting for the marker-only /pl request adds latency without supplying executable bytes.  - \\
+        -- - RESCUE: the bootstrap flagged this script deferred-body so /pl never fired, but /start came - \\
+        -- - back with no reblob (stale bootstrap flag, or the rekey switch moved between the two). fetch - \\
+        -- - the blob now instead of failing the run. cdn_done stays nil ONLY on the skipped path, so    - \\
+        -- - this can never fire for a script that actually preloaded. - \\
+        if (not ctx.reblob) and ctx.cdn_done == nil and stdlib.type(ctx.__force_preload) == 'function' then
+            lua_aegis.dev.log('cdn', 'deferred-body expected but /start sent no reblob — forcing /pl')
+            __emit_test('info', 'cdn', 'deferred-body mismatch · forcing preload')
+            ctx.__force_preload()
+        end
         if not ctx.reblob and ctx.cdn_done == false then
             local __cdn_wait = 0
             while ctx.cdn_done == false and __cdn_wait < 25 do
@@ -5583,10 +5798,9 @@ lua_aegis.bootstrapper.steps = {
             end
             lua_aegis.dev.log('security', 'pre-exec anti_tamper PASSED (or bypassed in dev_mode)')
 
-            -- - DEV-ZONE advisory scan: hook ke fungsi biasa (bit32/string/tostring/type/setmetatable) cuma  - \\
-            -- - DICATET ke telemetry (server log, GAK banned) — anti false-ban farming. saklar               - \\
-            -- - devzone_advisory=false → balik perilaku lama (hard kick + ban). runs once here (post-decrypt  - \\
-            -- - timing = dev/preinit hooks are live), never per-frame. dev_mode short-circuits.               - \\
+            -- - DEV-ZONE advisory scan: hooks on ordinary functions are recorded in telemetry without - \\
+            -- - banning. Set devzone_advisory=false to restore hard kicks and bans. The scan runs once - \\
+            -- - after decryption while pre-init hooks are live; dev mode short-circuits it.             - \\
             if not __sealed_dev_mode then
                 local __adv_ok, __adv_reason = lua_aegis.security.advisory_scan()
                 if not __adv_ok then
@@ -6394,6 +6608,151 @@ lua_aegis.bootstrapper.steps = {
             lua_aegis.dev.log('ws', 'WebSocket library or ws_token unavailable — falling back to HTTP GET heartbeat')
         end
 
+        -- - kick report — capture the kicks the GAME itself issues and ship them to the analytics.   - \
+        -- - installed HERE (step 9, post-execution) on purpose: the anti-tamper sweep and            - \
+        -- - unhook_loaders both run before __execute_script, so a hook placed earlier gets stripped   - \
+        -- - or flagged. a kick disconnects the client, so a report is sent IMMEDIATELY over the       - \
+        -- - existing /v9/heartbeat envelope instead of waiting for the next beat — there usually      - \
+        -- - isn't one. no new endpoint, no new loop, no per-frame connection.                          - \
+        local __kick_capture                                    -- - fwd decl: used by the detector below - \
+        do
+
+            local __kr = {
+
+                -- - tuning - \
+                -- - the report rides the heartbeat GET query-string, and nginx's default header       - \
+                -- - buffer is 8KB (the same limit that caused the /users 414). 3 x 250 chars stays     - \
+                -- - ~2KB after envelope + AK1 + base64, with room to spare. server caps at 10 / 300.   - \
+                cap        = 3,
+                msg_max    = 250,
+                max_sends  = 5,         -- - ceiling on immediate reports per session (anti-spam CD)   - \
+
+                -- - resolved once - \
+                place_id   = tonumber(game.PlaceId) or 0,
+                -- - runtime DataModel name = experience title. left nil when unavailable so the      - \
+                -- - server falls back to its own place record instead of charting the string "nil".   - \
+                place_name = (stdlib.type(game.Name) == 'string' and #game.Name > 0) and game.Name or nil,
+
+                -- - state - \
+                buffer     = {},
+                sends      = 0,
+                seen       = false,     -- - a CLIENT kick was captured → the dialog isn't a server kick - \
+                aegis      = false,     -- - true while OUR OWN security.kick runs → never report it     - \
+
+            }
+
+            lua_aegis.kick_report = {}
+
+            -- - one report = one heartbeat GET carrying `k`. same envelope + auth as a normal beat,   - \
+            -- - so no new endpoint and no new auth surface. spawned so it never blocks the kick.       - \
+            local function __send()
+
+                if #__kr.buffer == 0 or __kr.sends >= __kr.max_sends then return end
+                __kr.sends      = __kr.sends + 1
+                local __payload = __kr.buffer
+                __kr.buffer     = {}
+
+                -- - __ncl_wrap for the SAME reason the beat loop uses it: this closure captures      - \
+                -- - user_key + envelope key, and an unwrapped Lua closure leaves them reachable via  - \
+                -- - filtergc / debug.getupvalue. pcall takes the fn + args (no extra closure).        - \
+                task.spawn(__ncl_wrap(function()
+                    local __ok, __env = pcall(lua_aegis.envelope.seal, { hwid = __hwid_string, k = __payload }, __session_envelope_key)
+                    if not __ok then return end
+                    local __tok_ok, __tok = pcall(lua_aegis.ak1.encrypt, __env, user_key)
+                    if not __tok_ok then return end
+                    pcall(
+                        lua_aegis.http.get_v9,
+                        string.format('%s/api/v9/heartbeat?session_id=%s&t=%s', __resolved_base_url, session_id, __tok),
+                        user_key, __session_envelope_key
+                    )
+                    lua_aegis.dev.log('kick', 'report sent')
+                end))
+
+            end
+
+            -- - append + flush. every client-supplied field is bounded here, so nothing downstream    - \
+            -- - has to re-validate. origin: 'c' = client kick · 's' = server kick.                     - \
+            __kick_capture = function(message, code, origin)
+
+                if __kr.aegis or __session_terminated then return end
+                if stdlib.type(message) ~= 'string' or #message == 0 then return end
+                if #__kr.buffer >= __kr.cap then return end
+
+                __kr.buffer[#__kr.buffer + 1] = {
+                    -- - nil (not 0) when PlaceId is unavailable, so the server falls back to the - \
+                    -- - place already tracked on the session instead of charting a "Place 0".     - \
+                    p = __kr.place_id > 0 and __kr.place_id or nil,
+                    n = __kr.place_name,
+                    m = #message > __kr.msg_max and message:sub(1, __kr.msg_max) or message,
+                    c = code and stdlib.tostring(code) or nil,
+                    b = origin,
+                }
+                __send()
+
+            end
+
+            -- - CLIENT DETECTOR: one __namecall hook, newcclosure-wrapped. it only runs when :Kick is - \
+            -- - actually called, so it costs nothing per frame. 267 = Roblox's scripted-kick code.     - \
+            local __hookmm, __ncm = hookmetamethod, getnamecallmethod
+            if stdlib.type(__hookmm) == 'function' and stdlib.type(__ncm) == 'function' then
+
+                local __player = lua_aegis.services.player
+                local __old
+                local __detour = function(self, ...)
+                    -- - cheapest check first; __old is assigned before any namecall can reach us. - \
+                    if self == __player and __ncm() == 'Kick' then
+                        __kr.seen = true
+                        pcall(__kick_capture, (...), 267, 'c')
+                    end
+                    return __old(self, ...)
+                end
+                __detour = __ncl_wrap(__detour)   -- - sealed newcclosure ref; global one may be swapped - \
+
+                local __hook_ok, __hook_old = pcall(__hookmm, game, '__namecall', __detour)
+                if __hook_ok then __old = __hook_old end
+                lua_aegis.dev.log('kick', __hook_ok and 'client detector armed' or 'client detector unavailable')
+
+            end
+
+            -- - SERVER DETECTOR: no loop of its own — the external-kick watcher below already proves  - \
+            -- - a real kick, so we just read the dialog it confirmed. skipped when the __namecall hook - \
+            -- - already captured a client kick, and that is exactly what tells the two origins apart. - \
+            lua_aegis.kick_report.capture_prompt = function()
+
+                if __kr.seen then return end
+
+                local __ok, __title, __body = pcall(function()
+                    local __rp = game:GetService('CoreGui'):FindFirstChild('RobloxPromptGui') ; if not __rp then return nil, nil end
+                    local __ov = __rp:FindFirstChild('promptOverlay')                          ; if not __ov then return nil, nil end
+                    local __ep = __ov:FindFirstChild('ErrorPrompt')                            ; if not __ep then return nil, nil end
+                    return __ep.TitleFrame.ErrorTitle.Text, __ep.MessageArea.ErrorFrame.ErrorMessage.Text
+                end)
+
+                if not __ok or stdlib.type(__body) ~= 'string' then return end
+                local __text = (stdlib.type(__title) == 'string' and #__title > 0) and __title or __body
+                __kick_capture(__text, __body:match('Error Code:%s*(%d+)'), 's')
+
+            end
+
+            -- - security.kick flips this so the platform's OWN kick never enters game analytics. - \
+            lua_aegis.kick_report.mark_aegis = function() __kr.aegis = true end
+
+            -- - backup drain for the HTTP fallback beat: anything the immediate send couldn't ship. - \
+            lua_aegis.kick_report.drain = function()
+                local __out = __kr.buffer
+                if #__out == 0 then return nil end
+                __kr.buffer = {}
+                return __out
+            end
+
+            -- - PUBLIC: a script kicking from the server calls this so origin + code are exact. - \
+            -- -   lua_aegis.report_kick('Team killing is not allowed', 267)                      - \
+            lua_aegis.report_kick = function(message, code)
+                __kick_capture(message, code, 's')
+            end
+
+        end
+
         -- - external-kick detection — watches the Roblox kick UI (ErrorPrompt), reused for transient - \
         -- - dialogs too. two guards avoid false kills: (1) ignore whichever prompt exists at grace-end - \
         -- - (carry-over noise); (2) on a NEW prompt wait 3s and confirm it's still up AND LocalPlayer  - \
@@ -6443,6 +6802,9 @@ lua_aegis.bootstrapper.steps = {
                         return __lp == nil or __lp.Parent == nil
                     end)
                     if __confirm_ok and __confirm_kill then
+                        -- - confirmed real kick and our __namecall hook never saw it → the text on   - \
+                        -- - the dialog is the game's own SERVER kick. capture before we tear down.    - \
+                        pcall(lua_aegis.kick_report.capture_prompt)
                         __shutdown_session('ErrorPrompt detected')
                         return
                     end
@@ -6506,8 +6868,10 @@ lua_aegis.bootstrapper.steps = {
                     -- - v9 GET: body wrapped in envelope (HMAC-signed) + AK1-encrypted, sent via    - \
                     -- - ?t=. server verifies envelope, checks (ip, hwid) binding from /v9/start, and  - \
                     -- - returns AK1+envelope-wrapped { __status, __expires_at, __messages }.           - \
+                    -- - `k` is nil on a quiet beat, so the envelope stays byte-identical to before. - \
                     local __hb_envelope = lua_aegis.envelope.seal({
                         hwid = hardware_id,
+                        k    = lua_aegis.kick_report.drain(),
                     }, __session_envelope_key)
                     local __hb_token = lua_aegis.ak1.encrypt(__hb_envelope, user_key)
                     local __hb_url   = string.format(
@@ -6728,6 +7092,7 @@ lua_aegis.bootstrapper.run = function()
 
     if not __sealed_validate_bsdata(ctx)   then return end
     __emit_test('info', 'flow', 'bsdata validated')
+    __ts_boot('bootstrap')
 
     -- - kick __sync_nodes off ASAP on a side thread so its /server/sync RTT overlaps the CPU-bound      - \\
     -- - key resolution + anti-tamper gate instead of sitting serial on the critical path. it reads only - \\
@@ -6748,6 +7113,9 @@ lua_aegis.bootstrapper.run = function()
         ctx.is_ffa_mode  = false
         ctx.is_fast_mode = false
         ctx.is_cacheable = false
+        -- - resume carries its own delivery hint; reuse it so the warmup + preload skip behave the same - \\
+        -- - on both paths. absent hint → treat as format-1 and fetch, exactly as before. - \\
+        ctx.defer_body   = (__resume.f2 == true)
         __emit_test('info', 'flow', 'resume mode armed')
     else
         if not __sealed_resolve_user_key(ctx)  then return end
@@ -6756,6 +7124,7 @@ lua_aegis.bootstrapper.run = function()
 
     if not __sealed_anti_tamper_gate(ctx)  then return end
     __emit_test('info', 'tamper', 'anti-tamper passed')
+    __ts_boot('anti_tamper_gate')
 
     -- - prep state shared across the remaining steps. computed AFTER anti-tamper so a hooked - \
     -- - environment can never see these intermediate values.                                  - \
@@ -6777,27 +7146,57 @@ lua_aegis.bootstrapper.run = function()
 
     lua_aegis.dev.log('hwid', 'local_hwid=' .. ctx.stdlib.tostring(ctx.local_hwid) .. ' pin=' .. ctx.stdlib.tostring(ctx.device_pin ~= nil))
 
-    -- - JOIN the async __sync_nodes (kicked off above): set __resolved_base_url + __clock_offset. it    - \\
-    -- - overlapped the gate + key resolution, so it's normally already done → ~0 wait; bounded so a     - \\
-    -- - wedged sync thread can't hang startup. MUST land before __cdn_preload, which reads               - \\
-    -- - __resolved_base_url at url-build time. never aborts.                                             - \\
-    if ctx.sync_done == false then
+    -- - JOIN the async __sync_nodes ONLY when the bootstrap did not already hand us a node. with a      - \\
+    -- - seeded node, __resolved_base_url is final before any network happened, so this whole            - \\
+    -- - round-trip leaves the critical path and /server/sync becomes a background refresh whose result  - \\
+    -- - lands in the NEXT execution's bootstrap. bounded exactly as before on the unseeded path.        - \\
+    if (not __nodes_seeded) and ctx.sync_done == false then
         local __sync_wait = 0
         while ctx.sync_done == false and __sync_wait < 25 do
             __sync_wait = __sync_wait + (task.wait() or 0.03)
         end
     end
-    __emit_test('info', 'flow', 'node sync done · base=' .. ctx.stdlib.tostring(__resolved_base_url))
+    __emit_test('info', 'flow', 'node ready · base=' .. ctx.stdlib.tostring(__resolved_base_url)
+        .. (__nodes_seeded and ' (bsdata seeded)' or ' (synced)'))
+    __ts_boot('node_ready')
+
+    -- - pay DNS + TCP + TLS to the SESSION host off the critical path. /server/sync hits the sealed      - \\
+    -- - origin, so without this the first request to a regional node still handshakes from cold. carries - \\
+    -- - no secret and its response is discarded — purely a connection warmer. format-1 gets this for     - \\
+    -- - free via /pl, so it only fires when the preload is going to be skipped.                           - \\
+    if ctx.defer_body and __resolved_base_url ~= __sealed_base_url then
+        local __warm_url = __resolved_base_url .. '/system/health'
+        ctx.stdlib.pcall(task.spawn, __ncl_wrap(function()
+            ctx.stdlib.pcall(lua_aegis.http.get_raw, __warm_url)
+        end))
+    end
 
     local __preload_started = false
     local function __start_preload()
 
         if __preload_started then return true end
+        -- - deferred-body scripts get their bytes from /start, so /pl would spend a full request to    - \\
+        -- - collect a marker. skip it and mark the step done; the join in __execute_script only waits   - \\
+        -- - when ctx.reblob is absent, and __force_preload below still rescues that case. - \\
+        if ctx.defer_body and not ctx.__preload_forced then
+            __preload_started = true
+            __emit_test('info', 'flow', 'cdn preload skipped (body delivered at /start)')
+            lua_aegis.dev.log('cdn', 'preload skipped — deferred-body script')
+            return true
+        end
         if not __sealed_cdn_preload(ctx) then return false end
         __preload_started = true
         __emit_test('info', 'flow', 'cdn preload fetched')
         return true
 
+    end
+
+    -- - rescue hatch: the server said the body would arrive at /start but no reblob showed up (stale   - \\
+    -- - bootstrap flag, rekey flag flipped mid-flight). run the real preload now rather than failing.   - \\
+    ctx.__force_preload = function()
+        ctx.__preload_forced = true
+        __preload_started    = false
+        return __start_preload()
     end
 
     if __resume then
@@ -6823,13 +7222,19 @@ lua_aegis.bootstrapper.run = function()
         if not __sealed_auth_start(ctx)         then return end
     end
     __emit_test('info', 'flow', '/start ok · session active')
-    -- - stamp the handoff boundary BEFORE the user script runs, and freeze the FPS sampler here: both  - \\
-    -- - numbers must describe the loader window only. pcall-sealed, cannot affect the handoff.          - \\
+    __ts_boot('auth')
+    -- - stamp the handoff boundary BEFORE the user script runs and close the FPS baseline here: loader_s - \\
+    -- - and the pre-window FPS must describe the loader only. eligible sessions switch the sampler to    - \\
+    -- - its post window (the script's own FPS cost); the rest stop sampling outright. pcall-sealed.       - \\
     lua_aegis.stdlib.pcall(function()
         local __d = lua_aegis.__dbg
         if not __d then return end
         __d.handoff_s = tick() - (lua_aegis.__ldr_t0 or tick())
-        __d.done      = true
+        if __d.on then
+            __d.phase = 'post'
+        else
+            __d.done = true
+        end
     end)
     if not __sealed_execute_script(ctx)     then return end
     -- - post-handoff: user script already running. fire the daily-debug beacon (server-gated) so it - \\
