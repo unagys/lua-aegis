@@ -1,6 +1,6 @@
 # Loader v9 performance and compatibility design
 
-Date: 2026-08-01  
+Date: 2026-08-01
 Status: Core compatibility and cache work implemented; backend fast-path phases remain planned
 Scope: Existing loader and v9 endpoint surface only
 
