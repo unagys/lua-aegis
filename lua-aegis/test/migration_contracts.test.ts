@@ -73,3 +73,29 @@ test('reset RPC locks scripts in stable order before writing its boundary', asyn
   assert.ok(insert_at > lock_at)
   assert.match(body, /analytics_snapshot/)
 })
+
+test('invite reversal is serialized, service-role only, and fails closed at the API boundary', async () => {
+  const sql        = await source('core/database/migrations/131_invite_reversal.sql')
+  const controller = await source('controller/v3/invites/v3.invite_reverse.controller.ts')
+  const middleware = await source('middleware.ts')
+
+  const qualify_at  = sql.indexOf('create or replace function public.invite_try_qualify(')
+  const config_lock = sql.indexOf('from public.invite_reward_configs', qualify_at)
+  const payout_at   = sql.indexOf('insert into public.invite_wallet_ledger', qualify_at)
+  assert.ok(qualify_at >= 0)
+  assert.ok(config_lock > qualify_at)
+  assert.ok(payout_at > config_lock)
+  assert.match(sql.slice(config_lock, payout_at), /for update/)
+
+  assert.match(sql, /revoke execute on function public\.invite_reverse_attribution\(uuid, text, text\)\s+from public, anon, authenticated/)
+  assert.match(sql, /grant execute on function public\.invite_reverse_attribution\(uuid, text, text\)\s+to service_role/)
+
+  const persist_at = controller.indexOf('const result = await reverse_invite')
+  const reject_at  = controller.indexOf('if (!result)')
+  const accept_at  = controller.indexOf('accepted: true')
+  assert.ok(persist_at >= 0)
+  assert.ok(reject_at > persist_at)
+  assert.ok(accept_at > reject_at)
+  assert.match(controller.slice(reject_at, accept_at), /status: 500/)
+  assert.ok(middleware.includes('/^\\/api\\/v3\\/projects\\/[^/]+\\/invites\\/reverse$/'))
+})

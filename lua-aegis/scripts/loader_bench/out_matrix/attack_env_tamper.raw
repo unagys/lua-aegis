@@ -1,6 +1,16 @@
-[debug_run] assembled -> /var/folders/p1/xd3q3n195y721whmbxj726g40000gn/T/bench_run.XXXXXX.JQ7EM34wTc.luau (scenario=env_tamper bytes=120000 timeout=12s)
-^D#EMIT flow/bsdata validated
+[debug_run] assembled -> /var/folders/p1/xd3q3n195y721whmbxj726g40000gn/T/bench_run.XXXXXX.fjvjtq5JAD.luau (scenario=env_tamper bytes=120000 timeout=12s)
+^D#DBG oracle exposed lua_aegis crypto
+#DBG routes minted: init=1070 start=630 pl=160040
+#DBG snapshot hmac ready
+#DBG client loader starting
+#EMIT flow/bsdata validated
+#EMIT timing/bootstrap +1ms
+#DBG http GET https://bench.luaegis.local/server/sync
 #EMIT flow/user key resolved
 #ATREASON meta_hook:os
-/Users/hillaryabigail/Downloads/lua-aegis-stack/lua-aegis/scripts/loader_bench/debug_run.sh: line 34: 87490 Killed: 9               script -q /dev/null "$LUAU" "$OUT"
-[debug_run] exit_rc=137 out_file=/var/folders/p1/xd3q3n195y721whmbxj726g40000gn/T/bench_run.XXXXXX.JQ7EM34wTc.luau
+#DBG http GET https://bench.luaegis.local/api/v9/auth/init?t=QkG101blG7bJI3b79a7IJa0
+#KICK reason=Tampering detected, your session has been terminated.
+#DBG after client spawn, entering driver loop, frame=0
+#CRASH called
+/Users/hillaryabigail/Downloads/lua-aegis-stack/lua-aegis/scripts/loader_bench/debug_run.sh: line 34: 67789 Killed: 9               script -q /dev/null "$LUAU" "$OUT"
+[debug_run] exit_rc=137 out_file=/var/folders/p1/xd3q3n195y721whmbxj726g40000gn/T/bench_run.XXXXXX.fjvjtq5JAD.luau

@@ -1,5 +1,10 @@
-import type { provider_adapter } from '@core/integrations/rewards/types'
+import type { provider_adapter,
+              selftest_check,
+              selftest_result,
+              verify_result,
+              verify_status }    from '@core/integrations/rewards/types'
 import type { reward_provider }  from '@/models/idx/rewards.models'
+import { check_provider_link_host } from '@core/integrations/rewards/link_host'
 
 import { linkvertise } from '@core/integrations/rewards/providers/linkvertise'
 import { workink     } from '@core/integrations/rewards/providers/workink'
@@ -8,9 +13,7 @@ import { shrtfly    } from '@core/integrations/rewards/providers/shrtfly'
 import { shortjambo } from '@core/integrations/rewards/providers/shortjambo'
 import { cutyio     } from '@core/integrations/rewards/providers/cutyio'
 import { shrinkearn } from '@core/integrations/rewards/providers/shrinkearn'
-import { rinku      } from '@core/integrations/rewards/providers/rinku'
 import { lockr      } from '@core/integrations/rewards/providers/lockr'
-import { bstshrt    } from '@core/integrations/rewards/providers/bstshrt'
 import { demo       } from '@core/integrations/rewards/providers/demo'
 
 // - provider adapter registry. keys MUST match the reward_provider union in           - \\
@@ -29,11 +32,28 @@ export const __PROVIDER_ADAPTERS: Record<reward_provider, provider_adapter> = {
   'ShortJambo' : shortjambo,
   'Cuty.io'    : cutyio,
   'ShrinkEarn' : shrinkearn,
-  'Rinku.pro'  : rinku,
   'Lockr.so'   : lockr,
-  'BstShrt'    : bstshrt,
   'Demo'       : demo,
 }
+
+// - retired providers. their adapters never had a working verify_completion, so every visitor walking - \\
+// - one ended up 'blocked' with no diagnostic. they are gone from the type union and the dashboard,   - \\
+// - but historical checkpoint rows may still carry these strings — callers use this set to answer     - \\
+// - PROVIDER_RETIRED (a fixable owner problem) instead of a generic unknown-provider 500.             - \\
+const __retired_providers: readonly string[] = ['Rinku.pro', 'BstShrt'] as const
+
+/**
+ * @description whether a stored provider id belongs to a retired integration.
+ * @param {string} provider
+ * @returns {boolean}
+ */
+export function is_retired_provider(provider: string): boolean {
+
+  return __retired_providers.includes(provider)
+
+}
+
+export { check_provider_link_host }
 
 /**
  * @description fetch the adapter for a given provider id, or null if the id is unknown.
@@ -52,4 +72,4 @@ export function get_provider_adapter(provider: string): provider_adapter | null 
 
 }
 
-export type { provider_adapter }
+export type { provider_adapter, selftest_check, selftest_result, verify_result, verify_status }

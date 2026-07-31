@@ -1,7 +1,7 @@
 'use client'
 
 // - lua-aegis login / sign-up — ad-reward "painting + panel" split, image on the RIGHT, form LEFT.  - \\
-// - light-first + theme-aware (rdark:), Cursor Gothic, monochrome pills. all auth logic preserved.    - \\
+// - light-first + theme-aware (rdark:), SF Pro, monochrome pills. all auth logic preserved.    - \\
 import { useState, useEffect, Suspense } from 'react'
 import { useRouter, useSearchParams }    from 'next/navigation'
 import { motion, AnimatePresence, useReducedMotion,
@@ -298,7 +298,7 @@ function LoginPageInner() {
   return (
     <div
       className={`relative isolate h-dvh w-full overflow-hidden ${__page} ${__t_head}`}
-      style={{ '--font-sans': "'Cursor Gothic', ui-sans-serif, system-ui, sans-serif", fontSynthesis: 'none', letterSpacing: '-0.5px' } as React.CSSProperties}
+      style={{ '--font-sans': "'SF Pro', ui-sans-serif, system-ui, sans-serif", fontSynthesis: 'none', letterSpacing: '-0.5px' } as React.CSSProperties}
       suppressHydrationWarning
     >
       {/* SPLIT — painting (right on desktop, top on mobile) + form panel (left/bottom). */}

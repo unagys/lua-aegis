@@ -464,6 +464,62 @@ export async function users_count_for_project(project_id: string): Promise<numbe
 }
 
 /**
+ * @description count distinct claimed keys of one script that ran since a cutoff. head-only count over
+ *   the partial index on (script_id, last_seen_at), so no rows travel and no activity scan happens.
+ *   one user row is one key, which is the unit the owner reasons about.
+ * @param {string} script_id
+ * @param {number} since_unix_s - inclusive lower bound on last_seen_at (unix seconds).
+ * @returns {Promise<number>}
+ */
+export async function users_count_active_since_by_script(
+  script_id   : string,
+  since_unix_s: number,
+): Promise<number> {
+
+  const { count, error } = await get_supabase()
+    .from('users')
+    .select('id', { count: 'exact', head: true })
+    .eq('script_id', script_id)
+    .gte('last_seen_at', since_unix_s)
+
+  if (error) throw error
+  return count ?? 0
+
+}
+
+// - the identity columns the Active Accounts table shows. narrow on purpose: no fingerprint, no ip - \\
+// - hash, no key, no unban token — none of that belongs on an analytics surface.                    - \\
+const __profile_cols = 'id, discord_id, discord_username, discord_avatar, status'
+
+export interface user_profile_row {
+  id              : string
+  discord_id      : string | null
+  discord_username: string | null
+  discord_avatar  : string | null
+  status          : user_status
+}
+
+/**
+ * @description resolve the display identity for a set of claimed keys in one read. used to put a name
+ *   and avatar on live sessions, which only carry a user_id. returns [] for an empty id list.
+ * @param {string[]} ids - user row ids; deduplicated by the caller.
+ * @returns {Promise<user_profile_row[]>}
+ */
+export async function users_profiles_by_ids(ids: string[]): Promise<user_profile_row[]> {
+
+  if (ids.length === 0) return []
+
+  const { data, error } = await get_supabase()
+    .from('users')
+    .select(__profile_cols)
+    .in('id', ids)
+
+  if (error) throw error
+  return (data as unknown as user_profile_row[] | null) ?? []
+
+}
+
+/**
  * @description count claimed users across every project owned by an account. used to gate the
  *   per-plan active-keys cap. `users` is project-scoped, so we resolve the account's project ids
  *   first, then count. returns 0 when the account owns no projects.

@@ -2,6 +2,7 @@ import { NextResponse }    from 'next/server'
 import { get_supabase }    from '@core/database/supabase'
 import { get_redis }       from '@core/cache/redis'
 import { has_master_key }  from '@core/security/discord_token_cipher'
+import { loader_contract } from '@core/loader/loader_version'
 
 // - probe deadline: health must stay fast; a hanging DB/Redis must not hang the endpoint. - \\
 const __probe_timeout_ms = 1500
@@ -57,6 +58,7 @@ async function __probe_redis(): Promise<boolean> {
  *   `healthy` follows the probes; `message` names the first component that is down. `secrets`
  *   reports whether the at-rest cipher has a master key — it is deliberately NOT folded into
  *   `healthy`, because loader routing must not swing on a payments-side misconfiguration.
+ *   `loader_contract` exposes only non-secret loader compatibility values for node routing.
  * @returns {NextResponse}
  */
 export async function GET(): Promise<NextResponse> {
@@ -83,11 +85,12 @@ export async function GET(): Promise<NextResponse> {
     : 'API is up.'
 
   return NextResponse.json({
-    apiversion: 'v3',
-    isdown    : is_down,
+    apiversion      : 'v3',
+    isdown          : is_down,
     healthy,
     secrets,
+    loader_contract : loader_contract(),
     message,
-  })
+  }, { headers: { 'Cache-Control': 'no-store' } })
 
 }

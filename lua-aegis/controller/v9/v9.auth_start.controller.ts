@@ -19,6 +19,7 @@ import { derive_cdn_key,
 import { derive_envelope_key, hmac_hex } from '@core/crypto/envelope'
 import { _derive_cdn_marker }         from '@core/loader/wrap_script'
 import { rekey_core, weave_field, is_cache_enabled, loader_delivery_block } from './_v9_rekey'
+import { claim_start_payload }        from './_v9_precompute'
 import { __BODY_TRAILER_MIN_LOADER_VERSION }  from '@core/loader/loader_version'
 import * as v9                        from './_v9_envelope'
 import { check_rate_limit, rl_key_ip } from '@core/security/rateLimit'
@@ -240,17 +241,20 @@ export async function handle_v9_auth_start(
   // !!! FFA SHORTCUT !!! \\
   if (session.key_label === 'ffa') {
 
+    // - Reject an incompatible delivery contract before activation or any other persistent mutation. - \\
+    const __script_ffa = await projects_dal.script_by_id(session.script_uuid).catch(() => null)
+    const __g_ffa = __format2_loader_guard(
+      __script_ffa?.obf_format ?? 1,
+      __script_ffa?.obf_weave ?? false,
+      session.metadata,
+      opts,
+      ip_hash,
+      session_id,
+    )
+    if (__g_ffa) return __g_ffa
+
     const updated_ffa = await session_store.session_start(session_id, __auth_active_session_ttl_s)
     if (!updated_ffa) return v9.v9_unauthorized('session_expired', opts, ip_hash, { session_id, stage: 'ffa_start' })
-
-    // - hoist script_row: needed for the H3 build_tag (FFA cdn_key rotation), the format-2 guard, and - \\
-    // - the per-session re-key. reused by the exec webhook below so we don't double-fetch.             - \\
-    const __script_ffa = await projects_dal.script_by_id(updated_ffa.script_uuid).catch(() => null)
-
-    // - format-2 rollout guard: a re-keyed FFA body needs a loader new enough to decode it. stale     - \\
-    // - loader → OUTDATED_LOADER → self-heal (never an undecryptable blob).                            - \\
-    const __g_ffa = __format2_loader_guard(__script_ffa?.obf_format ?? 1, __script_ffa?.obf_weave ?? false, updated_ffa.metadata, opts, ip_hash, session_id)
-    if (__g_ffa) return __g_ffa
 
     // - bind (ip, hwid, executor) on top-level columns so heartbeat enforces the tuple. - \\
     let __executor_ffa: string | null = null
@@ -394,6 +398,19 @@ export async function handle_v9_auth_start(
     if (raw_si) { try { session_info = JSON.parse(raw_si) } catch { session_info = null } }
   }
 
+  // - Delivery compatibility is side-effect free. A stale regional node may reject here, allowing - \\
+  // - sealed-origin confirmation without activating, binding, auditing, or counting the session twice. - \\
+  const __script = await projects_dal.script_by_id(session.script_uuid).catch(() => null)
+  const __g_wl = __format2_loader_guard(
+    __script?.obf_format ?? 1,
+    __script?.obf_weave ?? false,
+    session.metadata,
+    opts,
+    ip_hash,
+    session_id,
+  )
+  if (__g_wl) return __g_wl
+
   // - rbx_account_limit pre-flight. lifetime distinct-Roblox-uid registry on users.roblox_uids is    - \\
   // - what we cap against; new uids only count when they would push the array past the project's     - \\
   // - limit, so re-using an already-registered uid never trips this.                                  - \\
@@ -434,20 +451,18 @@ export async function handle_v9_auth_start(
 
   const __executor: string | null = typeof session_info?.executor === 'string' ? session_info.executor : null
 
-  // - three mutually-independent ops, run together so /start pays one round-trip instead of three:    - \\
+  // - two mutually-independent writes run together so /start pays one round-trip instead of two:      - \\
   // -   1. session binding write (sessions table) — bound_hwid_hash uses the CURRENT /start probe      - \\
   // -      (client_hwid), so heartbeat compares against what the executor sends NOW.                    - \\
   // -   2. fingerprint commit to the users row — /v9/init detects mismatch but never writes; /start is  - \\
   // -      the sole write site. still AWAITED here (inside the all) so a subsequent /reset-hwid POST     - \\
   // -      can't be overwritten by a still-pending write (race incident 2026-05-28). errors swallowed    - \\
   // -      in-place so /start still returns 200.                                                          - \\
-  // -   3. script row read (Redis-cached) — drives the format-2 guard + cdn key + re-key below; depends  - \\
-  // -      only on updated.script_uuid, not on the two writes.                                            - \\
   // - retry_read self-heals a transient blip on these two writes; both stay AWAITED inside the all so  - \\
   // - the 2026-05-28 reset-race ordering holds, and both keep their in-place .catch so /start still     - \\
   // - returns 200 on a sustained failure. SAFE to retry: both are idempotent here (same values; and     - \\
   // - client_hwid is always non-null → set_fingerprint flips status to 'active', never the reset path).  - \\
-  const [, , __script] = await Promise.all([
+  await Promise.all([
     retry_read('session_set_binding', () => sessions_dal.session_set_binding(session_id, updated.project_id ?? '', {
       ip_hash,
       hwid_hash: client_hwid,
@@ -458,8 +473,6 @@ export async function handle_v9_auth_start(
       ? retry_read('user_set_fingerprint', () => users_dal.user_set_fingerprint(updated.user_id!, client_hwid))
           .catch(e => console.log('[ - V9_START - ] user_set_fingerprint failed:', (e as Error).message))
       : Promise.resolve(undefined),
-
-    projects_dal.script_by_id(updated.script_uuid).catch(() => null),
   ])
 
   audit.audit_log({
@@ -470,10 +483,6 @@ export async function handle_v9_auth_start(
     script_id: updated.script_uuid,
     metadata : { result: 'ok', protocol: 'v9', session_id, executions: updated.executions },
   })
-
-  // - format-2 rollout guard (same as FFA branch): stale loader meeting a re-keyed body → OUTDATED kick. - \\
-  const __g_wl = __format2_loader_guard(__script?.obf_format ?? 1, __script?.obf_weave ?? false, updated.metadata, opts, ip_hash, session_id)
-  if (__g_wl) return __g_wl
 
   // - cdn_key: FFA + (cache default-ON) non-FFA both get the BUILD-STABLE key (derive_ffa_cdn_key) so  - \\
   // - the loader can cache the blob across runs. MUST match /api/v9/pl's selection (same               - \\
@@ -491,8 +500,13 @@ export async function handle_v9_auth_start(
   // - instead of summing them. ws_token MUST land before the response returns — it's inside this AWAITED - \\
   // - Promise.all, so that guarantee holds. metadata .catch keeps it non-fatal (WS upgrade just won't    - \\
   // - authenticate) without rejecting the whole batch.                                                   - \\
-  const [__reblob_wl] = await Promise.all([
-    rekey_core(__script, session_id, updated.hwid, __bs_secret),
+  // - claim the payload /init primed for this exact (session, hwid). a miss (different hwid, expired,   - \\
+  // - node restart, replay) returns null and we compute inline exactly as before — the cache key carries - \\
+  // - the hwid that rk was derived from, so a wrongly-keyed body can never be served from here. - \\
+  const __primed_wl = claim_start_payload(session_id, updated.hwid)
+
+  const [__reblob_computed_wl] = await Promise.all([
+    __primed_wl ? Promise.resolve(__primed_wl.reblob) : rekey_core(__script, session_id, updated.hwid, __bs_secret),
     session_store.session_set_metadata(session_id, updated.project_id, {
       executor: __executor,
       uid     : session_info?.uid    != null ? String(session_info.uid)    : null,
@@ -582,10 +596,12 @@ export async function handle_v9_auth_start(
 
   const __wl_marker = _derive_cdn_marker(cdn_key, updated.script_uuid, __bs_secret)
   // - s = re-keyed body (format-2 only); absent for format-1. NEVER logged. - \\
+  const __reblob_wl = __reblob_computed_wl
   const __body_wl: Record<string, unknown> = { k: cdn_key, w: __ws_token, m: __wl_marker }
   if (__reblob_wl) __body_wl.s = __reblob_wl
   // - g = per-session weave key W (woven scripts only). loader decrypts with the rk it recomputes. - \\
-  const __g_weave_wl = weave_field(__script, session_id, updated.hwid, __bs_secret)
+  // - same primed-or-inline rule as the reblob above; both were derived from the same rk. - \\
+  const __g_weave_wl = __primed_wl ? __primed_wl.weave_g : weave_field(__script, session_id, updated.hwid, __bs_secret)
   if (__g_weave_wl) __body_wl.g = __g_weave_wl
   // - The trailer helper authenticates an out-of-envelope reblob for old and new loaders. Inline `s` - \\
   // - is already covered by the response envelope; the small weave proof remains session-keyed.      - \\

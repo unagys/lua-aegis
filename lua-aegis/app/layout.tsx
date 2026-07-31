@@ -69,6 +69,26 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang="en" className={`${__html_class} ${GeistMono.variable}`} suppressHydrationWarning>
       <head>
+        <link rel="preconnect"    href="https://assets.luaegis.net" crossOrigin="anonymous" />
+        <link rel="dns-prefetch"  href="https://assets.luaegis.net" />
+        {/* - without these the browser only learns it needs the woff2 after the stylesheet parses, which - */}
+        {/* - is the gap that makes text paint in the fallback and swap a moment later. only the two body - */}
+        {/* - cuts are preloaded: italic and the heavier weights are rare enough that preloading them     - */}
+        {/* - would just compete for bandwidth with the ones actually on screen.                          - */}
+        <link
+          rel        ="preload"
+          as         ="font"
+          type       ="font/woff2"
+          crossOrigin="anonymous"
+          href       ="/fonts/SF/web/SF-Pro-Text-Regular.woff2"
+        />
+        <link
+          rel        ="preload"
+          as         ="font"
+          type       ="font/woff2"
+          crossOrigin="anonymous"
+          href       ="/fonts/SF/web/SF-Pro-Text-Medium.woff2"
+        />
         {/* - no-flash theme boot — inline script in <head> runs synchronously during parse, before the - */}
         {/* - <body> paints (so no theme flash). placed in <head> (not <body>) so React doesn't hydrate  - */}
         {/* - it as a body child — that's what fired React 19's "inline <script> won't execute on client - */}

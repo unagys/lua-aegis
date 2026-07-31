@@ -1,7 +1,7 @@
 # Loader v9 performance and compatibility design
 
 Date: 2026-08-01  
-Status: Approved direction, pending design review  
+Status: Core compatibility and cache work implemented; backend fast-path phases remain planned
 Scope: Existing loader and v9 endpoint surface only
 
 ## Context
@@ -10,7 +10,13 @@ Recent production telemetry showed a loader `load_s` median of 6.607 seconds and
 
 The same incident exposed a second problem. A regional node could be alive while serving an older auth runtime or loader gate. The loader selected that node and received `OUTDATED_LOADER` even though the bootstrap itself was current. US and EU nodes had to be drained while Singapore handled authentication.
 
-The working tree already contains useful loader changes: a cached shared loader, a format-1 ciphertext cache, signed auth-node seeds, asynchronous node sync, deferred format-2 delivery, and phase telemetry. This design keeps those ideas but closes their correctness gaps before rollout.
+The implementation includes a cached shared loader, a format-1 ciphertext cache, signed auth-node seeds, asynchronous node sync, deferred format-2 delivery, and phase telemetry. This design records the shipped compatibility work and the remaining backend phases.
+
+## Release scope
+
+This release implements exact node compatibility checks, signed node selection, sealed-origin confirmation for regional false `OUTDATED_LOADER` responses, latest-artifact semantics for every `v` query value, flat-file workspace fallback, safe shared-loader compilation before cache promotion, asynchronous format-1 cache reads, and the compact format-1 cache v2 record with v1 read compatibility.
+
+The atomic nonce operation, automatic resume-ticket fast path, consolidated database authorization, shared format-1 server artifact cache, and worker-based format-2 rekey remain planned. They are not release claims for this version.
 
 ## Decisions
 
@@ -49,7 +55,7 @@ The following routes remain the complete loader-facing surface:
 | Endpoint | Role after this change |
 | --- | --- |
 | `GET /scripts/v4/loaders/:script_id.lua` | Signed stage-zero bootstrap. It carries the loader artifact identity and compatible auth-node candidates. |
-| `GET /scripts/v4/req/luaegisinit.luau?v=:artifact_hash` | Immutable shared loader. A workspace hit skips this request. |
+| `GET /scripts/v4/req/luaegisinit.luau?v=:artifact_hash` | Current shared loader. The query value partitions caches but never selects a historical artifact; every origin miss resolves to the latest promoted loader. A workspace hit skips this request. |
 | `GET /api/v9/pl` | Format-1 ciphertext fetch on cache miss. It runs in parallel with auth. Format-2 and deferred format-1 rekey skip it. |
 | `GET /api/v9/auth/init` | Fresh authorization and pre-session creation. |
 | `GET /api/v9/auth/start/:session` | Session activation, binding commit, delivery capability, and format-2 body delivery. |
@@ -183,13 +189,13 @@ This prevents development and production, two Lua Aegis installations, or two sc
 
 ### Shared loader
 
-The loader must verify the expected length, maximum length, and content digest before calling `loadstring`. It writes fetched bytes only after verification. The previous verified generation stays available until the new generation compiles successfully.
+The shipped bootstrap enforces minimum and maximum length, compiles fetched bytes before promotion, and retains prior generations. A portable content-digest check remains planned for executors that expose a trusted native hash API; compilation and the signed live bootstrap remain the compatibility fallback.
 
 Cleanup happens after promotion and retains the current and previous generation. Concurrent old and new launches must not delete each other's usable files.
 
 ### Format-1 ciphertext
 
-Cache v2 stores the AK1 base64 ciphertext directly with a compact versioned header. It removes JSON chunking and ASCII85, which currently adds workspace I/O and a pure-Lua decode before auth starts.
+Cache v2 stores the AK1 base64 ciphertext directly with a compact versioned length and corruption-check header. It removes JSON chunking and ASCII85, which previously added workspace I/O and a pure-Lua decode before auth started. The checksum is not a trust boundary; live authentication and authenticated decryption remain mandatory.
 
 The read and decode task starts asynchronously. `/init` must begin without waiting for the filesystem. A bad header, oversized file, digest mismatch, decrypt failure, or compile failure removes that record and allows one network refetch.
 
@@ -242,16 +248,18 @@ The loader applies a seeded node only after bootstrap HMAC verification. Fallbac
 
 ## Eliminating false `OUTDATED_LOADER` responses
 
-`OUTDATED_LOADER` has two meanings that must be separated operationally:
+`OUTDATED_LOADER` remains an enforced response for a genuinely old loader. This work removes only false positives caused by an incompatible regional runtime. The two cases must be separated operationally:
 
 1. The loader is genuinely below the signed minimum version.
 2. A selected node runs a contract that disagrees with the signed bootstrap.
 
 Compatible servers may include a non-secret reason code and contract ID for diagnostics, but recovery cannot depend on those optional fields. An old regional runtime will not know how to emit them. The signed bootstrap floor, response host, and sealed-origin confirmation determine the recovery path. The user-facing message remains generic.
 
-When a regional node returns `OUTDATED_LOADER` but the current loader version satisfies the signed bootstrap floor, the loader treats the node as incompatible for the rest of the VM. It retries against the sealed origin with a freshly sealed envelope and nonce. The retry retains the same attempt identifier so a lost successful `/start` response cannot activate the session twice. It must never replay a consumed auth envelope.
+When a regional node returns `OUTDATED_LOADER` but the current loader version satisfies the signed bootstrap floor, the loader treats the node as incompatible for the rest of the VM. It retries against the sealed origin with a freshly sealed envelope and nonce. The `/start` confirmation keeps the same pre-session identity and relies on the existing idempotent activation update, so it cannot increment execution state twice. It must never replay a consumed auth envelope.
 
-Only a sealed-origin `OUTDATED_LOADER` response may trigger loader self-heal. Self-heal fetches the exact version-pinned shared artifact from the sealed origin, verifies its signature, digest, and length, then reruns it once. The `/start` self-heal path must never fetch from `__resolved_base_url`; that can be the stale regional node that caused the mismatch. If the current origin artifact still falls below the floor, the loader fails closed with the existing re-execution message and reports the contract mismatch through telemetry.
+Only a sealed-origin `OUTDATED_LOADER` response may trigger loader self-heal. Self-heal fetches `/scripts/v4/req/luaegisinit.luau` from the sealed origin with a cache-busting query, verifies its response HMAC and size bounds, then reruns it once. The route always returns the latest promoted loader even when an old `v` value is present. The `/start` self-heal path must never fetch from `__resolved_base_url`; that can be the stale regional node that caused the mismatch. If the current origin artifact still falls below the floor, the loader fails closed with the existing re-execution message and reports the contract mismatch through telemetry.
+
+The `v` query parameter is a cache partition, not an artifact selector. The server does not retain or serve historical loader bodies through this route. Responses must revalidate at the origin often enough that an old stage-zero URL cannot keep a retired loader alive at the edge.
 
 Deployment follows a strict order:
 
@@ -362,6 +370,7 @@ A rollback may make execution slower. It must not select an incompatible node or
 - A node with failed database or Redis readiness is never advertised.
 - A node with a mismatched loader gate, artifact hash, or contract ID is never advertised.
 - A stale regional node returning `OUTDATED_LOADER` is quarantined and retried against a compatible signed candidate.
+- Any `luaegisinit.luau?v=<old_hash>` origin miss returns the latest promoted loader body, never a historical body.
 - A genuinely old loader refreshes the shared artifact and then fails closed if still incompatible.
 - Mixed blue-green deployments never route a bootstrap to the wrong contract.
 
@@ -413,4 +422,4 @@ Routing and operations:
 - Deployment health and drain scripts
 - Loader benchmark and v9 integration tests
 
-No implementation file should be changed until this design has been reviewed.
+The implemented files above are covered by the release verification matrix. The remaining phase 2 and phase 3 files should not be changed until their transaction and replay semantics receive a separate review.

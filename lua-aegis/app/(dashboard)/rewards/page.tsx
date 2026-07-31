@@ -1126,7 +1126,10 @@ export default function RewardsPage() {
                     {/* - add-checkpoint button. server enforces the same cap at POST in            - */}
                     {/* - v3.rewards_crud.controller.ts so the disable below is a UX hint, not the - */}
                     {/* - authoritative gate. ∞ for max plan.                                       - */}
-                    <span className="text-[11px] text-foreground/35 tabular-nums">
+                    <span
+                      className="text-[11px] text-foreground/35 tabular-nums"
+                      title    ={`${rw_checkpoints.length} checkpoint${rw_checkpoints.length === 1 ? '' : 's'} in this reward${__cp_cap === Infinity ? ' · unlimited on your plan' : ` · your plan allows ${__cp_cap}`}`}
+                    >
                       {rw_checkpoints.length} / {__cp_cap === Infinity ? '∞' : __cp_cap}
                     </span>
                     {can_manage_rewards && <Button
@@ -1195,7 +1198,7 @@ export default function RewardsPage() {
                                         alt   ={`${cp.provider} icon`}
                                         width ={36}
                                         height={36}
-                                        className="rounded-lg shrink-0 object-cover"
+                                        className="size-9 rounded-lg shrink-0 object-cover"
                                       />
                                     )
                                     : (

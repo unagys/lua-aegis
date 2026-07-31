@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { env }                       from '@/lib/env'
 import { select_geo_nodes }          from '@/lib/geo_nodes'
+import { inspect_auth_nodes }        from '@core/loader/auth_nodes'
 
 // - sync (Luarmor-style). a public pre-flight the SDK library calls BEFORE check_key, to:             - \\
 // -   1. sync its clock — `st` is server unix time; the client stores `st - os.time()` and offsets     - \\
@@ -12,7 +13,7 @@ interface sync_status {
   st        : number     // - server unix time (seconds) - \\
   cf        : string     // - cloudflare edge colo (IATA) or 2-char country fallback or 'XX' - \\
   nodes     : string[]   // - geo-nearest auth base-urls; SDK races by latency when >1 - \\
-  nodes_full: string[]   // - drained nodes (full/maintenance); SDK skips these - \\
+  nodes_full: string[]   // - drained, unhealthy, or incompatible nodes; SDK skips these - \\
 }
 
 /**
@@ -28,13 +29,14 @@ export async function handle_system_sync(req: NextRequest): Promise<NextResponse
   const __cf_ray  = req.headers.get('cf-ray') ?? ''
   const __country = (req.headers.get('cf-ipcountry') ?? 'XX').toUpperCase()
   const __cf      = (__cf_ray.includes('-') ? __cf_ray.split('-').pop()! : __country).toUpperCase()
+  const __nodes   = await inspect_auth_nodes(env.auth_nodes, env.auth_nodes_drained)
 
-  // - geo-route: relay terdekat ke negara client, drained di-skip. unknown/no-match → semua node live. - \\
+  // - Return only nodes whose live loader contract matches this origin. - \\
   const __status: sync_status = {
     st        : Math.floor(Date.now() / 1000),
     cf        : __cf,
-    nodes     : select_geo_nodes(__country, env.auth_nodes, env.auth_nodes_drained),
-    nodes_full: [...env.auth_nodes_drained],
+    nodes     : select_geo_nodes(__country, __nodes.live),
+    nodes_full: __nodes.unavailable,
   }
 
   // - pure payload, no envelope. the SDK reads `st`/`cf`/`nodes` flat, before it has any auth context. - \\

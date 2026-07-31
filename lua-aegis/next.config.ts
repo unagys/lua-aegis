@@ -110,8 +110,8 @@ const config: NextConfig = {
   experimental: {
     serverActions: { allowedOrigins: __action_origins },
   },
-  // - production: strip console.* from app code at build time. console.error stays so real errors - \\
-  // - tetap nyampe ke browser. node_modules nggak ke-strip — di-handle runtime ConsoleSilencer.    - \\
+  // - Production strips console calls from app code at build time. console.error remains visible. - \\
+  // - Dependencies are not rewritten; ConsoleSilencer handles their runtime output.               - \\
   compiler: {
     removeConsole: { exclude: ['error'] },
   },
@@ -171,6 +171,14 @@ const config: NextConfig = {
       // - 404-silently-fail as a CORS error without this. public brand assets, so '*' is safe (no auth). - \\
       source : '/assets/:path*',
       headers: [{ key: 'Access-Control-Allow-Origin', value: '*' }],
+    }, {
+      // - self-hosted font cuts use stable, version-controlled filenames. cache them immutably in      - \\
+      // - production so text does not repaint after a needless revalidation on every navigation.      - \\
+      source : '/fonts/SF/web/:file*',
+      headers: [{
+        key  : 'Cache-Control',
+        value: __is_dev ? 'no-store, max-age=0' : 'public, max-age=31536000, immutable',
+      }],
     }]
   },
   async rewrites() {
@@ -204,6 +212,7 @@ const config: NextConfig = {
     path: process.env.NODE_ENV === 'production' ? `${__assets_prefix}/_s/image` : '/_s/image',
     // - AVIF ~20-30% smaller than WebP → fewer bytes → faster load; falls back to WebP then original. - \\
     formats        : ['image/avif', 'image/webp'],
+    qualities      : [75, 85],
     // - floor cache 31 days: browser + CF edge hold the optimized image long, revalidations rare. remote - \\
     // - avatars that change stay correct (their url param changes → new cache key). BUILD-TIME.            - \\
     minimumCacheTTL: 2678400,

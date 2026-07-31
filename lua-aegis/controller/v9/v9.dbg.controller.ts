@@ -3,6 +3,7 @@ import * as sessions_dal             from '@core/database/dal/sessions'
 import * as loader_debug             from '@core/database/dal/loader_debug_daily'
 import * as projects_dal             from '@core/database/dal/projects'
 import * as dbg_cache                from '@core/cache/loader_debug_cache'
+import { clean_phases }              from '@/lib/loader_phases'
 
 // - POST /api/v9/dbg — loader daily-debug beacon ingest. plain JSON (NOT the v9 envelope): the body is - \\
 // - non-secret flow telemetry, fire-and-forget from the loader post-handoff. gating is a sanity gate,  - \\
@@ -18,7 +19,18 @@ const __MAX_EXECUTOR = 40
 const __MAX_SCRIPT   = 80
 const __MAX_LOAD_S   = 3600
 
-interface dbg_body { session_id?: string; executor?: string; load_s?: number; loader_s?: number; script?: string; fps_min?: number; fps_avg?: number }
+interface dbg_body {
+  session_id  ?: string
+  executor    ?: string
+  load_s      ?: number
+  loader_s    ?: number
+  script      ?: string
+  fps_min     ?: number
+  fps_avg     ?: number
+  fps_post_min?: number
+  fps_post_avg?: number
+  phases      ?: Record<string, unknown>
+}
 
 /**
  * @description ingest one daily-debug beacon for an existing session and upsert it into
@@ -69,8 +81,13 @@ export async function handle_v9_dbg(req: NextRequest): Promise<NextResponse> {
   // - non-number means the executor / build did not report FPS → null (report treats it as no-sample). - \\
   const __fps = (v: unknown): number | null =>
     typeof v === 'number' && Number.isFinite(v) ? Math.min(Math.max(v, 0), 240) : null
-  const __fps_min = __fps(body.fps_min)
-  const __fps_avg = __fps(body.fps_avg)
+  // - fps_min / fps_avg are the PRE-handoff baseline (before the customer script ran); fps_post_* is - \\
+  // - the same measurement after it ran. an older loader sends only the first pair → post stays null.  - \\
+  const __fps_min      = __fps(body.fps_min)
+  const __fps_avg      = __fps(body.fps_avg)
+  const __fps_post_min = __fps(body.fps_post_min)
+  const __fps_post_avg = __fps(body.fps_post_avg)
+  const __phases       = clean_phases(body.phases)
 
   // - the loader never populates ctx.script_name, so the report's executed-script ledger came out empty. - \\
   // - resolve it from the session's script_id instead — server-side, no loader rebuild needed.           - \\
@@ -104,17 +121,23 @@ export async function handle_v9_dbg(req: NextRequest): Promise<NextResponse> {
   }
 
   await loader_debug.record_debug_beacon({
-    day        : __day,
-    subject_key: __subject,
-    session_id : body.session_id,
-    project_id : session.project_id ?? null,
-    script_id  : session.script_id  ?? null,
-    user_id    : session.user_id    ?? null,
-    executor   : __executor,
-    load_s     : __load_s,
-    fps_min    : __fps_min,
-    fps_avg    : __fps_avg,
-    script_name: __resolved_name,
+    day         : __day,
+    subject_key : __subject,
+    session_id  : body.session_id,
+    project_id  : session.project_id ?? null,
+    script_id   : session.script_id  ?? null,
+    user_id     : session.user_id    ?? null,
+    executor    : __executor,
+    load_s      : __load_s,
+    fps_min     : __fps_min,
+    fps_avg     : __fps_avg,
+    script_name : __resolved_name,
+    // - perf split (migration 132). loader_s was already parsed for the Redis sample but never       - \\
+    // - persisted, so day-over-day history only existed for as long as Redis kept it.                - \\
+    loader_s    : __loader_s,
+    fps_post_min: __fps_post_min,
+    fps_post_avg: __fps_post_avg,
+    phases      : __phases,
   }).catch(() => {})
 
   return __txt('ok', 200)

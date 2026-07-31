@@ -1,7 +1,9 @@
 import { env, req_secret }             from '@/lib/env'
 import { invite_config_get }           from '@core/database/dal/invite_configs'
-import { invite_try_qualify }          from '@core/database/dal/invite_attributions'
-import type { invite_qualify_mode }    from '@/models/db'
+import { invite_try_qualify,
+         invite_reverse_attribution }  from '@core/database/dal/invite_attributions'
+import type { invite_qualify_mode,
+              invite_reverse_result }  from '@/models/db'
 
 // - shared helpers for the invite-rewards controllers: the visitor-cookie secret (same key the store /  - \\
 // - rewards visitor cookie uses), the user-bot token, thin Discord REST calls (create invite / assign   - \\
@@ -145,17 +147,40 @@ function __trigger_for(mode: invite_qualify_mode): 'join' | 'redeem' | 'exec' {
  * @param {'join' | 'redeem' | 'exec'} trigger
  * @returns {Promise<void>}
  */
-export async function qualify_invite(project_id: string, invitee_discord_id: string, trigger: 'join' | 'redeem' | 'exec'): Promise<void> {
+export async function qualify_invite(
+  project_id        : string,
+  invitee_discord_id: string,
+  trigger           : 'join' | 'redeem' | 'exec',
+  identity         ?: { ip_prefix_hash?: string | null; visitor_hash?: string | null },
+): Promise<void> {
 
   const cfg = await invite_config_get(project_id).catch(() => null)
   if (!cfg || !cfg.enabled) return
   if (__trigger_for(cfg.qualify_mode) !== trigger) return
 
-  const result = await invite_try_qualify(project_id, invitee_discord_id).catch(() => null)
+  // - a failure here means a real invite went unpaid. it used to vanish because the whole call was  - \\
+  // - fire-and-forget; log loudly so the owner can re-run it instead of hearing about it from the   - \\
+  // - inviter. console.error survives the prod console strip.                                        - \\
+  const result = await invite_try_qualify(
+    project_id,
+    invitee_discord_id,
+    identity?.ip_prefix_hash ?? null,
+    identity?.visitor_hash   ?? null,
+  ).catch(e => {
+    console.error(`[ - INVITE - ] qualify FAILED project=${project_id} invitee=${invitee_discord_id} trigger=${trigger}`, (e as Error).message)
+    return null
+  })
   if (!result || !result.qualified) return
 
   const inviter = result.inviter_discord_id ?? ''
   const guild   = result.guild_id ?? ''
+
+  // - a capped qualify pays nothing, so nothing is fulfilled and nothing is announced. log it: a  - \\
+  // - sustained stream of cluster / velocity caps is the owner's first sign of a farm.            - \\
+  if (result.cluster_capped || result.velocity_capped) {
+    console.error(`[ - INVITE - ] qualify CAPPED project=${project_id} inviter=${inviter} kind=${result.cluster_capped ? 'cluster' : 'velocity'}`)
+    return
+  }
 
   if (result.needs_role && result.reward_role_id && guild && inviter) {
     await invite_discord_assign_role(guild, inviter, result.reward_role_id).catch(() => false)
@@ -174,5 +199,31 @@ export async function qualify_invite(project_id: string, invitee_discord_id: str
             : 'a reward'
     void invite_discord_dm(inviter, `Your invite just qualified — you earned ${earned}. Thanks for growing the community!`)
   }
+
+}
+
+/**
+ * @description reverse a qualified invite and claw the reward back. used when the invited account
+ *   leaves the guild, is banned, or has its key revoked inside the maturation window. idempotent, so
+ *   a duplicate Discord event costs nothing.
+ * @param {string} project_id
+ * @param {string} invitee_discord_id
+ * @param {string} reason              short audit string ('left_guild', 'banned', 'manual', …)
+ * @returns {Promise<invite_reverse_result | null>} null when persistence failed
+ */
+export async function reverse_invite(
+  project_id        : string,
+  invitee_discord_id: string,
+  reason            : string,
+): Promise<invite_reverse_result | null> {
+
+  const result = await invite_reverse_attribution(project_id, invitee_discord_id, reason).catch(e => {
+    console.error(`[ - INVITE - ] reverse FAILED project=${project_id} invitee=${invitee_discord_id}`, (e as Error).message)
+    return null
+  })
+  if (!result?.reversed) return result
+
+  console.log(`[ - INVITE - ] reversed invitee=${invitee_discord_id} reason=${reason} clawed_back=${result.clawed_back ?? 0} deficit=${result.deficit ?? 0}`)
+  return result
 
 }

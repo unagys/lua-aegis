@@ -88,7 +88,10 @@ export async function handle_invite_attribute(req: NextRequest, params: { projec
 
   // - join-mode configs pay out the moment the attribution exists. redeem / exec modes wait for their    - \\
   // - own trigger — this call is a no-op for them.                                                        - \\
-  if (opened) void qualify_invite(project.id, invitee_discord_id, 'join')
+  // - awaited, not fire-and-forget: a qualify that throws used to disappear into an unhandled rejection  - \\
+  // - and the inviter silently never got paid. join mode has no visitor context, so no identity is passed - \\
+  // - and the cluster cap sits this one out by design.                                                    - \\
+  if (opened) await qualify_invite(project.id, invitee_discord_id, 'join')
 
   return NextResponse.json(models.ok_response({ attributed: opened }), { headers: hdrs })
 

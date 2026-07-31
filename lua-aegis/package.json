@@ -5,8 +5,12 @@
   "scripts": {
     "dev": "next dev --turbopack",
     "dev:ws": "tsx server.boot.ts",
-    "prebuild": "tsx scripts/assert_loader_safe.ts && node scripts/build_docs_search_index.mjs",
+    "prebuild": "tsx scripts/assert_loader_safe.ts && node scripts/build_docs_search_index.mjs && tsx scripts/build_dotted_map.ts",
     "build-search-index": "node scripts/build_docs_search_index.mjs",
+    "build-dotted-map": "tsx scripts/build_dotted_map.ts",
+    "rewards-selftest": "tsx --env-file=.env.local scripts/__rewards_deep_selftest.ts",
+    "kick-selftest": "tsx --env-file-if-exists=.env.local scripts/__kick_pipeline_selftest.ts",
+    "loader-e2e": "tsx --env-file-if-exists=.env.local scripts/__loader_e2e_selftest.ts",
     "build": "next build && bash scripts/patch_build_stealth.sh",
     "start": "next start",
     "prestart:ws": "bash scripts/free_port.sh",
@@ -125,6 +129,13 @@
   },
   "overrides": {
     "postcss": "^8.5.23",
-    "d3-color": "^3.1.0"
+    "d3-color": "^3.1.0",
+    "sharp": "0.35.3",
+    "minimatch@3.1.5": {
+      "brace-expansion": "1.1.18"
+    },
+    "minimatch@10.2.5": {
+      "brace-expansion": "5.0.9"
+    }
   }
 }

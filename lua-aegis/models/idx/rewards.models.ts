@@ -15,15 +15,13 @@ export type reward_provider =
   | 'ShortJambo'
   | 'Cuty.io'
   | 'ShrinkEarn'
-  | 'Rinku.pro'
   | 'Lockr.so'
-  | 'BstShrt'
   | 'Demo'                                 // - dev-only: skips ads, auto-redirects to /ads/callback - \\
 
 export const __reward_provider_ids: readonly reward_provider[] = [
   'Linkvertise', 'Work.ink', 'Lootlabs',
   'Shrtfly', 'ShortJambo', 'Cuty.io', 'ShrinkEarn',
-  'Rinku.pro', 'Lockr.so', 'BstShrt',
+  'Lockr.so',
   'Demo',
 ] as const
 

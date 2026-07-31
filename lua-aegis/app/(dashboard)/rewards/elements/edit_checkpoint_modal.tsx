@@ -11,6 +11,9 @@
 // - the callback URL needs a finish_token that only exists after insert, so create mode shows a      - \\
 // - short "available after you add it" note instead of the live URL.                                  - \\
 import { useEffect, useMemo, useState }   from 'react'
+import { AnimatePresence,
+         motion,
+         useReducedMotion }               from 'motion/react'
 import { Modal as HuiModal,
          useOverlayState }                from '@hui-component/modal'
 import { Button }                         from '@hui-component/button'
@@ -30,6 +33,43 @@ import { csrf_fetch, ads_url }            from '@/lib/utils'
 import type { reward_provider }           from '@/models'
 
 // !!! TYPES !!! \\
+
+// - shape returned by POST .../checkpoints/<id>/selftest. mirrors selftest_result in            - \\
+// - core/integrations/rewards/types.ts — keep the two in sync when adding a status.              - \\
+interface selftest_check_row {
+  id     : string
+  label  : string
+  status : 'pass' | 'warn' | 'fail'
+  detail : string
+}
+
+interface selftest_response {
+  provider: string
+  ok      : boolean
+  checks  : selftest_check_row[]
+}
+
+// - client-side ceiling for the connection test. the route probes third-party endpoints, so it needs - \\
+// - a bound the ui owns rather than trusting every upstream to answer.                               - \\
+const __selftest_timeout_ms = 20_000
+
+// - connection-test motion. same springs as the reward modal's gate reveal so the two surfaces feel - \\
+// - like one product. transforms and opacity only, never a css filter.                               - \\
+const __test_reveal   = { type: 'spring' as const, stiffness: 480, damping: 30, mass: 0.7 }
+const __test_collapse = { type: 'tween'  as const, duration: 0.16, ease: [0.4, 0, 1, 1] as const }
+const __test_pop      = { type: 'spring' as const, stiffness: 600, damping: 17, mass: 0.6 }
+
+// - each result row trails the one above it. the stagger is what makes a finished test read as an - \\
+// - arriving answer rather than a layout jump.                                                     - \\
+const __rows_stagger = {
+  hidden : {},
+  visible: { transition: { staggerChildren: 0.045, delayChildren: 0.04 } },
+}
+
+const __row_item = {
+  hidden : { opacity: 0, y: -4 },
+  visible: { opacity: 1, y: 0, transition: __test_reveal },
+}
 
 export interface edit_checkpoint_modal_checkpoint {
   id            : string
@@ -96,6 +136,12 @@ const __create_provider_options: { id: reward_provider; name: string }[] = [
   ...__provider_options,
   { id: 'Demo', name: 'Demo (no ad, dev only)' },
 ]
+
+// - retired integrations. their adapters never verified anything, so any checkpoint still on one  - \\
+// - is dead: the callback answers PROVIDER_RETIRED and no key is ever issued. they are gone from   - \\
+// - the dropdown, so this list exists only to explain an old row to its owner. mirrors             - \\
+// - __retired_providers in core/integrations/rewards/index.ts.                                     - \\
+const __retired_provider_ids: readonly string[] = ['Rinku.pro', 'BstShrt']
 
 // !!! PROVIDER PANEL CONFIG (per integration model) !!! \\
 // - drives which sub-panels render below the provider dropdown. classification comes from   - \\
@@ -240,6 +286,14 @@ function CheckpointModal({
   const [last_postback_at, set_last_postback_at] = useState<string | null>(null)
   const [saving,           set_saving]           = useState(false)
   const [copied,           set_copied]           = useState<'callback' | 'postback' | null>(null)
+  // - provider connection test. null until the owner runs it; the result is per-open and never  - \\
+  // - persisted, so a stale verdict can't outlive an edit to the token.                          - \\
+  const [testing,          set_testing]          = useState(false)
+  const [test_result,      set_test_result]      = useState<selftest_response | null>(null)
+  // - honour the os setting: the same rows still appear, they just stop moving. - \\
+  const reduce_motion = useReducedMotion()
+  const rows_stagger  = reduce_motion ? { hidden: {}, visible: {} } : __rows_stagger
+  const row_item      = reduce_motion ? { hidden: { opacity: 1 }, visible: { opacity: 1 } } : __row_item
 
   // - the reward this checkpoint belongs to. edit derives it from the checkpoint; create takes  - \\
   // - the targeted reward_id prop.                                                                - \\
@@ -247,6 +301,18 @@ function CheckpointModal({
 
   // - create requires a real link for ad providers (Demo auto-redirects, so it stays optional). - \\
   const url_required = provider !== 'Demo'
+
+  // - the connection test probes what is STORED. while the form differs from the saved row its    - \\
+  // - verdict would describe values the owner can no longer see on screen, which is worse than no - \\
+  // - verdict at all. so the whole card only exists while the form matches the saved checkpoint.  - \\
+  const is_saved_state = mode === 'edit'
+                         && checkpoint != null
+                         && name              === checkpoint.checkpoint
+                         && url               === checkpoint.url
+                         && provider          === (checkpoint.provider as reward_provider)
+                         && anti_bypass       === checkpoint.anti_bypass
+                         && provider_token    === (checkpoint.provider_token ?? '')
+                         && lootlabs_advanced === (checkpoint.flags?.lootlabs_advanced === true)
 
   // - reset on every open. edit hydrates from the checkpoint + target change; create blanks out. - \\
   useEffect(() => {
@@ -271,6 +337,8 @@ function CheckpointModal({
     }
     set_last_postback_at (null)
     set_copied           (null)
+    set_test_result      (null)
+    set_testing          (false)
 
   }, [state.isOpen, checkpoint, mode])
 
@@ -299,6 +367,55 @@ function CheckpointModal({
     return () => { cancelled = true }
 
   }, [state.isOpen, owner_id, provider, lootlabs_advanced])
+
+  // - run the provider connection test for the saved checkpoint. edit-only: create has no row to  - \\
+  // - test against yet. the result reflects what is PERSISTED, so an unsaved token edit is not     - \\
+  // - what gets probed — the copy below says so.                                                   - \\
+  const on_selftest = async () => {
+
+    if (!owner_id || !effective_reward_id || !checkpoint) return
+
+    set_testing(true)
+    set_test_result(null)
+    try {
+      const res  = await csrf_fetch(
+        `/api/v3/rewards/${owner_id}/${effective_reward_id}/checkpoints/${checkpoint.id}/selftest`,
+        // - own abort budget. the route probes third-party endpoints, so a stalled upstream would - \\
+        // - otherwise leave the button reading 'Testing...' forever with nothing to act on.       - \\
+        { method: 'POST', signal: AbortSignal.timeout(__selftest_timeout_ms) },
+      )
+      const json = await res.json() as { success: boolean; data?: selftest_response; error?: string }
+      if (!res.ok || !json.success || !json.data) {
+        toast.danger(json.error ?? 'The connection test could not run')
+        return
+      }
+      set_test_result(json.data)
+    } catch (e) {
+      toast.danger((e as Error)?.name === 'TimeoutError'
+        ? 'The connection test timed out. The provider or our verification service is not answering.'
+        : 'The connection test could not run')
+    } finally {
+      set_testing(false)
+    }
+
+  }
+
+  // - a saved checkpoint has nothing left for the owner to decide before the test can run, so run it - \\
+  // - on open instead of waiting for a click. the moment the form drifts from the saved row the old  - \\
+  // - verdict is discarded, and it re-runs by itself once the form matches storage again.             - \\
+  useEffect(() => {
+
+    if (!state.isOpen)   return
+    if (!checkpoint?.id) return
+
+    if (!is_saved_state) {
+      set_test_result(null)
+      return
+    }
+    void on_selftest()
+
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.isOpen, checkpoint?.id, is_saved_state])
 
   // - opaque callback URL: /ads/callback/<reward.start_token>/<checkpoint.finish_token>.  - \\
   // - both segments are 32-hex generated at insert time (~128 bits entropy each). create   - \\
@@ -516,6 +633,19 @@ function CheckpointModal({
                       </div>
                     </div>
 
+                    {/* retired provider — an old row whose integration no longer exists. no panel  */}
+                    {/* renders for it, so say why and what to do instead.                          */}
+                    {provider && __retired_provider_ids.includes(provider) && (
+                      <div className="rounded-2xl bg-default/30 border border-separator overflow-hidden">
+                        <div className="px-4 py-3 flex items-start gap-2">
+                          <DangerCircle size={13} color="currentColor" weight="Bold" className="text-danger mt-0.5 shrink-0" />
+                          <p className="text-[12px] text-foreground/55 leading-relaxed">
+                            {provider} is no longer supported and never verified completions. Visitors cannot finish this checkpoint. Pick another provider above and save.
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
                     {/* per-provider panel */}
                     {panel && (
                       <div className="rounded-2xl bg-default/30 border border-separator overflow-hidden">
@@ -637,7 +767,7 @@ function CheckpointModal({
                           <div className="px-4 py-3 border-t border-separator/60 flex items-start gap-1.5">
                             <InfoCircle size={11} color="currentColor" weight="Bold" className="text-foreground/35 mt-0.5 shrink-0" />
                             <p className="text-[11px] text-foreground/40 leading-relaxed">
-                              A unique callback URL is generated once you add this checkpoint. Open it from Edit afterward to paste into your provider's dashboard.
+                              A unique callback URL is generated once you add this checkpoint. Open it from Edit afterward to paste into your provider&apos;s dashboard.
                             </p>
                           </div>
                         )}
@@ -750,6 +880,88 @@ function CheckpointModal({
 
                       </div>
                     )}
+
+                    {/* its own frame, deliberately outside the provider settings card: this reports on the */}
+                    {/* saved checkpoint, it is not another setting to fill in. it leaves entirely while the */}
+                    {/* form is dirty rather than showing a verdict about values no longer on screen.        */}
+                    <AnimatePresence initial={false}>
+                      {is_saved_state && (
+                      <motion.div
+                        key       ="selftest-card"
+                        initial   ={reduce_motion ? false : { height: 0, opacity: 0 }}
+                        animate   ={{ height: 'auto', opacity: 1, transition: reduce_motion ? { duration: 0 } : __test_reveal }}
+                        exit      ={{ height: 0, opacity: 0, transition: reduce_motion ? { duration: 0 } : __test_collapse }}
+                        className ="overflow-hidden"
+                      >
+                        <div className="rounded-2xl bg-default/30 border border-separator overflow-hidden">
+                          <div className="px-4 py-3 flex flex-col gap-2">
+                          <div className="flex items-center justify-between gap-3">
+                            <p className="text-[12px] text-foreground/80 min-w-0">
+                              Connection test
+                              <span className="text-foreground/35"> · runs on the saved checkpoint</span>
+                            </p>
+                            <Button
+                              variant   ="secondary"
+                              size      ="sm"
+                              isDisabled={testing}
+                              onPress   ={on_selftest}
+                              className ="shrink-0"
+                            >
+                              {/* crossfade the label so the button does not blink between states. */}
+                              <AnimatePresence initial={false} mode="wait">
+                                <motion.span
+                                  key       ={testing ? 'busy' : 'idle'}
+                                  initial   ={reduce_motion ? false : { opacity: 0, y: 3 }}
+                                  animate   ={{ opacity: 1, y: 0, transition: reduce_motion ? { duration: 0 } : __test_pop }}
+                                  exit      ={{ opacity: 0, y: -3, transition: reduce_motion ? { duration: 0 } : __test_collapse }}
+                                  className ="inline-block"
+                                >
+                                  {testing ? 'Testing…' : 'Test connection'}
+                                </motion.span>
+                              </AnimatePresence>
+                            </Button>
+                          </div>
+
+                          {/* passing checks collapse to one line. only rows that need the owner's       */}
+                          {/* attention spell themselves out, so a healthy provider costs one line.      */}
+                          {/* the card grows into the result instead of snapping, and the rows trail in  */}
+                          {/* one after another. on_selftest clears test_result first, so a re-run exits */}
+                          {/* the old answer before the new one arrives.                                 */}
+                          <AnimatePresence initial={false}>
+                            {test_result && (
+                              <motion.div
+                                key       ="selftest-result"
+                                initial   ={reduce_motion ? false : { height: 0, opacity: 0 }}
+                                animate   ={{ height: 'auto', opacity: 1, transition: reduce_motion ? { duration: 0 } : __test_reveal }}
+                                exit      ={{ height: 0, opacity: 0, transition: reduce_motion ? { duration: 0 } : __test_collapse }}
+                                className ="overflow-hidden"
+                              >
+                                <motion.div
+                                  className="flex flex-col gap-1.5"
+                                  variants ={rows_stagger}
+                                  initial  ="hidden"
+                                  animate  ="visible"
+                                >
+                                  {test_result.checks.some(c => c.status === 'pass') && (
+                                    <motion.p variants={row_item} className="text-[11.5px] text-foreground/45">
+                                      {test_result.checks.filter(c => c.status === 'pass').length} of {test_result.checks.length} checks passed
+                                    </motion.p>
+                                  )}
+                                  {test_result.checks.filter(c => c.status !== 'pass').map(c => (
+                                    <motion.p key={c.id} variants={row_item} className="text-[11.5px] leading-relaxed">
+                                      <span className={c.status === 'warn' ? 'text-warning' : 'text-danger'}>{c.label}</span>
+                                      <span className="text-foreground/45"> · {c.detail}</span>
+                                    </motion.p>
+                                  ))}
+                                </motion.div>
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
+                          </div>
+                        </div>
+                      </motion.div>
+                      )}
+                    </AnimatePresence>
 
                   </div>
                 </div>

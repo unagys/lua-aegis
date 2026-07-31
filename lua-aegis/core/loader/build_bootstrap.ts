@@ -2,9 +2,9 @@
 // - on cache miss the bootstrap fetches the full init loader from /api/v8/init/{uuid}.lua - \\
 
 import { randomBytes, createHash, createHmac } from 'node:crypto'
-import { statSync }                            from 'node:fs'
+import { readFileSync, statSync }              from 'node:fs'
 import { join }                                from 'node:path'
-import { req_secret }                          from '@/lib/env'
+import { env, req_secret }                     from '@/lib/env'
 import { ak1_encrypt }                         from '@core/crypto/ak1'
 import { bootstrap_v2_enabled, preinit_enabled } from '@core/loader/weave_flag'
 
@@ -32,23 +32,6 @@ function _lua_escape(s: string): string {
 
 }
 
-/**
- * @description emit a string as a Lua byte-array literal `{n,n,...}` (UTF-8 code points). the loader's
- *   __bs_dec reverses it via `string.char(unpack(v))`, round-tripping to the original byte-string.
- *   used (v2 bootstrap) to hide the plaintext-leaking bsdata slots (script_uuid / app_url / version /
- *   script_name) from a captured stub. the HMAC canonical still signs the DECODED value, so the
- *   signature is unchanged vs the quoted-string form.
- * @param {string} s - input string
- * @returns {string} Lua byte-array literal source, e.g. `{102,117,110}`
- */
-function _lua_bytes(s: string): string {
-
-  const __parts: number[] = []
-  for (const __b of Buffer.from(s, 'utf8')) __parts.push(__b)
-  return '{' + __parts.join(',') + '}'
-
-}
-
 // - resolved once at module load. the luaegisinit.luau route picks BY NODE_ENV: production serves - \\
 // - the obfuscated artifact, every other env serves the plain template. both paths live here so    - \\
 // - the executor cache key is derived from the file this deployment actually hands out.             - \\
@@ -56,24 +39,36 @@ const __template_path   = join(process.cwd(), 'core', 'loader', 'loader.template
 const __obfuscated_path = join(process.cwd(), 'core', 'loader', 'loader.obfuscated.luau')
 
 /**
- * @description identity tag for the loader artifact served at /scripts/v4/req/luaegisinit.luau,
- *   mirroring that route's NODE_ENV file selection. mtime+size is the same invalidation signal the
- *   route already uses for its ETag, so a build-loader rewrite always moves the tag. hashing the
- *   template instead would leave the tag frozen across an obfuscated-only rebuild, and every
- *   executor would keep replaying a cached pre-bump loader into an OUTDATED_LOADER kick.
- * @returns {string} per-build tag, or a stat-failure sentinel that never pins a stale build
+ * @description return the exact served loader digest and a cache identity that changes with its file.
+ *   Development mirrors the route substitutions before hashing; production hashes the promoted bytes.
+ * @returns {{ tag: string; sha256: string }} cache tag and expected content digest
  */
-function __served_artifact_tag(): string {
+function __served_artifact_identity(): { tag: string; sha256: string } {
 
   const __path = process.env.NODE_ENV === 'production' ? __obfuscated_path : __template_path
 
   try {
     const __st = statSync(__path)
-    return `${Math.floor(__st.mtimeMs)}-${__st.size}`
+    let __body = readFileSync(__path, 'utf8')
+
+    if (process.env.NODE_ENV !== 'production') {
+      const __secret = req_secret('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
+      const __master = createHmac('sha256', __secret).update('bsdata-master-v1').digest('hex')
+      const __cipher = createHmac('sha256', __secret).update('bsdata-cipher-v1').digest('hex')
+      __body = __body
+        .replace(/__AEGIS_BASE_URL__/g, env.app_url.replace(/'/g, "\\'"))
+        .replace(/__AEGIS_BSDATA_HMAC_KEY__/g, __master)
+        .replace(/__AEGIS_BSDATA_CIPHER_KEY__/g, __cipher)
+        .replace(/__AEGIS_LOADER_VERSION__/g, '0')
+    }
+
+    const __sha256 = createHash('sha256').update(__body).digest('hex')
+    return { tag: `${Math.floor(__st.mtimeMs)}-${__st.size}-${__sha256}`, sha256: __sha256 }
   } catch {
     // - mid-deploy file swap: fail OPEN with a per-build-unique tag so the bootstrap refetches - \\
     // - instead of pinning whatever body a shared cache happens to be holding.                  - \\
-    return 'na-' + randomBytes(8).toString('hex')
+    const __nonce = randomBytes(8).toString('hex')
+    return { tag: `na-${__nonce}`, sha256: '' }
   }
 
 }
@@ -136,7 +131,8 @@ function _lua_bytes_with_raw(n: number): { literal: string; raw: Buffer } {
  * @description compute feature flags bitmask from script fields
  *   bit 0 = ffa_mode, bit 1 = dev_consoles, bit 2 = heartbeat,
  *   bit 3 = fast_mode, bit 4 = auto_sec_update, bit 5 = cacheable (non-FFA blob cache opt-in)
- * @param {{ ffa_mode, dev_consoles, heartbeat, fast_mode, auto_sec_update, cacheable }} s
+ *   bit 6 = deferred_body (script body arrives at /start, so /pl carries no executable bytes)
+ * @param {{ ffa_mode, dev_consoles, heartbeat, fast_mode, auto_sec_update, cacheable, deferred_body }} s
  * @returns {number}
  */
 function _flags(s: {
@@ -146,6 +142,7 @@ function _flags(s: {
   fast_mode      : boolean
   auto_sec_update: boolean
   cacheable      : boolean
+  deferred_body  : boolean
 }): number {
 
   let f = 0
@@ -157,25 +154,12 @@ function _flags(s: {
   // - bit 5: caller passes the ALREADY-resolved value (cache default-ON for format-1, killable via    - \\
   // - LUA_AEGIS_CACHE_DISABLE; format-2 excluded). loader opens its blob_cache gate when this is set.  - \\
   if (s.cacheable)       f |= 32
+  // - bit 6: format-2 / fmt1-rekey deliver the real body in the /start response, so /pl returns only a - \\
+  // - marker. signed here (slot 10 is inside the HMAC canonical) so the loader can skip that wasted    - \\
+  // - fetch on a FRESH run — the resume path already had an equivalent `f2` hint. old loaders ignore    - \\
+  // - the unknown bit and keep fetching, so this is additive.                                            - \\
+  if (s.deferred_body)   f |= 64
   return f
-
-}
-
-/**
- * @description XOR-encode user_key against a random 16-byte mask
- * @param {string} user_key - raw key string
- * @returns {{ mask_str: string; enc_str: string }} Lua table literal strings
- */
-function _xor_encode_key(user_key: string): { mask_str: string; enc_str: string } {
-
-  const mask  = Array.from(randomBytes(16))
-  const bytes = Array.from(Buffer.from(user_key, 'utf-8'))
-  const enc   = bytes.map((b, i) => b ^ mask[i % mask.length])
-
-  return {
-    mask_str: mask.join(','),
-    enc_str : enc.join(','),
-  }
 
 }
 
@@ -205,6 +189,13 @@ function _xor_encode_key(user_key: string): { mask_str: string; enc_str: string 
  *     [15] version        script version string
  *     [16] heartbeat_iv   heartbeat interval seconds
  *
+ *   named (non-positional) trailer fields — do NOT shift slot indices:
+ *     __nd   auth node base-urls, comma-joined. lets the loader resolve its session host WITHOUT
+ *            the serial /server/sync round-trip.
+ *     __ndf  drained node base-urls, comma-joined. loader skips these.
+ *     __ndc  exact origin compatibility-contract identity.
+ *     __nds  HMAC binding the contract, live nodes, and unavailable nodes.
+ *
  * @param {object} params
  * @param {string} params.script_uuid         - UUID of the script row
  * @param {string} params.project_id          - UUID of the parent project
@@ -212,6 +203,9 @@ function _xor_encode_key(user_key: string): { mask_str: string; enc_str: string 
  * @param {string} params.version             - script version string
  * @param {number} params.heartbeat_interval  - heartbeat interval in seconds
  * @param {object} params.flags_src           - script feature flags fields
+ * @param {string[]} params.auth_nodes        - live auth node base-urls (optional)
+ * @param {string[]} params.auth_nodes_drained - drained auth node base-urls (optional)
+ * @param {string} params.auth_nodes_contract - compatibility contract shared by every live node
  * @returns {string} bootstrap Lua source
  */
 export function build_bootstrap(params: {
@@ -229,7 +223,11 @@ export function build_bootstrap(params: {
     fast_mode      : boolean
     auto_sec_update: boolean
     cacheable      : boolean
+    deferred_body  : boolean
   }
+  auth_nodes        ?: string[]
+  auth_nodes_drained?: string[]
+  auth_nodes_contract?: string
   dev_token         ?: string
 }): string {
 
@@ -246,7 +244,6 @@ export function build_bootstrap(params: {
   const project_hex = project_id.replace(/-/g, '').toLowerCase()
   const seed        = randomBytes(4).readUInt32BE(0)
   const build_slug  = uuid_hex.slice(0, 8)
-  const short_id    = uuid_hex.slice(0, 11)
 
   // - _bsdata0 fields - \\
   const encoded_id   = _encode_id(project_hex)
@@ -298,8 +295,8 @@ export function build_bootstrap(params: {
   // - the others). only the server + loader hold the key. OFF (default) → quoted plaintext, byte-      - \\
   // - identical to legacy. HMAC canonical (__slots below) UNCHANGED — it signs the DECRYPTED plaintext, - \\
   // - and the loader ak1.decrypts before canonicalizing, so the signature matches.                     - \\
-  // - dev bootstrap selalu emit v2 (encrypted) biar operator verif chain v2 di dev dulu sebelum flip - \\
-  // - LUA_AEGIS_BOOTSTRAP_V2 prod-wide. prod normal tetep gated flag (off → legacy plaintext).        - \\
+  // - Development always emits encrypted v2 so operators can verify the chain before production. - \\
+  // - LUA_AEGIS_BOOTSTRAP_V2 enables production-wide rollout; otherwise production keeps the gate. - \\
   const __is_dev_bs = typeof params.dev_token === 'string' && params.dev_token.length > 0
   const __v2        = __is_dev_bs || bootstrap_v2_enabled()
   const __srepr     = (s: string): string => __v2 ? `"${ak1_encrypt(s, __cipher_key)}"` : `"${_lua_escape(s)}"`
@@ -396,6 +393,21 @@ export function build_bootstrap(params: {
     __trailer += `,"${__pi_ct}","${__pi_sig}"`        // - slot 23 = pre-init AK1 ct · slot 24 = keyed HMAC sig - \\
   }
 
+  // - Auth nodes use named trailer fields so slots 1..24 remain stable for deployed loaders. The     - \\
+  // - dedicated signature binds the exact live, unavailable, and compatibility values without       - \\
+  // - changing the legacy slot-21 HMAC. New loaders require this signature before applying a seed;   - \\
+  // - older loaders ignore these fields and continue through /server/sync.                            - \\
+  const __nd   = (params.auth_nodes ?? []).filter(n => typeof n === 'string' && n.length > 0).join(',')
+  const __ndf  = (params.auth_nodes_drained ?? []).filter(n => typeof n === 'string' && n.length > 0).join(',')
+  const __ndc  = params.auth_nodes_contract ?? ''
+  const __ndsg = createHmac('sha256', __master_key_buf)
+    .update(`auth-nodes-v1\0${__ndc}\0${__nd}\0${__ndf}`)
+    .digest('hex')
+  __trailer += `,__nd="${_lua_escape(__nd)}"`
+  __trailer += `,__ndf="${_lua_escape(__ndf)}"`
+  __trailer += `,__ndc="${_lua_escape(__ndc)}"`
+  __trailer += `,__nds="${__ndsg}"`
+
   const bsdata = [
     ...__bsdata_lua_repr,
     `"${__bsdata_hmac}"`,                              // - slot 21: bsdata HMAC; loader verifies in __validate_bsdata - \\
@@ -408,19 +420,19 @@ export function build_bootstrap(params: {
   // - one tag drives BOTH the on-disk cache filename and the ?v= pin below, so a build-loader       - \\
   // - rewrite moves them together. app_url stays in the hash: without it a dev and a prod server     - \\
   // - would collide on the same cache filename, and re-pointing base_url would not invalidate.       - \\
-  const __artifact_tag  = __served_artifact_tag()
-  const __template_hash = createHash('sha1').update(__artifact_tag).update(app_url).digest('hex')
+  const __artifact      = __served_artifact_identity()
+  const __template_hash = createHash('sha1').update(__artifact.tag).update(app_url).digest('hex')
 
-  // - ?v= pins the fetch to THIS build. the route is edge-cacheable (s-maxage=300), so an unpinned  - \\
-  // - URL lets a client fetch a pre-bump body minutes after .min_loader_version moved and persist   - \\
-  // - it under the new cache filename — a poisoned entry that never expires. the tag is stable per  - \\
-  // - build, so the edge still gets a hit rate; only the build boundary forces a fresh object.       - \\
+  // - ?v= partitions transport and executor caches at a build boundary. The route always resolves   - \\
+  // - this URL to the latest promoted body, even when a stale v value is supplied. It never selects   - \\
+  // - or revives a historical artifact.                                                               - \\
   const luaegisinit_url = __is_dev_bs
     ? app_url + '/scripts/v4/req/luaegisdev.luau?t=' + params.dev_token
     : app_url + '/scripts/v4/req/luaegisinit.luau?v=' + __template_hash.slice(0, 16)
 
   // - assemble final bootstrap lines - \\
-  // - cache layout: __lgcache8/bsloader/<template_hash>.lua  (folder, in executor workspace).         - \\
+  // - cache layout: __lgcache8/bsloader/<template_hash>.lua, with a flat-file fallback when the       - \\
+  // - executor exposes read/write APIs but no folder API.                                             - \\
   // - file API (readfile/writefile/makefolder/isfolder) is resolved robustly: rawget(_G) first, then  - \\
   // - fall back to the script env via getfenv — so executors that inject these through __index        - \\
   // - (MacSploit etc.) still resolve them instead of silently no-op'ing the cache.                     - \\
@@ -431,15 +443,16 @@ export function build_bootstrap(params: {
   // - template_hash = sha1(served-artifact tag + app_url) is the filename → any build-loader rewrite    - \\
   // - of the artifact this env serves auto-invalidates every executor's cached copy.                     - \\
   // - v2 bumps the cache-root so a NEW (_7sync) bootstrap never hits an OLD on-disk cached loader  - \\
-  // - that only reads `_bsdata0` (which would be nil → brick). off → unchanged __lgcache8.          - \\
+  // - that only reads `_bsdata0` (which would be nil → brick). Compiled generations are retained so - \\
+  // - concurrent old/new launches cannot delete one another's usable cache.                         - \\
   const __cache_root = __v2 ? '__lgcache9' : '__lgcache8'
   const __cache_sub  = 'bsloader'
 
   // - per-build random variable names - \\
   const _vsc = _rv(), _vbx = _rv(), _vty = _rv(), _vpc = _rv(), _vls = _rv()
   const _vrf = _rv(), _vwf = _rv(), _vmf = _rv(), _vif = _rv()
-  const _vlf = _rv(), _vdf = _rv(), _vp  = _rv()
   const _vcr = _rv(), _vcd = _rv(), _vcf = _rv()
+  const _vck = _rv(), _vco = _rv(), _vsh = _rv()
   const _venv = _rv(), _vR = _rv(), _vn = _rv(), _vv = _rv()
   const _vlgs = _rv(), _vfn = _rv(), _vfn2 = _rv(), _vr = _rv(), _vgm = _rv(), _vhg = _rv()
   const _vfnt = _rv(), _vstt = _rv()
@@ -476,9 +489,10 @@ export function build_bootstrap(params: {
     `local ${_vwf}=${_vR}(${_vsc}(${_cc('writefile')}))`,
     `local ${_vmf}=${_vR}(${_vsc}(${_cc('makefolder')}))`,
     `local ${_vif}=${_vR}(${_vsc}(${_cc('isfolder')}))`,
-    // listfiles+delfile — used to sweep stale cache so the bsloader folder holds only the freshest <hash>.lua
-    `local ${_vlf}=${_vR}(${_vsc}(${_cc('listfiles')}))`,
-    `local ${_vdf}=${_vR}(${_vsc}(${_cc('delfile')}))`,
+    // Native SHA-256 is required for disk-cache trust. Without it, fetch over authoritative HTTPS
+    // and execute in memory; never persist bytes that cannot be verified on the next launch.
+    `local ${_vsh}="${__artifact.sha256}"`,
+    `local ${_vck}=function(${_vv}) if #${_vsh}~=64 then return nil end;local seen=false;local function cmp(v) if ${_vty}(v)~=${_vstt} then return nil end;local n=string.lower(v):gsub("^sha256:",""):gsub("%s","");if #n==32 then local h={};for i=1,#n do h[i]=string.format("%02x",string.byte(n,i)) end;n=table.concat(h) end;if #n==64 and not n:find("[^0-9a-f]") then seen=true;return n==${_vsh} end;return nil end;local function run(f,...) if ${_vty}(f)~=${_vfnt} then return false end;local ok,r=${_vpc}(f,...);return ok and cmp(r)==true end;local function check(c) return ${_vty}(c)=="table" and ${_vty}(c.hash)==${_vfnt} and (run(c.hash,${_vv},"sha256") or run(c.hash,"sha256",${_vv}) or run(c.hash,c,${_vv},"sha256") or run(c.hash,c,"sha256",${_vv})) end;local cr,syn,crypto,direct;${_vpc}(function()syn=rawget(_G,"syn") or ${_venv}["syn"];cr=rawget(_G,"crypt") or ${_venv}["crypt"] or (${_vty}(syn)=="table" and syn.crypt);crypto=rawget(_G,"crypto") or ${_venv}["crypto"];direct=rawget(_G,"sha256") or ${_venv}["sha256"] end);if check(cr) or check(crypto) or run(direct,${_vv}) then return true end;return seen and false or nil end`,
     // XOR-decode URL at runtime
     `local ${_vmk}={${_url_mask.join(',')}}`,
     `local ${_veu}={${_url_enc.join(',')}}`,
@@ -487,14 +501,14 @@ export function build_bootstrap(params: {
     // cache path: __lgcache7/bsloader/<hash>.lua  (folder layout, char-encoded)
     `local ${_vcr}=${_vsc}(${_cc(__cache_root)})`,
     `local ${_vcd}=${_vcr}.."/"..${_vsc}(${_cc(__cache_sub)})`,
-    `local ${_vcf}=${_vcd}.."/".."${__template_hash}"..${_vsc}(${_cc('.lua')})`,
+    `local ${_vcf};if ${_vty}(${_vmf})==${_vfnt} then ${_vcf}=${_vcd}.."/".."${__template_hash}"..${_vsc}(${_cc('.lua')}) else ${_vcf}=${_vcr}.."_".."${__template_hash}"..${_vsc}(${_cc('.lua')}) end`,
     // more junk
     `local ${_jv[4]}=${_vty}(${_vcf})`,
     `local ${_jv[5]}=math.floor(0x0)`,
     // cache hit
     `local ${_vlgs}`,
     `if ${_vty}(${_vrf})==${_vfnt} then ${_vpc}(function()${_vlgs}=${_vrf}(${_vcf})end) end`,
-    `if ${_vlgs} and #${_vlgs}>0x7D0 then local ${_vfn};${_vpc}(function()${_vfn}=${_vls}(${_vlgs})end);if ${_vty}(${_vfn})==${_vfnt} then return ${_vfn}() end end`,
+    `if ${_vlgs} and #${_vlgs}>0x7D0 and #${_vlgs}<0x200000 and ${_vck}(${_vlgs})==true then local ${_vfn};${_vpc}(function()${_vfn}=${_vls}(${_vlgs})end);if ${_vty}(${_vfn})==${_vfnt} then return ${_vfn}() end end`,
     // folder creation: make __lgcache7 then __lgcache7/bsloader (parent first). if isfolder is absent
     // just makefolder unconditionally — pcall swallows "already exists".
     `if ${_vty}(${_vmf})==${_vfnt} then if ${_vty}(${_vif})==${_vfnt} then if not ${_vif}(${_vcr}) then ${_vpc}(${_vmf},${_vcr}) end;if not ${_vif}(${_vcd}) then ${_vpc}(${_vmf},${_vcd}) end else ${_vpc}(${_vmf},${_vcr});${_vpc}(${_vmf},${_vcd}) end end`,
@@ -505,9 +519,8 @@ export function build_bootstrap(params: {
     `local ${_vr}`,
     `${_vpc}(function()${_vr}=${_vhg}(${_vgm},${_vsc}(table.unpack(${_vdu})))end)`,
     `local ${_jv[8]}=${_vty}(${_vr})`,
-    // single-cache: before writing the new <hash>.lua, sweep every file in the bsloader folder so an old
-    // loader version's cache (different hash) is deleted — folder holds exactly one entry. pcall-guarded.
-    `if ${_vty}(${_vr})==${_vstt} and #${_vr}>0x7D0 then if ${_vty}(${_vwf})==${_vfnt} then if ${_vty}(${_vlf})==${_vfnt} and ${_vty}(${_vdf})==${_vfnt} then ${_vpc}(function()for _,${_vp} in ipairs(${_vlf}(${_vcd}))do ${_vpc}(${_vdf},${_vp})end end)end;${_vpc}(${_vwf},${_vcf},${_vr}) end;local ${_vfn2};${_vpc}(function()${_vfn2}=${_vls}(${_vr})end);if ${_vty}(${_vfn2})==${_vfnt} then return ${_vfn2}() end end`,
+    // Compile before promotion so a truncated fetch never replaces a usable workspace generation.
+    `if ${_vty}(${_vr})==${_vstt} and #${_vr}>0x7D0 and #${_vr}<0x200000 then local ${_vco}=${_vck}(${_vr});if ${_vco}==false then error(${_vsc}(${_cc('[ae] init integrity failed')})) end;local ${_vfn2};${_vpc}(function()${_vfn2}=${_vls}(${_vr})end);if ${_vty}(${_vfn2})==${_vfnt} then if ${_vco}==true and ${_vty}(${_vwf})==${_vfnt} then ${_vpc}(${_vwf},${_vcf},${_vr}) end;return ${_vfn2}() end end`,
     // error
     `error(${_vsc}(${_cc('[ae] init load failed')}))`,
   ]

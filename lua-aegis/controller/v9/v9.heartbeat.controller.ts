@@ -6,6 +6,7 @@ import * as session_store            from '@core/security/session_store'
 import * as sessions_dal             from '@core/database/dal/sessions'
 import * as outbound                 from '@core/database/dal/outbound_messages'
 import * as ws_registry              from '@core/realtime/ws_registry'
+import * as exec_log                 from '@core/cache/exec_log'
 import { derive_envelope_key }       from '@core/crypto/envelope'
 import * as v9                       from './_v9_envelope'
 import { __auth_uuid_re,
@@ -16,12 +17,19 @@ import * as env                      from '@/lib/env'
 // - want the nonce table to stay tiny. 90s gives 4-5x the heartbeat interval to absorb network jitter. - \\
 const __nonce_ttl_heartbeat_s = 90
 
+// - most game kicks recorded from one beat. the loader batches kicks since the last beat; this caps a - \\
+// - forged/looping client from writing an unbounded number in a single request.                       - \\
+const __max_kicks_per_beat = 10
+
 // !!! v9 HEARTBEAT BODY SHAPE !!! \\
 
 interface v9_heartbeat_body {
   // - loader still sends its hwid hash, but the server no longer checks it here. kept on the wire   - \\
   // - for back-compat; HWID is gated only at /v9/init (recoverable via reset), not on every beat.   - \\
   hwid : string
+  // - OPTIONAL: game kicks the SCRIPT issued (Player:Kick) since the last beat, batched onto this one. - \\
+  // - short keys keep the envelope small — p=placeId n=placeName m=message c=errorCode b='c'|'s'.       - \\
+  k   ?: Array<{ p?: number; n?: string; m?: string; c?: string; b?: string }>
 }
 
 /**
@@ -94,6 +102,27 @@ export async function handle_v9_heartbeat(req: NextRequest): Promise<NextRespons
     return parsed.response
   }
   const { ip_hash } = parsed
+
+  // - ingest game kicks piggybacked on this beat (the SCRIPT's own Player:Kick, not a Lua Aegis auth   - \\
+  // - kick). fire-and-forget + fully sanitised in record_game_kick, so a forged entry can never affect - \\
+  // - the beat. bounded per beat; place id falls back to the session's tracked place when absent.       - \\
+  if (__raw_session.script_id && __auth_uuid_re.test(__raw_session.script_id) && Array.isArray(parsed.body.k)) {
+    // - session place_id is stored as a string; accept either shape for the fallback. - \\
+    const __pm = __session_meta.place_id
+    const __place_fallback = typeof __pm === 'number'
+      ? __pm
+      : (typeof __pm === 'string' && /^\d+$/.test(__pm) ? Number(__pm) : null)
+    for (const __k of parsed.body.k.slice(0, __max_kicks_per_beat)) {
+      if (!__k || typeof __k !== 'object' || typeof __k.m !== 'string') continue
+      exec_log.record_game_kick(__raw_session.script_id, {
+        place_id  : typeof __k.p === 'number' ? __k.p : __place_fallback,
+        place_name: typeof __k.n === 'string' ? __k.n : '',
+        message   : __k.m,
+        error_code: typeof __k.c === 'string' ? __k.c : null,
+        kicked_by : __k.b === 'c' ? 'client' : 'server',
+      })
+    }
+  }
 
   // - heartbeat intentionally does NOT check HWID/IP binding. users run multi-instance + reset HWID,   - \\
   // - so drift here is normal, not tamper. session ownership is proven by envelope HMAC + nonce.       - \\

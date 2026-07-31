@@ -1,6 +1,7 @@
 import { get_supabase }                from '@core/database/supabase'
 import type { invite_attribution_row,
-              invite_qualify_result }  from '@/models/db'
+              invite_qualify_result,
+              invite_reverse_result }  from '@/models/db'
 
 // - invite_attributions DAL (migration 125). set-once per invited account; the atomic qualify RPC does - \\
 // - the payout. every function throws on a real DB error.                                               - \\
@@ -64,12 +65,51 @@ export async function invite_attribution_get(project_id: string, invitee_discord
  * @param {string} invitee_discord_id
  * @returns {Promise<invite_qualify_result>}
  */
-export async function invite_try_qualify(project_id: string, invitee_discord_id: string): Promise<invite_qualify_result> {
+export async function invite_try_qualify(
+  project_id        : string,
+  invitee_discord_id: string,
+  ip_prefix_hash   ?: string | null,
+  visitor_hash     ?: string | null,
+): Promise<invite_qualify_result> {
 
+  // - the four-argument RPC lets the cluster cap see the invitee's network. callers with no visitor  - \\
+  // - context (the bot's join-diff path) pass nothing and land on the back-compat delegate, which     - \\
+  // - forwards nulls — cluster counting then skips them rather than guessing.                         - \\
   const { data, error } = await get_supabase()
-    .rpc('invite_try_qualify', { p_project_id: project_id, p_invitee_discord_id: invitee_discord_id })
+    .rpc('invite_try_qualify', {
+      p_project_id        : project_id,
+      p_invitee_discord_id: invitee_discord_id,
+      p_ip_prefix_hash    : ip_prefix_hash ?? null,
+      p_visitor_hash      : visitor_hash   ?? null,
+    })
   if (error) throw error
   return (data as invite_qualify_result) ?? { qualified: false }
+
+}
+
+/**
+ * @description reverse a qualified attribution and claw the reward back. idempotent: a second call on
+ *   an already-reversed row is a no-op. never drives a wallet negative — an over-spent balance leaves
+ *   a clawback_deficit that the inviter's next earn absorbs.
+ * @param {string} project_id
+ * @param {string} invitee_discord_id
+ * @param {string} reason              short audit string stored on the attribution
+ * @returns {Promise<invite_reverse_result>}
+ */
+export async function invite_reverse_attribution(
+  project_id        : string,
+  invitee_discord_id: string,
+  reason            : string,
+): Promise<invite_reverse_result> {
+
+  const { data, error } = await get_supabase()
+    .rpc('invite_reverse_attribution', {
+      p_project_id        : project_id,
+      p_invitee_discord_id: invitee_discord_id,
+      p_reason            : reason,
+    })
+  if (error) throw error
+  return (data as invite_reverse_result) ?? { reversed: false }
 
 }
 

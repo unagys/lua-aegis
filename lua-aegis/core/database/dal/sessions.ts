@@ -865,6 +865,50 @@ export async function sessions_active_by_script(
 
 }
 
+// - one live run, as the Active Accounts table needs it: who is running, on which Roblox account, in - \\
+// - which executor, since when. metadata is the blob /v9/start writes (executor, uid, place_id...).   - \\
+export interface session_live_row {
+  session_id    : string
+  user_id       : string | null
+  bound_executor: string | null
+  created_at    : string
+  metadata      : Record<string, unknown> | null
+}
+
+export interface session_live_result {
+  rows : session_live_row[]
+  count: number
+}
+
+/**
+ * @description live (started, unexpired) sessions for one script, newest first, capped. this is the
+ *   ONLY source for "who is online right now" — a users-table read by last_seen would also list people
+ *   who stopped playing hours ago.
+ * @param {string} script_id
+ * @param {number} limit - hard row cap.
+ * @returns {Promise<session_live_result>} capped rows plus the exact total from the same query snapshot.
+ */
+export async function sessions_live_detail_by_script(script_id: string, limit: number): Promise<session_live_result> {
+
+  const __now = Math.floor(Date.now() / 1000)
+
+  const { data, count, error } = await get_supabase()
+    .from('sessions')
+    .select('session_id, user_id, bound_executor, created_at, metadata', { count: 'exact' })
+    .eq('script_id', script_id)
+    .eq('started',   true)
+    .gt('expires_at', __now)
+    .order('created_at', { ascending: false })
+    .limit(limit)
+
+  if (error) throw error
+  return {
+    rows : (data as session_live_row[] | null) ?? [],
+    count: count ?? 0,
+  }
+
+}
+
 /**
  * @description count of currently-active (started + non-expired) sessions for a user within one
  *   project. backs the project's `instance_limit` setting: if this count >= limit, reject the new

@@ -1,44 +1,361 @@
-/* - fonts: Cursor Gothic @font-face cuts + the global font-family token mapping. - */
+/* - fonts: SF Pro @font-face cuts + the global font-family token mapping. - */
 
-/* - Cursor Gothic (goth) — the app-wide brand font. served from the assets CDN host (not next/font's  - */
-/* - own hashed /_next/static/media output) so ad/privacy blockers can't kill it via the app hostname   - */
-/* - and Cloudflare edge-caches it near the user. paths are the deterministic UUID-encoded route from    - */
-/* - lib/public_asset_encoding.ts for public/assets/styles/fonts/goth*.woff2 — regenerate with that      - */
-/* - function if the source filenames ever change. four cuts: regular + bold across normal + italic,    - */
-/* - so font-bold / italic resolve to real glyphs instead of synthesized ones.                          - */
+/* - SF Pro — the app-wide brand font, self-hosted from /fonts/SF/web. those files are Latin-subset  - */
+/* - woff2 cuts (~50KB each) generated from the .otf/.ttf originals in the parent folder; the raw     - */
+/* - sources are ~6MB each and must never be referenced directly. regenerate with:                    - */
+/* - pyftsubset <src> --output-file=web/<name>.woff2 --flavor=woff2 --no-hinting --desubroutinize      - */
+/* - every cut in the folder is declared below, but a browser only downloads the ones a rendered      - */
+/* - element actually resolves to, so the unused weights cost nothing at runtime.                     - */
+
+/* - SF Pro Text — the UI face, bound to --font-sans. nine weights across upright + italic. - */
 @font-face {
-  font-family : 'Cursor Gothic';
-  src         : url('https://assets.luaegis.net/assets/d0dcb5fd-38c3-515e-a089-13fd809c7134/fonts/0e7d672b-b4df-5f4b-9260-c8db3bea289c.woff2') format('woff2');
-  font-weight : 100 500;
+  font-family : 'SF Pro';
+  src         : url('/fonts/SF/web/SF-Pro-Text-Ultralight.woff2') format('woff2');
+  font-weight : 100;
   font-style  : normal;
   font-display: swap;
 }
 @font-face {
-  font-family : 'Cursor Gothic';
-  src         : url('https://assets.luaegis.net/assets/d0dcb5fd-38c3-515e-a089-13fd809c7134/fonts/b804105f-1511-5cc2-83d6-4aa08adc9249.woff2') format('woff2');
-  font-weight : 100 500;
+  font-family : 'SF Pro';
+  src         : url('/fonts/SF/web/SF-Pro-Text-UltralightItalic.woff2') format('woff2');
+  font-weight : 100;
   font-style  : italic;
   font-display: swap;
 }
 @font-face {
-  font-family : 'Cursor Gothic';
-  src         : url('https://assets.luaegis.net/assets/d0dcb5fd-38c3-515e-a089-13fd809c7134/fonts/c282b502-4546-50fc-b396-d7618120541c.woff2') format('woff2');
-  font-weight : 600 900;
+  font-family : 'SF Pro';
+  src         : url('/fonts/SF/web/SF-Pro-Text-Thin.woff2') format('woff2');
+  font-weight : 200;
   font-style  : normal;
   font-display: swap;
 }
 @font-face {
-  font-family : 'Cursor Gothic';
-  src         : url('https://assets.luaegis.net/assets/d0dcb5fd-38c3-515e-a089-13fd809c7134/fonts/75c59382-9668-52e7-af7b-528a9d2eed36.woff2') format('woff2');
-  font-weight : 600 900;
+  font-family : 'SF Pro';
+  src         : url('/fonts/SF/web/SF-Pro-Text-ThinItalic.woff2') format('woff2');
+  font-weight : 200;
+  font-style  : italic;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro';
+  src         : url('/fonts/SF/web/SF-Pro-Text-Light.woff2') format('woff2');
+  font-weight : 300;
+  font-style  : normal;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro';
+  src         : url('/fonts/SF/web/SF-Pro-Text-LightItalic.woff2') format('woff2');
+  font-weight : 300;
+  font-style  : italic;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro';
+  src         : url('/fonts/SF/web/SF-Pro-Text-Regular.woff2') format('woff2');
+  font-weight : 400;
+  font-style  : normal;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro';
+  src         : url('/fonts/SF/web/SF-Pro-Text-RegularItalic.woff2') format('woff2');
+  font-weight : 400;
+  font-style  : italic;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro';
+  src         : url('/fonts/SF/web/SF-Pro-Text-Medium.woff2') format('woff2');
+  font-weight : 500;
+  font-style  : normal;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro';
+  src         : url('/fonts/SF/web/SF-Pro-Text-MediumItalic.woff2') format('woff2');
+  font-weight : 500;
+  font-style  : italic;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro';
+  src         : url('/fonts/SF/web/SF-Pro-Text-Semibold.woff2') format('woff2');
+  font-weight : 600;
+  font-style  : normal;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro';
+  src         : url('/fonts/SF/web/SF-Pro-Text-SemiboldItalic.woff2') format('woff2');
+  font-weight : 600;
+  font-style  : italic;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro';
+  src         : url('/fonts/SF/web/SF-Pro-Text-Bold.woff2') format('woff2');
+  font-weight : 700;
+  font-style  : normal;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro';
+  src         : url('/fonts/SF/web/SF-Pro-Text-BoldItalic.woff2') format('woff2');
+  font-weight : 700;
+  font-style  : italic;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro';
+  src         : url('/fonts/SF/web/SF-Pro-Text-Heavy.woff2') format('woff2');
+  font-weight : 800;
+  font-style  : normal;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro';
+  src         : url('/fonts/SF/web/SF-Pro-Text-HeavyItalic.woff2') format('woff2');
+  font-weight : 800;
+  font-style  : italic;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro';
+  src         : url('/fonts/SF/web/SF-Pro-Text-Black.woff2') format('woff2');
+  font-weight : 900;
+  font-style  : normal;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro';
+  src         : url('/fonts/SF/web/SF-Pro-Text-BlackItalic.woff2') format('woff2');
+  font-weight : 900;
   font-style  : italic;
   font-display: swap;
 }
 
-/* - --font-sans used to be injected by next/font/local's `variable` option. now that goth is a plain   - */
+/* - SF Pro Display — tighter spacing, meant for large type. kept under its own family name so it is - */
+/* - opted into explicitly via .font-display instead of silently replacing the UI face.              - */
+@font-face {
+  font-family : 'SF Pro Display';
+  src         : url('/fonts/SF/web/SF-Pro-Display-Ultralight.woff2') format('woff2');
+  font-weight : 100;
+  font-style  : normal;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro Display';
+  src         : url('/fonts/SF/web/SF-Pro-Display-UltralightItalic.woff2') format('woff2');
+  font-weight : 100;
+  font-style  : italic;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro Display';
+  src         : url('/fonts/SF/web/SF-Pro-Display-Thin.woff2') format('woff2');
+  font-weight : 200;
+  font-style  : normal;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro Display';
+  src         : url('/fonts/SF/web/SF-Pro-Display-ThinItalic.woff2') format('woff2');
+  font-weight : 200;
+  font-style  : italic;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro Display';
+  src         : url('/fonts/SF/web/SF-Pro-Display-Light.woff2') format('woff2');
+  font-weight : 300;
+  font-style  : normal;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro Display';
+  src         : url('/fonts/SF/web/SF-Pro-Display-LightItalic.woff2') format('woff2');
+  font-weight : 300;
+  font-style  : italic;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro Display';
+  src         : url('/fonts/SF/web/SF-Pro-Display-Regular.woff2') format('woff2');
+  font-weight : 400;
+  font-style  : normal;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro Display';
+  src         : url('/fonts/SF/web/SF-Pro-Display-RegularItalic.woff2') format('woff2');
+  font-weight : 400;
+  font-style  : italic;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro Display';
+  src         : url('/fonts/SF/web/SF-Pro-Display-Medium.woff2') format('woff2');
+  font-weight : 500;
+  font-style  : normal;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro Display';
+  src         : url('/fonts/SF/web/SF-Pro-Display-MediumItalic.woff2') format('woff2');
+  font-weight : 500;
+  font-style  : italic;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro Display';
+  src         : url('/fonts/SF/web/SF-Pro-Display-Semibold.woff2') format('woff2');
+  font-weight : 600;
+  font-style  : normal;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro Display';
+  src         : url('/fonts/SF/web/SF-Pro-Display-SemiboldItalic.woff2') format('woff2');
+  font-weight : 600;
+  font-style  : italic;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro Display';
+  src         : url('/fonts/SF/web/SF-Pro-Display-Bold.woff2') format('woff2');
+  font-weight : 700;
+  font-style  : normal;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro Display';
+  src         : url('/fonts/SF/web/SF-Pro-Display-BoldItalic.woff2') format('woff2');
+  font-weight : 700;
+  font-style  : italic;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro Display';
+  src         : url('/fonts/SF/web/SF-Pro-Display-Heavy.woff2') format('woff2');
+  font-weight : 800;
+  font-style  : normal;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro Display';
+  src         : url('/fonts/SF/web/SF-Pro-Display-HeavyItalic.woff2') format('woff2');
+  font-weight : 800;
+  font-style  : italic;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro Display';
+  src         : url('/fonts/SF/web/SF-Pro-Display-Black.woff2') format('woff2');
+  font-weight : 900;
+  font-style  : normal;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro Display';
+  src         : url('/fonts/SF/web/SF-Pro-Display-BlackItalic.woff2') format('woff2');
+  font-weight : 900;
+  font-style  : italic;
+  font-display: swap;
+}
+
+/* - SF Pro Rounded — decorative face, opted into via .font-rounded. Apple ships no italic cuts here, - */
+/* - so italic text in this family falls back to a synthesized slant.                                 - */
+@font-face {
+  font-family : 'SF Pro Rounded';
+  src         : url('/fonts/SF/web/SF-Pro-Rounded-Ultralight.woff2') format('woff2');
+  font-weight : 100;
+  font-style  : normal;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro Rounded';
+  src         : url('/fonts/SF/web/SF-Pro-Rounded-Thin.woff2') format('woff2');
+  font-weight : 200;
+  font-style  : normal;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro Rounded';
+  src         : url('/fonts/SF/web/SF-Pro-Rounded-Light.woff2') format('woff2');
+  font-weight : 300;
+  font-style  : normal;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro Rounded';
+  src         : url('/fonts/SF/web/SF-Pro-Rounded-Regular.woff2') format('woff2');
+  font-weight : 400;
+  font-style  : normal;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro Rounded';
+  src         : url('/fonts/SF/web/SF-Pro-Rounded-Medium.woff2') format('woff2');
+  font-weight : 500;
+  font-style  : normal;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro Rounded';
+  src         : url('/fonts/SF/web/SF-Pro-Rounded-Semibold.woff2') format('woff2');
+  font-weight : 600;
+  font-style  : normal;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro Rounded';
+  src         : url('/fonts/SF/web/SF-Pro-Rounded-Bold.woff2') format('woff2');
+  font-weight : 700;
+  font-style  : normal;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro Rounded';
+  src         : url('/fonts/SF/web/SF-Pro-Rounded-Heavy.woff2') format('woff2');
+  font-weight : 800;
+  font-style  : normal;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro Rounded';
+  src         : url('/fonts/SF/web/SF-Pro-Rounded-Black.woff2') format('woff2');
+  font-weight : 900;
+  font-style  : normal;
+  font-display: swap;
+}
+
+/* - SF Pro variable — one file covering wght 100-900 plus the wdth and opsz axes. it is 576KB, far  - */
+/* - heavier than a single static cut, so it stays behind .font-sf-variable for surfaces that animate - */
+/* - weight or width. reaching for it just to render one weight is a regression.                      - */
+@font-face {
+  font-family : 'SF Pro Variable';
+  src         : url('/fonts/SF/web/SF-Pro.woff2') format('woff2-variations');
+  font-weight : 100 900;
+  font-stretch: 30% 150%;
+  font-style  : normal;
+  font-display: swap;
+}
+@font-face {
+  font-family : 'SF Pro Variable';
+  src         : url('/fonts/SF/web/SF-Pro-Italic.woff2') format('woff2-variations');
+  font-weight : 100 900;
+  font-style  : italic;
+  font-display: swap;
+}
+
+/* - --font-sans used to be injected by next/font/local's `variable` option. now that SF Pro is a plain - */
 /* - @font-face, this is the single place that defines it — every layout inherits it via this file. - */
 :root {
-  --font-sans: 'Cursor Gothic';
+  --font-sans    : 'SF Pro';
+  --font-display : 'SF Pro Display';
+  --font-rounded : 'SF Pro Rounded';
+  --font-variable: 'SF Pro Variable';
 }
 
 @theme inline {
@@ -56,4 +373,16 @@
 /* - --font-mono token, so docs code blocks keep their existing font.                          - */
 .font-geist-mono {
   font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.font-display {
+  font-family: var(--font-display), var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+}
+
+.font-rounded {
+  font-family: var(--font-rounded), var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+}
+
+.font-sf-variable {
+  font-family: var(--font-variable), var(--font-sans), ui-sans-serif, system-ui, sans-serif;
 }

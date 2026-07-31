@@ -3,7 +3,7 @@
 // - shared auth-page shell: the ad-reward "painting + panel" split used by /login, /verify-email,       - \\
 // - /verified, /reset-password so every auth surface reads identically. pass the panel content as        - \\
 // - children; the painting hero (brand + headline + legal) is fixed. light-first + theme-aware (rdark:),  - \\
-// - Cursor Gothic. tokens are copied 1:1 from the login split.                                            - \\
+// - SF Pro. tokens are copied 1:1 from the login split.                                            - \\
 import Image                  from 'next/image'
 import { motion, AnimatePresence, useReducedMotion,
          type MotionProps }   from 'motion/react'
@@ -71,7 +71,7 @@ export function AuthShell({ children, headline, legal, painting }: { children: R
   return (
     <div
       className={`relative isolate h-dvh w-full overflow-hidden ${__page} ${__t_head}`}
-      style={{ '--font-sans': "'Cursor Gothic', ui-sans-serif, system-ui, sans-serif", fontSynthesis: 'none', letterSpacing: '-0.5px' } as React.CSSProperties}
+      style={{ '--font-sans': "'SF Pro', ui-sans-serif, system-ui, sans-serif", fontSynthesis: 'none', letterSpacing: '-0.5px' } as React.CSSProperties}
       suppressHydrationWarning
     >
       <div className="flex h-full w-full flex-col lg:flex-row-reverse">

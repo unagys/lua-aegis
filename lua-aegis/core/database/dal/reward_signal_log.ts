@@ -11,6 +11,61 @@ import type { reward_signal_log_row,
 
 export type { reward_signal_log_row, reward_signal_mode }
 
+export interface signal_probe_count {
+  probe_id: string
+  hits    : number
+}
+
+export interface signal_summary {
+  window_hours  : number
+  rows          : number      // - aggregate rows touched in the window (one per click) - \\
+  blocked       : number      // - of those, how many actually blocked (enforce, not shadow) - \\
+  probes        : signal_probe_count[]
+}
+
+/**
+ * @description per-probe trigger counts for one reward over a recent window. only triggered /
+ *   verbose rows are ever written, so this reads a naturally small slice; the cap keeps a runaway
+ *   reward from pulling an unbounded page into memory.
+ * @param {string} reward_id
+ * @param {number} window_hours  how far back to look
+ * @returns {Promise<signal_summary>}
+ */
+export async function signal_log_summary(reward_id: string, window_hours: number): Promise<signal_summary> {
+
+  const since_iso = new Date(Date.now() - Math.max(1, window_hours) * 3600_000).toISOString()
+  const { data, error } = await get_supabase()
+    .from('reward_signal_log')
+    .select('triggered_probes, blocked, shadow_mode')
+    .eq('reward_id', reward_id)
+    .gte('created_at', since_iso)
+    .limit(5000)
+
+  if (error) {
+    console.log('[ - REWARDS - ] signal_log summary failed', error.message)
+    return { window_hours, rows: 0, blocked: 0, probes: [] }
+  }
+
+  const rows    = (data ?? []) as { triggered_probes: string[] | null; blocked: boolean; shadow_mode: boolean }[]
+  const counts  = new Map<string, number>()
+  let   blocked = 0
+
+  for (const r of rows) {
+    if (r.blocked && !r.shadow_mode) blocked += 1
+    for (const p of r.triggered_probes ?? []) counts.set(p, (counts.get(p) ?? 0) + 1)
+  }
+
+  return {
+    window_hours,
+    rows   : rows.length,
+    blocked,
+    probes : [...counts.entries()]
+      .map(([probe_id, hits]) => ({ probe_id, hits }))
+      .sort((a, b) => b.hits - a.hits),
+  }
+
+}
+
 /**
  * @description insert-or-merge one aggregate signal-log row per click_token. fire-and-forget —
  *   errors logged but not thrown so signal logging never blocks the visitor flow.

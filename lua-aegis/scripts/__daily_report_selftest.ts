@@ -7,8 +7,8 @@ import * as path          from 'node:path'
 // - supabase, renders the PDF with the real python generator, and checks the TS -> python dataset       - \\
 // - contract by reading every key the generator actually asks for out of gen_daily_report.py.           - \\
 // -                                                                                                     - \\
-// - read only: it never writes to the database and never sends a discord DM (delivery lives in the       - \\
-// - route handler, not in the aggregation). run it with:                                                 - \\
+// - It never writes to PostgreSQL or sends a Discord DM. The tally check uses synthetic Redis keys and   - \\
+// - removes only those exact keys, so production execution is blocked below. Run it with:                 - \\
 // -   npx tsx --env-file=.env.local scripts/__daily_report_selftest.ts [YYYY-MM-DD] > /tmp/out.txt 2>&1  - \\
 
 const __pdf_min_bytes = 50_000
@@ -142,6 +142,10 @@ async function tally_round_trip(): Promise<void> {
  */
 async function main(): Promise<void> {
 
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('destructive Redis selftest blocked in production')
+  }
+
   // - imported lazily so the env file is applied before supabase / redis read process.env. - \\
   const __report = await import('../controller/cron/daily_report.controller')
   const __wib    = await import('../core/database/dal/loader_debug_daily')
@@ -216,15 +220,18 @@ async function main(): Promise<void> {
   const __dir  = await fs.mkdtemp(path.join(os.tmpdir(), 'aegis_selftest_'))
   const __json = path.join(__dir, 'data.json')
   const __pdf  = path.join(__dir, `lua-aegis_daily_report_${__day}.pdf`)
-  await fs.writeFile(__json, JSON.stringify(__data), 'utf8')
+  try {
+    await fs.writeFile(__json, JSON.stringify(__data), 'utf8')
 
-  const __render = await render(__json, __pdf, __dir)
-  check(__render.code === 0, 'python generator exited cleanly', `code ${__render.code} ${__render.output.trim()}`)
+    const __render = await render(__json, __pdf, __dir)
+    check(__render.code === 0, 'python generator exited cleanly', `code ${__render.code} ${__render.output.trim()}`)
 
-  const __stat = await fs.stat(__pdf).catch(() => null)
-  check(__stat != null && __stat.size > __pdf_min_bytes, 'pdf rendered at a plausible size',
-        __stat ? `${__stat.size} bytes` : 'missing')
-  console.log(`[ - SELFTEST - ] pdf at ${__pdf}`)
+    const __stat = await fs.stat(__pdf).catch(() => null)
+    check(__stat != null && __stat.size > __pdf_min_bytes, 'pdf rendered at a plausible size',
+          __stat ? `${__stat.size} bytes` : 'missing')
+  } finally {
+    await fs.rm(__dir, { recursive: true, force: true })
+  }
 
   console.log('[ - SELFTEST - ] uncapped daily counter round trip')
   await tally_round_trip()

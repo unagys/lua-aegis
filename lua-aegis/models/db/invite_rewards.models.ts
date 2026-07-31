@@ -49,6 +49,9 @@ export interface invite_reward_config_row {
   payout_enabled              : boolean
   min_payout_threshold        : number
   maturation_days             : number
+  // - farm caps (migration 131). 0 disables the cap. - \\
+  max_per_ip_prefix           : number
+  max_qualify_per_hour        : number
   payout_provider             : string
   created_at                  : string
   updated_at                  : string
@@ -121,6 +124,10 @@ export interface invite_qualify_result {
   qualified         : boolean
   reason           ?: string
   capped           ?: boolean
+  // - farm caps from migration 131. the attribution still qualifies (the invitee did nothing wrong) - \\
+  // - but pays nothing, so the caller must skip fulfilment and the reward DM.                        - \\
+  cluster_capped   ?: boolean
+  velocity_capped  ?: boolean
   budget_exhausted ?: boolean
   inviter_discord_id?: string
   invite_code      ?: string | null
@@ -133,6 +140,16 @@ export interface invite_qualify_result {
   guild_id         ?: string | null
   currency         ?: invite_reward_currency
   wallet_balance   ?: number
+}
+
+// - shape returned by invite_reverse_attribution (migration 131). - \\
+export interface invite_reverse_result {
+  reversed          : boolean
+  reason           ?: string
+  clawed_back      ?: number
+  deficit          ?: number
+  matured          ?: boolean
+  inviter_discord_id?: string
 }
 
 // - shape returned by invite_wallet_redeem (migration 126). free_key / discord_role fulfilled by caller. - \\

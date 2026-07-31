@@ -43,3 +43,4 @@ export * from './projects/project.webhooks_update'
 
 // !!! /invites (invite rewards attribution) !!! \\
 export * from './invites/invite.attribute'
+export * from './invites/invite.reverse'
