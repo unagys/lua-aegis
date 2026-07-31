@@ -95,6 +95,10 @@ const __is_sdk_path = (p: string): boolean =>
 const __redirect_paths = new Set(['/discord'])
 const __is_redirect_path = (p: string): boolean => __redirect_paths.has(p)
 
+// - Payment processors must reach storefront webhooks only through the API host. - \\
+const __is_store_webhook_path = (p: string): boolean =>
+  /^\/api\/v3\/store\/s\/[^/]+\/webhook\/[^/]+\/?$/.test(p)
+
 // - main subdomain (luaegis.net) gets everything not claimed by the others, plus a few system    - \\
 // - paths (cron, init_, health, schedule). dashboard + marketing pages live here.                - \\
 // - EXCEPTION: /api/v3/keys/check. the SDK home_base = app_url = luaegis.net is the FALLBACK for   - \\
@@ -104,7 +108,7 @@ const __is_redirect_path = (p: string): boolean => __redirect_paths.has(p)
 const __is_main_path = (p: string): boolean =>
   p === '/api/v3/keys/check' ||
   // - public storefront XHR + Discord OAuth callback are same-origin on the buyer-facing /store pages. - \\
-  p.startsWith('/api/v3/store/s/') ||
+  (p.startsWith('/api/v3/store/s/') && !__is_store_webhook_path(p)) ||
   p.startsWith('/api/v3/store/claim/') ||
   // - public end-user invite-rewards XHR + Discord OAuth callback are same-origin on the apex /invite pages. - \\
   p.startsWith('/api/v3/invites/') ||
