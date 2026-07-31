@@ -98,3 +98,25 @@ export const __BODY_TRAILER_MIN_LOADER_VERSION: number = (() => {
     return Number.MAX_SAFE_INTEGER
   }
 })()
+
+export interface loader_contract_snapshot {
+  min_loader_version              : number
+  format2_min_loader_version      : number
+  weave_min_loader_version        : number
+  body_trailer_min_loader_version : number
+}
+
+/**
+ * @description return the loader compatibility gates enforced by this running auth node.
+ * @returns {loader_contract_snapshot}
+ */
+export function loader_contract(): loader_contract_snapshot {
+
+  return {
+    min_loader_version              : read_min_loader_version(),
+    format2_min_loader_version      : __FORMAT2_MIN_LOADER_VERSION,
+    weave_min_loader_version        : __WEAVE_MIN_LOADER_VERSION,
+    body_trailer_min_loader_version : __BODY_TRAILER_MIN_LOADER_VERSION,
+  }
+
+}
