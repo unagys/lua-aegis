@@ -11,7 +11,6 @@ import * as activity_dal              from '@core/database/dal/activity'
 import * as users_dal                 from '@core/database/dal/users'
 import * as projects_dal              from '@core/database/dal/projects'
 import { retry_read }                 from '@core/database/retry_read'
-import { clamp_int4 }                 from '@/lib/int4'
 import { send_ffa_exec_webhook,
          send_exec_log_webhook }      from '@core/webhooks/discord_exec_webhook'
 import { derive_cdn_key,
@@ -21,8 +20,9 @@ import { _derive_cdn_marker }         from '@core/loader/wrap_script'
 import { rekey_core, weave_field, is_cache_enabled, loader_delivery_block } from './_v9_rekey'
 import { claim_start_payload }        from './_v9_precompute'
 import { __BODY_TRAILER_MIN_LOADER_VERSION }  from '@core/loader/loader_version'
+import { ws_upgrade_enabled }        from '@core/realtime/ws_capability'
 import * as v9                        from './_v9_envelope'
-import { check_rate_limit, rl_key_ip } from '@core/security/rateLimit'
+import { check_rate_limit, rl_key_ip, rl_key_credential } from '@core/security/rateLimit'
 import { __auth_uuid_re,
          __auth_active_session_ttl_s } from '@/lib/constants'
 import * as env                       from '@/lib/env'
@@ -74,10 +74,6 @@ function __seal_start(
 
 }
 
-function __start_rate_limit_enabled(): boolean {
-  return process.env.LUA_AEGIS_START_RATE_LIMIT === '1'
-}
-
 /**
  * @description format-2 rollout guard. a re-keyed body can only be decoded by a loader new enough to run
  *   the per-session re-key path. if the session's loader (loader_version stashed at /init) is older than
@@ -115,8 +111,9 @@ const __nonce_ttl_start_s = 5 * 60
 // - /start velocity guard: format-2 makes a live /start mandatory to obtain a runnable re-keyed body, - \\
 // - so cap per-IP farming of reblobs here (mirror /pl). window/max looser than /pl since a legit exec - \\
 // - hits /start once. in-memory bucket is fine on pm2 fork-single.                                     - \\
-const __START_RATE_WINDOW_MS = 60_000
-const __START_RATE_MAX_IP    = 30
+const __START_RATE_WINDOW_MS   = 60_000
+const __START_RATE_MAX_IP      = 30
+const __START_RATE_MAX_SESSION = 5
 const __NO_CACHE_HEADERS = {
   'Cache-Control'                : 'no-store, private',
   'CDN-Cache-Control'            : 'no-store',
@@ -133,24 +130,7 @@ interface v9_start_body {
   sd : number             // - bsdata seed                                                              - \\
   va : number             // - verifier_a = parseInt(md5(secret+sd)[0..8], 16)                          - \\
   vb : number             // - verifier_b = parseInt(md5(secret+sd)[8..16], 16)                         - \\
-  h ?: string             // - PINNED-HWID: canonical __hwid (64-hex) the loader stored at /init from   - \\
-                          // - TutorialState. when present + valid, /start commits THIS as the device    - \\
-                          // - binding instead of re-hashing the (drifting) live header — keeps the bind  - \\
-                          // - stable across sessions so /init's pin check doesn't false-mismatch later.   - \\
-}
-
-// - validate session_info.uid as a plausible Roblox UserId (positive integer, no leading zero, <=15   - \\
-// - digits). session_info is AK1-only (outside the envelope HMAC/nonce) so uid is attacker-controllable; - \\
-// - rejecting junk keeps the lifetime users.roblox_uids registry from being poisoned with garbage. a    - \\
-// - present-but-malformed uid falls through to the SAME tamper handling as a stripped uid (kick when    - \\
-// - the cap is configured). RESIDUAL: valid-but-fake numbers still register — fully closing that needs  - \\
-// - a check-without-commit RPC or a /start rate limit (follow-up, not in this change).                  - \\
-function __valid_roblox_uid(raw: unknown): string {
-
-  if (raw == null) return ''
-  const __s = String(raw)
-  return /^[1-9]\d{0,14}$/.test(__s) ? __s : ''
-
+  h ?: string             // - deprecated compatibility field; ignored for authentication              - \\
 }
 
 /**
@@ -181,30 +161,36 @@ export async function handle_v9_auth_start(
   const __sec      = env.session_secret()
   const __ip_hash  = await hash.hash_ip(ip, __sec)
 
-  // - hwid_device = hash of the LIVE header (pin ignored) — the real device id used for BAN writes so   - \\
-  // - a ban is recorded against the device, not an attacker-chosen body.h pin, and so it matches what   - \\
-  // - /v9/init's ban gate checks. '?' sentinel when no header. binding/commit below use the pin path.   - \\
+  // - the allowlisted live executor fingerprint is the only HWID authority. - \\
   const __start_fp     = middleware.get_executor_fingerprint(req)
-  const hwid_device    = await hash.hash_hwid(__start_fp?.fingerprint ?? '?', __sec)
 
   // - schema gates BEFORE any DB hit - \\
   const __opts_pre: v9.v9_parse_opts = { endpoint: 'v9.start', scope: 'start', envelope_key: '', nonce_ttl_s: 0, rate_hdrs: hdrs, extra: { session_id } }
   if (!t)                                 return v9.v9_unauthorized('schema',           __opts_pre, __ip_hash, { missing: 't' })
   if (!__auth_uuid_re.test(session_id))   return v9.v9_unauthorized('schema',           __opts_pre, __ip_hash, { reason: 'session_id_format' })
+  if (!__start_fp)                        return v9.v9_unauthorized('hwid_mismatch',     __opts_pre, __ip_hash, { reason: 'no_fingerprint_header' })
+  const hwid_device = await hash.hash_hwid(__start_fp.fingerprint, __sec)
 
-  // - optional per-IP velocity guard BEFORE the DB hit. default OFF: Roblox/NAT false positives were   - \\
-  // - the reason loader-path rate limits were removed. enable only if ops accepts that tradeoff.        - \\
-  if (__start_rate_limit_enabled()) {
-    const __rl_start = check_rate_limit(rl_key_ip('v9.start', ip), __START_RATE_WINDOW_MS, __START_RATE_MAX_IP)
-    if (!__rl_start.allowed) {
-      audit.audit_auth_failure({ reason: 'rate_limit_key', endpoint: 'v9.start', ip_hash: __ip_hash, metadata: { stage: 'rate_limit' } })
-      exec_log.record_loader_error({ endpoint: 'v9.start', reason: 'rate_limit', ip_hash: __ip_hash, detail: 'per-IP velocity guard (429)' })
-      return new NextResponse('! rate_limit', { status: 429, headers: { ...__NO_CACHE_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' } })
-    }
+  // - mandatory per-IP velocity guard before the DB and crypto work. - \\
+  const __rl_start = check_rate_limit(rl_key_ip('v9.start', ip), __START_RATE_WINDOW_MS, __START_RATE_MAX_IP)
+  if (!__rl_start.allowed) {
+    audit.audit_auth_failure({ reason: 'rate_limit_key', endpoint: 'v9.start', ip_hash: __ip_hash, metadata: { stage: 'rate_limit' } })
+    exec_log.record_loader_error({ endpoint: 'v9.start', reason: 'rate_limit', ip_hash: __ip_hash, detail: 'per-IP velocity guard (429)' })
+    return new NextResponse('! rate_limit', { status: 429, headers: { ...__NO_CACHE_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' } })
   }
 
   const session = await session_store.session_get(session_id)
   if (!session) return v9.v9_unauthorized('session_not_found', __opts_pre, __ip_hash, { session_id })
+
+  const __rl_session = check_rate_limit(
+    rl_key_credential('v9.start', session_id),
+    __START_RATE_WINDOW_MS,
+    __START_RATE_MAX_SESSION,
+  )
+  if (!__rl_session.allowed) {
+    audit.audit_auth_failure({ reason: 'rate_limit_key', endpoint: 'v9.start', ip_hash: __ip_hash, metadata: { stage: 'rate_limit_session', session_id } })
+    return v9.v9_rate_limited(hdrs)
+  }
 
   // - cross-protocol guard: refuse v8 rows. legacy v8-issued sessions don't carry envelope_key   - \\
   // - material and would fall apart at the envelope-HMAC check below anyway, but failing fast    - \\
@@ -212,6 +198,9 @@ export async function handle_v9_auth_start(
   // - that simply came from the wrong protocol.                                                   - \\
   if (session.protocol_version === 'v8') {
     return v9.v9_unauthorized('session_not_found', __opts_pre, __ip_hash, { session_id, reason: 'wrong_protocol' })
+  }
+  if (session.started) {
+    return v9.v9_unauthorized('session_not_found', __opts_pre, __ip_hash, { session_id, reason: 'already_started' })
   }
 
   // - derive the per-session envelope key from session_id (deterministic; loader has the same key  - \\
@@ -238,11 +227,22 @@ export async function handle_v9_auth_start(
   }
   const { body, ip_hash } = parsed
 
+  if (session.hwid !== hwid_device) {
+    return v9.v9_user_kick('hwid_mismatch', opts, ip_hash,
+      'HWID Mismatch, this key is bound to a different device.',
+      { session_id, reason: 'start_hwid_mismatch', prev_hwid_hash: session.hwid, new_hwid_hash: hwid_device })
+  }
+
   // !!! FFA SHORTCUT !!! \\
   if (session.key_label === 'ffa') {
 
     // - Reject an incompatible delivery contract before activation or any other persistent mutation. - \\
     const __script_ffa = await projects_dal.script_by_id(session.script_uuid).catch(() => null)
+    if (!__script_ffa || __script_ffa.status !== 'active') {
+      return v9.v9_user_kick('key_invalid', opts, ip_hash,
+        'Script Disabled',
+        { session_id, script_uuid: session.script_uuid, reason: 'script_inactive' })
+    }
     const __g_ffa = __format2_loader_guard(
       __script_ffa?.obf_format ?? 1,
       __script_ffa?.obf_weave ?? false,
@@ -281,7 +281,7 @@ export async function handle_v9_auth_start(
     // - H3: FFA cdn_key rotates with the build tag so a captured key dies on re-upload. legacy blobs - \\
     // - (obf_build null) fall back to the original static formula and keep decrypting.                 - \\
     const ffa_cdn_key   = derive_ffa_cdn_key(updated_ffa.script_uuid, __bs_secret, __script_ffa?.obf_build ?? null)
-    const __ws_token_ff = randomBytes(24).toString('base64url')
+    const __ws_token_ff = ws_upgrade_enabled() ? randomBytes(24).toString('base64url') : null
 
     // - C1: per-session re-key for format-2 FFA scripts. null for format-1 → loader uses cdn_key path. - \\
     const __reblob_ffa  = await rekey_core(__script_ffa, session_id, updated_ffa.hwid, __bs_secret)
@@ -347,7 +347,8 @@ export async function handle_v9_auth_start(
     const __ffa_marker = _derive_cdn_marker(ffa_cdn_key, updated_ffa.script_uuid, __bs_secret)
     // - s = re-keyed body (format-2 only). loader decrypts it with the rk it recomputes locally; for  - \\
     // - format-1 it's absent and the loader uses the cdn_key path. NEVER logged.                       - \\
-    const __body_ffa: Record<string, unknown> = { k: ffa_cdn_key, w: __ws_token_ff, m: __ffa_marker }
+    const __body_ffa: Record<string, unknown> = { k: ffa_cdn_key, m: __ffa_marker }
+    if (__ws_token_ff) __body_ffa.w = __ws_token_ff
     if (__reblob_ffa) __body_ffa.s = __reblob_ffa
     // - g = per-session weave key W (woven scripts only). loader decrypts with the rk it recomputes. - \\
     const __g_weave_ffa = weave_field(__script_ffa, session_id, updated_ffa.hwid, __bs_secret)
@@ -366,17 +367,7 @@ export async function handle_v9_auth_start(
 
   // !!! WHITELISTED PATH !!! \\
 
-  // - HWID at /start — PINNED-HWID resolution (mirrors /v9/init). priority:                          - \\
-  // -   1. body.h pin (canonical 64-hex __hwid the loader stored at /init from TutorialState) — the    - \\
-  // -      STABLE device id; using it keeps the binding identical across sessions so /init's pin check  - \\
-  // -      never false-mismatches even when the executor drifts the live header (Delta) or omits it.    - \\
-  // -   2. live header hash — first-ever run before a pin exists.                                       - \\
-  // -   3. session.hwid — header absent too (Potassium intermittent); reuse the /init-bound value so    - \\
-  // -      we never false-kick. anti-sharing is enforced by instance_limit + IP-gate, not this commit.  - \\
-  const __pin_start = (typeof body.h === 'string' && /^[0-9a-f]{64}$/.test(body.h)) ? body.h : null
-  const fp = __start_fp   // - reuse the fingerprint already read at the top (avoids a second header parse) - \\
-  const client_hwid = __pin_start
-    ?? (fp ? await hash.hash_hwid(fp.fingerprint, __sec) : session.hwid)
+  const client_hwid = hwid_device
 
   // - bsdata verifier check (proves the bootstrap was server-rendered with our secret). mismatch = - \\
   // - forged bootstrap → tamper type 2 → auto-ban.                                                  - \\
@@ -388,10 +379,7 @@ export async function handle_v9_auth_start(
     return v9.v9_tamper_kick({ type_code: 2, opts, ip_hash, project_id: session.project_id ?? '', ban_duration_s: null, user_id: session.user_id ?? null, hwid_hash: hwid_device, roblox_username: __uname_v2, meta: { sd: body.sd, session_id } })
   }
 
-  // - decrypt session info (executor / uid / device / region / place_id) BEFORE session_start so we - \\
-  // - can run rbx_account_limit pre-flight without leaving an orphan started-but-rejected session.   - \\
-  // - session.key is identical to the post-start updated.key (session_start only flips started flag + - \\
-  // - bumps TTL); the AK1 decrypt depends only on the user_key value, not on start state.            - \\
+  // - session info is client telemetry only. it never participates in authorization decisions. - \\
   let session_info: Record<string, unknown> | null = null
   if (i) {
     const raw_si = ak1.ak1_decrypt(i, session.key)
@@ -401,6 +389,11 @@ export async function handle_v9_auth_start(
   // - Delivery compatibility is side-effect free. A stale regional node may reject here, allowing - \\
   // - sealed-origin confirmation without activating, binding, auditing, or counting the session twice. - \\
   const __script = await projects_dal.script_by_id(session.script_uuid).catch(() => null)
+  if (!__script || __script.status !== 'active') {
+    return v9.v9_user_kick('key_invalid', opts, ip_hash,
+      'Script Disabled',
+      { session_id, script_uuid: session.script_uuid, reason: 'script_inactive' })
+  }
   const __g_wl = __format2_loader_guard(
     __script?.obf_format ?? 1,
     __script?.obf_weave ?? false,
@@ -410,41 +403,6 @@ export async function handle_v9_auth_start(
     session_id,
   )
   if (__g_wl) return __g_wl
-
-  // - rbx_account_limit pre-flight. lifetime distinct-Roblox-uid registry on users.roblox_uids is    - \\
-  // - what we cap against; new uids only count when they would push the array past the project's     - \\
-  // - limit, so re-using an already-registered uid never trips this.                                  - \\
-  if (session.user_id && session.project_id) {
-    const __rbx_uid_pf = __valid_roblox_uid(session_info?.uid)
-    if (__rbx_uid_pf) {
-      // - atomic check-AND-register (TOCTOU-safe): the RPC row-locks the user, appends the uid only   - \\
-      // - when not-already-present AND under the cap, returns the resulting count (or -1 = over cap).  - \\
-      // - replaces the old read-then-write which let concurrent /start calls exceed the cap by N.      - \\
-      // - registering here (pre session_start) is harmless — the registry is lifetime-distinct uids.   - \\
-      const __settings_pf = await projects_dal.project_settings_by_id(session.project_id).catch(() => null)
-      // - clamp to int4: a misconfigured "unlimited" stored as a huge number (e.g. 1e15) would overflow - \\
-      // - user_try_track_roblox_uid's integer p_limit and spam PG "out of range" on every execution.     - \\
-      const __limit       = clamp_int4(__settings_pf?.rbx_account_limit ?? 0)
-      const __new_count   = await users_dal.user_try_track_roblox_uid(session.user_id, __rbx_uid_pf, __limit)
-      if (__new_count < 0) {
-        return v9.v9_user_kick('key_invalid', opts, ip_hash,
-          `Roblox account limit reached (${__limit}). This key is already linked to the maximum number of Roblox accounts.`,
-          { session_id, reason: 'rbx_account_limit', limit: __limit })
-      }
-    } else if (session_info != null) {
-      // - DAL-AUTHZ-3: the loader SENT session_info but uid is stripped/null — a tamper to dodge the   - \\
-      // - per-account cap (a no-uid request can't be counted, so without this it silently bypasses).  - \\
-      // - FP-safe: only enforced when the cap is actually configured (finite, >0). old loaders that   - \\
-      // - send NO session_info at all (session_info == null) hit neither branch → never kicked.        - \\
-      const __settings_nf = await projects_dal.project_settings_by_id(session.project_id).catch(() => null)
-      const __limit_nf    = __settings_nf?.rbx_account_limit ?? Infinity
-      if (__limit_nf !== Infinity && __limit_nf > 0) {
-        return v9.v9_user_kick('key_invalid', opts, ip_hash,
-          'Session identity incomplete — please re-run the script.',
-          { session_id, reason: 'rbx_uid_missing' })
-      }
-    }
-  }
 
   const updated = await session_store.session_start(session_id, __auth_active_session_ttl_s)
   if (!updated) return v9.v9_unauthorized('session_expired', opts, ip_hash, { session_id })
@@ -491,15 +449,12 @@ export async function handle_v9_auth_start(
     ? derive_ffa_cdn_key(updated.script_uuid, __bs_secret, __script?.obf_build ?? null)
     : derive_cdn_key(body.sd >>> 0, body.va >>> 0, body.vb >>> 0, __bs_secret)
 
-  // - O5: ws_token is just random bytes (no dependency), so generate it up front and let the metadata - \\
-  // - write that carries it run IN PARALLEL with the re-key. - \\
-  const __ws_token = randomBytes(24).toString('base64url')
+  // - only advertise a WebSocket token when this process owns the upgrade handler. - \\
+  const __ws_token = ws_upgrade_enabled() ? randomBytes(24).toString('base64url') : null
 
-  // - C1 re-key (format-2 → re-keyed blob; format-1 → null, loader uses cdn_key path) and the critical - \\
-  // - ws_token metadata write are mutually independent → run together so /start pays max(rekey, write)  - \\
-  // - instead of summing them. ws_token MUST land before the response returns — it's inside this AWAITED - \\
-  // - Promise.all, so that guarantee holds. metadata .catch keeps it non-fatal (WS upgrade just won't    - \\
-  // - authenticate) without rejecting the whole batch.                                                   - \\
+  // - C1 re-key (format-2 → re-keyed blob; format-1 → null, loader uses cdn_key path) and the session - \\
+  // - metadata write are mutually independent, so run them together. when enabled, the WebSocket token - \\
+  // - lands before this response returns; metadata failure remains non-fatal for loader delivery.       - \\
   // - claim the payload /init primed for this exact (session, hwid). a miss (different hwid, expired,   - \\
   // - node restart, replay) returns null and we compute inline exactly as before — the cache key carries - \\
   // - the hwid that rk was derived from, so a wrongly-keyed body can never be served from here. - \\
@@ -516,13 +471,6 @@ export async function handle_v9_auth_start(
       ws_token: __ws_token,
     }).catch(() => { /* non-fatal — WS upgrade just won't authenticate */ }),
   ])
-
-  if (updated.user_id) {
-    // - lifetime distinct-Roblox-account registry. survives sessions/activity retention so the - \\
-    // - dashboard's total_roblox_accounts doesn't regress when older rows get purged.            - \\
-    const __rbx_uid = __valid_roblox_uid(session_info?.uid)
-    if (__rbx_uid) void users_dal.user_track_roblox_uid(updated.user_id, __rbx_uid)
-  }
 
   // - execution metrics are a stats write, NOT part of auth. a DB blip here must never turn a - \\
   // - valid execution into a kick — record best-effort and continue serving the script.       - \\
@@ -597,7 +545,8 @@ export async function handle_v9_auth_start(
   const __wl_marker = _derive_cdn_marker(cdn_key, updated.script_uuid, __bs_secret)
   // - s = re-keyed body (format-2 only); absent for format-1. NEVER logged. - \\
   const __reblob_wl = __reblob_computed_wl
-  const __body_wl: Record<string, unknown> = { k: cdn_key, w: __ws_token, m: __wl_marker }
+  const __body_wl: Record<string, unknown> = { k: cdn_key, m: __wl_marker }
+  if (__ws_token) __body_wl.w = __ws_token
   if (__reblob_wl) __body_wl.s = __reblob_wl
   // - g = per-session weave key W (woven scripts only). loader decrypts with the rk it recomputes. - \\
   // - same primed-or-inline rule as the reblob above; both were derived from the same rk. - \\

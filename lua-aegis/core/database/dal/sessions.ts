@@ -111,7 +111,7 @@ export async function session_get(session_id: string): Promise<session_row | nul
 }
 
 /**
- * @description mark started, set executions=1, extend TTL
+ * @description atomically claim an unstarted session, set executions=1, and extend TTL
  * @param {string} session_id
  * @param {number} extend_s
  * @returns {Promise<session_row | null>}
@@ -130,6 +130,7 @@ export async function session_start(
     .from('sessions')
     .update({ started: true, executions: 1, expires_at: __expires_at })
     .eq('session_id', session_id)
+    .eq('started', false)
     .gt('expires_at', __now)
     .select()
     .maybeSingle()

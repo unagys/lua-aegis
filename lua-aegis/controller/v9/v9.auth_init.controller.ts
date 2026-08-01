@@ -178,14 +178,8 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
     ? (body.r as string).toUpperCase()
     : await resolve_country(req)
 
-  // - HWID resolution — PINNED-HWID (device pin). the executor `<name>-fingerprint` header is the     - \\
-  // - device id, but it's UNSTABLE on some executors (Delta emits a different value every session;    - \\
-  // - Potassium intermittently omits it) → re-hashing the live header every time false-kicked the     - \\
-  // - SAME device (data: one user hit total_resets=11360). FIX: the loader pins the server's canonical - \\
-  // - __hwid (= hash of the FIRST header) into TutorialState and replays it as body.h. when a valid    - \\
-  // - pin arrives we use it DIRECTLY (already a 64-hex hash, same shape the heartbeat compares) so the  - \\
-  // - binding stays stable across sessions. the hard kick below is UNCHANGED — a genuinely different    - \\
-  // - device sends a different pin (or none) → mismatch → kick still fires. lock intact, drift gone.    - \\
+  // - the allowlisted executor fingerprint header is the only HWID authority. body.h remains accepted - \\
+  // - on the wire for old loaders but is never used for authentication because it is replayable.       - \\
   const __sec      = env.session_secret()
   const __exec_fp  = middleware.get_executor_fingerprint(req)
   if (__exec_fp) {
@@ -199,28 +193,13 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
       __exec_ctx.unregistered_header = __unknown_fp
     }
   }
-  // - accept body.h ONLY when it's the canonical sha256-hex shape (what the loader stored from a prior - \\
-  // - __hwid). anything else is ignored so a malformed pin can't poison the binding.                   - \\
-  const __pin      = (typeof body.h === 'string' && /^[0-9a-f]{64}$/.test(body.h)) ? body.h : null
-  if (!__pin && !__exec_fp) {
-    // - no pin AND no header: nothing to identify the device with. kick (legacy wording) so the loader  - \\
-    // - access_denied path renders it. once the loader pins __hwid this only hits true first-runs that  - \\
-    // - also lack a header — rare, and a re-exec (header present) self-heals.                            - \\
+  if (!__exec_fp) {
     return v9.v9_user_kick('hwid_mismatch', opts, ip_hash,
       'HWID Mismatch, this key is bound to a different device.',
       { script_uuid, reason: 'no_fingerprint_header' })
   }
-  // - TWO HWID VALUES, two roles (see PINNED-HWID security note):                                       - \\
-  // -   hwid        = pin-or-header — STABLE identity for BINDING (drift-tolerant, what /init's bind    - \\
-  // -                 check + the stored fingerprint use). body.h pin is attacker-controllable, which   - \\
-  // -                 is FINE for binding (we WANT the device to pick a stable id for itself).          - \\
-  // -   hwid_device = header ALWAYS (pin ignored) — used for the BAN gate + ban writes. a banned user   - \\
-  // -                 must not slip the blacklist just by sending a different body.h, and a ban must be  - \\
-  // -                 written against the real device id (header), not an attacker-chosen pin. spoofing  - \\
-  // -                 the header is still possible but happens at the executor layer (as before the pin  - \\
-  // -                 feature) — no regression. '?' sentinel when no header (pre-existing behaviour).    - \\
-  const hwid        = __pin ?? await hash.hash_hwid(__exec_fp!.fingerprint, __sec)
-  const hwid_device = await hash.hash_hwid(__exec_fp?.fingerprint ?? '?', __sec)
+  const hwid        = await hash.hash_hwid(__exec_fp.fingerprint, __sec)
+  const hwid_device = hwid
 
   // - exec-log: identity resolved — fill the context so every failure/success below logs richly. - \\
   __exec_ctx.hwid_hash      = hwid
@@ -230,6 +209,11 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
 
   const script_row = await projects_dal.script_by_id(script_uuid).catch(() => null)
   __exec_ctx.script_name = script_row?.name
+  if (!script_row || script_row.status !== 'active') {
+    return v9.v9_user_kick('key_invalid', opts, ip_hash,
+      'Script Disabled',
+      { script_uuid, reason: 'script_inactive' })
+  }
 
   // !!! LOADER-REPORTED KICK (kr) — telemetry only, never bans !!! \\
   // - the loader fires a fire-and-forget report for EVERY kick it raises locally (invalid_key,         - \\
@@ -263,8 +247,6 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
   // - + remaining-time so legitimate users (e.g. someone who got hit by a false positive) know what - \\
   // - happened instead of staring at a generic message and re-trying forever.                        - \\
   if (script_row?.project_id) {
-    // - ban gate checks hwid_device (header, NOT the attacker-controllable pin) so a banned user can't - \\
-    // - bypass the blacklist by sending a fresh body.h. - \\
     const __ban_row = await banned_hwid_check(script_row.project_id, hwid_device).catch(() => null)
     if (__ban_row) {
       const __reason_text = __ban_row.ban_reason ?? 'Tampering detected'
@@ -458,8 +440,8 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
         console.log('[ - V9_INIT - ] hwid_mismatch debug:', JSON.stringify({
           bound_hwid : key_row.hwid,
           probe_hwid : hwid,
-          raw_source : __pin ? 'pin:body.h' : (__exec_fp ? `header:${__exec_fp.header_name}` : 'none'),
-          raw_value  : __pin ?? __exec_fp?.fingerprint ?? null,
+          raw_source : `header:${__exec_fp.header_name}`,
+          raw_value  : __exec_fp.fingerprint,
           key_id     : key_row.id,
         }))
       }

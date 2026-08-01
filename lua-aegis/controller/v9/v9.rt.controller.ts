@@ -4,6 +4,7 @@ import * as hash                      from '@core/crypto/hash'
 import * as audit                     from '@core/logger/audit'
 import * as session_store             from '@core/security/session_store'
 import * as sessions_dal              from '@core/database/dal/sessions'
+import * as projects_dal              from '@core/database/dal/projects'
 import { derive_envelope_key }        from '@core/crypto/envelope'
 import { mint_resume_token }          from '@core/security/resume_token'
 import { check_rate_limit, rl_key_ip, rl_key_credential } from '@core/security/rateLimit'
@@ -27,7 +28,7 @@ const __RT_RATE_MAX_SID   = 10
 const __nonce_ttl_rt_s = 5 * 60
 
 interface v9_rt_body {
-  h ?: string             // - canonical __hwid pin (64-hex); proves the mint is from the bound device - \\
+  h ?: string             // - deprecated compatibility field; ignored for authentication              - \\
 }
 
 /**
@@ -83,17 +84,24 @@ export async function handle_v9_rt(req: NextRequest): Promise<NextResponse> {
   // - a forged sig here is NOT escalated to a ban: this is a benign mint endpoint, fail closed (401).    - \\
   const parsed = await v9.parse_v9_request<v9_rt_body>(req, session.key, t, opts)
   if (!parsed.ok) return parsed.response
-  const { body, ip_hash } = parsed
+  const { ip_hash } = parsed
 
-  // - re-check the live device against the session binding so a mint can only come from the bound       - \\
-  // - machine. pin-or-header HWID resolution mirrors /start. 'ip_changed' is benign (roaming).           - \\
-  const __pin = (typeof body.h === 'string' && /^[0-9a-f]{64}$/.test(body.h)) ? body.h : null
-  const fp    = middleware.get_executor_fingerprint(req)
-  const client_hwid = __pin ?? (fp ? await hash.hash_hwid(fp.fingerprint, __sec) : session.hwid)
+  // - re-check the live allowlisted executor fingerprint against the session binding. - \\
+  const fp = middleware.get_executor_fingerprint(req)
+  if (!fp) return v9.v9_unauthorized('hwid_mismatch', opts, ip_hash, { session_id, reason: 'no_fingerprint_header' })
+  const client_hwid = await hash.hash_hwid(fp.fingerprint, __sec)
 
   if (session.project_id) {
     const __bind = await sessions_dal.session_check_binding(session_id, session.project_id, { ip_hash, hwid_hash: client_hwid }).catch(() => 'not_found' as const)
     if (__bind === 'mismatch') return v9.v9_unauthorized('binding_mismatch', opts, ip_hash, { session_id, reason: 'rt_hwid_mismatch' })
+    if (__bind === 'unbound' || __bind === 'not_found') return v9.v9_unauthorized('binding_unbound', opts, ip_hash, { session_id })
+  }
+
+  const __script = await projects_dal.script_by_id(session.script_uuid).catch(() => null)
+  if (!__script || __script.status !== 'active') {
+    return v9.v9_user_kick('key_invalid', opts, ip_hash,
+      'Script Disabled',
+      { session_id, script_uuid: session.script_uuid, reason: 'script_inactive' })
   }
 
   const rt = await mint_resume_token(session_id)

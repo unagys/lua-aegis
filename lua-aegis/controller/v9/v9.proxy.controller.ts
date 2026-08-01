@@ -3,6 +3,7 @@ import * as middleware               from '@core/security/requestGuard'
 import * as hash                     from '@core/crypto/hash'
 import * as exec_log                 from '@core/cache/exec_log'
 import * as sessions_dal             from '@core/database/dal/sessions'
+import * as projects_dal             from '@core/database/dal/projects'
 import { check_rate_limit,
          rate_limit_headers,
          rl_key_ip }                 from '@core/security/rateLimit'
@@ -285,6 +286,15 @@ export async function handle_v9_proxy(req: NextRequest): Promise<NextResponse> {
     return parsed.response
   }
   const { body, ip_hash } = parsed
+
+  const __script = __raw_session.script_id
+    ? await projects_dal.script_by_id(__raw_session.script_id).catch(() => null)
+    : null
+  if (!__script || __script.status !== 'active') {
+    return v9.v9_user_kick('key_invalid', opts, ip_hash,
+      'Script Disabled',
+      { session_id, script_uuid: __raw_session.script_id ?? undefined, reason: 'script_inactive' })
+  }
 
   // - per-session rate gate (after auth so it can't be tripped by unauthenticated noise). - \\
   const __rl_sess = check_rate_limit(`v9.proxy:sess:${session_id}`, __PROXY_RATE_WINDOW_MS, __PROXY_RATE_MAX_SESS)

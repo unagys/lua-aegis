@@ -73,11 +73,26 @@ export async function handle_loader_serve(
     return new NextResponse('-- invalid_id\n', { status: 400, headers: hdrs })
   }
 
-  // - cache fast-path: skip the DB read + build_bootstrap CPU work when we already have a fresh     - \\
-  // - bootstrap for this script_id. the browser gate above always runs, so browsers never hit cache.  - \\
-  // - DEV LOADER routing flag: an operator dev snippet hits this with ?dev=1&t=<token>. it must NOT use - \\
-  // - the shared bootstrap cache (per-token, low-volume, and caching it would pollute what normal users  - \\
-  // - get). resolved below, after the script row is fetched.                                              - \\
+  // - fetch the authoritative script state before node inspection or cache work. - \\
+  let script_row: Awaited<ReturnType<typeof projects_dal.script_by_id>>
+  try {
+    script_row = await projects_dal.script_by_id(script_id)
+  } catch {
+    return new NextResponse('-- internal\n', { status: 500, headers: hdrs })
+  }
+
+  if (!script_row) {
+    return new NextResponse('-- not_found\n', { status: 404, headers: hdrs })
+  }
+  if (script_row.status !== 'active') {
+    return new NextResponse('-- script_inactive\n', {
+      status : 403,
+      headers: { ...hdrs, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+    })
+  }
+
+  // - resolve routing and cache keys only after the authoritative status gate. a cached bootstrap    - \\
+  // - must stop working immediately after an operator disables its script.                            - \\
   const __want_dev  = req.nextUrl.searchParams.get('dev') === '1' && !!req.nextUrl.searchParams.get('t')
   const __country   = (req.headers.get('cf-ipcountry') ?? 'XX').toUpperCase()
   const __nodes     = await inspect_auth_nodes(env.auth_nodes, env.auth_nodes_drained)
@@ -85,6 +100,7 @@ export async function handle_loader_serve(
   const __node_key  = `${__nodes.contract_id}|${__geo_nodes.join(',')}|${__nodes.unavailable.join(',')}`
   const __cache_key = `${script_id}|${__country}`
 
+  // - cache fast-path is safe only after the authoritative active-state check above. - \\
   const __now_ms = Date.now()
   const __cached = __want_dev ? undefined : __bootstrap_cache.get(__cache_key)
   if (__cached && __cached.node_key === __node_key && __now_ms < __cached.expires_at) {
@@ -96,18 +112,6 @@ export async function handle_loader_serve(
         'Cache-Control': 'no-store',
       },
     })
-  }
-
-  // - fetch script row - \\
-  let script_row: Awaited<ReturnType<typeof projects_dal.script_by_id>>
-  try {
-    script_row = await projects_dal.script_by_id(script_id)
-  } catch {
-    return new NextResponse('-- internal\n', { status: 500, headers: hdrs })
-  }
-
-  if (!script_row) {
-    return new NextResponse('-- not_found\n', { status: 404, headers: hdrs })
   }
 
   // - shared bootstrap params. PR-2: app_url = loader_url (loader.luaegis.net in prod) so              - \\

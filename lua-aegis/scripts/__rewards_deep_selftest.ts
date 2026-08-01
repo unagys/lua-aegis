@@ -234,13 +234,19 @@ async function main(): Promise<void> {
   check('a normal cross-site provider redirect passes', o_cross.tier1 === false && o_cross.tier2 === false, JSON.stringify(o_cross))
 
   const o_none = evaluate_origin({ sfs: 'none', referer: '', ...shrtfly })
-  check('a pasted callback url still blocks', o_none.tier1 === true, JSON.stringify(o_none))
+  check('a ShrtFly new-context completion is not mistaken for a pasted callback', o_none.tier1 === false, JSON.stringify(o_none))
+
+  const o_none_other = evaluate_origin({ sfs: 'none', referer: '', provider: 'Lockr.so', is_trust_redirect: true })
+  check('another trust provider still blocks a pasted callback url', o_none_other.tier1 === true, JSON.stringify(o_none_other))
 
   const o_inpage = evaluate_origin({ sfs: 'same-origin', referer: 'https://luaegis.net/ad-reward/x', ...shrtfly })
   check('an in-page jump straight to the callback still blocks', o_inpage.tier1 === true, JSON.stringify(o_inpage))
 
   const o_unlocker = evaluate_origin({ sfs: 'cross-site', referer: 'https://izen.lol/', ...shrtfly })
   check('an unlocker referer still blocks', o_unlocker.tier1 === true && o_unlocker.is_bypass === true, JSON.stringify(o_unlocker))
+
+  const o_unlocker_none = evaluate_origin({ sfs: 'none', referer: 'https://izen.lol/', ...shrtfly })
+  check('an unlocker referer blocks ShrtFly even in a new context', o_unlocker_none.tier1 === true && o_unlocker_none.is_bypass === true, JSON.stringify(o_unlocker_none))
 
   const o_verified = evaluate_origin({ sfs: 'same-origin', referer: '', provider: 'Linkvertise', is_trust_redirect: false })
   check('a verified provider is not judged on navigation shape', o_verified.tier1 === false, JSON.stringify(o_verified))

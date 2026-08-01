@@ -430,7 +430,7 @@ test('migration 132 is additive and declares every column the DAL writes', async
 
 // !!! LOADER TELEMETRY CONTRACT !!! \\
 
-test('the loader samples FPS in two windows and stops when it will not beacon', async () => {
+test('the loader samples FPS in two windows and queues telemetry for an existing heartbeat', async () => {
   const loader = await source('core/loader/loader.template.lua')
 
   // - pre window closes at handoff; eligible sessions continue into the post window. - \\
@@ -444,6 +444,16 @@ test('the loader samples FPS in two windows and stops when it will not beacon', 
   // - load_s must be stamped before the bounded wait, or the wait lands inside the measurement. - \\
   const send = loader.slice(loader.indexOf('lua_aegis.__dbg_send = function'))
   assert.ok(send.indexOf('local __load_s = tick()') < send.indexOf('__wait(0.1)'))
+  // - the post-handoff collector may only queue a snapshot; it must not start a standalone native POST. - \\
+  const collector = send.slice(0, send.indexOf('lua_aegis.http.request_timed = function'))
+  assert.match(collector, /__d\.pending = \{/)
+  assert.doesNotMatch(collector, /lua_aegis\.http_request\(\{|\/api\/v9\/dbg/)
+  // - both heartbeat transports consume the same pending snapshot without another network loop. - \\
+  assert.match(loader, /type\s*=\s*'debug'/)
+  assert.match(loader, /d\s*=\s*__debug_snapshot/)
+  assert.match(loader, /snapshot delivered through WebSocket heartbeat/)
+  assert.match(loader, /snapshot delivered through HTTP heartbeat/)
+  assert.doesNotMatch(loader, /collectgarbage\s*,\s*'collect'/)
 })
 
 test('the dbg endpoint persists the perf split it used to drop', async () => {

@@ -95,9 +95,11 @@ export async function handle_v9_script_serve(
     return v9.v9_unauthorized('schema', opts, ip_hash, { reason: 'hwid_format' })
   }
 
-  // - script delivery is fail-closed on HWID mismatch. heartbeat stays audit-only for executor drift. - \\
+  // - script delivery requires the live allowlisted executor fingerprint. body.hwid is compatibility - \\
+  // - telemetry only and cannot satisfy the binding check.                                            - \\
   const __exec_fp  = middleware.get_executor_fingerprint(req)
-  const probe_hwid = __exec_fp ? await hash.hash_hwid(__exec_fp.fingerprint, __sec) : body.hwid
+  if (!__exec_fp) return v9.v9_unauthorized('hwid_mismatch', opts, ip_hash, { session_id, reason: 'no_fingerprint_header' })
+  const probe_hwid = await hash.hash_hwid(__exec_fp.fingerprint, __sec)
 
   // - O7: binding check (the security gate) + script row read are independent — fire together so serve - \\
   // - pays one RTT instead of two. binding is EVALUATED FIRST below, so every reject path returns       - \\

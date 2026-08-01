@@ -60,6 +60,12 @@ interface fixture {
   borrowed  : boolean
 }
 
+interface loader_session_result {
+  session_id : string
+  session_key: string
+  headers    : Record<string, string>
+}
+
 /**
  * @description random alphanumeric key of the length the auth gate expects (32).
  * @returns {string}
@@ -141,7 +147,7 @@ async function provision(): Promise<fixture> {
   if (e_proj || !proj) throw new Error(`project insert failed: ${e_proj?.message}`)
 
   const { data: scr, error: e_scr } = await sb.from('scripts')
-    .insert({ project_id: proj.id, name: 'E2E Loader Script', heartbeat: true }).select('id').single()
+    .insert({ project_id: proj.id, name: 'E2E Loader Script', status: 'active', heartbeat: true }).select('id').single()
   if (e_scr || !scr) throw new Error(`script insert failed: ${e_scr?.message}`)
 
   const __key = make_key()
@@ -186,9 +192,9 @@ async function teardown(fx: fixture): Promise<void> {
 /**
  * @description run the v9 handshake and report one game kick over the heartbeat, exactly as the loader does.
  * @param {fixture} fx
- * @returns {Promise<string>} - the session id the kick was reported on
+ * @returns {Promise<loader_session_result>} - session material needed for lifecycle checks
  */
-async function run_loader_session(fx: fixture): Promise<string> {
+async function run_loader_session(fx: fixture): Promise<loader_session_result> {
 
   const __fp          = randomBytes(24).toString('hex')
   const __headers     = { [__fp_header]: __fp }
@@ -234,6 +240,10 @@ async function run_loader_session(fx: fixture): Promise<string> {
   open(__start_txt, __session_key, fx.user_key)
   console.log('[ - LOADER_E2E - ] start ok · session active')
 
+  const __replay_res = await fetch(__start_url, { headers: __headers })
+  if (__replay_res.status === 200) throw new Error('/v9/auth/start accepted a second activation')
+  console.log(`[ - LOADER_E2E - ] repeated start rejected · status=${__replay_res.status}`)
+
   // - step 3: /v9/heartbeat carrying the kick report — byte-identical to what kick_report sends. - \\
   const __beat_body = {
     hwid: randomBytes(32).toString('hex'),
@@ -250,7 +260,69 @@ async function run_loader_session(fx: fixture): Promise<string> {
   open(__beat_txt, __session_key, fx.user_key)
   console.log('[ - LOADER_E2E - ] heartbeat ok · 3 kicks reported')
 
-  return __session_id
+  return { session_id: __session_id, session_key: __session_key, headers: __headers }
+
+}
+
+/**
+ * @description populate the bootstrap cache, disable the script through its authenticated API, and
+ *   prove cached bootstrap, fresh init, and an existing heartbeat all fail closed.
+ * @param {fixture} fx
+ * @param {loader_session_result} session
+ * @returns {Promise<void>}
+ */
+async function assert_disabled_enforcement(fx: fixture, session: loader_session_result): Promise<void> {
+
+  if (fx.borrowed) {
+    console.log('[ - LOADER_E2E - ] borrowed owner: skipping authenticated disable assertion')
+    return
+  }
+
+  const __loader_url = `${__base_url}/scripts/v4/loaders/${fx.script_id}.lua`
+  const __before     = await fetch(__loader_url)
+  if (__before.status !== 200) throw new Error(`active loader precondition failed: ${__before.status}`)
+
+  const __login = await fetch(`${__base_url}/api/v3/auth/sign-in`, {
+    method : 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body   : JSON.stringify({ email: __email, password: __password }),
+  })
+  if (__login.status !== 200) throw new Error(`disable sign-in failed: ${__login.status}`)
+
+  const __cookies = __login.headers.getSetCookie().map(c => c.split(';')[0]).join('; ')
+  const __csrf    = __login.headers.get('x-csrf-token') ?? ''
+  if (!__cookies || !__csrf) throw new Error('disable sign-in returned incomplete auth material')
+
+  const __patch = await fetch(`${__base_url}/api/v3/projects/${fx.project_id}/scripts/${fx.script_id}`, {
+    method : 'PATCH',
+    headers: { cookie: __cookies, 'content-type': 'application/json', 'x-csrf-token': __csrf },
+    body   : JSON.stringify({ status: 'inactive' }),
+  })
+  if (__patch.status !== 200) throw new Error(`disable patch failed: ${__patch.status} ${(await __patch.text()).slice(0, 120)}`)
+
+  const __cached_loader = await fetch(__loader_url)
+  if (__cached_loader.status !== 403) throw new Error(`disabled cached loader returned ${__cached_loader.status}`)
+
+  const __init_env_key = createHmac('sha256', __bs_secret).update('bsdata-master-v1').digest('hex')
+  const __init_body = {
+    p : `${fx.script_id}|${__place_id}`,
+    v : '100',
+    lv: Math.floor(Date.now() / 1000),
+  }
+  const __init_url = `${__base_url}/api/v9/auth/init?t=${encodeURIComponent(seal(__init_body, __init_env_key, fx.user_key))}&k=${fx.user_key}`
+  const __init_res = await fetch(__init_url, { headers: session.headers })
+  if (__init_res.status !== 403 || !(await __init_res.text()).includes('Script Disabled')) {
+    throw new Error(`disabled init did not return Script Disabled (${__init_res.status})`)
+  }
+
+  const __beat_body = { hwid: randomBytes(32).toString('hex') }
+  const __beat_url  = `${__base_url}/api/v9/heartbeat?session_id=${session.session_id}&t=${encodeURIComponent(seal(__beat_body, session.session_key, fx.user_key))}`
+  const __beat_res  = await fetch(__beat_url, { headers: session.headers })
+  if (__beat_res.status !== 403 || !(await __beat_res.text()).includes('Script Disabled')) {
+    throw new Error(`disabled heartbeat did not return Script Disabled (${__beat_res.status})`)
+  }
+
+  console.log('[ - LOADER_E2E - ] disabled script blocked cached loader, fresh init, and live heartbeat')
 
 }
 
@@ -298,7 +370,7 @@ async function main(): Promise<void> {
 
   try {
     __fx = await provision()
-    await run_loader_session(__fx)
+    const __session = await run_loader_session(__fx)
 
     // - the beat records fire-and-forget; give redis a moment before reading back. - \\
     await new Promise(r => setTimeout(r, 600))
@@ -332,6 +404,8 @@ async function main(): Promise<void> {
     const __client = __kicks.rows.find(r => r.kicked_by === 'client')
     if (!__client)                          throw new Error('client-origin kick missing from the leaderboard')
     if (typeof __top.place_icon !== 'string') throw new Error('place icon field missing')
+
+    await assert_disabled_enforcement(__fx, __session)
 
     console.log(`[ - LOADER_E2E - ] place icon resolved: ${String(__top.place_icon || '(empty — thumbnail api unreachable)').slice(0, 72)}`)
     console.log('[ - LOADER_E2E - ] all checks passed')

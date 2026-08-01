@@ -4,10 +4,13 @@ import * as hash                     from '@core/crypto/hash'
 import * as audit                    from '@core/logger/audit'
 import * as session_store            from '@core/security/session_store'
 import * as sessions_dal             from '@core/database/dal/sessions'
+import * as projects_dal             from '@core/database/dal/projects'
 import * as outbound                 from '@core/database/dal/outbound_messages'
 import * as ws_registry              from '@core/realtime/ws_registry'
 import * as exec_log                 from '@core/cache/exec_log'
 import { derive_envelope_key }       from '@core/crypto/envelope'
+import { record_v9_debug_snapshot,
+         type v9_debug_snapshot }    from './v9.dbg.controller'
 import * as v9                       from './_v9_envelope'
 import { __auth_uuid_re,
          __hb_extend_s }              from '@/lib/constants'
@@ -30,6 +33,7 @@ interface v9_heartbeat_body {
   // - OPTIONAL: game kicks the SCRIPT issued (Player:Kick) since the last beat, batched onto this one. - \\
   // - short keys keep the envelope small — p=placeId n=placeName m=message c=errorCode b='c'|'s'.       - \\
   k   ?: Array<{ p?: number; n?: string; m?: string; c?: string; b?: string }>
+  d   ?: v9_debug_snapshot
 }
 
 /**
@@ -103,9 +107,24 @@ export async function handle_v9_heartbeat(req: NextRequest): Promise<NextRespons
   }
   const { ip_hash } = parsed
 
+  const __script = __raw_session.script_id
+    ? await projects_dal.script_by_id(__raw_session.script_id).catch(() => null)
+    : null
+  if (!__script || __script.status !== 'active') {
+    return v9.v9_user_kick('key_invalid', opts, ip_hash,
+      'Script Disabled',
+      { session_id, script_uuid: __raw_session.script_id ?? undefined, reason: 'script_inactive' })
+  }
+
   // - ingest game kicks piggybacked on this beat (the SCRIPT's own Player:Kick, not a Lua Aegis auth   - \\
   // - kick). fire-and-forget + fully sanitised in record_game_kick, so a forged entry can never affect - \\
   // - the beat. bounded per beat; place id falls back to the session's tracked place when absent.       - \\
+  // - daily debug is already authenticated by this heartbeat. persist it off the response path so - \
+  // - diagnostics cannot delay liveness or create a separate executor network operation.            - \
+  if (parsed.body.d && typeof parsed.body.d === 'object') {
+    void record_v9_debug_snapshot(session_id, __raw_session, parsed.body.d).catch(() => {})
+  }
+
   if (__raw_session.script_id && __auth_uuid_re.test(__raw_session.script_id) && Array.isArray(parsed.body.k)) {
     // - session place_id is stored as a string; accept either shape for the fallback. - \\
     const __pm = __session_meta.place_id

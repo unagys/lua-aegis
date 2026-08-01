@@ -150,7 +150,11 @@ export function evaluate_origin(input: {
   const is_bypass   = ref_host !== '' && __host_matches(ref_host, __bypass_referer_hosts)
   const sfs_absent  = sfs === ''
   const in_page_nav = trust && (sfs === 'same-origin' || sfs === 'same-site')
-  const strict_sfs  = trust && sfs_absent && process.env.REWARDS_ORIGIN_REQUIRE_SFS === '1'
+  const strict_sfs  = trust && sfs_absent
+  // - ShrtFly can open the completed destination as a user-activated new context, which browsers - \\
+  // - report as Sec-Fetch-Site:none. the dispatch nonce + dwell/IP/UA checks remain the completion - \\
+  // - evidence; a known unlocker Referer still blocks independently below.                           - \\
+  const shrtfly_new_context = trust && input.provider === 'Shrtfly' && sfs === 'none'
 
   const __allow_raw = __provider_referer_allow[input.provider]
   const __allow     = Array.isArray(__allow_raw) ? __allow_raw : null
@@ -161,7 +165,7 @@ export function evaluate_origin(input: {
                       && !__host_matches(ref_host, __allow)
 
   return {
-    tier1: sfs === 'none' || in_page_nav || is_bypass || strict_sfs,
+    tier1: (sfs === 'none' && !shrtfly_new_context) || in_page_nav || is_bypass || strict_sfs,
     tier2: ref_unknown && process.env.REWARDS_PROVIDER_REFERER_ENFORCE === '1',
     is_bypass,
     sfs_absent,
@@ -280,26 +284,23 @@ export async function evaluate_signals(input: {
   // - actively reports a webdriver / userscript, or when it is bound to a different network prefix or - \\
   // - browser class than the callback.                                                                 - \\
   // -                                                                                                   - \\
-  // - a MISSING record is NOT a block by default. the POST to /a is a best-effort beacon on the way out  - \\
-  // - to the provider: mobile in-app webviews, aggressive content blockers and flaky networks all drop   - \\
-  // - it without the visitor doing anything wrong, and a dropped beacon would then brand every one of    - \\
-  // - them a bypasser. positive evidence blocks; absent evidence only logs. set REWARDS_ATTEST=strict    - \\
-  // - to also fail closed on a missing record, REWARDS_ATTEST=off to skip the probe entirely.            - \\
+  // - verified providers may keep the configured fail-open posture because their provider proof is the - \\
+  // - authorization boundary. trust-only checkpoints have no independent completion proof, so disabled, - \\
+  // - unavailable, or missing attestation must fail closed.                                             - \\
   {
     let triggered = false
     let raw: Record<string, unknown> = {}
 
     if (!attest_enabled()) {
-      raw = { reason: 'disabled' }
+      triggered = is_trust_redirect === true
+      raw       = { reason: 'disabled', posture: triggered ? 'fail_closed' : 'disabled' }
     } else {
       const rec = await attest_peek(click.click_token, checkpoint.position)
       if (rec === 'unavailable') {
-        // - our own store being down is never the visitor's fault. sv-step-issued still fails closed on - \\
-        // - trust-only checkpoints for the same outage, so the funnel is not left unguarded.             - \\
-        triggered = attest_strict() && is_trust_redirect === true
+        triggered = is_trust_redirect === true || attest_strict()
         raw       = { reason: 'store_unavailable', posture: triggered ? 'fail_closed' : 'fail_open' }
       } else if (rec === null) {
-        triggered = attest_strict()
+        triggered = is_trust_redirect === true || attest_strict()
         raw       = { reason: 'no_attestation', posture: triggered ? 'fail_closed' : 'fail_open' }
       } else {
         const ip_ok = rec.ip_prefix_hash === '' || request_ip_prefix_hash == null || rec.ip_prefix_hash === request_ip_prefix_hash

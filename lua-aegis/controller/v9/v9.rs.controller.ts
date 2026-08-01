@@ -13,6 +13,7 @@ import { derive_envelope_key,
 import { _derive_cdn_marker }         from '@core/loader/wrap_script'
 import { rekey_core, weave_field, is_cache_enabled, loader_delivery_block } from './_v9_rekey'
 import { consume_resume_token }       from '@core/security/resume_token'
+import { ws_upgrade_enabled }        from '@core/realtime/ws_capability'
 import { check_rate_limit, rl_key_ip, rl_key_credential } from '@core/security/rateLimit'
 import { __auth_active_session_ttl_s } from '@/lib/constants'
 import * as env                       from '@/lib/env'
@@ -54,7 +55,7 @@ interface v9_rs_body {
   sd : number             // - bsdata seed (this run's freshly-rendered bootstrap)                       - \\
   va : number             // - verifier_a                                                                - \\
   vb : number             // - verifier_b                                                                - \\
-  h ?: string             // - canonical __hwid pin (64-hex), measured on the rejoining device           - \\
+  h ?: string             // - deprecated compatibility field; ignored for authentication                - \\
   tr?: boolean            // - client supports a raw authenticated reblob trailer                         - \\
 }
 
@@ -134,12 +135,10 @@ export async function handle_v9_rs(req: NextRequest): Promise<NextResponse> {
   const expected_b = (parseInt(md5_hex.slice(8, 16), 16)) >>> 0
   if (expected_a !== (body.va >>> 0) || expected_b !== (body.vb >>> 0)) return __fallback(hdrs)
 
-  // - resolve the live device HWID (pin-or-header, mirrors /start) and check it against the binding the  - \\
-  // - original /start committed. MISMATCH = the resume token is being used from a different machine →     - \\
-  // - kick with an opaque `! Undefined` (no reason leaked). 'ip_changed' is benign roaming → accept.      - \\
-  const __pin = (typeof body.h === 'string' && /^[0-9a-f]{64}$/.test(body.h)) ? body.h : null
-  const fp    = middleware.get_executor_fingerprint(req)
-  const client_hwid = __pin ?? (fp ? await hash.hash_hwid(fp.fingerprint, __sec) : session.hwid)
+  // - resume requires the live allowlisted executor fingerprint. the replayable body.h pin is ignored. - \\
+  const fp = middleware.get_executor_fingerprint(req)
+  if (!fp) return __fallback(hdrs)
+  const client_hwid = await hash.hash_hwid(fp.fingerprint, __sec)
 
   if (session.project_id) {
     const __bind = await sessions_dal.session_check_binding(session_id, session.project_id, { ip_hash, hwid_hash: client_hwid }).catch(() => 'not_found' as const)
@@ -150,11 +149,16 @@ export async function handle_v9_rs(req: NextRequest): Promise<NextResponse> {
     if (__bind === 'unbound' || __bind === 'not_found') return __fallback(hdrs)
   }
 
-  // - extend the SAME session's TTL — NOT session_start (that flips started/executions). no counter bump. - \\
+  const __script = await projects_dal.script_by_id(session.script_uuid).catch(() => null)
+  if (!__script || __script.status !== 'active') {
+    return v9.v9_user_kick('key_invalid', __opts, ip_hash,
+      'Script Disabled',
+      { session_id, script_uuid: session.script_uuid, reason: 'script_inactive' })
+  }
+
+  // - extend the same active session after its script and binding have both passed. - \\
   const updated = await session_store.session_refresh(session_id, __auth_active_session_ttl_s, true)
   if (!updated) return __fallback(hdrs)
-
-  const __script = await projects_dal.script_by_id(updated.script_uuid).catch(() => null)
 
   // - loader-version delivery gate (mirror /start, shared via loader_delivery_block → no drift): a    - \\
   // - stale loader resuming into a re-keyed / WOVEN script would get an undecodable reblob or a broken - \\
@@ -176,13 +180,13 @@ export async function handle_v9_rs(req: NextRequest): Promise<NextResponse> {
 
   const __reblob   = await rekey_core(__script, session_id, updated.hwid, __bs_secret)
   const __weave_g  = weave_field(__script, session_id, updated.hwid, __bs_secret)
-  const __ws_token = randomBytes(24).toString('base64url')
+  const __ws_token = ws_upgrade_enabled() ? randomBytes(24).toString('base64url') : null
   const __marker   = _derive_cdn_marker(cdn_key, updated.script_uuid, __bs_secret)
   // - ek: the per-session envelope key, so the resumed loader can sign its heartbeats. derived (not a    - \\
   // - secret beyond the session) — delivered inside the AK1+envelope sealed body, never on the queue.    - \\
   const __ek = derive_envelope_key(__bs_secret, session_id, 'session')
 
-  // - refresh ws_token (the old socket died with the pre-teleport VM). critical write — await it. - \\
+  // - refresh the token when this runtime owns WebSocket upgrades; otherwise clear or omit it. - \\
   try {
     await session_store.session_set_metadata(session_id, updated.project_id, { ws_token: __ws_token })
   } catch { /* non-fatal — loader falls back to HTTP heartbeat */ }
@@ -195,7 +199,8 @@ export async function handle_v9_rs(req: NextRequest): Promise<NextResponse> {
     metadata : { result: 'ok_resume', protocol: 'v9', session_id, executions: updated.executions },
   })
 
-  const __body: Record<string, unknown> = { k: cdn_key, w: __ws_token, m: __marker, ek: __ek, sid: session_id }
+  const __body: Record<string, unknown> = { k: cdn_key, m: __marker, ek: __ek, sid: session_id }
+  if (__ws_token) __body.w = __ws_token
   const __use_trailer = Boolean(__reblob && body.tr === true && process.env.LUA_AEGIS_BODY_TRAILER === '1')
   if (__reblob && !__use_trailer) __body.s = __reblob
   if (__weave_g) {

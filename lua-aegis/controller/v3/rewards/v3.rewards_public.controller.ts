@@ -1320,6 +1320,50 @@ export async function handle_callback_opaque(
     return redirect(req, `/ad-reward/${r.slug}?ct=${encodeURIComponent(click.click_token)}`)
   }
 
+  const cred = cp.credential_id
+    ? await reward_credentials.credential_by_id(cp.credential_id).catch(() => null)
+    : null
+  const provider_flags   = cp.provider_flags ?? {}
+  const effective_config = {
+    ...resolve_provider_config(r, cp.provider_token, cred?.config),
+    expected_ip_hash: click.ip_hash ?? null,
+    ...provider_flags,
+  }
+  const lootlabs_advanced = provider_flags.lootlabs_advanced === true
+  const is_lootlabs       = cp.provider === 'Lootlabs'
+  const should_verify     = is_lootlabs ? lootlabs_advanced : cp.anti_bypass
+
+  // - owner misconfiguration, not a bypass attempt: Linkvertise Anti-Bypass is on but no token was - \\
+  // - saved, so every visitor would fail after watching the ad. keep the click retryable.             - \\
+  const __cfg_token              = (effective_config as { anti_bypass_token?: unknown }).anti_bypass_token
+  const __missing_provider_token =
+    should_verify &&
+    cp.provider === 'Linkvertise' &&
+    !(typeof __cfg_token === 'string' && __cfg_token.trim().length > 0)
+  if (__missing_provider_token) {
+    console.error(`[ - REWARDS - ] linkvertise: checkpoint ${cp.id} (reward=${r.slug} cp=${cp.position}) has anti_bypass ON with no Anti-Bypass token — every callback fails until the owner pastes it`)
+    return redirect(req, `/ad-reward/${r.slug}?err=provider_setup`)
+  }
+
+  // - Linkvertise stores a completion hash for only 10 seconds. consume that one-shot proof as soon - \\
+  // - as reward/click/checkpoint/idempotency binding is complete, before Redis probes and signal-log - \\
+  // - writes can spend the provider's entire window. probes still run before completion persistence. - \\
+  const __early_verify: verify_result | null = should_verify && cp.provider === 'Linkvertise'
+    ? await adapter.verify_completion(click.click_token, hash, effective_config)
+        .catch(e => ({ status: 'unavailable' as const, detail: `threw:${(e as Error).message}` }))
+    : null
+
+  if (__early_verify?.status === 'unavailable') {
+    console.error(`[ - REWARDS - ] provider UNAVAILABLE provider=${cp.provider} detail=${__early_verify.detail ?? '-'} (click_token=${click.click_token}) — no key issued, click left retryable`)
+    const __setup_error = __early_verify.detail === 'missing_hash' || __early_verify.detail === 'invalid_token'
+    return redirect(req, `/ad-reward/${r.slug}?err=${__setup_error ? 'provider_setup' : 'provider_unavailable'}`)
+  }
+  if (__early_verify?.status === 'rejected') {
+    await reward_clicks.click_update(click.id, { status: 'blocked', abandoned_at: new Date().toISOString() })
+    console.error(`[ - REWARDS - ] provider REJECTED provider=${cp.provider} detail=${__early_verify.detail ?? '-'} (click_token=${click.click_token})`)
+    return redirect(req, `/ad-reward/${r.slug}?err=verify_failed`)
+  }
+
   // - P1.5: userscript-bypass defense (server-side probes). evaluate_signals runs all 8       - \\
   // - probes; we persist every row to reward_signal_log regardless of shadow mode so the      - \\
   // - dashboard's per-probe trigger-rate chart has data for tuning before enforce is flipped.   - \\
@@ -1454,21 +1498,6 @@ export async function handle_callback_opaque(
     return redirect(req, `/ad-reward/${r.slug}?err=${visitor_err_code(verdict)}`)
   }
 
-  const cred = cp.credential_id
-    ? await reward_credentials.credential_by_id(cp.credential_id).catch(() => null)
-    : null
-  // - inject the click row's ip_hash so postback-model adapters (Lootlabs) can       - \\
-  // - cross-check it against the IP the provider reported. matches because both use  - \\
-  // - hash_ip() with __SESSION_SECRET as the salt.                                    - \\
-  // - also surface the per-checkpoint provider_flags so adapters with provider-specific  - \\
-  // - sub-flags (Lootlabs.lootlabs_advanced) can pick which path(s) to enforce.            - \\
-  const provider_flags    = cp.provider_flags ?? {}
-  const effective_config  = {
-    ...resolve_provider_config(r, cp.provider_token, cred?.config),
-    expected_ip_hash: click.ip_hash ?? null,
-    ...provider_flags,
-  }
-
   // - Lootlabs has two independent anti-bypass mechanisms:                                       - \\
   // -   Basic (Redirect API / URL Encryptor):                                                     - \\
   // -     destination is encrypted server-side at save time (provider_flags.lootlabs_data) and    - \\
@@ -1482,43 +1511,23 @@ export async function handle_callback_opaque(
   // - so for Lootlabs we ONLY call the adapter (which polls postback) when Advanced is explicit.    - \\
   // - Basic-only Lootlabs = trust the encrypted redirect. owners can stack both for defence in      - \\
   // - depth in production; dev typically runs Basic-only because Lootlabs can't reach localhost.    - \\
-  const lootlabs_advanced = provider_flags.lootlabs_advanced === true
-  const is_lootlabs       = cp.provider === 'Lootlabs'
-  const should_verify     =
-    is_lootlabs
-      ? lootlabs_advanced                       // - Lootlabs: only postback (Advanced) goes through the adapter - \\
-      : cp.anti_bypass                          // - other providers use the callback-hash flow gated on anti_bypass - \\
-
-  // - owner misconfiguration, not a bypass attempt: Linkvertise Anti-Bypass is on but no token was  - \\
-  // - ever saved, so verify_completion can only ever return false. every visitor gets hard-blocked   - \\
-  // - AFTER watching the ad. don't burn their click as 'blocked' — they did nothing wrong and the    - \\
-  // - flow recovers the moment the owner pastes the token. console.error survives the prod strip.    - \\
-  const __cfg_token              = (effective_config as { anti_bypass_token?: unknown }).anti_bypass_token
-  const __missing_provider_token =
-    should_verify &&
-    cp.provider === 'Linkvertise' &&
-    !(typeof __cfg_token === 'string' && __cfg_token.trim().length > 0)
-  if (__missing_provider_token) {
-    console.error(`[ - REWARDS - ] linkvertise: checkpoint ${cp.id} (reward=${r.slug} cp=${cp.position}) has anti_bypass ON with no Anti-Bypass token — every callback fails until the owner pastes it`)
-    __dbg_callback_block('adreward.provider_misconfigured', 'MISCONFIGURED', 'Anti-Bypass enabled without a provider token', { provider: cp.provider })
-    return redirect(req, `/ad-reward/${r.slug}?err=provider_setup`)
-  }
-
   // - THREE outcomes, not two. an adapter that throws is 'unavailable', never a silent rejection:  - \\
   // -   verified    → continue                                                                      - \\
   // -   rejected    → the provider actively said no. burn the click as 'blocked'.                    - \\
   // -   unavailable → we never got a usable answer (provider down, token wrong, contract drifted).   - \\
   // -                 STILL fail closed (no key), but do not brand the visitor a bypasser: leave the - \\
   // -                 click in_progress so an honest retry works once the owner fixes the setup.     - \\
-  const verify: verify_result = should_verify
+  const verify: verify_result = __early_verify ?? (should_verify
     ? await adapter.verify_completion(click.click_token, hash, effective_config)
         .catch(e => ({ status: 'unavailable' as const, detail: `threw:${(e as Error).message}` }))
-    : { status: 'verified' as const }
+    : { status: 'verified' as const })
 
   if (verify.status === 'unavailable') {
     console.error(`[ - REWARDS - ] provider UNAVAILABLE provider=${cp.provider} detail=${verify.detail ?? '-'} (click_token=${click.click_token}) — no key issued, click left retryable`)
     __dbg_callback_block('adreward.provider_unavailable', 'PROVIDER_UNAVAILABLE', 'Provider verification could not run', { provider: cp.provider, detail: verify.detail ?? null })
-    return redirect(req, `/ad-reward/${r.slug}?err=provider_unavailable`)
+    const __setup_error = cp.provider === 'Linkvertise'
+      && (verify.detail === 'missing_hash' || verify.detail === 'invalid_token')
+    return redirect(req, `/ad-reward/${r.slug}?err=${__setup_error ? 'provider_setup' : 'provider_unavailable'}`)
   }
   if (verify.status === 'rejected') {
     await reward_clicks.click_update(click.id, { status: 'blocked', abandoned_at: new Date().toISOString() })

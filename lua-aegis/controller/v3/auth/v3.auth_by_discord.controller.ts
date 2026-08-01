@@ -10,6 +10,7 @@ import { mint_api_key_for }            from '@/controller/v3/developers/v3.devel
 import { user_discord_token_get,
          user_discord_token_upsert }   from '@core/database/dal/user_discord_tokens'
 import { encrypt_discord_token }       from '@core/security/discord_token_cipher'
+import * as discord_oauth              from '@core/integrations/discord_oauth'
 import * as env                        from '@/lib/env'
 
 // - discord oauth constants - \\
@@ -356,7 +357,7 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
   let dc_scope        : string
 
   try {
-    const token_res = await fetch(__discord_token_url, {
+    const token_res = await discord_oauth.fetch_discord_oauth(__discord_token_url, {
       method : 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body   : new URLSearchParams({
@@ -394,7 +395,7 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
   let discord_user: discord_user
 
   try {
-    const user_res = await fetch(__discord_user_url, {
+    const user_res = await discord_oauth.fetch_discord_oauth(__discord_user_url, {
       headers: { Authorization: `Bearer ${dc_access_token}` },
     })
 
@@ -550,9 +551,8 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
     ...(!existing.email && dc_email ? { email: dc_email } : {}),
   }).catch(() => {})
 
-  // - persist Discord OAuth tokens (encrypted) for later guild enumeration. failure here ga blocking - \\
-  // - sign-in — kalau encrypt/upsert error, user tetap bisa login, cuma /integrations/discord nanti  - \\
-  // - akan show regrant banner (treats as missing token).                                            - \\
+  // - persist encrypted Discord OAuth tokens for later guild enumeration. encryption or upsert - \\
+  // - failures do not block sign-in; the integrations page treats a missing token as regrant-needed. - \\
   try {
     const __expires_at = new Date(Date.now() + dc_expires_in * 1000).toISOString()
     await user_discord_token_upsert(existing.uuid, {

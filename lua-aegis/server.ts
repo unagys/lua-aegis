@@ -37,6 +37,8 @@ import {
 import { handle_pf_ws_frame,
          pf_ws_sealer }             from '@/controller/v1/pet_finder/v1.pet_finder_ws.controller'
 import { pf_key_is_valid }           from '@core/auth/key_validity'
+import { record_v9_debug_snapshot,
+         type v9_debug_snapshot }    from '@/controller/v9/v9.dbg.controller'
 import {
   record_request,
   record_http,
@@ -74,6 +76,7 @@ const __bind_host = process.env.BIND_HOST ?? '127.0.0.1'
 
 // - ws path: /ws/session/<session_uuid>?token=<ws_token> - \\
 const __ws_path_re = /^\/ws\/session\/([0-9a-fA-F-]{36})\/?$/
+const __max_ws_debug_payload = 8 * 1024
 
 // !!! M-8 fix: per-session brute-force counter — keyed by (session_id, ip_prefix) for griefing-resistance !!! \\
 // - per-IP rate limit alone leaks: attacker rotating IPs (cheap on residential botnets) can grind the - \\
@@ -557,6 +560,7 @@ async function __boot() {
 
           // - inbound WS frames from the loader. expected types:                                  - \\
           // -   `pong`        → reply to the 25s server ping; reset liveness clock.                - \\
+          // -   `debug`       → one bounded daily performance snapshot on the existing channel.    - \\
           // -   `sessionkill` → LocalPlayer was removed from the Roblox game (PlayerRemoving /      - \\
           // -                   AncestryChanged) so the loader will never recover this session.     - \\
           // -                   delete the row immediately and notify any remaining listeners.       - \\
@@ -568,14 +572,23 @@ async function __boot() {
               if (!__raw || __raw.length === 0) return
               const __plain = ak1_decrypt(__raw, __key)
               if (!__plain) return
-              const __env = JSON.parse(__plain) as { type?: unknown }
+              const __env = JSON.parse(__plain) as { type?: unknown; payload?: unknown }
               if (!__env || typeof __env.type !== 'string') return
+              if (__env.type === 'debug' &&
+                  (typeof __env.payload !== 'string' || __env.payload.length > __max_ws_debug_payload)) return
 
               // - log every inbound frame (incl. pong heartbeat) for the operator WS message log. - \\
               record_ws_msg({ direction: 'recv', type: __env.type, message: __plain, session_id: __session_id, ip_hash: __wsip_hash(__ip) })
 
               if (__env.type === 'pong') {
                 update_last_pong(__session_id)
+                return
+              }
+
+              if (__env.type === 'debug') {
+                const __snapshot = JSON.parse(__env.payload as string) as v9_debug_snapshot
+                if (!__snapshot || typeof __snapshot !== 'object' || Array.isArray(__snapshot)) return
+                void record_v9_debug_snapshot(__session_id, __row, __snapshot).catch(() => {})
                 return
               }
 

@@ -2092,7 +2092,8 @@ lua_aegis.__ldr_t0 = tick()
 -- - phase = which FPS window is being filled: 'pre' until handoff (baseline, before the customer script - \\
 -- - runs), 'post' after it. post_done flips when the post window is full so __dbg_send can stop waiting. - \\
 lua_aegis.__dbg    = { on = false, session = '', fps_min = nil, fps_sum = 0, fps_n = 0, done = false, handoff_s = nil,
-                       phase = 'pre', fps_post_min = nil, fps_post_sum = 0, fps_post_n = 0, post_done = false }
+                       phase = 'pre', fps_post_min = nil, fps_post_sum = 0, fps_post_n = 0, post_done = false,
+                       pending = nil }
 
 -- - passive FPS sampler for the prod daily-debug beacon. reads Heartbeat dt (one division per frame, no  - \\
 -- - compute) and fills TWO windows: 'pre' from chunk load to handoff (baseline without the customer      - \\
@@ -2199,9 +2200,9 @@ local function __ts_boot(label)
     __emit_test('info', 'timing', __line)
 end
 
--- - send one daily-debug snapshot to /api/v9/dbg. fire-and-forget on a side thread + pcall-sealed - \\
--- - so a slow/failed POST never blocks or errors the session. server decides eligibility (1x/day - \\
--- - per user) via the __daily_debug flag on /init, so the client stays dumb. load_s is wall-clock - \\
+-- - build one daily-debug snapshot on a yielding side thread and queue it for the next existing - \\
+-- - HTTP heartbeat or live WebSocket tick. no standalone native request runs after handoff.      - \\
+-- - server decides eligibility (1x/day per user) via the __daily_debug flag on /init. load_s is - \\
 -- - from loader start (tick() at chunk load) to now = right after user-script execute.            - \\
 -- - loader_s is the same clock stopped at handoff, i.e. WITHOUT the customer script. report on     - \\
 -- - loader_s; load_s only tells you how long the whole thing took end to end.                       - \\
@@ -2230,26 +2231,17 @@ lua_aegis.__dbg_send = function(ctx)
             local __fps_pavg = (__d.fps_post_n and __d.fps_post_n > 0) and (__d.fps_post_sum / __d.fps_post_n) or nil
             -- - fall back to the total when the handoff stamp is missing (older flow / early return). - \\
             local __loader_s = __d.handoff_s or __load_s
-            lua_aegis.http_request({
-                Url     = __resolved_base_url .. '/api/v9/dbg',
-                Method  = 'POST',
-                Headers = { ['Content-Type'] = 'application/json' },
-                Body    = lua_aegis.json.encode({
-                    session_id = lua_aegis.__dbg.session,
-                    executor   = ctx and ctx.executor_label or 'Unknown',
-                    load_s     = tonumber(string.format('%.3f', __load_s)) or 0,
-                    loader_s   = tonumber(string.format('%.3f', __loader_s)) or 0,
-                    fps_min    = __fps_min and (tonumber(string.format('%.2f', __fps_min)) or nil) or nil,
-                    fps_avg    = __fps_avg and (tonumber(string.format('%.2f', __fps_avg)) or nil) or nil,
-                    -- - FPS after the customer script executed. nil on an unsampled or very short run. - \\
-                    fps_post_min = __fps_pmin and (tonumber(string.format('%.2f', __fps_pmin)) or nil) or nil,
-                    fps_post_avg = __fps_pavg and (tonumber(string.format('%.2f', __fps_pavg)) or nil) or nil,
-                    script     = ctx and ctx.script_name or nil,
-                    -- - per-phase ms so the server can build a phase histogram (p50/p95 per phase), - \\
-                    -- - not just a p50 of the total. nil when os.clock was stubbed. - \\
-                    phases     = (lua_aegis.__phase and #lua_aegis.__phase.order > 0) and lua_aegis.__phase.ms or nil,
-                }),
-            })
+            __d.pending = {
+                executor     = ctx and ctx.executor_label or 'Unknown',
+                load_s       = tonumber(string.format('%.3f', __load_s)) or 0,
+                loader_s     = tonumber(string.format('%.3f', __loader_s)) or 0,
+                fps_min      = __fps_min and (tonumber(string.format('%.2f', __fps_min)) or nil) or nil,
+                fps_avg      = __fps_avg and (tonumber(string.format('%.2f', __fps_avg)) or nil) or nil,
+                fps_post_min = __fps_pmin and (tonumber(string.format('%.2f', __fps_pmin)) or nil) or nil,
+                fps_post_avg = __fps_pavg and (tonumber(string.format('%.2f', __fps_pavg)) or nil) or nil,
+                script       = ctx and ctx.script_name or nil,
+                phases       = (lua_aegis.__phase and #lua_aegis.__phase.order > 0) and lua_aegis.__phase.ms or nil,
+            }
         end)
     end)
 end
@@ -4839,8 +4831,8 @@ lua_aegis.bootstrapper.steps = {
         -- - CONSUME-ONCE: prefer the private vararg key, else snapshot script_key and rawset-nil it out - \
         -- - (rawset bypasses attacker _G metatables). siblings reading `script_key` after this see nil.   - \
         -- - MULTI-ENV SCAN: sandboxed executors don't inherit the user's globals, so probe _G first, then - \
-        -- - getfenv(0)/getfenv(1), then getrenv()/getsenv(). on total miss → Loader Error (not "Invalid   - \
-        -- - Key"), so an executor-compat issue isn't blamed on the user.                                  - \
+        -- - getgenv(), getfenv(0)/getfenv(1), and getrenv()/getsenv(). on total miss → Loader Error      - \
+        -- - (not "Invalid Key"), so an executor-compat issue isn't blamed on the user.                      - \
         local __consumed_script_key
         local function __try_env(__env_tbl)
             if stdlib.type(__env_tbl) ~= 'table' then return nil end
@@ -4848,13 +4840,17 @@ lua_aegis.bootstrapper.steps = {
             if __ok and stdlib.type(__v) == 'string' and #__v > 0 then return __v end
             return nil
         end
-        -- - probe priority order: _G first (covers ~99% of executors), then chunk-local env, then exec-     - \
+        -- - probe priority order: _G first, then the executor-shared getgenv table, chunk-local env, and    - \
         -- - exposed real/script envs. stop at the first non-empty string hit.                                - \
         if stdlib.type(__entry_user_key) == 'string' and #__entry_user_key > 0 then
             __consumed_script_key = __entry_user_key
             __entry_user_key      = nil
         end
         if not __consumed_script_key then __consumed_script_key = __try_env(_G) end
+        if not __consumed_script_key and stdlib.type(getgenv) == 'function' then
+            local __genv_ok, __genv = stdlib.pcall(getgenv)
+            if __genv_ok then __consumed_script_key = __try_env(__genv) end
+        end
         if not __consumed_script_key and stdlib.type(getfenv) == 'function' then
             __consumed_script_key = __try_env(stdlib.pcall(getfenv, 0) and getfenv(0))
             if not __consumed_script_key then __consumed_script_key = __try_env(stdlib.pcall(getfenv, 1) and getfenv(1)) end
@@ -4880,6 +4876,7 @@ lua_aegis.bootstrapper.steps = {
             local env = (stdlib.type(getfenv) == 'function') and getfenv(0) or _G
             rawset(env, 'script_key', nil)
             if env ~= _G then pcall(function() rawset(_G, 'script_key', nil) end) end
+            if stdlib.type(getgenv) == 'function' then pcall(function() local g = getgenv(); if stdlib.type(g) == 'table' then rawset(g, 'script_key', nil) end end) end
             if stdlib.type(getrenv) == 'function' then pcall(function() local r = getrenv(); if stdlib.type(r) == 'table' then rawset(r, 'script_key', nil) end end) end
             if stdlib.type(getsenv) == 'function' then pcall(function() local s = getsenv(); if stdlib.type(s) == 'table' then rawset(s, 'script_key', nil) end end) end
         end)
@@ -4936,7 +4933,7 @@ lua_aegis.bootstrapper.steps = {
                 -- - nil / no string at all → the loader couldn't find script_key in any env. NOT necessarily - \
                 -- - the user's fault — could be an executor that sandboxes globals. show the loader-error    - \
                 -- - wording ("Loader Error — couldn't read your script_key") instead of blaming the key.      - \
-                lua_aegis.dev.log('key', 'FATAL: script_key missing across all probed envs (_G, getfenv, getrenv, getsenv)')
+                lua_aegis.dev.log('key', 'FATAL: script_key missing across all probed envs (_G, getgenv, getfenv, getrenv, getsenv)')
                 __sealed_kick_by_key('invalid_key')
                 return false
             elseif #user_key ~= config.key_length then
@@ -6063,13 +6060,6 @@ lua_aegis.bootstrapper.steps = {
             end)
         end
 
-        -- - The plaintext local was cleared inside __decrypt_and_compile. Defer collection off-frame - \\
-        -- - after wrapping the compiled chunk so garbage collection cannot hitch the execution frame. - \\
-        stdlib.pcall(task.spawn, function()
-            stdlib.pcall(task.wait)
-            stdlib.pcall(collectgarbage, 'collect')
-        end)
-
         lua_aegis.dev.log('exec', 'loadstring compiled OK, calling with cdn_key as proof token')
 
         -- - show done BEFORE pcall: user scripts yield indefinitely so pcall never returns - \\
@@ -6860,8 +6850,31 @@ lua_aegis.bootstrapper.steps = {
                     break
                 end
 
-                -- - WS owns liveness when active; nothing else to do this tick - \
+                -- - WS owns liveness when active. an eligible debug snapshot rides one encrypted - \
+                -- - frame on this existing channel and is cleared only after Send returns cleanly. - \
                 if __ws_active then
+                    local __debug_snapshot = lua_aegis.__dbg and lua_aegis.__dbg.pending or nil
+                    if __debug_snapshot and __ws then
+                        local __debug_sent = false
+                        pcall(function()
+                            local __send_fn = __ws.Send or __ws.send
+                            if stdlib.type(__send_fn) == 'function' then
+                                local __debug_frame = lua_aegis.ak1.encrypt(
+                                    lua_aegis.json.encode({
+                                        type    = 'debug',
+                                        payload = lua_aegis.json.encode(__debug_snapshot),
+                                    }),
+                                    user_key
+                                )
+                                __send_fn(__ws, __debug_frame)
+                                __debug_sent = true
+                            end
+                        end)
+                        if __debug_sent and lua_aegis.__dbg.pending == __debug_snapshot then
+                            lua_aegis.__dbg.pending = nil
+                            lua_aegis.dev.log('debug', 'snapshot delivered through WebSocket heartbeat')
+                        end
+                    end
                     lua_aegis.dev.log('heartbeat', 'skipped (ws active)')
                 else
 
@@ -6869,9 +6882,11 @@ lua_aegis.bootstrapper.steps = {
                     -- - ?t=. server verifies envelope, checks (ip, hwid) binding from /v9/start, and  - \
                     -- - returns AK1+envelope-wrapped { __status, __expires_at, __messages }.           - \
                     -- - `k` is nil on a quiet beat, so the envelope stays byte-identical to before. - \
+                    local __debug_snapshot = lua_aegis.__dbg and lua_aegis.__dbg.pending or nil
                     local __hb_envelope = lua_aegis.envelope.seal({
                         hwid = hardware_id,
                         k    = lua_aegis.kick_report.drain(),
+                        d    = __debug_snapshot,
                     }, __session_envelope_key)
                     local __hb_token = lua_aegis.ak1.encrypt(__hb_envelope, user_key)
                     local __hb_url   = string.format(
@@ -6969,6 +6984,10 @@ lua_aegis.bootstrapper.steps = {
                             __sealed_kick_by_server_code(__code, 'client_error') ; break
                         end
                     else
+                        if __debug_snapshot and lua_aegis.__dbg.pending == __debug_snapshot then
+                            lua_aegis.__dbg.pending = nil
+                            lua_aegis.dev.log('debug', 'snapshot delivered through HTTP heartbeat')
+                        end
                         -- - success: clear the transient-failure counter so a previous blip doesn't    - \
                         -- - count toward a future one.                                                  - \
                         if __hb_consec_fail > 0 then
@@ -7237,8 +7256,8 @@ lua_aegis.bootstrapper.run = function()
         end
     end)
     if not __sealed_execute_script(ctx)     then return end
-    -- - post-handoff: user script already running. fire the daily-debug beacon (server-gated) so it - \\
-    -- - never costs load time and can't freeze the handoff. pcall-sealed, fully best-effort.         - \\
+    -- - post-handoff: user script already running. queue the server-gated daily-debug snapshot; an - \\
+    -- - existing heartbeat transport delivers it later without a standalone native request.        - \\
     if lua_aegis.__dbg and lua_aegis.__dbg.on then lua_aegis.stdlib.pcall(lua_aegis.__dbg_send, ctx) end
     __sealed_setup_heartbeat(ctx)
     __emit_test('info', 'flow', 'heartbeat started · run complete')

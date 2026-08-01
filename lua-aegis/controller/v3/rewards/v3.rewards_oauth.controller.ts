@@ -2,9 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import * as jose                      from 'jose'
 import * as env                        from '@/lib/env'
 import * as rate_limit                 from '@core/security/rateLimit'
-import * as middleware                 from '@core/security/requestGuard'
 import * as rewards                    from '@core/database/dal/rewards'
 import { discord_avatar_url }          from '@/lib/discord_avatar'
+import * as discord_oauth              from '@core/integrations/discord_oauth'
 import * as models                     from '@/models'
 import { __rl_api_public }             from '@/lib/constants'
 
@@ -140,9 +140,14 @@ export async function read_visitor_discord(req: NextRequest): Promise<visitor_di
  */
 export async function handle_oauth_start(req: NextRequest, params: { slug: string }): Promise<NextResponse> {
 
-  // - per-IP rate limit. without this, anyone can loop the OAuth start endpoint to mint signed-     - \\
-  // - state JWTs at line-rate (Discord's response time is the only natural throttle).                - \\
-  const __ip = middleware.get_client_ip(req)
+  // - retain the rate-limit check before the reward lookup so random-token scans cannot push load - \\
+  // - into Redis/Postgres. a broken trusted-proxy config redirects safely and remains logged.     - \\
+  const __ip = discord_oauth.resolve_discord_oauth_client_ip(req, 'reward start')
+  if (!__ip) {
+    const url = new URL('/forbidden', get_base_url())
+    url.searchParams.set('oauth_error', 'server_configuration')
+    return NextResponse.redirect(url, { status: 302 })
+  }
   const __rl = rate_limit.check_rate_limit(`rwd_oauth_start:${__ip}`, __rl_api_public.window_ms, __rl_api_public.max)
   if (!__rl.allowed) return new NextResponse('rate limit exceeded', { status: 429 })
 
@@ -205,12 +210,6 @@ interface discord_me_response {
  */
 export async function handle_oauth_callback(req: NextRequest): Promise<NextResponse> {
 
-  // - per-IP rate limit so a CSRF attempt can't hammer the callback with bogus state JWTs to       - \\
-  // - amplify Discord-API calls.                                                                     - \\
-  const __ip = middleware.get_client_ip(req)
-  const __rl = rate_limit.check_rate_limit(`rwd_oauth_cb:${__ip}`, __rl_api_public.window_ms, __rl_api_public.max)
-  if (!__rl.allowed) return new NextResponse('rate limit exceeded', { status: 429 })
-
   const code  = req.nextUrl.searchParams.get('code')  ?? ''
   const state = req.nextUrl.searchParams.get('state') ?? ''
 
@@ -225,6 +224,13 @@ export async function handle_oauth_callback(req: NextRequest): Promise<NextRespo
     return r
 
   }
+
+  // - keep rate limiting ahead of state verification and all Discord calls. a trusted-proxy config - \\
+  // - exception remains logged and follows the safe OAuth failure redirect instead of becoming a 500. - \\
+  const __ip = discord_oauth.resolve_discord_oauth_client_ip(req, 'reward callback')
+  if (!__ip) return fail('server_configuration')
+  const __rl = rate_limit.check_rate_limit(`rwd_oauth_cb:${__ip}`, __rl_api_public.window_ms, __rl_api_public.max)
+  if (!__rl.allowed) return new NextResponse('rate limit exceeded', { status: 429 })
 
   if (!code || !state) return fail('missing_code_or_state')
 
@@ -249,7 +255,7 @@ export async function handle_oauth_callback(req: NextRequest): Promise<NextRespo
   // - exchange code → access_token - \\
   let access_token: string
   try {
-    const tok_res = await fetch(__discord_token_url, {
+    const tok_res = await discord_oauth.fetch_discord_oauth(__discord_token_url, {
       method : 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body   : new URLSearchParams({
@@ -271,7 +277,7 @@ export async function handle_oauth_callback(req: NextRequest): Promise<NextRespo
   // - fetch /users/@me - \\
   let me: discord_me_response
   try {
-    const me_res = await fetch(__discord_user_url, {
+    const me_res = await discord_oauth.fetch_discord_oauth(__discord_user_url, {
       headers: { Authorization: `Bearer ${access_token}` },
     })
     if (!me_res.ok) return fail('user_fetch_failed', slug)

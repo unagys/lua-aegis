@@ -164,9 +164,9 @@ const __provider_panel: Partial<Record<reward_provider, provider_panel_config>> 
   Linkvertise: {
     mode          : 'callback-hash',
     section_title : 'Linkvertise Settings',
-    toggle_desc   : 'Turn this on after enabling Anti-Bypass in your Linkvertise settings.',
+    toggle_desc   : 'Turn this on only for a Target-Link after enabling Anti-Bypass in Linkvertise. Paste-Links do not provide a completion hash.',
     token_label   : 'Anti-Bypass token',
-    token_help    : 'Required when Anti-Bypass is on. Find it in your Linkvertise settings after enabling Anti-Bypass.',
+    token_help    : 'Required when Anti-Bypass is on. Use the Publisher Anti-Bypass token with a Target-Link; Paste-Links cannot be verified.',
     callback_panel: 'callback-url',
   },
   'Work.ink': {
