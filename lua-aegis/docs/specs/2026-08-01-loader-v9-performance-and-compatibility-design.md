@@ -291,6 +291,18 @@ Node dashboards must show compatibility contract, deployment ID, drain reason, s
 
 The telemetry schema migration remains additive. Before applying any database migration, run `npm run db:backup` and confirm the generated snapshot directory exists.
 
+## Post-handoff scheduler stability
+
+Real Potassium profiling identified two approximately six-second client stalls after protected-script handoff. The authenticated loader path itself remained fast; the stalls came from speculative native transport work scheduled on the same Roblox VM scheduler.
+
+The start response must advertise a WebSocket token only when the serving runtime has WebSocket upgrades enabled. A loader that receives no token immediately uses the HTTP heartbeat path. It must not probe `WebSocket.connect` against a server that is known to lack the upgrade route because a native executor call may block the client scheduler even when invoked inside `task.spawn`.
+
+Daily debug telemetry must not create a standalone executor HTTP request after handoff. The loader captures the bounded post-handoff sample and queues it for the next authenticated heartbeat. HTTP heartbeats attach the optional snapshot to their existing envelope; an established WebSocket may carry the same bounded payload through its authenticated channel. Failure to deliver diagnostics is non-fatal and never creates a new blocking network operation.
+
+The loader must not force a full `collectgarbage('collect')` after compiling or executing customer code. Sensitive references are released explicitly and the runtime incremental collector owns reclamation. Any future manual collection work requires a measured, bounded step budget outside the startup and handoff windows.
+
+The existing debug progress display remains enabled. Its animation is not a measured bottleneck and must continue to reach `[ Loader Script ] 3 / 3` on successful execution.
+
 ## Rollout
 
 ### Phase 0: measurement and compatibility guard
@@ -381,6 +393,10 @@ A rollback may make execution slower. It must not select an incompatible node or
 - Real obfuscated shared-loader artifact rather than only the plain template.
 - Backend p50, p95, and p99 for each authorization group.
 - Event-loop lag during concurrent format-2 rekeys.
+- A real Potassium run with debug mode enabled has no post-handoff sample gap above 250 milliseconds.
+- WebSocket-disabled servers return no WebSocket token and start HTTP heartbeat without a speculative connection attempt.
+- The daily debug snapshot is delivered through an existing heartbeat transport without a standalone `/api/v9/dbg` request.
+- Protected-script handoff does not invoke a full garbage collection.
 
 ## Completion gates
 
