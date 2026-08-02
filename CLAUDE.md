@@ -238,6 +238,21 @@ Never generate migration code without first reminding the user to back up.
 
 ---
 
+## Linear execution ledger (mandatory)
+
+Linear is the authoritative source of truth for every non-trivial task. Local plans, Notion pages, reports, and chat updates may explain the work, but they must not contradict Linear.
+
+- Before changing code, find the relevant Linear issue or create one in the correct team and project. Read its scope, status, relations, and latest summary before proceeding.
+- Use `Todo` for accepted work that has not started, `In Progress` while implementation or verification is active, `In Review` while acceptance is pending, and the team's completed state (currently `Done`) only after the stated scope and required gates pass.
+- Use `Paused` when the workspace provides that state. If it does not, keep the nearest accurate non-completed state and begin the latest summary with `PAUSED -`, followed by the blocker, owner, resume condition, and next action.
+- When implementation is complete but release or deployment is blocked by an external dependency, close the implementation issue and create a related `Todo` or paused release issue. Do not keep completed engineering work open, and do not mark the blocked release as complete.
+- After every material checkpoint, update Linear with a concise Summary covering: completed work, current evidence, blockers, remaining To Do items, and the exact next action.
+- Before a final response, synchronize the issue state, Summary, acceptance evidence, relevant links, and follow-up relations. A task must not be reported as Completed anywhere else until Linear reflects that result.
+- Never put secrets, raw keys, tokens, credentials, or sensitive fixture values in Linear. Refer to sanitized evidence or repository paths instead.
+- If Linear is unavailable, say so explicitly and do not invent issue IDs or statuses. Work may continue when safe, but it cannot be marked Completed until the Linear record is backfilled.
+
+---
+
 ## Pre-completion checklist
 
 - [ ] `npx tsc --noEmit -p tsconfig.json` passes inside the package(s) touched. Delete `tsconfig.tsbuildinfo` first if you changed types — the incremental cache can hide breakage.
@@ -251,6 +266,7 @@ Never generate migration code without first reminding the user to back up.
 - [ ] All imports use path aliases — no `../../`.
 - [ ] User-visible copy is English. Commit message is casual Indonesian.
 - [ ] No separator-style comments (`────`).
+- [ ] Linear issue status, Summary, evidence, blockers, and remaining To Do items match the final report.
 
 ---
 
