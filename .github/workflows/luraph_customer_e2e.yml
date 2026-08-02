@@ -224,8 +224,11 @@ jobs:
             lua-aegis/controller/v9/v9.auth_init.controller.ts
             lua-aegis/controller/v9/v9.tlog.controller.ts
             lua-aegis/core/auth/dev_loader_token.ts
+            lua-aegis/core/auth/sdk_loader_handoff.ts
+            lua-aegis/core/cache/bootstrap_cache.ts
             lua-aegis/core/cache/loader_dev.ts
             lua-aegis/core/loader/build_bootstrap.ts
+            lua-aegis/core/loader/customer_e2e_build.ts
             lua-aegis/core/loader/loader_builds.ts
             lua-aegis/scripts/__mint_production_pending_loader_dev_token.ts
           )
@@ -247,12 +250,13 @@ jobs:
           chmod 600 lua-aegis/core/loader/loader.obfuscated.luau
 
           cd lua-aegis
+          test -L node_modules
+          rm node_modules
+          cp -al /srv/lua-aegis/lua-aegis/node_modules node_modules
           export NEXT_DIST_DIR=.next.staged-loader-canary
           export NEXT_DEPLOYMENT_ID="staged-loader-${GITHUB_RUN_ID}"
           export NODE_ENV=production
-          npm run prebuild
-          npx next build --webpack
-          bash scripts/patch_build_stealth.sh
+          npm run build
           test -f .next.staged-loader-canary/BUILD_ID
           echo "STAGED_SERVER_CANARY_BASE_HEAD=$live_head" >> "$GITHUB_ENV"
           echo "STAGED_SERVER_CANARY_BASE_TREE=$live_tree" >> "$GITHUB_ENV"
