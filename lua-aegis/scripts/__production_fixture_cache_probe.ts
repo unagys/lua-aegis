@@ -1,7 +1,7 @@
 import { readFile, stat }             from 'node:fs/promises'
 import { join }                       from 'node:path'
 import { pathToFileURL }              from 'node:url'
-import { publish_invalidate_strict }  from '@core/cache/regional_publish'
+import { publish_invalidate_strict } from '@core/cache/regional_publish'
 
 const __state_path = join(
   process.cwd(),
@@ -27,8 +27,16 @@ async function main(): Promise<void> {
     throw new Error('production MCP fixture state contains an invalid script identifier')
   }
 
-  await publish_invalidate_strict('script', __state.script_id)
-  console.log('[ - PRODUCTION_MCP_FIXTURE - ] cache subscriber acknowledged')
+  if (process.env.REGIONAL_AUTH === '1') {
+    await publish_invalidate_strict('script', __state.script_id)
+    console.log('[ - PRODUCTION_MCP_FIXTURE - ] cache subscriber acknowledged')
+    return
+  }
+
+  if (process.env.PRODUCTION_MCP_FIXTURE_CACHE_TTL_FALLBACK !== '1') {
+    throw new Error('production fixture cache convergence is unavailable')
+  }
+  console.log('[ - PRODUCTION_MCP_FIXTURE - ] bounded cache TTL fallback selected')
 
 }
 

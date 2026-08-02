@@ -72,7 +72,7 @@ jobs:
 
           for required_name in \
             SUPABASE_SERVICE_ROLE_KEY R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_ENDPOINT R2_BUCKET \
-            LURAPH_API_KEY BOOTSTRAP_SECRET REDIS_URL REGIONAL_AUTH; do
+            LURAPH_API_KEY BOOTSTRAP_SECRET REDIS_URL; do
             if ! grep -q "^${required_name}=" "$env_target"; then
               echo "Required VPS environment value is missing: ${required_name}"
               exit 1
@@ -84,6 +84,7 @@ jobs:
         working-directory: ${{ env.MAINTENANCE_WORKTREE }}/lua-aegis
         env:
           PRODUCTION_MCP_FIXTURE_CACHE_PROBE: '1'
+          PRODUCTION_MCP_FIXTURE_CACHE_TTL_FALLBACK: '1'
         run: |
           set -euo pipefail
           npx tsx --env-file=.env.local scripts/__production_fixture_cache_probe.ts
@@ -125,6 +126,7 @@ jobs:
         env:
           PRODUCTION_MCP_FIXTURE_REFRESH: '1'
           E2E_DB_BACKUP_CONFIRMED: '1'
+          PRODUCTION_MCP_FIXTURE_CACHE_TTL_FALLBACK: '1'
         run: |
           set -euo pipefail
           npx tsx --env-file=.env.local scripts/__refresh_production_roblox_mcp_fixture.ts

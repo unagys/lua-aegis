@@ -28,6 +28,8 @@ test('production MCP fixture refresh is guarded, identity-bound, Luraph-only, an
   assert.match(__source, /expected_obfuscated_file_path/)
   assert.match(__source, /versioned_publish\s*:\s*true/)
   assert.match(__source, /REGIONAL_AUTH/)
+  assert.match(__source, /PRODUCTION_MCP_FIXTURE_CACHE_TTL_FALLBACK/)
+  assert.match(__source, /__bootstrap_cache_ttl_ms \+ 15_000/)
   assert.equal((__source.match(/publish_invalidate_strict/g) ?? []).length, 3)
   assert.match(__source, /__lua_aegis_production_mcp_run_id/)
   assert.match(__source, /protected payload executed run=/)
@@ -41,9 +43,11 @@ test('production MCP fixture refresh is guarded, identity-bound, Luraph-only, an
   const __cache_probe = __source.indexOf("publish_invalidate_strict('script', __state.script_id)")
   const __obfuscate   = __source.indexOf('const __obfuscated = await obfuscate_and_store')
   const __cache_ack   = __source.indexOf("publish_invalidate_strict('script', __state.script_id)", __cache_probe + 1)
+  const __ttl_wait    = __source.indexOf('setTimeout(resolve, __bootstrap_cache_ttl_ms + 15_000)')
   const __reset       = __source.indexOf('user_reset_fingerprint_scoped')
   assert.ok(__cache_probe >= 0 && __cache_probe < __obfuscate)
   assert.ok(__cache_ack > __obfuscate && __cache_ack < __reset)
+  assert.ok(__ttl_wait > __obfuscate && __ttl_wait < __reset)
 
 })
 

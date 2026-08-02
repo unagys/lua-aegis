@@ -4,7 +4,7 @@ interface bootstrap_cache_entry {
   node_key  : string
 }
 
-const __bootstrap_ttl_ms      = 5 * 60 * 1000
+export const __bootstrap_cache_ttl_ms = 5 * 60 * 1000
 const __bootstrap_cache_limit = 256
 const __bootstrap_cache       = new Map<string, bootstrap_cache_entry>()
 
@@ -58,7 +58,7 @@ export function bootstrap_cache_set(
   }
   __bootstrap_cache.set(__cache_key(script_id, country), {
     src,
-    expires_at: now_ms + __bootstrap_ttl_ms,
+    expires_at: now_ms + __bootstrap_cache_ttl_ms,
     node_key,
   })
 

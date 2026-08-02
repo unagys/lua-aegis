@@ -8,7 +8,8 @@ import { wrap_script_static }                   from '@core/loader/wrap_script'
 import { validate_wrapped }                     from '@core/loader/validate_wrapped'
 import { obfuscate_and_store }                  from '@core/loader/luraph'
 import { script_cache_invalidate }              from '@core/cache/script_cache'
-import { invalidate_bootstrap_cache }           from '@core/cache/bootstrap_cache'
+import { __bootstrap_cache_ttl_ms,
+         invalidate_bootstrap_cache }           from '@core/cache/bootstrap_cache'
 import { publish_invalidate_strict }             from '@core/cache/regional_publish'
 import * as users                               from '@core/database/dal/users'
 
@@ -26,7 +27,9 @@ interface fixture_state {
   r2_key    : string
 }
 
-function assert_guardrails(): string {
+type cache_convergence = 'subscriber' | 'ttl_wait'
+
+function assert_guardrails(): { backup_path: string; cache_mode: cache_convergence } {
 
   if (process.env.PRODUCTION_MCP_FIXTURE_REFRESH !== '1') {
     throw new Error('production MCP fixture refresh requires explicit acknowledgement')
@@ -34,14 +37,17 @@ function assert_guardrails(): string {
   if (process.env.E2E_DB_BACKUP_CONFIRMED !== '1') {
     throw new Error('verified database backup confirmation is required')
   }
-  if (process.env.REGIONAL_AUTH !== '1') {
-    throw new Error('regional cache invalidation must be enabled for fixture refresh')
+  const __cache_mode: cache_convergence = process.env.REGIONAL_AUTH === '1'
+    ? 'subscriber'
+    : 'ttl_wait'
+  if (__cache_mode === 'ttl_wait' && process.env.PRODUCTION_MCP_FIXTURE_CACHE_TTL_FALLBACK !== '1') {
+    throw new Error('production fixture cache convergence is unavailable')
   }
   const __backup_path = process.env.PRODUCTION_MCP_FIXTURE_BACKUP_PATH ?? ''
   if (!__backup_path.includes('/backups/snapshot_')) {
     throw new Error('a concrete snapshot backup path is required')
   }
-  return __backup_path
+  return { backup_path: __backup_path, cache_mode: __cache_mode }
 
 }
 
@@ -145,7 +151,7 @@ async function verify_fixture(state: fixture_state): Promise<string> {
 
 async function main(): Promise<void> {
 
-  const __backup_path = assert_guardrails()
+  const { backup_path: __backup_path, cache_mode: __cache_mode } = assert_guardrails()
   const __manifest_path = join(__backup_path, 'manifest.json')
   const [__backup, __manifest_file, __state_file] = await Promise.all([
     stat(__backup_path),
@@ -174,8 +180,10 @@ async function main(): Promise<void> {
   const __state        = assert_state(JSON.parse(await readFile(__state_path, 'utf8')))
   const __current_path = await verify_fixture(__state)
 
-  // - refuse before consuming Luraph quota unless a production worker can evict its bootstrap map. - \\
-  await publish_invalidate_strict('script', __state.script_id)
+  if (__cache_mode === 'subscriber') {
+    // - refuse before Luraph unless a production worker can evict its bootstrap map. - \\
+    await publish_invalidate_strict('script', __state.script_id)
+  }
 
   const __source = payload_source()
   const __wrapped = wrap_script_static(__source)
@@ -197,7 +205,12 @@ async function main(): Promise<void> {
 
   await script_cache_invalidate(__state.script_id)
   invalidate_bootstrap_cache(__state.script_id)
-  await publish_invalidate_strict('script', __state.script_id)
+  if (__cache_mode === 'subscriber') {
+    await publish_invalidate_strict('script', __state.script_id)
+  } else {
+    // - no production subscriber is available, so outwait every pre-publication bootstrap entry. - \\
+    await new Promise(resolve => setTimeout(resolve, __bootstrap_cache_ttl_ms + 15_000))
+  }
   await users.user_reset_fingerprint_scoped({
     user_id   : __state.user_id,
     project_id: __state.project_id,
@@ -206,11 +219,12 @@ async function main(): Promise<void> {
   })
 
   console.log(`[ - PRODUCTION_MCP_FIXTURE - ] ${JSON.stringify({
-    refreshed       : true,
+    refreshed        : true,
     luraph_obfuscated: true,
-    artifact_bytes  : __obfuscated.size,
-    run_bound_proof : true,
-    hwid_reset      : true,
+    artifact_bytes   : __obfuscated.size,
+    run_bound_proof  : true,
+    hwid_reset       : true,
+    cache_convergence: __cache_mode,
   })}`)
 
 }
