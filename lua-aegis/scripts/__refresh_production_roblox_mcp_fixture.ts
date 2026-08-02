@@ -11,6 +11,7 @@ import { script_cache_invalidate }              from '@core/cache/script_cache'
 import { __bootstrap_cache_ttl_ms,
          invalidate_bootstrap_cache }           from '@core/cache/bootstrap_cache'
 import { publish_invalidate_strict }             from '@core/cache/regional_publish'
+import { close_redis }                           from '@core/cache/redis'
 import * as users                               from '@core/database/dal/users'
 
 const __state_path = join(
@@ -237,9 +238,12 @@ function invoked_directly(): boolean {
 }
 
 if (invoked_directly()) {
-  main().catch(error => {
+  main().then(async () => {
+    await close_redis()
+  }).catch(async error => {
     const __message = error instanceof Error ? error.message : 'production MCP fixture refresh failed'
     console.error(`[ - PRODUCTION_MCP_FIXTURE - ] ${__message}`)
+    await close_redis()
     process.exitCode = 1
   })
 }

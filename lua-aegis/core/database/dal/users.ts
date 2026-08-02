@@ -1241,8 +1241,11 @@ export async function user_reset_fingerprint_scoped(input: {
     console.log('[ - USERS DAL - ] user_increment_total_resets failed:', __increment_error.message, '| uid:', input.user_id)
   }
 
-  __invalidate_project(input.project_id)
-  __invalidate_user(input.user_id)
+  await Promise.all([
+    proj_users_cache_invalidate_project(input.project_id),
+    proj_users_cache_invalidate_user(input.user_id),
+    users_macro_cache_invalidate(input.user_id),
+  ])
 
 }
 

@@ -30,6 +30,7 @@ test('production MCP fixture refresh is guarded, identity-bound, Luraph-only, an
   assert.match(__source, /REGIONAL_AUTH/)
   assert.match(__source, /PRODUCTION_MCP_FIXTURE_CACHE_TTL_FALLBACK/)
   assert.match(__source, /__bootstrap_cache_ttl_ms \+ 15_000/)
+  assert.equal((__source.match(/await close_redis\(\)/g) ?? []).length, 2)
   assert.equal((__source.match(/publish_invalidate_strict/g) ?? []).length, 3)
   assert.match(__source, /__lua_aegis_production_mcp_run_id/)
   assert.match(__source, /protected payload executed run=/)
