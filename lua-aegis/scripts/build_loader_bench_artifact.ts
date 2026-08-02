@@ -27,6 +27,8 @@ async function main(): Promise<void> {
   const __keys = {
     bs_hmac_key  : randomBytes(32).toString('hex'),
     bs_cipher_key: randomBytes(32).toString('hex'),
+    handoff_cipher_key: randomBytes(32).toString('hex'),
+    handoff_mac_key   : randomBytes(32).toString('hex'),
     base_url     : 'https://bench.luaegis.local',
     loader_version: Math.floor(Date.now() / 1000) + 3600,
   }
@@ -34,6 +36,8 @@ async function main(): Promise<void> {
   let __src = readFileSync(__template, 'utf8')
   __src = __src.replaceAll("'__AEGIS_BSDATA_HMAC_KEY__'",   `'${__keys.bs_hmac_key}'`)
   __src = __src.replaceAll("'__AEGIS_BSDATA_CIPHER_KEY__'", `'${__keys.bs_cipher_key}'`)
+  __src = __src.replaceAll("'__AEGIS_SDK_HANDOFF_CIPHER_KEY__'", `'${__keys.handoff_cipher_key}'`)
+  __src = __src.replaceAll("'__AEGIS_SDK_HANDOFF_MAC_KEY__'", `'${__keys.handoff_mac_key}'`)
   __src = __src.replaceAll("'__AEGIS_BASE_URL__'",          `'${__keys.base_url}'`)
   __src = __src.replaceAll('__AEGIS_LOADER_VERSION__',      String(__keys.loader_version))
   if (__src.includes('__AEGIS_')) throw new Error('a placeholder survived substitution')

@@ -101,6 +101,8 @@ async function main() {
   // - v2 slot cipher key: same derivation family as the HMAC master (tag 'bsdata-cipher-v1'). baked   - \\
   // - hex; the loader hex-decodes it to the raw 32 bytes build_bootstrap keys the keystream with.      - \\
   const __bsdata_cipher = createHmac('sha256', __bs_secret).update('bsdata-cipher-v1').digest('hex')
+  const __handoff_cipher = createHmac('sha256', __bs_secret).update('sdk-loader-handoff-cipher-v2').digest('hex')
+  const __handoff_mac    = createHmac('sha256', __bs_secret).update('sdk-loader-handoff-mac-v2').digest('hex')
 
   const __loader_dir          = join(process.cwd(), 'core', 'loader')
   const __template_path       = join(__loader_dir, 'loader.template.lua')
@@ -175,6 +177,16 @@ async function main() {
   }
   __src = __src.replace(/__AEGIS_BSDATA_CIPHER_KEY__/g, __bsdata_cipher)
 
+  const __handoff_cipher_count = (__src.match(/__AEGIS_SDK_HANDOFF_CIPHER_KEY__/g) || []).length
+  const __handoff_mac_count    = (__src.match(/__AEGIS_SDK_HANDOFF_MAC_KEY__/g) || []).length
+  if (__handoff_cipher_count === 0 || __handoff_mac_count === 0) {
+    console.error('[ - BUILD-LOADER - ] FATAL: loader.template.lua missing SDK handoff key placeholders')
+    process.exit(1)
+  }
+  __src = __src
+    .replace(/__AEGIS_SDK_HANDOFF_CIPHER_KEY__/g, __handoff_cipher)
+    .replace(/__AEGIS_SDK_HANDOFF_MAC_KEY__/g, __handoff_mac)
+
   const __lv_count = (__src.match(/__AEGIS_LOADER_VERSION__/g) || []).length
   if (__lv_count === 0) {
     console.error('[ - BUILD-LOADER - ] FATAL: loader.template.lua missing __AEGIS_LOADER_VERSION__ placeholder')
@@ -185,6 +197,7 @@ async function main() {
   console.log(`[ - BUILD-LOADER - ]   __AEGIS_BASE_URL__       : ${__base_url_count} replacement(s) → ${__app_url}`)
   console.log(`[ - BUILD-LOADER - ]   __AEGIS_BSDATA_HMAC_KEY__: ${__bsdata_count} replacement(s)`)
   console.log(`[ - BUILD-LOADER - ]   __AEGIS_BSDATA_CIPHER_KEY__: ${__cipher_count} replacement(s)`)
+  console.log(`[ - BUILD-LOADER - ]   SDK handoff key placeholders: ${__handoff_cipher_count + __handoff_mac_count} replacement(s)`)
   console.log(`[ - BUILD-LOADER - ]   __AEGIS_LOADER_VERSION__ : ${__lv_count} replacement(s) → ${__loader_version}`)
   console.log(`[ - BUILD-LOADER - ]   patched size: ${(__src.length / 1024).toFixed(1)} KB`)
 

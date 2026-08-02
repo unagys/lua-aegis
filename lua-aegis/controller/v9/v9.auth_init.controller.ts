@@ -12,6 +12,7 @@ import * as activity_dal              from '@core/database/dal/activity'
 import * as execution_resets_dal      from '@core/database/dal/execution_resets'
 import { banned_hwid_check }          from '@core/database/dal/banned_hwids'
 import { resolve_key }                from '@core/auth/key_resolver'
+import { verify_sdk_loader_handoff }  from '@core/auth/sdk_loader_handoff'
 import { resolve_or_fetch_discord_profile } from '@/controller/v3/discord/v3.discord_user.controller'
 import { resolve_country }            from '@core/security/geo'
 import { createHmac }                 from 'node:crypto'
@@ -65,6 +66,7 @@ interface v9_init_body {
                               // - the operator log sees kicks the server never decided. never bans.     - \\
   ru    ?: string | number    // - DATA-ONLY: Roblox UserId (LocalPlayer.UserId). used only for the      - \\
                               // - development-mode roblox-id allowlist (soft-filter). absent on old loaders. - \\
+  lh    ?: string             // - optional short-lived SDK loader handoff, verified against p + k. - \\
 }
 
 // - sanitize the loader-supplied username before storing/displaying. roblox usernames are 3-20 - \\
@@ -169,7 +171,6 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
   const place_id    = body.p.slice(__pipe_idx + 1)
   if (!__auth_uuid_re.test(script_uuid)) return v9.v9_unauthorized('schema', opts, ip_hash, { reason: 'uuid_format' })
   if (!/^\d{1,20}$/.test(place_id))       return v9.v9_unauthorized('schema', opts, ip_hash, { reason: 'place_id_format' })
-
   const __roblox_uname = __safe_username(body.u)                       // - data-only label, may be null - \\
   const __roblox_userid = typeof body.ru === 'string' || typeof body.ru === 'number' ? String(body.ru) : null  // - data-only; dev-mode allowlist (soft) - \\
 
@@ -200,6 +201,9 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
   }
   const hwid        = await hash.hash_hwid(__exec_fp.fingerprint, __sec)
   const hwid_device = hwid
+  if (body.lh !== undefined && (typeof body.lh !== 'string' || !verify_sdk_loader_handoff(body.lh, script_uuid, k, hwid))) {
+    return v9.v9_unauthorized('schema', opts, ip_hash, { reason: 'loader_handoff' })
+  }
 
   // - exec-log: identity resolved — fill the context so every failure/success below logs richly. - \\
   __exec_ctx.hwid_hash      = hwid

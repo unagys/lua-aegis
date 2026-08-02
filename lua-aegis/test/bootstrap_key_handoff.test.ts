@@ -63,8 +63,8 @@ test('bootstrap forwards a private key through wrapper, cache, fetch, and develo
   const dev_source     = bootstrap_source('dev-token-fixture')
   const normal_keys    = private_key_variables(source)
   const dev_keys       = private_key_variables(dev_source)
-  const normal_handoffs = source.match(new RegExp(`return _[0-9a-f]+\\(${normal_keys.inner}\\)`, 'g')) ?? []
-  const dev_handoffs    = dev_source.match(new RegExp(`return _[0-9a-f]+\\(${dev_keys.inner}\\)`, 'g')) ?? []
+  const normal_handoffs = source.match(new RegExp(`return _[0-9a-f]+\\(_[0-9a-f]+,${normal_keys.inner}\\)`, 'g')) ?? []
+  const dev_handoffs    = dev_source.match(new RegExp(`return _[0-9a-f]+\\(_[0-9a-f]+,${dev_keys.inner}\\)`, 'g')) ?? []
 
   assert.doesNotThrow(() => luaparse.parse(source, { luaVersion: '5.3' }))
   assert.doesNotThrow(() => luaparse.parse(dev_source, { luaVersion: '5.3' }))
@@ -103,17 +103,30 @@ test('bootstrap private and legacy handoffs execute across fresh and warm paths'
   const __script = `
 local __bootstrap_source = [====[${__source}]====]
 local __payload = "local value = select(1, ...); __received_key = value or '__nil__'; return value\\n" .. string.rep("-- filler\\n", 260)
+local __bridge_payload = "local bs = _7sync or _bsdata0; local n = bs and bs.__lhn; local value = n and (rawget(_G, n) or rawget(getgenv(), n)); if n then pcall(rawset, _G, n, nil); rawset(getgenv(), n, nil); bs.__lhn = nil end; __received_key = value or '__nil__'; return value\\n" .. string.rep("-- filler\\n", 260)
 local __key_a = string.rep("A", 32)
 local __key_b = string.rep("B", 32)
+local __handoff = "LH2." .. string.rep("T", 60)
 local __shared_env = {}
 
 getgenv = function() return __shared_env end
 game = {}
 local __fetch_count = 0
+function game:GetService(name)
+    assert(name == "HttpService")
+    return { GenerateGUID = function() return "11111111-2222-4333-8444-555555555555" end }
+end
 function game:HttpGet(url)
     __fetch_count += 1
     return __payload
 end
+
+__received_key = "__unset__"
+__payload = __bridge_payload
+assert(assert(loadstring(__bootstrap_source))(__handoff) == __handoff)
+assert(__received_key == __handoff)
+assert((_7sync or _bsdata0).__lhn == nil)
+__payload = "local value = select(1, ...); __received_key = value or '__nil__'; return value\\n" .. string.rep("-- filler\\n", 260)
 
 __received_key = "__unset__"
 assert(assert(loadstring(__bootstrap_source))(__key_a) == __key_a)

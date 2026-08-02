@@ -38,7 +38,7 @@ function __not_found(): NextResponse {
  * @param {string} raw
  * @returns {string}
  */
-function __substitute(raw: string): string {
+export function substitute_dev_loader_placeholders(raw: string): string {
 
   let __src = raw
   if (__src.includes('__AEGIS_BASE_URL__')) {
@@ -48,6 +48,19 @@ function __substitute(raw: string): string {
     const __bs_secret = req_secret('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
     const __master    = createHmac('sha256', __bs_secret).update('bsdata-master-v1').digest('hex')
     __src = __src.replace(/__AEGIS_BSDATA_HMAC_KEY__/g, __master)
+  }
+  if (__src.includes('__AEGIS_BSDATA_CIPHER_KEY__')) {
+    const __bs_secret = req_secret('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
+    const __cipher    = createHmac('sha256', __bs_secret).update('bsdata-cipher-v1').digest('hex')
+    __src = __src.replace(/__AEGIS_BSDATA_CIPHER_KEY__/g, __cipher)
+  }
+  if (__src.includes('__AEGIS_SDK_HANDOFF_CIPHER_KEY__') || __src.includes('__AEGIS_SDK_HANDOFF_MAC_KEY__')) {
+    const __bs_secret      = req_secret('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
+    const __handoff_cipher = createHmac('sha256', __bs_secret).update('sdk-loader-handoff-cipher-v2').digest('hex')
+    const __handoff_mac    = createHmac('sha256', __bs_secret).update('sdk-loader-handoff-mac-v2').digest('hex')
+    __src = __src
+      .replace(/__AEGIS_SDK_HANDOFF_CIPHER_KEY__/g, __handoff_cipher)
+      .replace(/__AEGIS_SDK_HANDOFF_MAC_KEY__/g, __handoff_mac)
   }
   if (__src.includes('__AEGIS_LOADER_VERSION__')) {
     __src = __src.replace(/__AEGIS_LOADER_VERSION__/g, '0')
@@ -85,7 +98,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     try { __raw = readFileSync(__template_path, 'utf-8') } catch { return __not_found() }
   }
 
-  const __src = __substitute(__raw)
+  const __src = substitute_dev_loader_placeholders(__raw)
 
   return new NextResponse(__src, {
     status : 200,

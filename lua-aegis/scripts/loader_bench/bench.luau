@@ -490,6 +490,8 @@ end
 -- - the harness must reuse the values that were baked into it. run.sh injects them as __BAKED_*.     - \\
 local BS_HMAC_KEY   = __BAKED_BS_HMAC   or rand_hex(64)
 local BS_CIPHER_KEY = __BAKED_BS_CIPHER or rand_hex(64)
+local HANDOFF_CIPHER_KEY = rand_hex(64)
+local HANDOFF_MAC_KEY    = rand_hex(64)
 local BASE_URL      = __BAKED_BASE_URL  or 'https://bench.luaegis.local'
 local LOADER_VER    = __BAKED_LOADER_VER and tostring(__BAKED_LOADER_VER) or tostring(math.floor(__real_time()) + 3600)
 
@@ -497,6 +499,8 @@ local raw_src = __LOADER_SRC or error('no __LOADER_SRC injected')
 local function substitute(src)
     src = src:gsub("'__AEGIS_BSDATA_HMAC_KEY__'",   "'" .. BS_HMAC_KEY .. "'")
     src = src:gsub("'__AEGIS_BSDATA_CIPHER_KEY__'", "'" .. BS_CIPHER_KEY .. "'")
+    src = src:gsub("'__AEGIS_SDK_HANDOFF_CIPHER_KEY__'", "'" .. HANDOFF_CIPHER_KEY .. "'")
+    src = src:gsub("'__AEGIS_SDK_HANDOFF_MAC_KEY__'", "'" .. HANDOFF_MAC_KEY .. "'")
     src = src:gsub("'__AEGIS_BASE_URL__'",          "'" .. BASE_URL .. "'")
     src = src:gsub('__AEGIS_LOADER_VERSION__',      LOADER_VER)
     -- - harness-only, in-memory: surface the internal anti_tamper reason string so we can tell a - \\

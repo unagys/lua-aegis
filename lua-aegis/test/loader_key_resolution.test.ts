@@ -60,3 +60,21 @@ test('loader rejects non-alphanumeric key shapes before authentication', async (
     'key shape must be accepted before the resolver reports success',
   )
 })
+
+test('loader claims LH2 once and refuses a malformed bridge downgrade', async () => {
+  const source = await loader_key_resolver_source()
+
+  assert.match(source, /stdlib\.string\.sub\(__entry_loader_handoff, 1, 4\) == 'LH2\.'/)
+  assert.match(source, /lua_aegis\._bs_handoff_open\(__handoff_token, config\.script_uuid\)/)
+  assert.match(source, /SDK loader handoff verification failed/)
+  assert.match(source, /__consumed_script_key = false/)
+})
+
+test('both outdated-loader self-heal paths reuse the opaque handoff', async () => {
+  const source = await readFile(resolve(process.cwd(), 'core/loader/loader.template.lua'), 'utf8')
+  const calls  = source.match(/__run_fresh_loader\(ctx, __fresh_fn\)/g) ?? []
+
+  assert.equal(calls.length, 2)
+  assert.doesNotMatch(source, /__fresh_fn\(user_key\)/)
+  assert.doesNotMatch(source, /fresh_fn\(ctx\.user_key\)/)
+})

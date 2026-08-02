@@ -8,6 +8,7 @@ import * as unused_keys              from '@core/database/dal/unused_keys'
 import * as projects                 from '@core/database/dal/projects'
 import { retry_read }                from '@core/database/retry_read'
 import { sdk_verify }                from '@core/security/sdk_hash'
+import { mint_sdk_loader_handoff }   from '@core/auth/sdk_loader_handoff'
 import { __rl_key_check,
          __rl_execute_script,
          __rl_execute_key,
@@ -29,9 +30,10 @@ import * as env                      from '@/lib/env'
 type check_code = 'KEY_VALID' | 'KEY_INCORRECT' | 'KEY_HWID_LOCKED' | 'KEY_EXPIRED' | 'KEY_BANNED' | 'KEY_FROZEN' | 'REQUEST_FAILED'
 
 interface check_status {
-  code    : check_code
-  message : string
-  data   ?: {
+  code            : check_code
+  message         : string
+  loader_handoff ?: string
+  data            ?: {
     auth_expire     : number          // - unix s; 0 = permanent. script does data.auth_expire - os.time() - \\
     total_executions: number
     note            : string | null   // - key_note (e.g. 'Ad Reward') - \\
@@ -57,6 +59,8 @@ export async function handle_keys_check(req: NextRequest): Promise<NextResponse>
   const ip   = middleware.get_client_ip(req)
   const rl   = rate_limit.check_rate_limit(rate_limit.rl_key_ip('key_check', ip), __rl_key_check.window_ms, __rl_key_check.max)
   const hdrs = rate_limit.rate_limit_headers(__rl_key_check.max, rl.remaining, rl.reset_ms)
+  hdrs['Cache-Control'] = 'private, no-store'
+  hdrs.Pragma          = 'no-cache'
 
   if (!rl.allowed) {
     return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })
@@ -170,9 +174,10 @@ async function resolve_status(req: NextRequest): Promise<check_status> {
     }
 
     return {
-      code   : 'KEY_VALID',
-      message: 'Key is valid.',
-      data   : {
+      code          : 'KEY_VALID',
+      message       : 'Key is valid.',
+      loader_handoff: __hwid ? mint_sdk_loader_handoff(script_id, key, __hwid) : undefined,
+      data          : {
         auth_expire     : u.key_expire ?? 0,
         total_executions: u.total_executions,
         note            : u.key_note ?? null,
@@ -188,9 +193,10 @@ async function resolve_status(req: NextRequest): Promise<check_status> {
       return { code: 'KEY_EXPIRED', message: 'This key has expired.' }
     }
     return {
-      code   : 'KEY_VALID',
-      message: 'Key is valid.',
-      data   : {
+      code          : 'KEY_VALID',
+      message       : 'Key is valid.',
+      loader_handoff: __hwid ? mint_sdk_loader_handoff(script_id, key, __hwid) : undefined,
+      data          : {
         auth_expire     : unclaimed.key_expire ?? 0,
         total_executions: 0,
         note            : unclaimed.key_note ?? null,

@@ -105,6 +105,17 @@ function __substitute(raw: string, is_prod: boolean): string {
     throw new Error('dev template missing __AEGIS_BSDATA_CIPHER_KEY__ placeholder')
   }
 
+  if (__src.includes('__AEGIS_SDK_HANDOFF_CIPHER_KEY__') || __src.includes('__AEGIS_SDK_HANDOFF_MAC_KEY__')) {
+    const __bs_secret_h    = req_secret('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
+    const __handoff_cipher = createHmac('sha256', __bs_secret_h).update('sdk-loader-handoff-cipher-v2').digest('hex')
+    const __handoff_mac    = createHmac('sha256', __bs_secret_h).update('sdk-loader-handoff-mac-v2').digest('hex')
+    __src = __src
+      .replace(/__AEGIS_SDK_HANDOFF_CIPHER_KEY__/g, __handoff_cipher)
+      .replace(/__AEGIS_SDK_HANDOFF_MAC_KEY__/g, __handoff_mac)
+  } else if (!is_prod) {
+    throw new Error('dev template missing SDK handoff key placeholders')
+  }
+
   return __src
 
 }

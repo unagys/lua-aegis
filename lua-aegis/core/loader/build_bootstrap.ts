@@ -55,10 +55,14 @@ function __served_artifact_identity(): { tag: string; sha256: string } {
       const __secret = req_secret('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
       const __master = createHmac('sha256', __secret).update('bsdata-master-v1').digest('hex')
       const __cipher = createHmac('sha256', __secret).update('bsdata-cipher-v1').digest('hex')
+      const __handoff_cipher = createHmac('sha256', __secret).update('sdk-loader-handoff-cipher-v2').digest('hex')
+      const __handoff_mac    = createHmac('sha256', __secret).update('sdk-loader-handoff-mac-v2').digest('hex')
       __body = __body
         .replace(/__AEGIS_BASE_URL__/g, env.app_url.replace(/'/g, "\\'"))
         .replace(/__AEGIS_BSDATA_HMAC_KEY__/g, __master)
         .replace(/__AEGIS_BSDATA_CIPHER_KEY__/g, __cipher)
+        .replace(/__AEGIS_SDK_HANDOFF_CIPHER_KEY__/g, __handoff_cipher)
+        .replace(/__AEGIS_SDK_HANDOFF_MAC_KEY__/g, __handoff_mac)
         .replace(/__AEGIS_LOADER_VERSION__/g, '0')
     }
 
@@ -459,6 +463,7 @@ export function build_bootstrap(params: {
   const _vfnt = _rv(), _vstt = _rv()
   const _vmk = _rv(), _veu = _rv(), _vdu = _rv(), _vi = _rv()
   const _vuk = _rv(), _vpk = _rv(), _vkn = _rv(), _vke = _rv(), _vkc = _rv()
+  const _vhi = _rv()
   const _jv   = Array.from({ length: 9 }, () => _rv())
 
   // - XOR-encode the URL with a random per-build 8-byte mask - \\
@@ -468,6 +473,7 @@ export function build_bootstrap(params: {
 
   // - char-encode all other string literals - \\
   const _cc = (s: string) => Array.from(s).map(c => c.charCodeAt(0)).join(',')
+  const __handoff_invoke = `local ${_vhi}=function(f,a)local b=${_vty}(a)==${_vstt} and string.sub(a,1,4)=="LH2.";local g,n,bs=nil,nil,((${_vty}(_7sync)=="table" and _7sync) or (${_vty}(_bsdata0)=="table" and _bsdata0));local function s(e,k,v)if ${_vty}(e)=="table" then ${_vpc}(rawset,e,k,v) end end;if b then local ok,v=${_vpc}(function()return game:GetService("HttpService"):GenerateGUID(false)end);if ok and ${_vty}(v)==${_vstt} then v=string.lower(string.gsub(v,"-",""));if #v==32 and not string.find(v,"[^0-9a-f]") then n="__lh_"..v end end;if not n then local q={};for i=1,32 do q[i]=string.format("%x",math.random(0,15)) end;n="__lh_"..table.concat(q) end;s(bs,"__lhn",n);s(_G,n,a);if ${_vty}(getgenv)==${_vfnt} then local o,e=${_vpc}(getgenv);if o then g=e;s(g,n,a) end end end;local o,r;if b then o,r=${_vpc}(f) else o,r=${_vpc}(f,a) end;if b then s(_G,n,nil);s(g,n,nil);if ${_vty}(bs)=="table" and rawget(bs,"__lhn")==n then s(bs,"__lhn",nil) end end;if not o then error(r,0) end;return r end`
 
   // - capture one private entry key, or bridge one legacy script_key value when no argument exists.  - \\
   // - every readable environment is cleared regardless of which source won, minimizing plaintext     - \\
@@ -501,6 +507,7 @@ export function build_bootstrap(params: {
     // type-string constants
     `local ${_vfnt}=${_vsc}(${_cc('function')})`,
     `local ${_vstt}=${_vsc}(${_cc('string')})`,
+    __handoff_invoke,
     // junk
     `local ${_jv[0]}=${_vty}(nil)`,
     `local ${_jv[1]}=math.abs(0x0)`,
@@ -533,7 +540,7 @@ export function build_bootstrap(params: {
     // cache hit
     `local ${_vlgs}`,
     `if ${_vty}(${_vrf})==${_vfnt} then ${_vpc}(function()${_vlgs}=${_vrf}(${_vcf})end) end`,
-    `if ${_vlgs} and #${_vlgs}>0x7D0 and #${_vlgs}<0x200000 and ${_vck}(${_vlgs})==true then local ${_vfn};${_vpc}(function()${_vfn}=${_vls}(${_vlgs})end);if ${_vty}(${_vfn})==${_vfnt} then return ${_vfn}(${_vpk}) end end`,
+    `if ${_vlgs} and #${_vlgs}>0x7D0 and #${_vlgs}<0x200000 and ${_vck}(${_vlgs})==true then local ${_vfn};${_vpc}(function()${_vfn}=${_vls}(${_vlgs})end);if ${_vty}(${_vfn})==${_vfnt} then return ${_vhi}(${_vfn},${_vpk}) end end`,
     // folder creation: make __lgcache7 then __lgcache7/bsloader (parent first). if isfolder is absent
     // just makefolder unconditionally — pcall swallows "already exists".
     `if ${_vty}(${_vmf})==${_vfnt} then if ${_vty}(${_vif})==${_vfnt} then if not ${_vif}(${_vcr}) then ${_vpc}(${_vmf},${_vcr}) end;if not ${_vif}(${_vcd}) then ${_vpc}(${_vmf},${_vcd}) end else ${_vpc}(${_vmf},${_vcr});${_vpc}(${_vmf},${_vcd}) end end`,
@@ -545,7 +552,7 @@ export function build_bootstrap(params: {
     `${_vpc}(function()${_vr}=${_vhg}(${_vgm},${_vsc}(table.unpack(${_vdu})))end)`,
     `local ${_jv[8]}=${_vty}(${_vr})`,
     // Compile before promotion so a truncated fetch never replaces a usable workspace generation.
-    `if ${_vty}(${_vr})==${_vstt} and #${_vr}>0x7D0 and #${_vr}<0x200000 then local ${_vco}=${_vck}(${_vr});if ${_vco}==false then error(${_vsc}(${_cc('[ae] init integrity failed')})) end;local ${_vfn2};${_vpc}(function()${_vfn2}=${_vls}(${_vr})end);if ${_vty}(${_vfn2})==${_vfnt} then if ${_vco}==true and ${_vty}(${_vwf})==${_vfnt} then ${_vpc}(${_vwf},${_vcf},${_vr}) end;return ${_vfn2}(${_vpk}) end end`,
+    `if ${_vty}(${_vr})==${_vstt} and #${_vr}>0x7D0 and #${_vr}<0x200000 then local ${_vco}=${_vck}(${_vr});if ${_vco}==false then error(${_vsc}(${_cc('[ae] init integrity failed')})) end;local ${_vfn2};${_vpc}(function()${_vfn2}=${_vls}(${_vr})end);if ${_vty}(${_vfn2})==${_vfnt} then if ${_vco}==true and ${_vty}(${_vwf})==${_vfnt} then ${_vpc}(${_vwf},${_vcf},${_vr}) end;return ${_vhi}(${_vfn2},${_vpk}) end end`,
     // error
     `error(${_vsc}(${_cc('[ae] init load failed')}))`,
   ]
@@ -561,6 +568,7 @@ export function build_bootstrap(params: {
     `local ${_vty},${_vpc},${_vls}=type,pcall,loadstring`,
     `local ${_vfnt}=${_vsc}(${_cc('function')})`,
     `local ${_vstt}=${_vsc}(${_cc('string')})`,
+    __handoff_invoke,
     `local ${_vmk}={${_url_mask.join(',')}}`,
     `local ${_veu}={${_url_enc.join(',')}}`,
     `local ${_vdu}={}`,
@@ -569,7 +577,7 @@ export function build_bootstrap(params: {
     `local ${_vhg}=${_vgm}.HttpGet`,
     `local ${_vr}`,
     `${_vpc}(function()${_vr}=${_vhg}(${_vgm},${_vsc}(table.unpack(${_vdu})))end)`,
-    `if ${_vty}(${_vr})==${_vstt} and #${_vr}>0x7D0 then local ${_vfn2};${_vpc}(function()${_vfn2}=${_vls}(${_vr})end);if ${_vty}(${_vfn2})==${_vfnt} then return ${_vfn2}(${_vpk}) end end`,
+    `if ${_vty}(${_vr})==${_vstt} and #${_vr}>0x7D0 then local ${_vfn2};${_vpc}(function()${_vfn2}=${_vls}(${_vr})end);if ${_vty}(${_vfn2})==${_vfnt} then return ${_vhi}(${_vfn2},${_vpk}) end end`,
     `error(${_vsc}(${_cc('[ae] dev init load failed')}))`,
   ]
 

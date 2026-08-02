@@ -51,6 +51,31 @@
 --@ lua-aegis luaegisinit — reads _bsdata0 globals, anti-tamper → /init → /start → heartbeat p
 
 local __entry_user_key = select(1, ...)
+local __entry_loader_handoff
+local __entry_loader_handoff_name
+local __entry_loader_handoff_expected = false
+do
+    local __entry_bs = (type(_7sync) == 'table' and _7sync) or (type(_bsdata0) == 'table' and _bsdata0) or nil
+    local __entry_name = type(__entry_bs) == 'table' and rawget(__entry_bs, '__lhn') or nil
+    __entry_loader_handoff_expected = __entry_name ~= nil
+    if type(__entry_name) == 'string' and #__entry_name == 37 and string.match(__entry_name, '^__lh_[0-9a-f]+$') then
+        __entry_loader_handoff_name = __entry_name
+        local function __entry_take(__env)
+            if type(__env) ~= 'table' then return end
+            local __ok, __value = pcall(rawget, __env, __entry_name)
+            if __ok and __entry_loader_handoff == nil and type(__value) == 'string' then
+                __entry_loader_handoff = __value
+            end
+            pcall(rawset, __env, __entry_name, nil)
+        end
+        __entry_take(_G)
+        if type(getgenv) == 'function' then
+            local __ok, __env = pcall(getgenv)
+            if __ok then __entry_take(__env) end
+        end
+    end
+    if type(__entry_bs) == 'table' then pcall(rawset, __entry_bs, '__lhn', nil) end
+end
 local lua_aegis = {}
 
 -- - stamp boot start at the VERY top so the user-facing "Authenticated in" reflects the FULL load - \
@@ -63,6 +88,10 @@ lua_aegis.bsdata_hmac_key = '__AEGIS_BSDATA_HMAC_KEY__'
 
 -- - server-baked AK1 key for the v2 obfuscated bsdata slots. sealed below; NEVER read from _bsdata0. - \
 lua_aegis.bsdata_cipher_key = '__AEGIS_BSDATA_CIPHER_KEY__'
+
+-- - dedicated SDK handoff keys are baked to avoid pure-Lua HMAC derivation on the Luraph startup path. - \\
+lua_aegis.sdk_handoff_cipher_key = '__AEGIS_SDK_HANDOFF_CIPHER_KEY__'
+lua_aegis.sdk_handoff_mac_key    = '__AEGIS_SDK_HANDOFF_MAC_KEY__'
 
 --#region ══╗ Kick Messages ╔═══════════════════════════════════════════════════════════════
 --@ kick_message — one place for every security.kick() title + description
@@ -2487,6 +2516,12 @@ do
     lua_aegis.bsdata_hmac_key = nil
     local __cipher_k = lua_aegis.bsdata_cipher_key
     lua_aegis.bsdata_cipher_key = nil
+    local __handoff_cipher_k = lua_aegis.sdk_handoff_cipher_key
+    local __handoff_mac_k    = lua_aegis.sdk_handoff_mac_key
+    lua_aegis.sdk_handoff_cipher_key = nil
+    lua_aegis.sdk_handoff_mac_key    = nil
+    local __ak1_decrypt = lua_aegis.ak1.decrypt
+    local __json_decode = lua_aegis.json.decode
 
     -- - 4 closure helpers; all newcclosure-wrapped below if executor supports it - \\
     local function __bs_seal(body)
@@ -2502,9 +2537,35 @@ do
     -- - cipher key. non-string / non-AK1 (legacy plaintext) passes through unchanged.              - \\
     local function __bs_decrypt(v)
         if type(v) ~= 'string' then return v end
-        local __d = lua_aegis.ak1.decrypt(v, __cipher_k)
+        local __d = __ak1_decrypt(v, __cipher_k)
         if __d ~= nil then return __d end
         return v
+    end
+    -- - decrypt and authenticate a short-lived SDK handoff without exposing the sealed keys. - \\
+    local function __bs_handoff_open(token, script_uuid)
+        if type(token) ~= 'string' or #token < 64 or #token > 4096 or token:sub(1, 4) ~= 'LH2.' then return nil end
+        local __plain = __ak1_decrypt(token:sub(5), __handoff_cipher_k)
+        if type(__plain) ~= 'string' then return nil end
+        local __ok, __payload = pcall(__json_decode, __plain)
+        if not __ok or type(__payload) ~= 'table' then return nil end
+        if __payload.v ~= 2 or __payload.s ~= script_uuid then return nil end
+        if type(__payload.k) ~= 'string' or #__payload.k ~= 32 or __payload.k:find('[^a-zA-Z0-9]') then return nil end
+        if type(__payload.e) ~= 'number' or __payload.e ~= math.floor(__payload.e) then return nil end
+        if type(__payload.n) ~= 'string' or #__payload.n ~= 32 or __payload.n:find('[^0-9a-f]') then return nil end
+        if type(__payload.f) ~= 'string' or #__payload.f ~= 64 or __payload.f:find('[^0-9a-f]') then return nil end
+        if type(__payload.z) ~= 'string' or #__payload.z ~= 64 or __payload.z:find('[^0-9a-f]') then return nil end
+        local __canonical = table.concat({
+            'sdk-loader-handoff-v2',
+            '2',
+            __payload.s,
+            __payload.k,
+            tostring(__payload.e),
+            __payload.n,
+            __payload.f,
+        }, '\0')
+        local __expected = lua_aegis.hmac_sha256.hex(__handoff_mac_k, __canonical)
+        if type(__expected) ~= 'string' or not lua_aegis.hmac_sha256.eq_ct(__expected, __payload.z) then return nil end
+        return __payload.k
     end
     -- - get_v9 for /init using the sealed bsdata key internally (callsites don't pass the key) - \\
     local function __bs_init_get(url, ak1_key)
@@ -2538,6 +2599,7 @@ do
         local __o3, __w3 = pcall(__sealed_newcclosure, __bs_hmac_hex) ; if __o3 and type(__w3) == 'function' then __bs_hmac_hex = __w3 end
         local __o4, __w4 = pcall(__sealed_newcclosure, __bs_init_get) ; if __o4 and type(__w4) == 'function' then __bs_init_get = __w4 end
         local __o5, __w5 = pcall(__sealed_newcclosure, __bs_decrypt)  ; if __o5 and type(__w5) == 'function' then __bs_decrypt  = __w5 end
+        local __o6, __w6 = pcall(__sealed_newcclosure, __bs_handoff_open) ; if __o6 and type(__w6) == 'function' then __bs_handoff_open = __w6 end
     end
 
     lua_aegis._bs_seal     = __bs_seal
@@ -2545,6 +2607,7 @@ do
     lua_aegis._bs_hmac_hex = __bs_hmac_hex
     lua_aegis._bs_init_get = __bs_init_get
     lua_aegis._bs_decrypt  = __bs_decrypt
+    lua_aegis._bs_handoff_open = __bs_handoff_open
 end
 
 --#endregion ═══════════════════════════════════════════════════════════════════════════════
@@ -4648,6 +4711,46 @@ do
     -- - loadstring/decrypt hook coverage now lives in the light sweep + gated_unhook_loaders +         - \\
     -- - frame-gap + the wrapper rawequal identity battery.                                             - \\
 
+local function __run_fresh_loader(ctx, fresh_fn)
+    local stdlib = ctx.stdlib
+    local token  = ctx.loader_handoff
+    if stdlib.type(token) ~= 'string' or stdlib.string.sub(token, 1, 4) ~= 'LH2.' then
+        lua_aegis.dev.log('selfheal', 'secure loader handoff unavailable — re-execution required')
+        __sealed_kick_by_key('outdated_loader')
+        return false
+    end
+
+    local __guid_ok, __guid = stdlib.pcall(function()
+        return lua_aegis.services.http:GenerateGUID(false)
+    end)
+    if not __guid_ok or stdlib.type(__guid) ~= 'string' then
+        __guid = ''
+        for __i = 1, 32 do __guid = __guid .. stdlib.string.format('%x', math.random(0, 15)) end
+    else
+        __guid = stdlib.string.lower(stdlib.string.gsub(__guid, '%-', ''))
+    end
+    local __name = '__lh_' .. __guid
+    local __genv
+    local function __set(__env, __key, __value)
+        if stdlib.type(__env) == 'table' then stdlib.pcall(rawset, __env, __key, __value) end
+    end
+
+    __set(ctx.bsdata, '__lhn', __name)
+    __set(_G, __name, token)
+    if stdlib.type(getgenv) == 'function' then
+        local __ok, __env = stdlib.pcall(getgenv)
+        if __ok then __genv = __env ; __set(__genv, __name, token) end
+    end
+    local __ok, __result = stdlib.pcall(fresh_fn)
+    __set(_G, __name, nil)
+    __set(__genv, __name, nil)
+    if stdlib.type(ctx.bsdata) == 'table' and rawget(ctx.bsdata, '__lhn') == __name then
+        __set(ctx.bsdata, '__lhn', nil)
+    end
+    if not __ok then error(__result, 0) end
+    return __result
+end
+
 lua_aegis.bootstrapper.steps = {
 
     --#region ══╗ Step 0 — Sync Nodes ╔═════════════════════════════════════════════════════
@@ -4872,6 +4975,38 @@ lua_aegis.bootstrapper.steps = {
         -- - supported legacy environment. clear all environments immediately after the snapshot.           - \
         local __consumed_script_key = __entry_user_key
         __entry_user_key            = nil
+        local __handoff_token
+        if stdlib.type(__consumed_script_key) == 'string' and stdlib.string.sub(__consumed_script_key, 1, 4) == 'LH2.' then
+            __handoff_token       = __consumed_script_key
+            __consumed_script_key = nil
+        elseif __entry_loader_handoff_expected
+            and stdlib.type(__entry_loader_handoff) == 'string'
+            and stdlib.string.sub(__entry_loader_handoff, 1, 4) == 'LH2.' then
+            __handoff_token = __entry_loader_handoff
+        end
+        __entry_loader_handoff = nil
+
+        if __handoff_token ~= nil then
+            local __bridge_name = __entry_loader_handoff_name
+            local __bridge_ok   = __entry_loader_handoff_expected
+                and stdlib.type(__bridge_name) == 'string'
+            if __bridge_ok and stdlib.type(lua_aegis._bs_handoff_open) == 'function' then
+                __consumed_script_key = lua_aegis._bs_handoff_open(__handoff_token, config.script_uuid)
+                if __consumed_script_key ~= nil then
+                    ctx.loader_handoff      = __handoff_token
+                    ctx.loader_handoff_name = __bridge_name
+                end
+            end
+            if __consumed_script_key == nil then
+                lua_aegis.dev.log('key', 'FATAL: SDK loader handoff verification failed')
+                __consumed_script_key = false
+            end
+        elseif __entry_loader_handoff_expected then
+            lua_aegis.dev.log('key', 'FATAL: SDK loader handoff bridge was missing')
+            __consumed_script_key = false
+        end
+        __entry_loader_handoff_name = nil
+        __entry_loader_handoff_expected = false
 
         local function __try_env(__env_tbl)
             if stdlib.type(__env_tbl) ~= 'table' then return nil end
@@ -5011,6 +5146,7 @@ lua_aegis.bootstrapper.steps = {
         ctx.is_cacheable         = is_cacheable
         ctx.defer_body           = defer_body
         __consumed_script_key    = nil
+        __handoff_token          = nil
         return true
 
     end,
@@ -5164,6 +5300,7 @@ lua_aegis.bootstrapper.steps = {
             ru = stdlib.tostring(__player_userid),
             j  = stdlib.tostring(game.JobId or ''),
             lv = config.loader_version,
+            lh = ctx.loader_handoff,
         }
 
         -- - v9: wrap body in envelope (HMAC + nonce + ts) using the sealed bsdata_hmac_key as the   - \
@@ -5246,7 +5383,7 @@ lua_aegis.bootstrapper.steps = {
                     if type(__fresh_fn) == 'function' then
                         -- - mark BEFORE running so the re-run's OUTDATED path sees the prior attempt - \\
                         stdlib.pcall(function() rawset(_G, '__aegis_loader_healed', true) end)
-                        __fresh_fn(user_key)
+                        __run_fresh_loader(ctx, __fresh_fn)
                         return false
                     end
                 end
@@ -5538,7 +5675,7 @@ lua_aegis.bootstrapper.steps = {
                     local __fresh_fn = stdlib.loadstring(__fresh_src)
                     if type(__fresh_fn) == 'function' then
                         stdlib.pcall(function() rawset(_G, '__aegis_start_healed', true) end)
-                        __fresh_fn(user_key)
+                        __run_fresh_loader(ctx, __fresh_fn)
                         return false
                     end
                 end
@@ -5553,6 +5690,8 @@ lua_aegis.bootstrapper.steps = {
 
         -- - start OK → clear the /start self-heal guard so a future OUTDATED starts a clean attempt - \\
         stdlib.pcall(function() rawset(_G, '__aegis_start_healed', nil) end)
+        ctx.loader_handoff      = nil
+        ctx.loader_handoff_name = nil
 
         if stdlib.type(start_response.k) ~= 'string' or #start_response.k ~= 32 then
             lua_aegis.dev.log('start', 'FATAL: invalid cdn_key shape')

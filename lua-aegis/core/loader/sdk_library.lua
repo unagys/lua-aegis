@@ -26,7 +26,7 @@ local sync_constant = {
 
 -- - script identity + consume-once validated-key handoff state. -- \\
 local __the_script_id        = ""
-local __validated_key        = nil
+local __validated_handoff    = nil
 local __validated_script_id  = ""
 local __key_check_generation = 0
 local __load_in_flight       = false
@@ -134,6 +134,14 @@ sync_function.key_shape_ok = function(__candidate)
     and not __candidate:find("[^a-zA-Z0-9]")
 end
 
+-- - opaque server-minted handoff shape; the protected loader verifies its signature and expiry. -- \\
+sync_function.handoff_shape_ok = function(__candidate)
+  return type(__candidate) == "string"
+    and #__candidate >= 64
+    and #__candidate <= 4096
+    and __candidate:sub(1, 4) == "LH2."
+end
+
 -- - hit /sync once: server time + regional node list. returns the data table, or nil on any failure. -- \\
 sync_function.we_syncin_it = function(__the_plug)
   local __it_worked, __the_response = pcall(__the_plug, {
@@ -197,7 +205,7 @@ end
 sync_function.we_checkin_the_key = sync_function.keep_it_lowkey(function(__key_they_gave)
   __key_check_generation = __key_check_generation + 1
   local __this_generation = __key_check_generation
-  __validated_key         = nil
+  __validated_handoff     = nil
   __validated_script_id   = ""
 
   if __the_script_id == "" then
@@ -265,19 +273,34 @@ sync_function.we_checkin_the_key = sync_function.keep_it_lowkey(function(__key_t
     if __clock_synced then __result = __sign_and_send() end
   end
 
-  -- - only the newest check may retain a key, and only for the script id it actually checked. -- \\
+  -- - the handoff is private SDK state, never part of the customer-visible status table. -- \\
+  local __loader_handoff = nil
+  if type(__result) == "table" then
+    if sync_function.handoff_shape_ok(__result.loader_handoff) then
+      __loader_handoff = __result.loader_handoff
+    end
+    __result.loader_handoff = nil
+  end
+
+  -- - a KEY_VALID response without LH2 cannot enter the protected loader securely. fail closed. -- \\
+  if type(__result) == "table" and __result.code == "KEY_VALID" and __loader_handoff == nil then
+    __result = { code = "REQUEST_FAILED", message = "Secure loader handoff is unavailable. Re-execute the script." }
+  end
+
+  -- - only the newest check may retain one credential, bound to the script id it checked. -- \\
   if __this_generation == __key_check_generation then
     if type(__result) == "table"
       and __result.code == "KEY_VALID"
       and sync_function.key_shape_ok(__clean_key)
       and tostring(__the_script_id) == __clean_sid then
-      __validated_key       = __clean_key
+      __validated_handoff   = __loader_handoff
       __validated_script_id = __clean_sid
     else
-      __validated_key       = nil
+      __validated_handoff   = nil
       __validated_script_id = ""
     end
   end
+  __loader_handoff = nil
 
   return __result
 end)
@@ -286,47 +309,44 @@ end)
 sync_function.we_runnin_it = sync_function.keep_it_lowkey(function(__explicit_key)
   assert(__the_script_id ~= "", "api.script_id is not set")
   if __load_in_flight then error("api.load_script is already running", 0) end
-
-  local __clean_sid    = tostring(__the_script_id)
-  local __retained_key = nil
-  if __validated_script_id == __clean_sid and sync_function.key_shape_ok(__validated_key) then
-    __retained_key = __validated_key
-  end
-
-  -- - consume retained state before validating or yielding so every load attempt is one-shot. -- \\
-  __validated_key       = nil
-  __validated_script_id = ""
-
-  if __explicit_key ~= nil and not sync_function.key_shape_ok(__explicit_key) then
-    __explicit_key = nil
-    __retained_key = nil
-    error("api.load_script key is malformed", 0)
-  end
-
-  local __handoff_key = nil
-  if __explicit_key ~= nil then
-    __handoff_key = __explicit_key
-  else
-    __handoff_key = __retained_key
-  end
-
-  __explicit_key   = nil
-  __retained_key   = nil
-  if __handoff_key == nil then
-    error("api.load_script requires a validated key", 0)
-  end
   __load_in_flight = true
 
   local __did_run, __loader_result = pcall(function()
+    if __explicit_key ~= nil and not sync_function.key_shape_ok(__explicit_key) then
+      __validated_handoff   = nil
+      __validated_script_id = ""
+      error("api.load_script key is malformed", 0)
+    end
+    if __explicit_key ~= nil then
+      local __status = sync_function.we_checkin_the_key(__explicit_key)
+      __explicit_key = nil
+      if type(__status) ~= "table" or __status.code ~= "KEY_VALID" then
+        error((type(__status) == "table" and __status.message) or "Secure loader handoff failed", 0)
+      end
+    end
+
+    local __clean_sid     = tostring(__the_script_id)
+    local __handoff_value = nil
+    if __validated_script_id == __clean_sid and sync_function.handoff_shape_ok(__validated_handoff) then
+      __handoff_value = __validated_handoff
+    end
+
+    -- - consume retained state before fetching or yielding so every load attempt is one-shot. -- \\
+    __validated_handoff   = nil
+    __validated_script_id = ""
+    if __handoff_value == nil then
+      error("api.load_script requires a validated key", 0)
+    end
+
     local __source = game:HttpGet(sync_constant.home_base .. sync_constant.path_to_loader .. __clean_sid .. sync_constant.dot_lua)
     local __loader, __compile_error = loadstring(__source)
     if type(__loader) ~= "function" then
       error(__compile_error or "Loader bootstrap could not compile.", 0)
     end
-    return __loader(__handoff_key)
+    return __loader(__handoff_value)
   end)
 
-  __handoff_key    = nil
+  __explicit_key   = nil
   __load_in_flight = false
   if not __did_run then error(__loader_result, 0) end
   return __loader_result
@@ -347,7 +367,7 @@ return setmetatable({}, {
       local __next_script_id = tostring(__the_value or "")
       if __next_script_id ~= tostring(__the_script_id) then
         __key_check_generation = __key_check_generation + 1
-        __validated_key        = nil
+        __validated_handoff    = nil
         __validated_script_id  = ""
       end
       __the_script_id = __next_script_id  -- script_id

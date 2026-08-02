@@ -219,6 +219,8 @@ export function patch_customer_e2e_template(input: customer_e2e_patch_input): st
     '__AEGIS_BASE_URL__',
     '__AEGIS_BSDATA_HMAC_KEY__',
     '__AEGIS_BSDATA_CIPHER_KEY__',
+    '__AEGIS_SDK_HANDOFF_CIPHER_KEY__',
+    '__AEGIS_SDK_HANDOFF_MAC_KEY__',
     '__AEGIS_LOADER_VERSION__',
   ]
   for (const __placeholder of __required) {
@@ -233,11 +235,19 @@ export function patch_customer_e2e_template(input: customer_e2e_patch_input): st
   const __cipher = createHmac('sha256', input.bootstrap_secret)
     .update('bsdata-cipher-v1')
     .digest('hex')
+  const __handoff_cipher = createHmac('sha256', input.bootstrap_secret)
+    .update('sdk-loader-handoff-cipher-v2')
+    .digest('hex')
+  const __handoff_mac = createHmac('sha256', input.bootstrap_secret)
+    .update('sdk-loader-handoff-mac-v2')
+    .digest('hex')
 
   const __patched = input.template_src
     .replace(/__AEGIS_BASE_URL__/g, __origin)
     .replace(/__AEGIS_BSDATA_HMAC_KEY__/g, __master)
     .replace(/__AEGIS_BSDATA_CIPHER_KEY__/g, __cipher)
+    .replace(/__AEGIS_SDK_HANDOFF_CIPHER_KEY__/g, __handoff_cipher)
+    .replace(/__AEGIS_SDK_HANDOFF_MAC_KEY__/g, __handoff_mac)
     .replace(/__AEGIS_LOADER_VERSION__/g, String(input.loader_version))
 
   for (const __placeholder of __required) {
@@ -275,6 +285,8 @@ export function validate_customer_e2e_artifact(input: customer_e2e_artifact_inpu
     '__AEGIS_BASE_URL__',
     '__AEGIS_BSDATA_HMAC_KEY__',
     '__AEGIS_BSDATA_CIPHER_KEY__',
+    '__AEGIS_SDK_HANDOFF_CIPHER_KEY__',
+    '__AEGIS_SDK_HANDOFF_MAC_KEY__',
     '__AEGIS_LOADER_VERSION__',
     'local lua_aegis',
     'lua_aegis.config',

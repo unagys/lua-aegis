@@ -47,7 +47,14 @@ if (!__dev_mode_match) {
 // - all build-time placeholders MUST be replaced by patch_loader.ts at render time. if any are     - \\
 // - missing from the template, the per-build replace will silently no-op and the loader will run   - \\
 // - with the literal placeholder string in production.                                              - \\
-const __required_placeholders = ['__AEGIS_BASE_URL__', '__AEGIS_BSDATA_HMAC_KEY__', '__AEGIS_BSDATA_CIPHER_KEY__', '__AEGIS_LOADER_VERSION__']
+const __required_placeholders = [
+  '__AEGIS_BASE_URL__',
+  '__AEGIS_BSDATA_HMAC_KEY__',
+  '__AEGIS_BSDATA_CIPHER_KEY__',
+  '__AEGIS_SDK_HANDOFF_CIPHER_KEY__',
+  '__AEGIS_SDK_HANDOFF_MAC_KEY__',
+  '__AEGIS_LOADER_VERSION__',
+]
 for (const __p of __required_placeholders) {
   if (!__template_src.includes(__p)) {
     __failures.push({ rule: 'placeholder_present', detail: `loader.template.lua missing placeholder ${__p}` })
@@ -77,8 +84,9 @@ if (!__template_src.includes("stdlib.string.match(__candidate, '^[a-zA-Z0-9]+$')
 if (__template_src.includes("rawset(_G, 'script_key', user_key)") || __template_src.includes("rawset(r, 'script_key', user_key)") || __template_src.includes("rawset(s, 'script_key', user_key)")) {
   __failures.push({ rule: 'no_self_heal_global_key_restore', detail: 'self-heal must not restore user_key into global script_key' })
 }
-if (!__template_src.includes('__fresh_fn(user_key)')) {
-  __failures.push({ rule: 'self_heal_private_key_handoff', detail: 'self-heal must pass user_key as a private vararg to fresh loader' })
+const __opaque_self_heal_calls = __template_src.match(/__run_fresh_loader\(ctx, __fresh_fn\)/g) ?? []
+if (__opaque_self_heal_calls.length !== 2 || __template_src.includes('__fresh_fn(user_key)')) {
+  __failures.push({ rule: 'self_heal_private_key_handoff', detail: 'both self-heal paths must reinstall the opaque loader handoff without passing a raw key' })
 }
 if (!__template_src.includes('local __sealed_restorefunction')) {
   __failures.push({ rule: 'sealed_restorefunction', detail: 'loader.template.lua must capture restorefunction before late global swaps' })

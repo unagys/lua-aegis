@@ -20,6 +20,8 @@ const __template = [
   "local base = '__AEGIS_BASE_URL__'",
   "local master = '__AEGIS_BSDATA_HMAC_KEY__'",
   "local cipher = '__AEGIS_BSDATA_CIPHER_KEY__'",
+  "local handoff_cipher = '__AEGIS_SDK_HANDOFF_CIPHER_KEY__'",
+  "local handoff_mac = '__AEGIS_SDK_HANDOFF_MAC_KEY__'",
   'local version = __AEGIS_LOADER_VERSION__',
 ].join('\n')
 

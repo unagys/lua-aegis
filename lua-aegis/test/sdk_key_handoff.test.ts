@@ -27,7 +27,7 @@ async function find_luau(): Promise<string | null> {
 
 }
 
-test('SDK retains only a valid script-bound key and consumes it before loader fetch', async () => {
+test('SDK retains only a valid script-bound capsule and consumes it before loader fetch', async () => {
 
   const source = await readFile(__sdk_source_path, 'utf8')
 
@@ -35,9 +35,12 @@ test('SDK retains only a valid script-bound key and consumes it before loader fe
   assert.match(source, /__result\.code == "KEY_VALID"/)
   assert.match(source, /__validated_script_id = __clean_sid/)
   assert.match(source, /__this_generation == __key_check_generation/)
-  assert.match(source, /__validated_key\s+= nil[\s\S]*__load_in_flight\s+= true/)
-  assert.match(source, /return __loader\(__handoff_key\)/)
+  assert.match(source, /__validated_handoff\s+= nil/)
+  assert.match(source, /__load_in_flight\s+= true/)
+  assert.match(source, /return __loader\(__handoff_value\)/)
   assert.match(source, /api\.load_script requires a validated key/)
+  assert.match(source, /Secure loader handoff is unavailable/)
+  assert.doesNotMatch(source, /__validated_key/)
   assert.doesNotMatch(source, /script_key\s*=\s*__clean_key/)
 
 })
@@ -56,10 +59,11 @@ newcclosure = function(fn) return fn end
 cloneref = function(value) return value end
 
 local __next_code = "KEY_VALID"
+local __handoff = "LH2." .. string.rep("T", 60)
 local __http_service = {}
 function __http_service:JSONDecode(body)
     if body == "sync" then return { st = os.time(), nodes = {} } end
-    return { data = { code = body, message = body } }
+    return { data = { code = body, message = body, loader_handoff = body == "KEY_VALID" and __handoff or nil } }
 end
 
 game = {}
@@ -98,8 +102,8 @@ assert(api.check_key("malformed").code == "KEY_INCORRECT")
 assert(__auth_request_count == 0)
 assert(api.check_key(key_a).code == "KEY_VALID")
 assert(script_key == nil)
-assert(api.load_script() == key_a)
-assert(__captured_loader_key == key_a)
+assert(api.load_script() == __handoff)
+assert(__captured_loader_key == __handoff)
 
 __captured_loader_key = "__unset__"
 assert(not pcall(api.load_script))
@@ -135,9 +139,20 @@ __captured_loader_key = "__unset__"
 assert(not pcall(api.load_script))
 assert(__captured_loader_key == "__unset__")
 
-assert(api.load_script(key_b) == key_b)
-assert(__captured_loader_key == key_b)
+assert(api.load_script(key_b) == __handoff)
+assert(__captured_loader_key == __handoff)
 assert(not pcall(api.load_script, "malformed"))
+
+__check_yields = true
+local __checking_result = nil
+local __checking_runner = coroutine.create(function()
+    __checking_result = api.load_script(key_a)
+end)
+local __checking_started, __checking_stage = coroutine.resume(__checking_runner)
+assert(__checking_started and __checking_stage == "checking")
+assert(not pcall(api.load_script, key_b))
+assert(coroutine.resume(__checking_runner))
+assert(__checking_result == __handoff)
 
 __fetch_yields = true
 local __first_result = nil
@@ -149,8 +164,8 @@ assert(__started and __stage == "fetching")
 assert(not pcall(api.load_script, key_b))
 __fetch_yields = false
 assert(coroutine.resume(__runner))
-assert(__first_result == key_a)
-assert(__captured_loader_key == key_a)
+assert(__first_result == __handoff)
+assert(__captured_loader_key == __handoff)
 
 print("sdk-key-handoff-ok")
 `

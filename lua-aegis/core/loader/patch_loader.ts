@@ -158,6 +158,14 @@ export function build_loader(params: {
   }
   const __cipher    = createHmac('sha256', __bs_secret).update('bsdata-cipher-v1').digest('hex')
   src = src.replace(/__AEGIS_BSDATA_CIPHER_KEY__/g, __cipher)
+  if (!src.includes('__AEGIS_SDK_HANDOFF_CIPHER_KEY__') || !src.includes('__AEGIS_SDK_HANDOFF_MAC_KEY__')) {
+    throw new Error('loader template missing SDK handoff key placeholders')
+  }
+  const __handoff_cipher = createHmac('sha256', __bs_secret).update('sdk-loader-handoff-cipher-v2').digest('hex')
+  const __handoff_mac    = createHmac('sha256', __bs_secret).update('sdk-loader-handoff-mac-v2').digest('hex')
+  src = src
+    .replace(/__AEGIS_SDK_HANDOFF_CIPHER_KEY__/g, __handoff_cipher)
+    .replace(/__AEGIS_SDK_HANDOFF_MAC_KEY__/g, __handoff_mac)
   // - v8 path: substitute loader_version with 0 so template renders without errors. v8 is deprecated - \\
   // - (Sunset header injected in middleware.ts) and does not participate in the version gate.          - \\
   src = src.replace(/__AEGIS_LOADER_VERSION__/g, '0')

@@ -19,6 +19,8 @@ const __placeholder_markers           = [
   '__AEGIS_BASE_URL__',
   '__AEGIS_BSDATA_HMAC_KEY__',
   '__AEGIS_BSDATA_CIPHER_KEY__',
+  '__AEGIS_SDK_HANDOFF_CIPHER_KEY__',
+  '__AEGIS_SDK_HANDOFF_MAC_KEY__',
   '__AEGIS_LOADER_VERSION__',
 ]
 const __readable_artifact_markers     = [
