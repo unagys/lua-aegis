@@ -5,9 +5,11 @@ import { dirname, join, resolve }                          from 'node:path'
 import * as luaparse                                      from 'luaparse'
 import { obfuscate_lua, is_luraph_enabled }               from '@core/loader/luraph'
 import {
+  customer_e2e_contract_id,
   customer_e2e_origin,
   customer_e2e_sha256,
   patch_customer_e2e_template,
+  resolve_customer_e2e_bootstrap_secret,
   validate_customer_e2e_artifact,
 } from '@core/loader/customer_e2e_build'
 
@@ -26,7 +28,8 @@ const __manifest_path  = join(
 )
 
 interface customer_e2e_manifest {
-  schema_version  : 1
+  schema_version  : 2
+  contract_id     : string
   created_at      : string
   loader_version  : number
   origin          : string
@@ -66,10 +69,16 @@ async function main(): Promise<void> {
     throw new Error('Luraph is not configured in the local environment')
   }
 
-  const __origin_raw = process.env.E2E_LOADER_ORIGIN ?? process.env.NEXT_PUBLIC_LOADER_URL ?? ''
-  const __origin     = customer_e2e_origin(__origin_raw)
-  const __secret     = process.env.BOOTSTRAP_SECRET ?? ''
-  const __version    = Math.floor(Date.now() / 1000)
+  const __origin_raw  = process.env.E2E_LOADER_ORIGIN ?? process.env.NEXT_PUBLIC_LOADER_URL ?? ''
+  const __contract_id = customer_e2e_contract_id(
+    process.env.LUA_AEGIS_E2E_CONTRACT_ID ?? '',
+  )
+  const __origin = customer_e2e_origin(__origin_raw)
+  const __secret = resolve_customer_e2e_bootstrap_secret(
+    __contract_id,
+    process.env.BOOTSTRAP_SECRET,
+  )
+  const __version = Math.floor(Date.now() / 1000)
 
   execFileSync(
     process.execPath,
@@ -117,7 +126,8 @@ async function main(): Promise<void> {
   await __atomic_write(__artifact_path, __artifact)
 
   const __manifest: customer_e2e_manifest = {
-    schema_version  : 1,
+    schema_version  : 2,
+    contract_id     : __contract_id,
     created_at      : new Date().toISOString(),
     loader_version  : __version,
     origin          : __origin,
@@ -134,6 +144,7 @@ async function main(): Promise<void> {
   await __atomic_write(__manifest_path, `${JSON.stringify(__manifest, null, 2)}\n`)
 
   console.log(`[ - CUSTOMER E2E BUILD - ] artifact ready in ${__elapsed}ms`)
+  console.log(`[ - CUSTOMER E2E BUILD - ] contract_id=${__manifest.contract_id}`)
   console.log(`[ - CUSTOMER E2E BUILD - ] bytes=${__manifest.artifact_bytes} sha256=${__manifest.artifact_sha256}`)
   console.log(`[ - CUSTOMER E2E BUILD - ] manifest=${__manifest_path}`)
 

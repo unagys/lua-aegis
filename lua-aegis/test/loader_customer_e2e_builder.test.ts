@@ -1,10 +1,18 @@
-import assert                           from 'node:assert/strict'
-import { createHmac }                   from 'node:crypto'
-import test                             from 'node:test'
+import assert                                  from 'node:assert/strict'
+import { spawnSync }                           from 'node:child_process'
+import { createHmac }                          from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync }  from 'node:fs'
+import { tmpdir }                              from 'node:os'
+import { join, resolve }                       from 'node:path'
+import test                                    from 'node:test'
 import {
+  customer_e2e_bootstrap_secret,
+  customer_e2e_contract_id,
   customer_e2e_origin,
   customer_e2e_runtime_origin,
   patch_customer_e2e_template,
+  require_customer_e2e_manifest_contract,
+  resolve_customer_e2e_bootstrap_secret,
   validate_customer_e2e_artifact,
 } from '@core/loader/customer_e2e_build'
 
@@ -30,6 +38,99 @@ test('customer E2E origin accepts only explicit local HTTP origins', () => {
     'http://192.168.1.9',
   ]) {
     assert.throws(() => customer_e2e_origin(value))
+  }
+
+})
+
+test('customer E2E contract accepts only explicit sanitized identifiers', () => {
+
+  const __contract_id = 'customer-e2e-30734892839-1-a1b2c3d4'
+  assert.equal(customer_e2e_contract_id(__contract_id), __contract_id)
+
+  for (const __value of [
+    '',
+    'customer-e2e-short',
+    'customer-e2e-UPPERCASE-30734892839',
+    ' customer-e2e-30734892839-1',
+    'customer-e2e-30734892839-1 ',
+    'customer-e2e-30734892839/1',
+    'production-30734892839-1',
+  ]) {
+    assert.throws(() => customer_e2e_contract_id(__value))
+  }
+
+})
+
+test('customer E2E bootstrap secret is deterministic and rejects configured drift', () => {
+
+  const __contract_a = 'customer-e2e-30734892839-1-a1b2c3d4'
+  const __contract_b = 'customer-e2e-30734892839-2-a1b2c3d4'
+  const __derived_a  = customer_e2e_bootstrap_secret(__contract_a)
+  const __derived_b  = customer_e2e_bootstrap_secret(__contract_b)
+
+  assert.match(__derived_a, /^[0-9a-f]{64}$/)
+  assert.equal(customer_e2e_bootstrap_secret(__contract_a), __derived_a)
+  assert.notEqual(__derived_a, __derived_b)
+  assert.equal(resolve_customer_e2e_bootstrap_secret(__contract_a, undefined), __derived_a)
+  assert.equal(resolve_customer_e2e_bootstrap_secret(__contract_a, __derived_a), __derived_a)
+  assert.throws(() => resolve_customer_e2e_bootstrap_secret(__contract_a, __derived_b))
+
+})
+
+test('customer E2E manifest provenance requires an exact schema-v2 contract match', () => {
+
+  const __contract_id = 'customer-e2e-30734892839-1-a1b2c3d4'
+  const __manifest = { schema_version: 2, contract_id: __contract_id }
+
+  assert.equal(
+    require_customer_e2e_manifest_contract(__manifest, __contract_id),
+    __contract_id,
+  )
+  assert.throws(() => require_customer_e2e_manifest_contract(
+    { schema_version: 1, contract_id: __contract_id },
+    __contract_id,
+  ))
+  assert.throws(() => require_customer_e2e_manifest_contract(
+    __manifest,
+    'customer-e2e-30734892839-2-a1b2c3d4',
+  ))
+  assert.throws(() => require_customer_e2e_manifest_contract(
+    { schema_version: 2 },
+    __contract_id,
+  ))
+
+})
+
+test('customer E2E MCP harness rejects artifact drift before contacting the executor', () => {
+
+  const __temp_dir      = mkdtempSync(join(tmpdir(), 'lua-aegis-e2e-contract-'))
+  const __manifest_path = join(__temp_dir, 'manifest.json')
+  writeFileSync(__manifest_path, JSON.stringify({
+    schema_version: 2,
+    contract_id   : 'customer-e2e-30734892839-1-a1b2c3d4',
+  }))
+
+  try {
+    const __result = spawnSync(
+      process.execPath,
+      ['--import', 'tsx', resolve('scripts/__sdk_loader_handoff_mcp_e2e.ts')],
+      {
+        cwd     : process.cwd(),
+        encoding: 'utf8',
+        env     : {
+          ...process.env,
+          LUA_AEGIS_E2E_ARTIFACT_MANIFEST    : __manifest_path,
+          LUA_AEGIS_E2E_EXPECTED_CONTRACT_ID: 'customer-e2e-30734892839-2-a1b2c3d4',
+        },
+        timeout: 5_000,
+      },
+    )
+
+    assert.notEqual(__result.status, 0)
+    assert.match(__result.stderr, /artifact contract does not match the expected runtime contract/)
+    assert.doesNotMatch(__result.stderr, /executor MCP/)
+  } finally {
+    rmSync(__temp_dir, { recursive: true, force: true })
   }
 
 })

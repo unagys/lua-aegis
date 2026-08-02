@@ -1,7 +1,11 @@
-import { createHash, createHmac } from 'node:crypto'
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 
 const __minimum_artifact_bytes = 100_000
 const __maximum_artifact_bytes = 2 * 1024 * 1024
+const __contract_id_prefix      = 'customer-e2e-'
+const __contract_id_min_bytes   = 20
+const __contract_id_max_bytes   = 96
+const __bootstrap_secret_domain = 'lua-aegis/customer-e2e/bootstrap-secret/v1\0'
 
 export interface customer_e2e_patch_input {
   template_src    : string
@@ -17,6 +21,11 @@ export interface customer_e2e_artifact_input {
   patched_src : string
 }
 
+export interface customer_e2e_manifest_provenance {
+  schema_version: unknown
+  contract_id   : unknown
+}
+
 function __is_private_ipv4(hostname: string): boolean {
 
   const __parts = hostname.split('.').map(part => Number(part))
@@ -28,6 +37,104 @@ function __is_private_ipv4(hostname: string): boolean {
     (__parts[0] === 172 && __parts[1] >= 16 && __parts[1] <= 31) ||
     (__parts[0] === 192 && __parts[1] === 168) ||
     __parts[0] === 127
+
+}
+
+/**
+ * @description validate the public identifier binding an isolated customer-path build to its runtime.
+ * @param {string} raw
+ * @returns {string}
+ */
+export function customer_e2e_contract_id(raw: string): string {
+
+  const __bytes = Buffer.byteLength(raw, 'utf8')
+  if (
+    __bytes < __contract_id_min_bytes
+    || __bytes > __contract_id_max_bytes
+    || !raw.startsWith(__contract_id_prefix)
+    || !/^customer-e2e-[a-z0-9](?:[a-z0-9_-]*[a-z0-9])$/.test(raw)
+  ) {
+    throw new Error(
+      'customer E2E contract ID must be a sanitized lowercase customer-e2e identifier',
+    )
+  }
+
+  return raw
+
+}
+
+/**
+ * @description derive the isolated runtime bootstrap secret from a validated public contract ID.
+ * @param {string} raw_contract_id
+ * @returns {string}
+ */
+export function customer_e2e_bootstrap_secret(raw_contract_id: string): string {
+
+  const __contract_id = customer_e2e_contract_id(raw_contract_id)
+  return createHash('sha256')
+    .update(__bootstrap_secret_domain)
+    .update(__contract_id)
+    .digest('hex')
+
+}
+
+/**
+ * @description derive the isolated bootstrap secret and reject an explicitly configured mismatch.
+ * @param {string} raw_contract_id
+ * @param {string | undefined} configured_secret
+ * @returns {string}
+ */
+export function resolve_customer_e2e_bootstrap_secret(
+  raw_contract_id : string,
+  configured_secret: string | undefined,
+): string {
+
+  const __derived = customer_e2e_bootstrap_secret(raw_contract_id)
+  if (configured_secret === undefined) return __derived
+
+  const __configured_buffer = Buffer.from(configured_secret, 'utf8')
+  const __derived_buffer    = Buffer.from(__derived, 'utf8')
+  if (
+    __configured_buffer.length !== __derived_buffer.length
+    || !timingSafeEqual(__configured_buffer, __derived_buffer)
+  ) {
+    throw new Error('BOOTSTRAP_SECRET does not match the customer E2E contract ID')
+  }
+
+  return __derived
+
+}
+
+/**
+ * @description require a schema-v2 artifact manifest to match the expected customer E2E contract.
+ * @param {unknown} raw_manifest
+ * @param {string} raw_expected_contract_id
+ * @returns {string}
+ */
+export function require_customer_e2e_manifest_contract(
+  raw_manifest            : unknown,
+  raw_expected_contract_id: string,
+): string {
+
+  const __expected = customer_e2e_contract_id(raw_expected_contract_id)
+  if (!raw_manifest || typeof raw_manifest !== 'object' || Array.isArray(raw_manifest)) {
+    throw new Error('customer E2E artifact manifest is invalid')
+  }
+
+  const __manifest = raw_manifest as customer_e2e_manifest_provenance
+  if (__manifest.schema_version !== 2) {
+    throw new Error('customer E2E artifact manifest has no supported provenance contract')
+  }
+  if (typeof __manifest.contract_id !== 'string') {
+    throw new Error('customer E2E artifact manifest is missing its provenance contract')
+  }
+
+  const __actual = customer_e2e_contract_id(__manifest.contract_id)
+  if (__actual !== __expected) {
+    throw new Error('customer E2E artifact contract does not match the expected runtime contract')
+  }
+
+  return __actual
 
 }
 

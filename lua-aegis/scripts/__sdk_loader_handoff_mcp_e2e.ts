@@ -1,6 +1,7 @@
-import { readFile }      from 'node:fs/promises'
-import { join }          from 'node:path'
-import { loadEnvConfig } from '@next/env'
+import { loadEnvConfig }                          from '@next/env'
+import { readFile }                               from 'node:fs/promises'
+import { join }                                   from 'node:path'
+import { require_customer_e2e_manifest_contract } from '@core/loader/customer_e2e_build'
 
 const __fixture_path = process.env.LUA_AEGIS_E2E_FIXTURE ?? join(
   process.cwd(),
@@ -8,6 +9,10 @@ const __fixture_path = process.env.LUA_AEGIS_E2E_FIXTURE ?? join(
 )
 const __mcp_origin     = 'http://127.0.0.1:16384'
 const __default_origin = 'http://192.168.1.9:3000'
+const __manifest_path  = process.env.LUA_AEGIS_E2E_ARTIFACT_MANIFEST ?? join(
+  process.cwd(),
+  'artifacts/e2e_audit/runtime/customer_path_artifact_current.json',
+)
 
 interface fixture_state {
   script_id: string
@@ -421,6 +426,12 @@ function assert_case(result: case_result, expected_marker: string): void {
 
 async function main(): Promise<void> {
 
+  const __expected_contract_id = process.env.LUA_AEGIS_E2E_EXPECTED_CONTRACT_ID ?? ''
+  const __manifest             = JSON.parse(await readFile(__manifest_path, 'utf8')) as unknown
+  const __contract_id          = require_customer_e2e_manifest_contract(
+    __manifest,
+    __expected_contract_id,
+  )
   const __state  = JSON.parse(await readFile(__fixture_path, 'utf8')) as fixture_state
   const __origin = (process.env.LUA_AEGIS_E2E_ORIGIN ?? __default_origin).replace(/\/$/, '')
   assert_fixture(__state)
@@ -474,6 +485,7 @@ async function main(): Promise<void> {
 
   console.log(`[ - SDK_LOADER_MCP_E2E - ] ${JSON.stringify({
     passed    : true,
+    contract_id: __contract_id,
     client    : { username: __client.username, transport: __client.transport },
     origin    : __origin,
     payload_proof: __payload_proof.type,

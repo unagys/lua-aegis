@@ -62,7 +62,7 @@ jobs:
         env:
           LOADER_CUSTOMER_E2E_BUILD: '1'
           E2E_LOADER_ORIGIN: ${{ inputs.origin }}
-          BOOTSTRAP_SECRET: lua-aegis-customer-e2e-${{ github.run_id }}-${{ github.run_attempt }}
+          LUA_AEGIS_E2E_CONTRACT_ID: customer-e2e-gh-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           set -euo pipefail
           npx tsx scripts/__build_loader_customer_e2e.ts
