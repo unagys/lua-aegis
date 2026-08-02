@@ -148,8 +148,8 @@ const __default_options: LuraphOptionList = {
 }
 
 // - Loader-only profile: exact values were verified against the live main and beta node surfaces.  - \\
-// - Intense is disabled to remove the measured bootstrap freeze. Level 2 avoids the Level 3 runtime - \\
-// - integrity failure reproduced after Luraph; customer-script jobs continue using the stronger     - \\
+// - Intense is disabled to remove the measured bootstrap freeze. Level 1 avoids the runtime          - \\
+// - integrity failures reproduced at Levels 2 and 3; customer-script jobs continue using the stronger - \\
 // - __default_options unchanged. The strict build guard attests every field below.                   - \\
 const __loader_options: LuraphOptionList = {
 
@@ -164,7 +164,7 @@ const __loader_options: LuraphOptionList = {
   DISABLE_LINE_INFORMATION : true,
   USE_DEBUG_LIBRARY        : true,
   SMALL_INTEGERS           : false,
-  OPTIMIZATION_LEVEL       : 'Level 2',
+  OPTIMIZATION_LEVEL       : 'Level 1',
 
 }
 
