@@ -135,7 +135,7 @@ jobs:
     permissions:
       contents: read
     env:
-      LURAPH_E2E_WORKTREE: ${{ runner.temp }}/lua-aegis-luraph-${{ github.run_id }}-${{ github.run_attempt }}
+      LURAPH_E2E_WORKTREE: /tmp/lua-aegis-luraph-${{ github.run_id }}-${{ github.run_attempt }}
 
     steps:
       - name: Prepare isolated branch worktree
