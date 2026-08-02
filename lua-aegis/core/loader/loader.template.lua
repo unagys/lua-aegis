@@ -7596,11 +7596,15 @@ lua_aegis.bootstrapper.run = function()
         ctx.defer_body   = (__resume.f2 == true)
         __emit_test('info', 'flow', 'resume mode armed')
     else
+        __mcp_checkpoint('user_key_resolution_started')
         if not __sealed_resolve_user_key(ctx)  then return end
+        __mcp_checkpoint('user_key_resolved')
         __emit_test('info', 'flow', 'user key resolved' .. (ctx.is_ffa_mode and ' (ffa)' or ''))
     end
 
+    __mcp_checkpoint('anti_tamper_started')
     if not __sealed_anti_tamper_gate(ctx)  then return end
+    __mcp_checkpoint('anti_tamper_ready')
     __emit_test('info', 'tamper', 'anti-tamper passed')
     __ts_boot('anti_tamper_gate')
 
@@ -7616,10 +7620,12 @@ lua_aegis.bootstrapper.run = function()
     -- - so __auth_init can replay it as body.h. nil → first run / unsupported executor → server uses - \\
     -- - the live header. hwid.set() (post-/init) overwrites this with the canonical value + re-pins.  - \\
     -- - M1: time read_pin (257 UGS calls for returning users) → operator console. dev/testing only. - \\
+    __mcp_checkpoint('hwid_started')
     local __pin_t0      = (type(os) == 'table' and type(os.clock) == 'function') and os.clock() or nil
     ctx.device_pin      = __sealed_hwid_read_pin and __sealed_hwid_read_pin() or nil
     if __pin_t0 then __emit_test('info', 'timing', string.format('read_pin +%.0fms', (os.clock() - __pin_t0) * 1000)) end
     ctx.local_hwid      = ctx.device_pin or __sealed_hwid_get()
+    __mcp_checkpoint('hwid_ready')
     ctx.auth_start_time = os.clock()
 
     lua_aegis.dev.log('hwid', 'local_hwid=' .. ctx.stdlib.tostring(ctx.local_hwid) .. ' pin=' .. ctx.stdlib.tostring(ctx.device_pin ~= nil))
@@ -7628,12 +7634,14 @@ lua_aegis.bootstrapper.run = function()
     -- - seeded node, __resolved_base_url is final before any network happened, so this whole            - \\
     -- - round-trip leaves the critical path and /server/sync becomes a background refresh whose result  - \\
     -- - lands in the NEXT execution's bootstrap. bounded exactly as before on the unseeded path.        - \\
+    __mcp_checkpoint('node_sync_join_started')
     if (not __nodes_seeded) and ctx.sync_done == false then
         local __sync_wait = 0
         while ctx.sync_done == false and __sync_wait < 25 do
             __sync_wait = __sync_wait + (task.wait() or 0.03)
         end
     end
+    __mcp_checkpoint('node_sync_join_ready')
     __emit_test('info', 'flow', 'node ready · base=' .. ctx.stdlib.tostring(__resolved_base_url)
         .. (__nodes_seeded and ' (bsdata seeded)' or ' (synced)'))
     __ts_boot('node_ready')
@@ -7653,17 +7661,20 @@ lua_aegis.bootstrapper.run = function()
     local function __start_preload()
 
         if __preload_started then return true end
+        __mcp_checkpoint('preload_started')
         -- - deferred-body scripts get their bytes from /start, so /pl would spend a full request to    - \\
         -- - collect a marker. skip it and mark the step done; the join in __execute_script only waits   - \\
         -- - when ctx.reblob is absent, and __force_preload below still rescues that case. - \\
         if ctx.defer_body and not ctx.__preload_forced then
             __preload_started = true
+            __mcp_checkpoint('preload_ready')
             __emit_test('info', 'flow', 'cdn preload skipped (body delivered at /start)')
             lua_aegis.dev.log('cdn', 'preload skipped — deferred-body script')
             return true
         end
         if not __sealed_cdn_preload(ctx) then return false end
         __preload_started = true
+        __mcp_checkpoint('preload_ready')
         __emit_test('info', 'flow', 'cdn preload fetched')
         return true
 
@@ -7684,20 +7695,35 @@ lua_aegis.bootstrapper.run = function()
         -- - its RTT overlaps /rs; known format-2 skips the unused fetch. A changed server-side format   - \\
         -- - is corrected after /rs from the actual presence of ctx.reblob.                               - \\
         if __resume.f2 ~= true and not __start_preload() then return end
-        if not __sealed_auth_resume(ctx) then
+        __mcp_checkpoint('auth_resume_started')
+        local __resume_ok = __sealed_auth_resume(ctx)
+        __mcp_checkpoint('auth_resume_returned')
+        if not __resume_ok then
             __emit_test('info', 'flow', 'resume fallback → fresh auth')
             if not __start_preload()                then return end
+            __mcp_checkpoint('auth_init_started')
             if not __sealed_auth_init(ctx)          then return end
+            __mcp_checkpoint('auth_init_ready')
+            __mcp_checkpoint('session_info_started')
             if not __sealed_build_session_info(ctx) then return end
+            __mcp_checkpoint('session_info_ready')
+            __mcp_checkpoint('auth_start_started')
             if not __sealed_auth_start(ctx)         then return end
+            __mcp_checkpoint('auth_start_ready')
         elseif not ctx.reblob then
             if not __start_preload()                then return end
         end
     else
         if not __start_preload()                then return end
+        __mcp_checkpoint('auth_init_started')
         if not __sealed_auth_init(ctx)          then return end
+        __mcp_checkpoint('auth_init_ready')
+        __mcp_checkpoint('session_info_started')
         if not __sealed_build_session_info(ctx) then return end
+        __mcp_checkpoint('session_info_ready')
+        __mcp_checkpoint('auth_start_started')
         if not __sealed_auth_start(ctx)         then return end
+        __mcp_checkpoint('auth_start_ready')
     end
     __emit_test('info', 'flow', '/start ok · session active')
     __ts_boot('auth')

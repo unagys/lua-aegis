@@ -78,18 +78,54 @@ test('loader pre-auth checkpoint call sites are fixed and boundary anchored', as
   const __checkpoint_args = [...loader.matchAll(/__mcp_checkpoint\(([^)]*)\)/g)]
     .map(__match => __match[1])
     .filter(__arg => __arg !== '__stage')
-  assert.deepEqual(__checkpoint_args, [
-    "'loader_entry'",
-    "'config_ready'",
-    "'http_hardening_started'",
-    "'http_hardening_ready'",
-    "'stdlib_ready'",
-    "'closure_probe_ready'",
-    "'bsdata_validation_started'",
-    "'run_entered'",
-    "'bsdata_validated'",
-    "'run_dispatch'",
+  const __checkpoint_stages = __checkpoint_args.map(__arg => __arg.slice(1, -1))
+  assert.ok(__checkpoint_args.every(__arg => /^'[a-z_]+'$/.test(__arg)))
+  assert.deepEqual([...new Set(__checkpoint_stages)].sort(), [
+    'anti_tamper_ready',
+    'anti_tamper_started',
+    'auth_init_ready',
+    'auth_init_started',
+    'auth_resume_returned',
+    'auth_resume_started',
+    'auth_start_ready',
+    'auth_start_started',
+    'bsdata_validated',
+    'bsdata_validation_started',
+    'closure_probe_ready',
+    'config_ready',
+    'http_hardening_ready',
+    'http_hardening_started',
+    'hwid_ready',
+    'hwid_started',
+    'loader_entry',
+    'node_sync_join_ready',
+    'node_sync_join_started',
+    'preload_ready',
+    'preload_started',
+    'run_dispatch',
+    'run_entered',
+    'session_info_ready',
+    'session_info_started',
+    'stdlib_ready',
+    'user_key_resolution_started',
+    'user_key_resolved',
   ])
+  const __checkpoint_counts = new Map<string, number>()
+  for (const __stage of __checkpoint_stages) {
+    __checkpoint_counts.set(__stage, (__checkpoint_counts.get(__stage) ?? 0) + 1)
+  }
+  const __duplicated_checkpoint_stages = new Set([
+    'preload_ready',
+    'auth_init_started',
+    'auth_init_ready',
+    'session_info_started',
+    'session_info_ready',
+    'auth_start_started',
+    'auth_start_ready',
+  ])
+  for (const [__stage, __count] of __checkpoint_counts) {
+    assert.equal(__count, __duplicated_checkpoint_stages.has(__stage) ? 2 : 1)
+  }
   assert_before(loader, "__mcp_checkpoint('loader_entry')", "__mcp_checkpoint('config_ready')")
   assert_before(loader, "__mcp_checkpoint('http_hardening_started')", "__mcp_checkpoint('http_hardening_ready')")
   assert_before(loader, "__mcp_checkpoint('stdlib_ready')", "__mcp_checkpoint('closure_probe_ready')")
@@ -103,6 +139,12 @@ test('loader pre-auth checkpoint call sites are fixed and boundary anchored', as
   assert.match(loader, /__validate_bsdata = function\(ctx\)\s+__mcp_checkpoint\('bsdata_validation_started'\)/)
   assert.match(loader, /if not __sealed_validate_bsdata\(ctx\)\s+then return end\s+__mcp_checkpoint\('bsdata_validated'\)/)
   assert.match(loader, /local __sealed_run = lua_aegis\.bootstrapper\.run\s+__mcp_checkpoint\('run_dispatch'\)/)
+  assert.match(loader, /__mcp_checkpoint\('user_key_resolution_started'\)\s+if not __sealed_resolve_user_key\(ctx\)\s+then return end\s+__mcp_checkpoint\('user_key_resolved'\)/)
+  assert.match(loader, /__mcp_checkpoint\('anti_tamper_started'\)\s+if not __sealed_anti_tamper_gate\(ctx\)\s+then return end\s+__mcp_checkpoint\('anti_tamper_ready'\)/)
+  assert.match(loader, /__mcp_checkpoint\('hwid_started'\)[\s\S]+?ctx\.local_hwid\s+= ctx\.device_pin or __sealed_hwid_get\(\)\s+__mcp_checkpoint\('hwid_ready'\)/)
+  assert.match(loader, /__mcp_checkpoint\('node_sync_join_started'\)[\s\S]+?__mcp_checkpoint\('node_sync_join_ready'\)\s+__emit_test\('info', 'flow', 'node ready/)
+  assert.match(loader, /if __preload_started then return true end\s+__mcp_checkpoint\('preload_started'\)/)
+  assert.match(loader, /__mcp_checkpoint\('auth_init_started'\)\s+if not __sealed_auth_init\(ctx\)\s+then return end\s+__mcp_checkpoint\('auth_init_ready'\)/)
   assert_before(loader, "__mcp_checkpoint('bsdata_validation_started')", "__mcp_checkpoint('bsdata_validated')")
 
 })
