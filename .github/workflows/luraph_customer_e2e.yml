@@ -349,7 +349,11 @@ jobs:
           [ "$(live_tree)" = "$STAGED_SERVER_CANARY_BASE_TREE" ]
 
           before_loader_sha="$(sha256sum "$loader_file" | awk '{print $1}')"
-          case "$before_loader_sha" in
+          if ! printf '%s' "$before_loader_sha" | grep -Eq '^[0-9a-f]{64}$'; then
+            echo "Invalid live loader digest"
+            exit 1
+          fi
+          case "${before_loader_sha:0:61}" in
             [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
             *) echo "Invalid live loader digest"; exit 1 ;;
           esac
