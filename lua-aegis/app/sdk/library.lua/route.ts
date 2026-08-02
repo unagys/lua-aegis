@@ -11,6 +11,7 @@ import { join }                      from 'path'
 import sharp                         from 'sharp'
 import { env }                       from '@/lib/env'
 import { tokenize_lua, split_strings, shape_image } from '@/lib/lua_shape'
+import { customer_e2e_runtime_origin } from '@core/loader/customer_e2e_build'
 
 const __library_path = join(process.cwd(), 'core', 'loader', 'sdk_library.lua')
 const __image_path   = join(process.cwd(), 'public', 'musixerexi', 'image.png')
@@ -107,7 +108,21 @@ export async function GET(_req: NextRequest): Promise<NextResponse> {
     return new NextResponse('-- internal\n', { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
   }
 
-  __src = __src.replace(/__AEGIS_BASE_URL__/g, env.app_url.replace(/"/g, '\\"'))
+  let __runtime_base_url: string
+  try {
+    __runtime_base_url = customer_e2e_runtime_origin(
+      env.app_url,
+      process.env.LOADER_CUSTOMER_E2E_RUNTIME,
+      process.env.E2E_LOADER_ORIGIN,
+    )
+  } catch {
+    return new NextResponse('-- invalid runtime origin\n', {
+      status : 500,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    })
+  }
+
+  __src = __src.replace(/__AEGIS_BASE_URL__/g, __runtime_base_url.replace(/"/g, '\\"'))
 
   let __out = __src
   try {
