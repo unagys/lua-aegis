@@ -66,6 +66,25 @@ export function customer_e2e_origin(raw: string): string {
 }
 
 /**
+ * @description select the normal production loader origin unless the isolated customer E2E runtime
+ *   is explicitly enabled. The E2E branch still requires a validated loopback or RFC1918 HTTP origin.
+ * @param {string} production_origin - normal public loader origin
+ * @param {string | undefined} enabled - isolated runtime flag
+ * @param {string | undefined} raw_origin - requested isolated runtime origin
+ * @returns {string}
+ */
+export function customer_e2e_runtime_origin(
+  production_origin: string,
+  enabled          : string | undefined,
+  raw_origin       : string | undefined,
+): string {
+
+  if (enabled !== '1') return production_origin
+  return customer_e2e_origin(raw_origin ?? '')
+
+}
+
+/**
  * @description return a SHA-256 digest for sanitized build correlation.
  * @param {string | Buffer} value
  * @returns {string}

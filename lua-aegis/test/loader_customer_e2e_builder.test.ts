@@ -3,6 +3,7 @@ import { createHmac }                   from 'node:crypto'
 import test                             from 'node:test'
 import {
   customer_e2e_origin,
+  customer_e2e_runtime_origin,
   patch_customer_e2e_template,
   validate_customer_e2e_artifact,
 } from '@core/loader/customer_e2e_build'
@@ -30,6 +31,23 @@ test('customer E2E origin accepts only explicit local HTTP origins', () => {
   ]) {
     assert.throws(() => customer_e2e_origin(value))
   }
+
+})
+
+test('customer E2E runtime origin requires an explicit flag and validated local origin', () => {
+
+  const __production = 'https://loader.luaegis.net'
+
+  assert.equal(
+    customer_e2e_runtime_origin(__production, undefined, 'http://192.168.1.9:3000'),
+    __production,
+  )
+  assert.equal(
+    customer_e2e_runtime_origin(__production, '1', 'http://192.168.1.9:3000'),
+    'http://192.168.1.9:3000',
+  )
+  assert.throws(() => customer_e2e_runtime_origin(__production, '1', 'http://8.8.8.8:3000'))
+  assert.throws(() => customer_e2e_runtime_origin(__production, '1', undefined))
 
 })
 

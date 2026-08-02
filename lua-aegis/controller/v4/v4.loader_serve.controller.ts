@@ -11,6 +11,7 @@ import { env }                            from '@/lib/env'
 import { select_geo_nodes }               from '@/lib/geo_nodes'
 import { is_dev_enabled }                 from '@core/cache/loader_dev'
 import { verify_dev_token }               from '@core/auth/dev_loader_token'
+import { customer_e2e_runtime_origin }    from '@core/loader/customer_e2e_build'
 
 // - standard UUID format: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx - \\
 const __uuid_re = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -114,13 +115,25 @@ export async function handle_loader_serve(
     })
   }
 
+  let __runtime_loader_url: string
+  try {
+    __runtime_loader_url = customer_e2e_runtime_origin(
+      env.loader_url,
+      process.env.LOADER_CUSTOMER_E2E_RUNTIME,
+      process.env.E2E_LOADER_ORIGIN,
+    )
+  } catch (e) {
+    console.log('[ - V4 LOADER SERVE - ] invalid customer E2E runtime origin:', (e as Error).message)
+    return new NextResponse('-- build_failed\n', { status: 500, headers: hdrs })
+  }
+
   // - shared bootstrap params. PR-2: app_url = loader_url (loader.luaegis.net in prod) so              - \\
   // - /scripts/v4/req/* + /api/v9/* hit the loader subdomain directly; legacy luaegis.net hits get     - \\
   // - 301'd by middleware.                                                                              - \\
   const __bs_params = {
     script_uuid       : script_row.id,
     project_id        : script_row.project_id,
-    app_url           : env.loader_url,
+    app_url           : __runtime_loader_url,
     version           : script_row.version,
     heartbeat_interval: script_row.heartbeat ? 20 : 0,
     script_name       : script_row.name,
