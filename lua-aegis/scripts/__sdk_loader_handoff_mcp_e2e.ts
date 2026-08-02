@@ -525,11 +525,12 @@ async function main(): Promise<void> {
       payload_marker  : result.payload_marker,
     })),
   })}`)
+  process.exit(0)
 
 }
 
 main().catch((error: unknown) => {
   const __message = error instanceof Error ? error.message : 'unknown SDK-to-loader MCP E2E failure'
   console.error(`[ - SDK_LOADER_MCP_E2E - ] ${__message}`)
-  process.exitCode = 1
+  process.exit(1)
 })
