@@ -183,8 +183,8 @@ async function main() {
   __src = __src.replace(/__AEGIS_LOADER_VERSION__/g, String(__loader_version))
 
   console.log(`[ - BUILD-LOADER - ]   __AEGIS_BASE_URL__       : ${__base_url_count} replacement(s) → ${__app_url}`)
-  console.log(`[ - BUILD-LOADER - ]   __AEGIS_BSDATA_HMAC_KEY__: ${__bsdata_count} replacement(s) → ${__bsdata_master.slice(0, 12)}...`)
-  console.log(`[ - BUILD-LOADER - ]   __AEGIS_BSDATA_CIPHER_KEY__: ${__cipher_count} replacement(s) → ${__bsdata_cipher.slice(0, 12)}...`)
+  console.log(`[ - BUILD-LOADER - ]   __AEGIS_BSDATA_HMAC_KEY__: ${__bsdata_count} replacement(s)`)
+  console.log(`[ - BUILD-LOADER - ]   __AEGIS_BSDATA_CIPHER_KEY__: ${__cipher_count} replacement(s)`)
   console.log(`[ - BUILD-LOADER - ]   __AEGIS_LOADER_VERSION__ : ${__lv_count} replacement(s) → ${__loader_version}`)
   console.log(`[ - BUILD-LOADER - ]   patched size: ${(__src.length / 1024).toFixed(1)} KB`)
 
