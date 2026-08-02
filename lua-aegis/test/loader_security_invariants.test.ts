@@ -215,6 +215,9 @@ test('Potassium serializes startup HTTP before speculative preload work', async 
   assert_before(__fresh, '__sealed_auth_init(ctx)', '__sealed_auth_start(ctx)')
   assert_before(__fresh, '__sealed_auth_start(ctx)', '__start_preload_after_auth()')
   assert.match(__auth, /local __executor_label = ctx\.executor_label or 'Unknown'/)
+  assert.match(__auth, /local __init_primary_base = ctx\.dev_token and __sealed_base_url or __resolved_base_url/)
+  assert.match(__auth, /string\.format\('GET %s\/api\/v9\/auth\/init\?k=\.\.\.', __init_primary_base\)/)
+  assert.match(__auth, /local __base = \(__try >= 3\) and __sealed_base_url or __init_primary_base/)
   assert.match(__auth, /if ctx\.serial_http and __try_error == 'request_timeout' then\s+__mark_native_transport_poisoned\(ctx\)\s+break/)
   assert_before(
     __auth,

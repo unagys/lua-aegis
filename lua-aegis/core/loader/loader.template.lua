@@ -5409,7 +5409,11 @@ lua_aegis.bootstrapper.steps = {
             return __token
         end
         local __init_token = __new_init_token()
-        lua_aegis.dev.log('init', string.format('GET %s/api/v9/auth/init?k=...', __resolved_base_url))
+        -- - Pending-development authorization exists only on the staged origin canary. Regional auth - \\
+        -- - nodes continue serving the live build, so sending a dev token there fails before session - \\
+        -- - creation. Normal customer traffic keeps regional routing and the existing origin fallback. - \\
+        local __init_primary_base = ctx.dev_token and __sealed_base_url or __resolved_base_url
+        lua_aegis.dev.log('init', string.format('GET %s/api/v9/auth/init?k=...', __init_primary_base))
 
         -- - response also envelope-wrapped (server signs with same bsdata-master key). _bs_init_get  - \\
         -- - is a get_v9 variant that uses the sealed bsdata_hmac_key internally instead of taking it - \\
@@ -5420,7 +5424,7 @@ lua_aegis.bootstrapper.steps = {
         -- - as OUTDATED_LOADER stop the loop immediately and are handled below.                         - \\
         local init_response, init_error
         for __try = 1, 3 do
-            local __base = (__try >= 3) and __sealed_base_url or __resolved_base_url
+            local __base = (__try >= 3) and __sealed_base_url or __init_primary_base
             local __try_init_token = (__try == 1) and __init_token or __new_init_token()
             init_response, init_error = lua_aegis._bs_init_get(string.format(
                 '%s/api/v9/auth/init?t=%s&k=%s',
