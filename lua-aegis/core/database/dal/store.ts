@@ -1,4 +1,5 @@
 import { get_supabase }                        from '@core/database/supabase'
+import * as users_dal                          from '@core/database/dal/users'
 import type { store_config_row,
               store_gateway_row,
               store_gateway_id,
@@ -12,6 +13,14 @@ import type { store_config_row,
 // - store DAL (account-level, native gateways). config is a per-account singleton; gateways/products/     - \\
 // - discounts/orders hang off account_id. idempotency lives on (account_id, order_ref); the guarded        - \\
 // - complete/refund transitions make mint + revoke exactly-once.                                           - \\
+
+export interface store_minted_key_revocation {
+  claimed_user_id : string | null
+  claimed_deleted : boolean
+  unused_deleted  : boolean
+  expired_count   : number
+  session_ids     : string[]
+}
 
 // !!! CONFIG !!! \\
 
@@ -512,6 +521,7 @@ export async function store_order_create_pending(params: {
   console.log('[ - STORE DAL - ] store_orders.is_test missing — apply migration 129_store_test_mode; writing the order untagged')
 
   const { is_test: _is_test, ...legacy } = params
+  void _is_test
   const retry = await get_supabase()
     .from('store_orders')
     .insert({ ...legacy, status: 'pending' })
@@ -613,13 +623,30 @@ export async function store_order_mark_capacity_by_ref(account_id: string, order
 }
 
 /**
- * @description race-safe completed → refunded transition. only the FIRST refund event flips the row and
- *   gets it back, so the caller revokes the key exactly once. null when unknown / not completed.
+ * @description race-safe completed → refunded transition. a replay of an already-refunded order returns
+ *   its row so revocation can be retried after a prior database failure.
  * @param {string} account_id
  * @param {string} order_ref
  * @returns {Promise<store_order_row | null>}
  */
 export async function store_order_refund_by_ref(account_id: string, order_ref: string): Promise<store_order_row | null> {
+
+  const sb = get_supabase()
+  const { data: existing, error: existing_error } = await sb
+    .from('store_orders')
+    .select('*')
+    .eq('account_id', account_id)
+    .eq('order_ref', order_ref)
+    .maybeSingle()
+  if (existing_error) throw existing_error
+
+  const current = (existing as store_order_row | null) ?? null
+  if (!current || current.status === 'pending' || current.status === 'pending_capacity' || current.status === 'failed') {
+    return null
+  }
+  if (current.status === 'refunded') {
+    return current
+  }
 
   const { data, error } = await get_supabase()
     .from('store_orders')
@@ -630,8 +657,21 @@ export async function store_order_refund_by_ref(account_id: string, order_ref: s
     .select()
     .maybeSingle()
 
-  if (error || !data) return null
-  return data as store_order_row
+  if (error) throw error
+  if (data) return data as store_order_row
+
+  const { data: replay, error: replay_error } = await sb
+    .from('store_orders')
+    .select('*')
+    .eq('account_id', account_id)
+    .eq('order_ref', order_ref)
+    .maybeSingle()
+  if (replay_error) throw replay_error
+
+  const replayed = (replay as store_order_row | null) ?? null
+  return replayed?.status === 'refunded'
+    ? replayed
+    : null
 
 }
 
@@ -693,18 +733,50 @@ export async function store_orders_by_account(account_id: string, limit = 50): P
 }
 
 /**
- * @description revoke a minted key on refund — removes it from BOTH stores (unclaimed unused_keys row and
- *   a claimed users row) so the key stops authenticating. inverse of insert_minted_key.
+ * @description revoke a minted key on refund. claimed keys use the same session fence as dashboard
+ *   hard deletion; unclaimed keys are removed from unused_keys. throws on database failure so a signed
+ *   gateway delivery can retry instead of acknowledging an incomplete revocation.
  * @param {string} key
- * @returns {Promise<void>}
+ * @param {string} project_id
+ * @returns {Promise<store_minted_key_revocation>}
  */
-export async function store_revoke_minted_key(key: string): Promise<void> {
+export async function store_revoke_minted_key(
 
-  const sb = get_supabase()
-  await Promise.all([
-    sb.from('unused_keys').delete().eq('key', key),
-    sb.from('users').delete().eq('user_key', key),
-  ])
+  key       : string,
+  project_id: string,
+
+): Promise<store_minted_key_revocation> {
+
+  let claimed = await users_dal.user_by_key(project_id, key)
+  let fence: Awaited<ReturnType<typeof users_dal.user_delete_with_session_expiry>> | null = null
+
+  if (claimed) {
+    fence = await users_dal.user_delete_with_session_expiry(claimed.id, project_id)
+  }
+
+  const { data: unused, error: unused_error } = await get_supabase()
+    .from('unused_keys')
+    .delete()
+    .eq('key', key)
+    .eq('project_id', project_id)
+    .select('key')
+  if (unused_error) throw unused_error
+
+  // - A claim can race an unclaimed-key delete; fence a user that appeared after the first lookup. - \\
+  if (!claimed) {
+    claimed = await users_dal.user_by_key(project_id, key)
+    if (claimed) {
+      fence = await users_dal.user_delete_with_session_expiry(claimed.id, project_id)
+    }
+  }
+
+  return {
+    claimed_user_id: claimed?.id ?? null,
+    claimed_deleted: fence?.deleted ?? false,
+    unused_deleted : Array.isArray(unused) && unused.length > 0,
+    expired_count  : fence?.expired_count ?? 0,
+    session_ids    : fence?.session_ids ?? [],
+  }
 
 }
 

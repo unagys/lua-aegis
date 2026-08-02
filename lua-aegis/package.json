@@ -23,6 +23,7 @@
     "audit:edge": "tsx scripts/cf_edge_audit.ts",
     "db:backup": "node scripts/db_backup.mjs",
     "db:migrate-active-session-policy": "node scripts/db_migrate_active_session_policy_20260802.mjs",
+    "db:selftest-active-session-policy": "node scripts/__active_session_policy_db_selftest.mjs",
     "r2:upload-avatars": "tsx scripts/upload-avatar-templates.ts",
     "postinstall": "bash scripts/patch_next_stealth.sh"
   },

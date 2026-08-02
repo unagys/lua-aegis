@@ -53,8 +53,8 @@ export async function script_cache_seed(row: script_row): Promise<void> {
  * @description invalidate cache for a specific script id. called on update/delete/status-change/
  *   scheduled-restart-update etc. — every path that mutates a scripts row.
  * @param {string} id
- * @param {boolean} [propagate] - broadcast evict ke box regional lain (default true). subscriber
- *   lintas-region manggil dgn false biar gak echo-storm. self-gated: no-op kalau regional_auth OFF.
+ * @param {boolean} [propagate] - broadcast eviction to other regions. subscribers pass false to
+ *   prevent an invalidation echo loop. no-op when regional auth is disabled.
  * @returns {Promise<void>}
  */
 export async function script_cache_invalidate(id: string, propagate = true): Promise<void> {

@@ -9,6 +9,7 @@
 
 import type { WebSocket }        from 'ws'
 import { createHash,
+         randomBytes,
          timingSafeEqual }       from 'node:crypto'
 import * as outbound             from '@core/database/dal/outbound_messages'
 import * as sessions_dal         from '@core/database/dal/sessions'
@@ -21,12 +22,29 @@ import { req_secret }          from '@/lib/env'
 // - cipher the loader uses for /init and /start payloads. last_pong_at tracks the most recent  - \\
 // - app-level pong from the loader (server pings every 25s, loader replies immediately with    - \\
 // - an encrypted pong); used by is_app_alive to distinguish TCP-open from handler-healthy.      - \\
+interface __terminal_ack {
+  id           : string
+  resolve      : (acknowledged: boolean) => void
+  acknowledged : Promise<boolean>
+}
+
+interface __terminal_delivery {
+  status                      : 'delivered' | 'send_failed'
+  acknowledgement_id          : string
+  acknowledged                : Promise<boolean>
+  completion                  : Promise<shutdown_notification_status> | null
+  conditional_token_cleanup   : Promise<boolean> | null
+  unconditional_token_cleanup : Promise<boolean> | null
+}
+
 interface __live_socket {
   ws            : WebSocket
   key           : string
   env_key       : string
   ws_token_hash : Buffer | null
   last_pong_at  : number
+  terminal_ack  : __terminal_ack | null
+  terminal_delivery: __terminal_delivery | null
 }
 
 // - app-level liveness threshold. server pings every 25s and a healthy loader pongs back in     - \\
@@ -34,6 +52,7 @@ interface __live_socket {
 // - session as application-stale. matches the loader's __ws_silence_threshold so both sides agree. - \\
 const __APP_ALIVE_THRESHOLD_MS = 60_000
 const __revocation_hold_ms      = 6 * 60 * 1000
+const __terminal_ack_timeout_ms = 1_000
 
 declare global {
   var __aegis_ws_sockets: Map<string, __live_socket> | undefined
@@ -138,7 +157,15 @@ export function register_socket(session_id: string, ws: WebSocket, key: string, 
   // - last_pong_at seeded with now: a freshly-connected session is considered alive immediately - \\
   // - so the first /actions call after upgrade doesn't have to wait for the first ping cycle.    - \\
   const __ws_token_hash = createHash('sha256').update(ws_token, 'utf8').digest()
-  __map.set(session_id, { ws, key, env_key: __env_key, ws_token_hash: __ws_token_hash, last_pong_at: Date.now() })
+  __map.set(session_id, {
+    ws,
+    key          : key,
+    env_key      : __env_key,
+    ws_token_hash: __ws_token_hash,
+    last_pong_at : Date.now(),
+    terminal_ack : null,
+    terminal_delivery: null,
+  })
   console.log(`[ - WS_REGISTRY - ] register session=${session_id} (total live=${__map.size}) module=${__module_id}`)
   return true
 
@@ -278,15 +305,31 @@ export function revoke_authenticated_token(session_id: string): boolean {
 
 }
 
+export interface pump_session_dependencies {
+  claim(session_id: string): Promise<outbound.outbound_message_claim | null>
+  acknowledge(claim: outbound.outbound_message_claim, message_id: string): Promise<boolean>
+  release(claim: outbound.outbound_message_claim, message_ids?: readonly string[]): Promise<void>
+}
+
+const __pump_dependencies: pump_session_dependencies = {
+  claim      : outbound.outbound_claim_for_session,
+  acknowledge: outbound.outbound_ack_claim,
+  release    : outbound.outbound_release_claim,
+}
+
 /**
- * @description drain any pending outbound messages for this session and push them via the live
- *   WebSocket if one exists. called by /api/v3/.../actions immediately after enqueue so connected
- *   sessions see the message in <50ms instead of waiting for the next heartbeat tick.
- *   atomic drain prevents the heartbeat from also delivering the same message.
+ * @description claim pending outbound messages for this session and push them via the live WebSocket
+ *   if one exists. Each accepted frame is acknowledged durably; a vanished or throwing socket releases
+ *   the remaining claim so the heartbeat transport can recover it without duplicate in-flight delivery.
  * @param {string} session_id
  * @returns {Promise<boolean>} true when delivered via WS, false when no live connection
  */
-export async function pump_session(session_id: string): Promise<boolean> {
+export async function pump_session(
+
+  session_id  : string,
+  dependencies: pump_session_dependencies = __pump_dependencies,
+
+): Promise<boolean> {
 
   const __map  = __sockets()
   const __live = __map.get(session_id)
@@ -295,13 +338,39 @@ export async function pump_session(session_id: string): Promise<boolean> {
     return false
   }
 
-  const __msgs = await outbound.outbound_drain_for_session(session_id).catch(() => [] as string[])
-  console.log(`[ - WS_REGISTRY - ] pump session=${session_id} drained=${__msgs.length} module=${__module_id}`)
-  for (const __payload of __msgs) {
-    try { __live.ws.send(__seal(__live.key, __live.env_key, 'message', __payload)) } catch { /* drop */ }
-    record_ws_msg({ direction: 'send', type: 'message', message: __payload, session_id })
+  const claim = await dependencies.claim(session_id).catch(() => null)
+  if (!claim || claim.messages.length === 0) return true
+
+  console.log(`[ - WS_REGISTRY - ] pump session=${session_id} claimed=${claim.messages.length} module=${__module_id}`)
+  const unacknowledged = new Set(claim.messages.map(message => message.id))
+  let delivered        = true
+
+  for (const message of claim.messages) {
+    const current = __map.get(session_id)
+    if (!current || current.ws.readyState !== current.ws.OPEN) {
+      delivered = false
+      break
+    }
+    try {
+      current.ws.send(__seal(current.key, current.env_key, 'message', message.payload))
+    } catch {
+      delivered = false
+      break
+    }
+
+    const acknowledged = await dependencies.acknowledge(claim, message.id).catch(() => false)
+    if (!acknowledged) {
+      delivered = false
+      break
+    }
+    unacknowledged.delete(message.id)
+    record_ws_msg({ direction: 'send', type: 'message', message: message.payload, session_id })
   }
-  return true
+
+  if (unacknowledged.size > 0) {
+    await dependencies.release(claim, [...unacknowledged]).catch(() => {})
+  }
+  return delivered && unacknowledged.size === 0
 
 }
 
@@ -349,6 +418,190 @@ function __kick_title(payload: string): string {
 
 }
 
+function __terminal_wire_payload(payload: string, acknowledgement_id: string): string {
+
+  try {
+    const decoded = JSON.parse(payload) as unknown
+    if (decoded && typeof decoded === 'object' && !Array.isArray(decoded)) {
+      return JSON.stringify({ ...decoded, a: acknowledgement_id })
+    }
+  } catch { /* use bounded fallback */ }
+  return JSON.stringify({
+    t: 'Session Expired',
+    d: 'Your session has ended.',
+    a: acknowledgement_id,
+  })
+
+}
+
+type acknowledged_shutdown = {
+  status         : shutdown_notification_status
+  token_hash_hex : string | null
+  live           : __live_socket | null
+  terminal       : __terminal_delivery | null
+}
+
+function __begin_acknowledged_shutdown(
+
+  session_id      : string,
+  payload         : string,
+  expected_socket?: WebSocket,
+  mark_revocation : boolean = true,
+
+): acknowledged_shutdown {
+
+  const map  = __sockets()
+  const live = map.get(session_id)
+  if (expected_socket && (!live || live.ws !== expected_socket || live.ws.readyState !== live.ws.OPEN)) {
+    return {
+      status            : 'stale',
+      token_hash_hex    : null,
+      live              : null,
+      terminal          : null,
+    }
+  }
+  if (!live || live.ws.readyState !== live.ws.OPEN) {
+    return {
+      status            : 'missing',
+      token_hash_hex    : null,
+      live              : null,
+      terminal          : null,
+    }
+  }
+
+  if (mark_revocation) __mark_token_revocation(session_id)
+  const existing = live.terminal_delivery
+  if (existing) {
+    return {
+      status            : existing.status,
+      token_hash_hex    : null,
+      live,
+      terminal          : existing,
+    }
+  }
+
+  const token_hash_hex     = live.ws_token_hash?.toString('hex') ?? null
+  const acknowledgement_id = randomBytes(12).toString('hex')
+  let resolve_acknowledgement: (acknowledged: boolean) => void = () => {}
+  const acknowledged = new Promise<boolean>(resolve => {
+    resolve_acknowledgement = resolve
+  })
+  const terminal: __terminal_delivery = {
+    status: 'delivered',
+    acknowledgement_id,
+    acknowledged,
+    completion                 : null,
+    conditional_token_cleanup  : null,
+    unconditional_token_cleanup: null,
+  }
+  live.ws_token_hash = null
+  live.terminal_ack  = { id: acknowledgement_id, resolve: resolve_acknowledgement, acknowledged }
+  live.terminal_delivery = terminal
+
+  try {
+    live.ws.send(__seal(
+      live.key,
+      live.env_key,
+      'kick',
+      __terminal_wire_payload(payload, acknowledgement_id),
+    ))
+  } catch {
+    terminal.status    = 'send_failed'
+    live.terminal_ack = null
+    resolve_acknowledgement(false)
+    return {
+      status            : terminal.status,
+      token_hash_hex,
+      live,
+      terminal,
+    }
+  }
+
+  return {
+    status            : terminal.status,
+    token_hash_hex,
+    live,
+    terminal,
+  }
+
+}
+
+async function __finish_acknowledged_shutdown(
+
+  session_id: string,
+  payload   : string,
+  reason    : string,
+  delivery  : acknowledged_shutdown,
+
+): Promise<shutdown_notification_status> {
+
+  const terminal = delivery.terminal
+  const live     = delivery.live
+  if (!terminal || !live) return delivery.status
+  if (terminal.completion) return terminal.completion
+
+  const completion = (async (): Promise<shutdown_notification_status> => {
+    if (terminal.status === 'send_failed') {
+      try { live.ws.close(1013, 'terminal_delivery_retry') } catch { /* drop */ }
+      if (__sockets().get(session_id)?.ws === live.ws) __sockets().delete(session_id)
+      return 'send_failed'
+    }
+
+    let timeout: NodeJS.Timeout | null = null
+    const acknowledged = await Promise.race([
+      terminal.acknowledged,
+      new Promise<boolean>(resolve => {
+        timeout = setTimeout(() => resolve(false), __terminal_ack_timeout_ms)
+      }),
+    ])
+    if (timeout) clearTimeout(timeout)
+
+    if (live.terminal_ack?.id === terminal.acknowledgement_id) {
+      live.terminal_ack = null
+    }
+    try {
+      if (acknowledged) live.ws.close(4001, 'session_terminated')
+      else              live.ws.close(1013, 'terminal_delivery_retry')
+    } catch { /* drop */ }
+    if (__sockets().get(session_id)?.ws === live.ws) __sockets().delete(session_id)
+
+    if (!acknowledged) return 'send_failed'
+    record_ws_event({ event: 'kick', reason, session_id, detail: __kick_title(payload) })
+    record_ws_msg({ direction: 'send', type: 'kick', message: payload, session_id })
+    return 'delivered'
+  })()
+
+  terminal.completion = completion
+  return completion
+
+}
+
+/**
+ * @description Confirms terminal-frame receipt only for the exact registered socket generation.
+ * @param {string} session_id Exact session identity.
+ * @param {string} acknowledgement_id Unpredictable identifier embedded in the authenticated kick payload.
+ * @param {WebSocket} expected_socket Exact socket that returned the acknowledgement.
+ * @returns {boolean} True when one pending terminal delivery was acknowledged.
+ */
+export function acknowledge_terminal_delivery(
+
+  session_id        : string,
+  acknowledgement_id: string,
+  expected_socket   : WebSocket,
+
+): boolean {
+
+  const live = __sockets().get(session_id)
+  if (!live
+      || live.ws !== expected_socket
+      || live.terminal_ack?.id !== acknowledgement_id) return false
+  const resolve_acknowledgement = live.terminal_ack.resolve
+  live.terminal_ack              = null
+  resolve_acknowledgement(true)
+  return true
+
+}
+
 export type shutdown_notification_status = 'delivered' | 'missing' | 'send_failed' | 'stale'
 
 export interface shutdown_notification_result {
@@ -356,68 +609,51 @@ export interface shutdown_notification_result {
   token_cleared: boolean
 }
 
-type shutdown_delivery = {
-  status          : shutdown_notification_status
-  token_hash_hex  : string | null
+export interface shutdown_notification_dependencies {
+  clear_conditional(session_id: string, token_hash_hex: string): Promise<boolean>
+  clear_unconditional(session_id: string): Promise<boolean>
 }
 
-function __shutdown_socket(
+const __shutdown_dependencies: shutdown_notification_dependencies = {
+  clear_conditional: sessions_dal.session_clear_ws_token,
+  clear_unconditional: session_id => sessions_dal.session_clear_ws_token(session_id),
+}
 
-  session_id      : string,
-  payload         : string,
-  reason          : string,
-  expected_socket?: WebSocket,
+function __start_conditional_token_cleanup(
 
-): shutdown_delivery {
+  session_id  : string,
+  delivery    : acknowledged_shutdown,
+  dependencies: shutdown_notification_dependencies,
 
-  const __map  = __sockets()
-  const __live = __map.get(session_id)
-  if (expected_socket && (!__live || __live.ws !== expected_socket || __live.ws.readyState !== __live.ws.OPEN)) {
-    return { status: 'stale', token_hash_hex: null }
-  }
-  if (!__live || __live.ws.readyState !== __live.ws.OPEN) {
-    return { status: 'missing', token_hash_hex: null }
-  }
+): Promise<boolean> {
 
-  __mark_token_revocation(session_id)
-  const __token_hash_hex = __live.ws_token_hash?.toString('hex') ?? null
-  __live.ws_token_hash    = null
-  let __sent = false
-  try {
-    __live.ws.send(__seal(__live.key, __live.env_key, 'kick', payload))
-    __sent = true
-  } catch { /* drop */ }
-  try {
-    if (__sent) __live.ws.close(4001, 'session_terminated')
-    else        __live.ws.close(1013, 'terminal_delivery_retry')
-  } catch { /* drop */ }
-  if (__map.get(session_id)?.ws === __live.ws) __map.delete(session_id)
-  if (!__sent) return { status: 'send_failed', token_hash_hex: __token_hash_hex }
+  const terminal = delivery.terminal
+  if (!terminal) return Promise.resolve(false)
+  if (terminal.unconditional_token_cleanup) return terminal.unconditional_token_cleanup
+  if (terminal.conditional_token_cleanup) return terminal.conditional_token_cleanup
+  if (delivery.token_hash_hex == null) return Promise.resolve(false)
 
-  record_ws_event({ event: 'kick', reason, session_id, detail: __kick_title(payload) })
-  record_ws_msg({ direction: 'send', type: 'kick', message: payload, session_id })
-  return { status: 'delivered', token_hash_hex: __token_hash_hex }
+  const cleanup = dependencies.clear_conditional(session_id, delivery.token_hash_hex).catch(() => false)
+  terminal.conditional_token_cleanup = cleanup
+  return cleanup
 
 }
 
-/**
- * @description Synchronously sends one terminal payload only to the exact current socket owner.
- * @param {string} session_id Exact session identity.
- * @param {string} payload Terminal payload selected by the authority layer.
- * @param {string} reason Sanitized internal terminal reason.
- * @param {WebSocket} [expected_socket] Exact callback owner when called from a socket generation.
- * @returns {shutdown_notification_status} Local delivery result.
- */
-export function shutdown_socket_if_current(
+function __start_unconditional_token_cleanup(
 
-  session_id      : string,
-  payload         : string,
-  reason          : string,
-  expected_socket?: WebSocket,
+  session_id  : string,
+  delivery    : acknowledged_shutdown,
+  dependencies: shutdown_notification_dependencies,
 
-): shutdown_notification_status {
+): Promise<boolean> {
 
-  return __shutdown_socket(session_id, payload, reason, expected_socket).status
+  const terminal = delivery.terminal
+  if (!terminal) return dependencies.clear_unconditional(session_id).catch(() => false)
+  if (terminal.unconditional_token_cleanup) return terminal.unconditional_token_cleanup
+
+  const cleanup = dependencies.clear_unconditional(session_id).catch(() => false)
+  terminal.unconditional_token_cleanup = cleanup
+  return cleanup
 
 }
 
@@ -427,6 +663,7 @@ export function shutdown_socket_if_current(
  * @param {string} payload Authoritative terminal payload.
  * @param {string} reason Sanitized internal terminal reason.
  * @param {WebSocket} expected_socket Exact callback owner for generation-safe delivery.
+ * @param {shutdown_notification_dependencies} dependencies Injectable token cleanup for isolated tests.
  * @returns {Promise<shutdown_notification_result>} Delivery and conditional token-cleanup result.
  */
 export async function notify_generation_shutdown(
@@ -435,18 +672,17 @@ export async function notify_generation_shutdown(
   payload        : string,
   reason         : string,
   expected_socket: WebSocket,
+  dependencies   : shutdown_notification_dependencies = __shutdown_dependencies,
 
 ): Promise<shutdown_notification_result> {
 
-  const delivery = __shutdown_socket(session_id, payload, reason, expected_socket)
+  const delivery = __begin_acknowledged_shutdown(session_id, payload, expected_socket)
   if (delivery.status === 'stale') return { status: 'stale', token_cleared: false }
 
-  let token_cleared = false
-  try {
-    token_cleared = delivery.token_hash_hex != null
-      && await sessions_dal.session_clear_ws_token(session_id, delivery.token_hash_hex)
-  } catch { /* retain false */ }
-  return { status: delivery.status, token_cleared }
+  const token_cleanup = __start_conditional_token_cleanup(session_id, delivery, dependencies)
+  const status        = await __finish_acknowledged_shutdown(session_id, payload, reason, delivery)
+  const token_cleared = await token_cleanup
+  return { status, token_cleared }
 
 }
 
@@ -455,6 +691,7 @@ export async function notify_generation_shutdown(
  * @param {string} session_id Exact session identity.
  * @param {string} payload Authoritative terminal payload.
  * @param {string} reason Sanitized internal terminal reason.
+ * @param {shutdown_notification_dependencies} dependencies Injectable token cleanup for isolated tests.
  * @returns {Promise<shutdown_notification_result>} Delivery and unconditional token-cleanup result.
  */
 export async function notify_session_shutdown(
@@ -462,27 +699,27 @@ export async function notify_session_shutdown(
   session_id: string,
   payload   : string,
   reason    : string = 'owner_shutdown',
+  dependencies: shutdown_notification_dependencies = __shutdown_dependencies,
 
 ): Promise<shutdown_notification_result> {
 
   __mark_token_revocation(session_id)
-  const delivery = __shutdown_socket(session_id, payload, reason)
-  let token_cleared = false
-  try {
-    token_cleared = await sessions_dal.session_clear_ws_token(session_id)
-  } catch { /* retain false */ }
+  const delivery      = __begin_acknowledged_shutdown(session_id, payload, undefined, false)
+  const token_cleanup = __start_unconditional_token_cleanup(session_id, delivery, dependencies)
+  const status        = await __finish_acknowledged_shutdown(session_id, payload, reason, delivery)
+  const token_cleared = await token_cleanup
 
-  if (delivery.status === 'missing' || delivery.status === 'send_failed') {
+  if (status === 'missing' || status === 'send_failed') {
     console.log(`[ - WS_REGISTRY - ] kick miss session=${session_id} (live=${__sockets().size})`)
     record_ws_event({ event: 'kick', reason, session_id, detail: __kick_title(payload) })
-    return { status: delivery.status, token_cleared }
+    return { status, token_cleared }
   }
 
   // - The explicit terminal payload was already sent; drain older messages only after delivery. - \\
   const __msgs = await outbound.outbound_drain_for_session(session_id).catch(() => [] as string[])
 
   console.log(`[ - WS_REGISTRY - ] kick session=${session_id} drained=${__msgs.length}`)
-  return { status: delivery.status, token_cleared }
+  return { status, token_cleared }
 
 }
 

@@ -13,6 +13,8 @@ import * as sessions_dal                from '@core/database/dal/sessions'
 import * as outbound                    from '@core/database/dal/outbound_messages'
 import * as roblox_places                from '@core/database/dal/roblox_places'
 import * as ws_registry                  from '@core/realtime/ws_registry'
+import * as active_session_policy        from '@core/security/active_session_policy'
+import * as active_session_terminal      from '@core/security/active_session_terminal'
 import { proj_users_cache_invalidate }  from '@core/cache/projects_users_cache'
 import { account_details_cache_invalidate } from '@core/cache/account_details_cache'
 import { __rl_api_public }              from '@/lib/constants'
@@ -99,11 +101,36 @@ export async function handle_user_delete(
   if (!ctx.ok) return ctx.response
   const { owner_id, user, hdrs } = ctx
 
+  let __targets: Awaited<ReturnType<typeof sessions_dal.sessions_policy_targets_by_user>> | null = null
   try {
-    await users_dal.user_delete(user.id)
+    if (active_session_policy.get_active_session_policy_mode() === 'on') {
+      __targets = await sessions_dal.sessions_policy_targets_by_user(user.id, user.project_id)
+    }
+    const __deleted = await users_dal.user_delete_with_session_expiry(user.id, user.project_id)
+    if (!__deleted.deleted) {
+      return NextResponse.json(models.err_response('User not found', 'NOT_FOUND'), { status: 404, headers: hdrs })
+    }
   } catch (e) {
     console.log('[ - USER_DELETE - ] failed:', (e as Error).message)
     return NextResponse.json(models.err_response('Failed to delete user', 'INTERNAL'), { status: 500, headers: hdrs })
+  }
+
+  if (__targets) {
+    await active_session_terminal.dispatch_active_session_terminal({
+      project_id: user.project_id,
+      policy    : active_session_policy.administrative_active_session_policy('user_missing'),
+      targets   : __targets,
+    }).catch(error => {
+      console.log('[ - USER_DELETE - ] terminal delivery failed:', (error as Error).message)
+      audit.audit_log({
+        event   : 'anomaly.detected',
+        metadata: {
+          result    : 'user_delete_terminal_delivery_failed',
+          user_id   : user.id,
+          project_id: user.project_id,
+        },
+      })
+    })
   }
   await Promise.all([
     proj_users_cache_invalidate(owner_id, params.project_uuid),
@@ -200,6 +227,39 @@ export async function handle_user_update(
   } catch (e) {
     console.log('[ - USER_UPDATE - ] failed:', (e as Error).message)
     return NextResponse.json(models.err_response('Failed to update user', 'INTERNAL'), { status: 500, headers: hdrs })
+  }
+  const __administrative_reason = banned === true
+    ? 'user_banned' as const
+    : key_expire != null && key_expire < Math.floor(Date.now() / 1000)
+      ? 'user_expired' as const
+      : null
+  if (__administrative_reason) {
+    try {
+      if (active_session_policy.get_active_session_policy_mode() === 'on') {
+        const [targets] = await Promise.all([
+          sessions_dal.sessions_policy_targets_by_user(user.id, user.project_id),
+          sessions_dal.sessions_force_expire_by_users([user.id], user.project_id, 'v8'),
+        ])
+        await active_session_terminal.dispatch_active_session_terminal({
+          project_id: user.project_id,
+          policy    : active_session_policy.administrative_active_session_policy(__administrative_reason),
+          targets,
+        })
+      } else {
+        await sessions_dal.sessions_force_expire_by_users([user.id], user.project_id)
+      }
+    } catch (error) {
+      console.log('[ - USER_UPDATE - ] active-session sweep failed:', (error as Error).message)
+      audit.audit_log({
+        event   : 'anomaly.detected',
+        metadata: {
+          result    : 'user_update_active_session_sweep_failed',
+          reason    : __administrative_reason,
+          user_id   : user.id,
+          project_id: user.project_id,
+        },
+      })
+    }
   }
   await Promise.all([
     proj_users_cache_invalidate(owner_id, params.project_uuid),

@@ -7,8 +7,11 @@ import * as models                   from '@/models'
 import * as audit                    from '@core/logger/audit'
 import * as hash                     from '@core/crypto/hash'
 import * as users_dal                from '@core/database/dal/users'
+import * as sessions_dal             from '@core/database/dal/sessions'
 import * as projects_dal             from '@core/database/dal/projects'
 import * as unused_keys              from '@core/database/dal/unused_keys'
+import * as active_session_policy    from '@core/security/active_session_policy'
+import * as active_session_terminal  from '@core/security/active_session_terminal'
 import { __key_pattern }             from '@/lib/constants'
 import * as env                      from '@/lib/env'
 import { require_workspace_permission } from '@core/security/workspace_access'
@@ -122,11 +125,41 @@ export async function handle_keys_revoke(req: NextRequest): Promise<NextResponse
       })
       return NextResponse.json(models.ok_response({ revoked: 'not_found' }), { status: 200, headers: hdrs })
     }
-    await users_dal.user_ban({
-      user_id   : u.id,
-      ban_reason: reason ?? 'Revoked',
-      ban_until : null,                        // - permanent - \\
-    }).catch(() => {})
+    try {
+      await users_dal.user_ban({
+        user_id   : u.id,
+        ban_reason: reason ?? 'Revoked',
+        ban_until : null,                        // - permanent - \\
+      })
+    } catch (error) {
+      console.log('[ - KEY_REVOKE - ] user_ban failed:', (error as Error).message)
+      return NextResponse.json(models.err_response('Failed to revoke key', 'INTERNAL'), { status: 500, headers: hdrs })
+    }
+    try {
+      if (active_session_policy.get_active_session_policy_mode() === 'on') {
+        const [targets] = await Promise.all([
+          sessions_dal.sessions_policy_targets_by_user(u.id, u.project_id),
+          sessions_dal.sessions_force_expire_by_users([u.id], u.project_id, 'v8'),
+        ])
+        await active_session_terminal.dispatch_active_session_terminal({
+          project_id: u.project_id,
+          policy    : active_session_policy.administrative_active_session_policy('user_banned'),
+          targets,
+        })
+      } else {
+        await sessions_dal.sessions_force_expire_by_users([u.id], u.project_id)
+      }
+    } catch (error) {
+      console.log('[ - KEY_REVOKE - ] active-session sweep failed:', (error as Error).message)
+      audit.audit_log({
+        event   : 'anomaly.detected',
+        metadata: {
+          result    : 'key_revoke_active_session_sweep_failed',
+          user_id   : u.id,
+          project_id: u.project_id,
+        },
+      })
+    }
     audit.audit_log({
       event   : 'key.revoke',
       ip_hash,

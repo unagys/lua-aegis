@@ -546,6 +546,7 @@ export async function script_set_wrap_artifacts(
  * @param {string} script_id
  * @param {string} project_id
  * @param {object} patch - obfuscated_file_path, obfuscated_file_size, [obf_format], [obf_build]
+ * @param {object} [guard] - optional compare-and-swap guard for the current artifact path
  * @returns {Promise<script_row>} updated row
  */
 export async function script_set_obfuscated_artifacts(
@@ -559,14 +560,22 @@ export async function script_set_obfuscated_artifacts(
     obf_weave          ?: boolean
     weave_id           ?: string | null
     weave_local_uw     ?: boolean
+    injection_id       ?: string
   },
+  guard?: { expected_obfuscated_file_path: string },
 ): Promise<script_row> {
 
-  const { data, error } = await get_supabase()
+  let __query = get_supabase()
     .from('scripts')
     .update(patch)
     .eq('id',         script_id)
     .eq('project_id', project_id)
+
+  if (guard) {
+    __query = __query.eq('obfuscated_file_path', guard.expected_obfuscated_file_path)
+  }
+
+  const { data, error } = await __query
     .select()
     .single()
 

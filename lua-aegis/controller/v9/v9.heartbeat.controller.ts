@@ -8,6 +8,8 @@ import * as projects_dal             from '@core/database/dal/projects'
 import * as outbound                 from '@core/database/dal/outbound_messages'
 import * as ws_registry              from '@core/realtime/ws_registry'
 import * as exec_log                 from '@core/cache/exec_log'
+import * as active_session_policy    from '@core/security/active_session_policy'
+import * as active_session_terminal  from '@core/security/active_session_terminal'
 import { derive_envelope_key }       from '@core/crypto/envelope'
 import { record_v9_debug_snapshot,
          type v9_debug_snapshot }    from './v9.dbg.controller'
@@ -65,6 +67,7 @@ export async function handle_v9_heartbeat(req: NextRequest): Promise<NextRespons
   const __opts_pre: v9.v9_parse_opts = { endpoint: 'v9.heartbeat', scope: 'heartbeat', envelope_key: '', nonce_ttl_s: 0, rate_hdrs: hdrs, extra: { session_id } }
   if (!session_id || !__auth_uuid_re.test(session_id)) return v9.v9_unauthorized('schema',           __opts_pre, __ip_hash, { reason: 'session_id_format' })
   if (!t)                                              return v9.v9_unauthorized('schema',           __opts_pre, __ip_hash, { missing: 't' })
+  const __policy_mode = active_session_policy.get_active_session_policy_mode()
 
   // - load the session BEFORE envelope parse so we can fetch the user_key for AK1 decryption.        - \\
   // - distinguish a THROW (PG/Redis blip — incl. the stampede when the Redis cache gets purged en     - \\
@@ -73,11 +76,13 @@ export async function handle_v9_heartbeat(req: NextRequest): Promise<NextRespons
   // - transient infra failure as session_not_found and instant-kicking the user.                      - \\
   let __raw_session: Awaited<ReturnType<typeof sessions_dal.session_get>>
   try {
-    __raw_session = await sessions_dal.session_get(session_id)
+    __raw_session = __policy_mode === 'on'
+      ? await sessions_dal.session_get_for_policy_admission(session_id)
+      : await sessions_dal.session_get(session_id)
   } catch {
     return v9.v9_retryable()
   }
-  // - null row = session genuinely expired/gone (session_get gates on expires_at > now). surface the - \\
+  // - null row = no stored session identity remains. surface the friendly expired code so the loader - \\
   // - friendly 'expired' code so the loader renders "Session Expired / re-execute" instead of the     - \\
   // - scary "Connection Lost" — re-executing recovers every variant (expired / unknown / corrupt).    - \\
   if (!__raw_session) return v9.v9_unauthorized('session_not_found', __opts_pre, __ip_hash, { session_id }, 'expired')
@@ -107,20 +112,6 @@ export async function handle_v9_heartbeat(req: NextRequest): Promise<NextRespons
   }
   const { ip_hash } = parsed
 
-  let __script: Awaited<ReturnType<typeof projects_dal.script_by_id>> = null
-  if (__raw_session.script_id) {
-    try {
-      __script = await projects_dal.script_by_id(__raw_session.script_id)
-    } catch {
-      return v9.v9_retryable()
-    }
-  }
-  if (!__script || __script.status !== 'active') {
-    return v9.v9_user_kick('key_invalid', opts, ip_hash,
-      'Script Disabled',
-      { session_id, script_uuid: __raw_session.script_id ?? undefined, reason: 'script_inactive' })
-  }
-
   // - ingest game kicks piggybacked on this beat (the SCRIPT's own Player:Kick, not a Lua Aegis auth   - \\
   // - kick). fire-and-forget + fully sanitised in record_game_kick, so a forged entry can never affect - \\
   // - the beat. bounded per beat; place id falls back to the session's tracked place when absent.       - \\
@@ -146,6 +137,61 @@ export async function handle_v9_heartbeat(req: NextRequest): Promise<NextRespons
         kicked_by : __k.b === 'c' ? 'client' : 'server',
       })
     }
+  }
+
+  if (__policy_mode === 'on') {
+    if (!__raw_session.project_id) return v9.v9_retryable()
+    const __policy = await active_session_policy.refresh_active_session_policy(
+      session_id,
+      __raw_session.project_id,
+      __hb_extend_s,
+    )
+    if (__policy.decision === 'unavailable') return v9.v9_retryable()
+    if (__policy.decision === 'terminal') {
+      const __response = v9.seal_v9_response(
+        { __status: __policy.outcome, __messages: [__policy.payload] },
+        __session_key,
+        envelope_key,
+        hdrs,
+      )
+      await active_session_terminal.dispatch_active_session_terminal({
+        project_id: __raw_session.project_id,
+        policy    : __policy,
+        targets   : { session_ids: [session_id], exact_count: 1, overflow: false },
+      }).catch(() => null)
+      return __response
+    }
+
+    const __messages = await outbound.outbound_drain_for_session(session_id).catch(() => [] as string[])
+    return v9.seal_v9_response({
+      __status        : 'ok',
+      __expires_at    : __policy.expires_at,
+      __lease_until   : __policy.expires_at,
+      __lease_sequence: __policy.expires_at,
+      __retry_after_ms: 30_000,
+      __messages,
+    }, __session_key, envelope_key, hdrs)
+  }
+
+  if (__policy_mode === 'shadow' && __raw_session.project_id) {
+    await active_session_policy.stamp_shadow_session_authority(
+      session_id,
+      __raw_session.project_id,
+    )
+  }
+
+  let __script: Awaited<ReturnType<typeof projects_dal.script_by_id>> = null
+  if (__raw_session.script_id) {
+    try {
+      __script = await projects_dal.script_by_id(__raw_session.script_id)
+    } catch {
+      return v9.v9_retryable()
+    }
+  }
+  if (!__script || __script.status !== 'active') {
+    return v9.v9_user_kick('key_invalid', opts, ip_hash,
+      'Script Disabled',
+      { session_id, script_uuid: __raw_session.script_id ?? undefined, reason: 'script_inactive' })
   }
 
   // - heartbeat intentionally does NOT check HWID/IP binding. users run multi-instance + reset HWID,   - \\

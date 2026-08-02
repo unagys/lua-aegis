@@ -8,6 +8,8 @@ import * as projects                    from '@core/database/dal/projects'
 import * as unused_keys                 from '@core/database/dal/unused_keys'
 import * as users_dal                   from '@core/database/dal/users'
 import * as sessions_dal                from '@core/database/dal/sessions'
+import * as active_session_policy       from '@core/security/active_session_policy'
+import * as active_session_terminal     from '@core/security/active_session_terminal'
 import * as plan_enforcement            from '@core/security/plan_enforcement'
 import { accept_either_auth }           from '@core/security/accept_either_auth'
 import type { user_row,
@@ -24,6 +26,49 @@ import { workspace_error_response }     from '@/controller/v3/workspaces/v3.work
 
 const __max_bulk   = 1000
 const __max_import = 50_000
+
+async function __dispatch_frozen_user_sweeps(
+
+  project_id: string,
+  user_ids  : string[] | null,
+
+): Promise<void> {
+
+  try {
+    if (active_session_policy.get_active_session_policy_mode() !== 'on') {
+      if (user_ids == null) {
+        await sessions_dal.sessions_force_expire_by_project(project_id)
+      } else {
+        await sessions_dal.sessions_force_expire_by_users(user_ids, project_id)
+      }
+      return
+    }
+    const [__targets] = await Promise.all([
+      user_ids == null
+        ? sessions_dal.sessions_policy_targets_claimed_by_project(project_id)
+        : sessions_dal.sessions_policy_targets_by_users(user_ids, project_id),
+      user_ids == null
+        ? sessions_dal.sessions_force_expire_by_project(project_id, 'v8')
+        : sessions_dal.sessions_force_expire_by_users(user_ids, project_id, 'v8'),
+    ])
+    await active_session_terminal.dispatch_active_session_terminal({
+      project_id,
+      policy : active_session_policy.administrative_active_session_policy('user_frozen'),
+      targets: __targets,
+    })
+  } catch (error) {
+    console.log('[ - FREEZE - ] active-session sweep failed:', (error as Error).message)
+    audit.audit_log({
+      event   : 'anomaly.detected',
+      metadata: {
+        result    : 'user_freeze_active_session_sweep_failed',
+        project_id,
+        scope     : user_ids == null ? 'all' : 'selected',
+      },
+    })
+  }
+
+}
 
 /**
  * @description generate a fresh 32-char mixed-case license key
@@ -662,19 +707,17 @@ export async function handle_users_freeze(
       affected = frozen
         ? await users_dal.users_freeze_all(project.id)
         : await users_dal.users_unfreeze_all(project.id)
-      // - block live executions immediately across the whole project (claimed-key sessions only). - \\
-      if (frozen) await sessions_dal.sessions_force_expire_by_project(project.id).catch(() => {})
     } else if (frozen) {
       affected = await users_dal.users_freeze(project.id, user_ids!)
-      // - block live executions immediately: kick every session bound to a frozen key. best-effort — - \\
-      // - the state is already frozen, so a session-sweep hiccup just means the kick lands at next /init. - \\
-      await sessions_dal.sessions_force_expire_by_users(user_ids!, project.id).catch(() => {})
     } else {
       affected = await users_dal.users_unfreeze(project.id, user_ids!)
     }
   } catch (e) {
     console.log(`[ - FREEZE - ] ${frozen ? 'freeze' : 'unfreeze'} failed:`, (e as Error).message)
     return NextResponse.json(models.err_response(`Failed to ${frozen ? 'freeze' : 'unfreeze'} keys`, 'INTERNAL'), { status: 500, headers: hdrs })
+  }
+  if (frozen) {
+    await __dispatch_frozen_user_sweeps(project.id, all_in_project ? null : user_ids!)
   }
 
   audit.audit_log({

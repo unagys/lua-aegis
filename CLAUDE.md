@@ -309,3 +309,8 @@ When in planning mode, write the plan document (the planning `.md`) in **Indones
 ## Memory
 
 **Always save to memory.** Persist decisions, preferences, conventions, and project facts to memory proactively — without being asked — so they carry across sessions. When in doubt, save it. Don't duplicate what's already in this CLAUDE.md.
+
+### Durable project facts
+
+- The project VPS is `srv1690506.hstgr.cloud` (`2a02:4780:5e:30dd::1`). Treat it as the intended remote origin for VPS-hosted integration and obfuscation paths; do not substitute a localhost development server unless the user explicitly asks.
+- A Roblox kick reported as `HWID mismatch` is an executor/device binding mismatch. Diagnose and report it separately from transport instability or generic `Connection lost` failures.

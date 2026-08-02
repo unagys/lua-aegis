@@ -11,6 +11,8 @@ import { execution_effective_user_count }                     from '@core/databa
 import * as outbound                                          from '@core/database/dal/outbound_messages'
 import * as roblox_places                                     from '@core/database/dal/roblox_places'
 import { banned_hwid_remove }                                 from '@core/database/dal/banned_hwids'
+import * as active_session_policy                             from '@core/security/active_session_policy'
+import * as active_session_terminal                           from '@core/security/active_session_terminal'
 import * as audit                                             from '@core/logger/audit'
 import * as models                                            from '@/models'
 import { make_endpoint_cache }                                from '@core/cache/_simple_endpoint_cache'
@@ -824,21 +826,43 @@ export async function handle_user_ban_v3(
     console.log('[ - USER_BAN_V3 - ] body parse:', (e as Error).message)
   }
 
-  if (__user.status === 'banned') {
-    return NextResponse.json(
-      models.ok_response({ banned: true, already: true, user_id: __user.id }),
-      { status: 200, headers: hdrs },
-    )
-  }
+  const __already_banned = __user.status === 'banned'
 
+  if (!__already_banned) {
+    try {
+      await users_dal.user_ban({ user_id: __user.id, ban_reason: __ban_reason, ban_until: __ban_until })
+    } catch (e) {
+      console.log('[ - USER_BAN_V3 - ] failed:', (e as Error).message)
+      return NextResponse.json(
+        models.err_response('Failed to ban user', 'INTERNAL'),
+        { status: 500, headers: hdrs },
+      )
+    }
+  }
   try {
-    await users_dal.user_ban({ user_id: __user.id, ban_reason: __ban_reason, ban_until: __ban_until })
-  } catch (e) {
-    console.log('[ - USER_BAN_V3 - ] failed:', (e as Error).message)
-    return NextResponse.json(
-      models.err_response('Failed to ban user', 'INTERNAL'),
-      { status: 500, headers: hdrs },
-    )
+    if (active_session_policy.get_active_session_policy_mode() === 'on') {
+      const [__targets] = await Promise.all([
+        sessions_dal.sessions_policy_targets_by_user(__user.id, project.id),
+        sessions_dal.sessions_force_expire_by_users([__user.id], project.id, 'v8'),
+      ])
+      await active_session_terminal.dispatch_active_session_terminal({
+        project_id: project.id,
+        policy    : active_session_policy.administrative_active_session_policy('user_banned'),
+        targets   : __targets,
+      })
+    } else {
+      await sessions_dal.sessions_force_expire_by_users([__user.id], project.id)
+    }
+  } catch (error) {
+    console.log('[ - USER_BAN_V3 - ] active-session sweep failed:', (error as Error).message)
+    audit.audit_log({
+      event   : 'anomaly.detected',
+      metadata: {
+        result    : 'user_ban_v3_active_session_sweep_failed',
+        user_id   : __user.id,
+        project_id: project.id,
+      },
+    })
   }
 
   audit.audit_log({
@@ -850,12 +874,13 @@ export async function handle_user_ban_v3(
       identifier: __resolved.kind,
       ban_reason: __ban_reason,
       ban_until : __ban_until,
+      already   : __already_banned,
       owner_id  : account_id,
     },
   })
 
   return NextResponse.json(
-    models.ok_response({ banned: true, already: false, user_id: __user.id }),
+    models.ok_response({ banned: true, already: __already_banned, user_id: __user.id }),
     { status: 200, headers: hdrs },
   )
 

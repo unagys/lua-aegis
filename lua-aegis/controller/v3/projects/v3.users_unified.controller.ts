@@ -6,7 +6,10 @@ import { discord_user_lookup }             from '@/controller/v3/discord/v3.disc
 import * as projects                       from '@core/database/dal/projects'
 import * as users_dal                      from '@core/database/dal/users'
 import * as unused_keys                    from '@core/database/dal/unused_keys'
+import * as sessions_dal                   from '@core/database/dal/sessions'
 import * as plan_enforcement               from '@core/security/plan_enforcement'
+import * as active_session_policy          from '@core/security/active_session_policy'
+import * as active_session_terminal        from '@core/security/active_session_terminal'
 import * as audit                          from '@core/logger/audit'
 import * as models                         from '@/models'
 import type { project_with_scripts }       from '@core/database/dal/projects'
@@ -480,6 +483,35 @@ export async function handle_users_patch(
     await users_dal.user_update_expire(__user.id, __exp).catch(() => undefined)
   }
 
+  if (__exp != null && __exp < Math.floor(Date.now() / 1000)) {
+    try {
+      if (active_session_policy.get_active_session_policy_mode() === 'on') {
+        const [__targets] = await Promise.all([
+          sessions_dal.sessions_policy_targets_by_user(__user.id, project.id),
+          sessions_dal.sessions_force_expire_by_users([__user.id], project.id, 'v8'),
+        ])
+        await active_session_terminal.dispatch_active_session_terminal({
+          project_id: project.id,
+          policy    : active_session_policy.administrative_active_session_policy('user_expired'),
+          targets   : __targets,
+        })
+      } else {
+        await sessions_dal.sessions_force_expire_by_users([__user.id], project.id)
+      }
+    } catch (error) {
+      console.log('[ - USERS_PATCH - ] active-session sweep failed:', (error as Error).message)
+      audit.audit_log({
+        event   : 'anomaly.detected',
+        metadata: {
+          result    : 'users_patch_active_session_sweep_failed',
+          reason    : 'user_expired',
+          user_id   : __user.id,
+          project_id: project.id,
+        },
+      })
+    }
+  }
+
   audit.audit_log({ event: 'user.update', metadata: { project_id: project.id, user_id: __user.id, owner_id: account_id, fields: { note: parsed.data.note !== undefined, expire: __exp_provided } } })
 
   // - PATCH mutated the row; bust per-project + owner caches before returning. - \\
@@ -533,7 +565,42 @@ export async function handle_users_delete(
 
   const __user = await users_dal.user_by_key(project.id, parsed.data.script_key).catch(() => null)
   if (__user) {
-    await users_dal.user_delete(__user.id).catch(e => { console.log('[ - USERS_DELETE - ]', (e as Error).message) })
+    let __targets: Awaited<ReturnType<typeof sessions_dal.sessions_policy_targets_by_user>> | null = null
+    try {
+      if (active_session_policy.get_active_session_policy_mode() === 'on') {
+        __targets = await sessions_dal.sessions_policy_targets_by_user(__user.id, project.id)
+      }
+      const __deleted = await users_dal.user_delete_with_session_expiry(__user.id, project.id)
+      if (!__deleted.deleted) {
+        return NextResponse.json(
+          models.err_response('User not found in this project', 'NOT_FOUND'),
+          { status: 404, headers: hdrs },
+        )
+      }
+    } catch (error) {
+      console.log('[ - USERS_DELETE - ]', (error as Error).message)
+      return NextResponse.json(
+        models.err_response('Failed to delete user', 'INTERNAL'),
+        { status: 500, headers: hdrs },
+      )
+    }
+    if (__targets) {
+      await active_session_terminal.dispatch_active_session_terminal({
+        project_id: project.id,
+        policy    : active_session_policy.administrative_active_session_policy('user_missing'),
+        targets   : __targets,
+      }).catch(error => {
+        console.log('[ - USERS_DELETE - ] terminal delivery failed:', (error as Error).message)
+        audit.audit_log({
+          event   : 'anomaly.detected',
+          metadata: {
+            result    : 'users_delete_terminal_delivery_failed',
+            user_id   : __user.id,
+            project_id: project.id,
+          },
+        })
+      })
+    }
     audit.audit_log({ event: 'user.delete', metadata: { project_id: project.id, user_id: __user.id, owner_id: account_id, mode: 'claimed' } })
     // - bust per-project + owner caches; the deleted row must not reappear from cache. - \\
     void proj_users_cache_invalidate(account_id, project.id)

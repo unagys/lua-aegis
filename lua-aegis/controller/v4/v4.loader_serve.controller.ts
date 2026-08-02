@@ -12,6 +12,10 @@ import { select_geo_nodes }               from '@/lib/geo_nodes'
 import { is_dev_enabled }                 from '@core/cache/loader_dev'
 import { verify_dev_token }               from '@core/auth/dev_loader_token'
 import { customer_e2e_runtime_origin }    from '@core/loader/customer_e2e_build'
+import { bootstrap_cache_get,
+         bootstrap_cache_set }            from '@core/cache/bootstrap_cache'
+
+export { invalidate_bootstrap_cache } from '@core/cache/bootstrap_cache'
 
 // - standard UUID format: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx - \\
 const __uuid_re = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -27,18 +31,6 @@ const __uuid_re = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 // -                                                                                                     - \\
 // - staleness: a script config edit (rename, flag flip) takes up to 5 min to propagate. acceptable     - \\
 // - for the use case (loader configs change infrequently); shorter TTL kills the hit rate.              - \\
-const __BOOTSTRAP_TTL_MS      = 5 * 60 * 1000
-const __BOOTSTRAP_CACHE_LIMIT = 256
-
-interface __bootstrap_cache_entry {
-  src       : string
-  expires_at: number
-  node_key  : string
-}
-
-const __bootstrap_cache = new Map<string, __bootstrap_cache_entry>()
-
-
 /**
  * @description GET /scripts/v4/loaders/:script_id.lua
  *   serves the full patched loader lua source for a script.
@@ -99,13 +91,12 @@ export async function handle_loader_serve(
   const __nodes     = await inspect_auth_nodes(env.auth_nodes, env.auth_nodes_drained)
   const __geo_nodes = select_geo_nodes(__country, __nodes.live)
   const __node_key  = `${__nodes.contract_id}|${__geo_nodes.join(',')}|${__nodes.unavailable.join(',')}`
-  const __cache_key = `${script_id}|${__country}`
 
   // - cache fast-path is safe only after the authoritative active-state check above. - \\
   const __now_ms = Date.now()
-  const __cached = __want_dev ? undefined : __bootstrap_cache.get(__cache_key)
-  if (__cached && __cached.node_key === __node_key && __now_ms < __cached.expires_at) {
-    return new NextResponse(__cached.src, {
+  const __cached = __want_dev ? null : bootstrap_cache_get(script_id, __country, __node_key, __now_ms)
+  if (__cached) {
+    return new NextResponse(__cached, {
       status : 200,
       headers: {
         ...hdrs,
@@ -187,17 +178,7 @@ export async function handle_loader_serve(
     return new NextResponse('-- build_failed\n', { status: 500, headers: hdrs })
   }
 
-  // - LRU-evict oldest entry if the cache is at capacity. Map iteration is insertion order, so the - \\
-  // - first key is the oldest. capped at __BOOTSTRAP_CACHE_LIMIT to bound memory.                    - \\
-  if (__bootstrap_cache.size >= __BOOTSTRAP_CACHE_LIMIT) {
-    const __oldest = __bootstrap_cache.keys().next().value
-    if (__oldest !== undefined) __bootstrap_cache.delete(__oldest)
-  }
-  __bootstrap_cache.set(__cache_key, {
-    src       : bootstrap_src,
-    expires_at: __now_ms + __BOOTSTRAP_TTL_MS,
-    node_key  : __node_key,
-  })
+  bootstrap_cache_set(script_id, __country, __node_key, bootstrap_src, __now_ms)
 
   return new NextResponse(bootstrap_src, {
     status : 200,
@@ -217,10 +198,3 @@ export async function handle_loader_serve(
  * @param {string} script_id
  * @returns {void}
  */
-export function invalidate_bootstrap_cache(script_id: string): void {
-
-  for (const __key of __bootstrap_cache.keys()) {
-    if (__key.startsWith(`${script_id}|`)) __bootstrap_cache.delete(__key)
-  }
-
-}

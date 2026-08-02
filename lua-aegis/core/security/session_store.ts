@@ -139,6 +139,18 @@ export async function session_get(session_id: string): Promise<whitelist_session
 }
 
 /**
+ * @description Reads one session directly from PostgreSQL for database-time policy admission.
+ * @param {string} session_id Exact session identity.
+ * @returns {Promise<whitelist_session | null>} Current session without cache or application-clock filtering.
+ */
+export async function session_get_for_policy_admission(session_id: string): Promise<whitelist_session | null> {
+
+  const row = await sessions_dal.session_get_for_policy_admission(session_id)
+  return row ? __row_to_session(row) : null
+
+}
+
+/**
  * @description mark session as started, increment executions, extend TTL by seconds
  * @param {string} session_id
  * @param {number} extend_s   - seconds to extend TTL

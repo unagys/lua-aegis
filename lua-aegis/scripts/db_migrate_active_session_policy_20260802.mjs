@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// - Applies migration 137 atomically after an operator confirms a verified logical backup. - \\
+// - Applies active-session policy migrations after an operator confirms a verified logical backup. - \\
 
 import fs                         from 'node:fs'
 import path                       from 'node:path'
@@ -12,6 +12,9 @@ const __dirname        = path.dirname(__filename)
 const __root           = path.resolve(__dirname, '..')
 const __migration_file = '137_v9_active_session_policy.sql'
 const __index_file     = '138_v9_active_session_policy_indexes.sql'
+const __bulk_file      = '139_v9_active_session_bulk_user_targets.sql'
+const __check_file     = '140_v9_check_active_session_policy.sql'
+const __delete_file    = '141_user_delete_session_fence.sql'
 
 async function main() {
 
@@ -37,7 +40,9 @@ async function main() {
     )
     if (guard.rows[0].n !== 3) throw new Error('connected database is not the Lua Aegis session schema')
 
-    const sql = fs.readFileSync(path.join(__root, 'core/database/migrations', __migration_file), 'utf8')
+    const sql = [__migration_file, __bulk_file, __check_file, __delete_file]
+      .map(file => fs.readFileSync(path.join(__root, 'core/database/migrations', file), 'utf8'))
+      .join('\n')
     await client.query('begin')
     try {
       await client.query("set local lock_timeout = '5s'")
@@ -76,21 +81,26 @@ async function main() {
     if (indexes.rows[0].n !== 3) throw new Error('active-session policy index verification failed')
 
     const functions = await client.query(
-      "select count(*)::int as n from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and ((p.proname='v9_stamp_active_session_auth_kind' and p.pronargs=2) or (p.proname='session_clear_ws_token_atomic' and p.pronargs=2) or (p.proname='v9_refresh_active_session_policy' and p.pronargs=3) or (p.proname='v9_active_sessions_for_user' and p.pronargs=2) or (p.proname='v9_active_sessions_for_script' and p.pronargs=2) or (p.proname='v9_active_claimed_sessions_for_project' and p.pronargs=1))",
+      "select count(*)::int as n from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and ((p.proname='v9_stamp_active_session_auth_kind' and p.pronargs=2) or (p.proname='session_clear_ws_token_atomic' and p.pronargs=2) or (p.proname='v9_refresh_active_session_policy' and p.pronargs=3) or (p.proname='v9_check_active_session_policy' and p.pronargs=2) or (p.proname='v9_evaluate_active_session_policy_internal' and p.pronargs=4) or (p.proname='v9_active_sessions_for_user' and p.pronargs=2) or (p.proname='v9_active_sessions_for_users' and p.pronargs=2) or (p.proname='v9_active_sessions_for_script' and p.pronargs=2) or (p.proname='v9_active_claimed_sessions_for_project' and p.pronargs=1) or (p.proname='user_delete_with_session_expiry' and p.pronargs=2))",
     )
-    if (functions.rows[0].n !== 6) throw new Error('active-session policy function verification failed')
+    if (functions.rows[0].n !== 10) throw new Error('active-session policy function verification failed')
 
     const forbidden = await client.query(
-      "select count(*)::int as n from information_schema.routine_privileges where specific_schema='public' and routine_name in ('v9_stamp_active_session_auth_kind','session_clear_ws_token_atomic','v9_refresh_active_session_policy','v9_active_sessions_for_user','v9_active_sessions_for_script','v9_active_claimed_sessions_for_project') and grantee in ('PUBLIC','anon','authenticated') and privilege_type='EXECUTE'",
+      "select count(*)::int as n from information_schema.routine_privileges where specific_schema='public' and routine_name in ('v9_stamp_active_session_auth_kind','session_clear_ws_token_atomic','v9_refresh_active_session_policy','v9_check_active_session_policy','v9_evaluate_active_session_policy_internal','v9_active_sessions_for_user','v9_active_sessions_for_users','v9_active_sessions_for_script','v9_active_claimed_sessions_for_project','user_delete_with_session_expiry') and grantee in ('PUBLIC','anon','authenticated') and privilege_type='EXECUTE'",
     )
     if (forbidden.rows[0].n !== 0) throw new Error('active-session policy function privilege verification failed')
 
     const service_role = await client.query(
-      "select count(*)::int as n from information_schema.routine_privileges where specific_schema='public' and routine_name in ('v9_stamp_active_session_auth_kind','session_clear_ws_token_atomic','v9_refresh_active_session_policy','v9_active_sessions_for_user','v9_active_sessions_for_script','v9_active_claimed_sessions_for_project') and grantee='service_role' and privilege_type='EXECUTE'",
+      "select count(*)::int as n from information_schema.routine_privileges where specific_schema='public' and routine_name in ('v9_stamp_active_session_auth_kind','session_clear_ws_token_atomic','v9_refresh_active_session_policy','v9_check_active_session_policy','v9_active_sessions_for_user','v9_active_sessions_for_users','v9_active_sessions_for_script','v9_active_claimed_sessions_for_project','user_delete_with_session_expiry') and grantee='service_role' and privilege_type='EXECUTE'",
     )
-    if (service_role.rows[0].n !== 6) throw new Error('active-session service-role privilege verification failed')
+    if (service_role.rows[0].n !== 9) throw new Error('active-session service-role privilege verification failed')
 
-    console.log(`[ - MIGRATE - ] applied and verified ${__migration_file}`)
+    const internal_service_role = await client.query(
+      "select has_function_privilege('service_role', 'public.v9_evaluate_active_session_policy_internal(text, uuid, boolean, integer)', 'EXECUTE') as allowed",
+    )
+    if (internal_service_role.rows[0].allowed !== false) throw new Error('active-session internal evaluator privilege verification failed')
+
+    console.log(`[ - MIGRATE - ] applied and verified ${__migration_file}, ${__bulk_file}, ${__check_file}, and ${__delete_file}`)
   } finally {
     await client.end()
   }

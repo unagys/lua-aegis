@@ -5,6 +5,7 @@ import { S3Client,
          GetObjectCommand,
          CopyObjectCommand,
          DeleteObjectCommand } from '@aws-sdk/client-s3'
+import { randomBytes }         from 'node:crypto'
 import { env }                 from '@/lib/env'
 
 // - singleton r2 client - \\
@@ -133,6 +134,35 @@ export async function upload_obfuscated_file(
   }))
 
   return key
+
+}
+
+/**
+ * @description upload a Luraph-obfuscated blob to a fresh immutable object key. callers can update
+ *   the database metadata only after this upload succeeds, so a failed metadata write never replaces
+ *   the artifact used by active sessions.
+ * @param {string} project_id
+ * @param {string} script_id
+ * @param {Buffer} body
+ * @returns {Promise<string>} unique stored object key
+ */
+export async function upload_obfuscated_file_versioned(
+  project_id: string,
+  script_id : string,
+  body      : Buffer,
+): Promise<string> {
+
+  const __version = randomBytes(12).toString('hex')
+  const __key     = `scripts/obfuscated/${project_id}/${script_id}.${__version}.lua`
+
+  await get_r2().send(new PutObjectCommand({
+    Bucket     : env.s3_bucket,
+    Key        : __key,
+    Body       : body,
+    ContentType: 'text/plain; charset=utf-8',
+  }))
+
+  return __key
 
 }
 

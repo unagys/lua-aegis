@@ -2,6 +2,7 @@ import { NextRequest, NextResponse }  from 'next/server'
 import * as rate_limit                from '@core/security/rateLimit'
 import * as middleware                from '@core/security/requestGuard'
 import * as models                    from '@/models'
+import * as audit                     from '@core/logger/audit'
 import { __rl_api_public,
          __auth_uuid_re }            from '@/lib/constants'
 import * as projects                  from '@core/database/dal/projects'
@@ -10,6 +11,8 @@ import { plan_allows_ffa }            from '@/lib/plan_limits'
 import * as plan_enforcement          from '@core/security/plan_enforcement'
 import * as versioning                from '@core/scripts/versioning'
 import * as sessions_dal              from '@core/database/dal/sessions'
+import * as active_session_policy     from '@core/security/active_session_policy'
+import * as active_session_terminal   from '@core/security/active_session_terminal'
 import * as versions_dal              from '@core/database/dal/script_versions'
 import * as outbound                  from '@core/database/dal/outbound_messages'
 import * as r2                        from '@core/storage/r2'
@@ -50,6 +53,50 @@ function _to_script_item(row: any, project_uuid_raw: string): project_script_ite
     auto_sec_update: row.auto_sec_update ?? false,
     project_uuid_raw,
   } as project_script_item & { project_uuid_raw: string }
+
+}
+
+async function __dispatch_script_inactive(
+
+  script_id : string,
+  project_id: string,
+
+): Promise<void> {
+
+  try {
+    if (active_session_policy.get_active_session_policy_mode() !== 'on') {
+      await sessions_dal.sessions_force_expire_by_script(
+        script_id,
+        project_id,
+        Math.floor(Date.now() / 1000) - 1,
+      )
+      return
+    }
+    const [__targets] = await Promise.all([
+      sessions_dal.sessions_policy_targets_by_script(script_id, project_id),
+      sessions_dal.sessions_force_expire_by_script(
+        script_id,
+        project_id,
+        Math.floor(Date.now() / 1000) - 1,
+        'v8',
+      ),
+    ])
+    await active_session_terminal.dispatch_active_session_terminal({
+      project_id,
+      policy : active_session_policy.administrative_active_session_policy('script_inactive'),
+      targets: __targets,
+    })
+  } catch (error) {
+    console.log('[ - SCRIPT_MANAGE - ] active-session sweep failed:', (error as Error).message)
+    audit.audit_log({
+      event   : 'anomaly.detected',
+      metadata: {
+        result    : 'script_inactive_active_session_sweep_failed',
+        script_id,
+        project_id,
+      },
+    })
+  }
 
 }
 
@@ -108,6 +155,12 @@ export async function handle_delete_script(
     const __version_blobs = (__was_present && __was_present.project_id === project.id)
       ? await versions_dal.versions_paths_for_script(script_uuid, project.id).catch(() => [] as string[])
       : []
+    if (__was_present && __was_present.project_id === project.id) {
+      await projects.script_set_status(script_uuid, project.id, 'inactive')
+      invalidate_bootstrap_cache(script_uuid)
+      await script_cache_invalidate(script_uuid)
+      await __dispatch_script_inactive(script_uuid, project.id)
+    }
     await projects.script_delete(script_uuid, project.id)
     if (__was_present && __was_present.project_id === project.id) {
       // - obfuscated-only model: the served blob is the only one that exists; also try the legacy raw - \\
@@ -208,6 +261,9 @@ export async function handle_patch_script(
       script_cache_invalidate(script_uuid),
       account_details_cache_invalidate(owner_id),
     ])
+    if (status === 'inactive') {
+      await __dispatch_script_inactive(script_uuid, project.id)
+    }
 
     const script = _to_script_item(row, project_uuid)
     return NextResponse.json(models.ok_response({ script }), { headers: hdrs })

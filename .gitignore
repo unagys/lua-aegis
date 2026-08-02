@@ -44,6 +44,7 @@ lua-aegis/scripts/reports/*.pdf
 lua-aegis/scripts/reports/*.html
 lua-aegis/scripts/reports/*.db
 lua-aegis/scripts/reports/_archive/
+lua-aegis/artifacts/e2e_audit/runtime/
 __pycache__/
 
 # - local editor/session state - \\

@@ -50,8 +50,8 @@ export async function project_settings_cache_seed(project_id: string, settings: 
  * @description invalidate cached settings for a project. called from project_update — the single
  *   path that writes projects.settings — so the next read re-fetches fresh from DB.
  * @param {string} project_id
- * @param {boolean} [propagate] - broadcast evict ke box regional lain (default true). subscriber
- *   lintas-region manggil dgn false biar gak echo-storm. self-gated: no-op kalau regional_auth OFF.
+ * @param {boolean} [propagate] - broadcast eviction to other regions. subscribers pass false to
+ *   prevent an invalidation echo loop.
  * @returns {Promise<void>}
  */
 export async function project_settings_cache_invalidate(project_id: string, propagate = true): Promise<void> {

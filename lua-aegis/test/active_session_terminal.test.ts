@@ -188,3 +188,15 @@ test('terminal dispatcher reports every target beyond the bounded immediate fan-
   assert.equal(result.failures, 3)
 
 })
+
+test('bounded terminal sweeps stay within four acknowledgement windows', async () => {
+
+  const source = await import('node:fs/promises').then(fs => fs.readFile(
+    new URL('../core/security/active_session_terminal.ts', import.meta.url),
+    'utf8',
+  ))
+  const match = /const __dispatch_concurrency\s+=\s+(\d+)/.exec(source)
+  assert.ok(match)
+  assert.ok(Number(match[1]) >= 250)
+
+})

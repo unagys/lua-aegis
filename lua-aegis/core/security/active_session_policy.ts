@@ -26,6 +26,13 @@ export type active_session_client_outcome =
   | 'key_expired'
   | 'script_inactive'
 
+export type active_session_administrative_terminal_reason =
+  | 'user_banned'
+  | 'user_frozen'
+  | 'user_expired'
+  | 'user_missing'
+  | 'script_inactive'
+
 export type active_session_policy_result =
   | { decision: 'allow'; expires_at: number }
   | {
@@ -171,6 +178,27 @@ export function map_active_session_policy_row(value: unknown): active_session_po
 }
 
 /**
+ * @description Builds the fixed terminal policy used after an authoritative administrative mutation.
+ * @param {active_session_administrative_terminal_reason} reason Verified administrative reason.
+ * @returns {Extract<active_session_policy_result, { decision: 'terminal' }>} Stable client policy.
+ */
+export function administrative_active_session_policy(
+
+  reason: active_session_administrative_terminal_reason,
+
+): Extract<active_session_policy_result, { decision: 'terminal' }> {
+
+  const outcome = __terminal_outcomes[reason]
+  return {
+    decision: 'terminal',
+    reason,
+    outcome,
+    payload : JSON.stringify({ k: outcome }),
+  }
+
+}
+
+/**
  * @description Runs the authoritative PostgreSQL policy-and-renewal operation.
  * @param {string} session_id Exact authenticated session identity.
  * @param {string} project_id Expected tenant identity from the authenticated session.
@@ -195,6 +223,32 @@ export async function refresh_active_session_policy(
     const result = map_active_session_policy_row(data[0])
     if (result.decision === 'allow') await session_cache_invalidate(session_id)
     return result
+  } catch {
+    return { decision: 'unavailable' }
+  }
+
+}
+
+/**
+ * @description Runs the authoritative active-session policy without extending the lease.
+ * @param {string} session_id Exact authenticated session identity.
+ * @param {string} project_id Expected tenant identity from the authenticated session.
+ * @returns {Promise<active_session_policy_result>} Typed decision; RPC failures are unavailable.
+ */
+export async function check_active_session_policy(
+
+  session_id: string,
+  project_id: string,
+
+): Promise<active_session_policy_result> {
+
+  try {
+    const { data, error } = await get_supabase().rpc('v9_check_active_session_policy', {
+      p_session_id         : session_id,
+      p_expected_project_id: project_id,
+    })
+    if (error || !Array.isArray(data) || data.length !== 1) return { decision: 'unavailable' }
+    return map_active_session_policy_row(data[0])
   } catch {
     return { decision: 'unavailable' }
   }

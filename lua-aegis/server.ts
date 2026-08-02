@@ -13,7 +13,7 @@ import { createServer }              from 'node:http'
 import type { Duplex }               from 'node:stream'
 import { parse }                     from 'node:url'
 import { timingSafeEqual, createHash, randomUUID } from 'node:crypto'
-import { WebSocketServer, type WebSocket as WS } from 'ws'
+import { WebSocketServer, type RawData, type WebSocket as WS } from 'ws'
 import next                          from 'next'
 import * as sessions_dal             from '@core/database/dal/sessions'
 import * as outbound                 from '@core/database/dal/outbound_messages'
@@ -21,12 +21,14 @@ import {
   register_socket,
   unregister_socket,
   pump_session,
-  notify_shutdown,
+  notify_generation_shutdown,
+  acknowledge_terminal_delivery,
   notify_ping,
   notify_ready,
   update_last_pong,
   is_app_alive,
   is_authenticated_duplicate,
+  is_token_revocation_pending,
   ws_count,
 }                                    from '@core/realtime/ws_registry'
 import {
@@ -55,6 +57,8 @@ import { get_redis,
          get_redis_subscriber }      from '@core/cache/redis'
 import { assert_redis_session_safety } from '@core/cache/redis_health'
 import * as rate_limit                from '@core/security/rateLimit'
+import * as active_session_policy     from '@core/security/active_session_policy'
+import * as active_session_terminal   from '@core/security/active_session_terminal'
 import { __EXEC_LOG_CHANNEL,
          record_ws_event,
          record_ws_msg }             from '@core/cache/exec_log'
@@ -89,6 +93,55 @@ const __bind_host = process.env.BIND_HOST ?? '127.0.0.1'
 // - ws path: /ws/session/<session_uuid>?token=<ws_token> - \\
 const __ws_path_re = /^\/ws\/session\/([0-9a-fA-F-]{36})\/?$/
 const __max_ws_debug_payload = 8 * 1024
+const __max_ws_frame_payload = 64 * 1024
+const __ws_frame_budget_window_ms = 10_000
+const __ws_frame_budget_kib       = 256
+
+function __raw_ws_frame_bytes(data: RawData): number {
+
+  if (typeof data === 'string') return Buffer.byteLength(data, 'utf8')
+  if (Array.isArray(data)) return data.reduce((total, chunk) => total + chunk.byteLength, 0)
+  return data.byteLength
+
+}
+
+function __read_loader_ws_frame(
+
+  session_id: string,
+  ws        : WS,
+  data      : RawData,
+  is_binary : boolean,
+
+): string | null {
+
+  if (is_binary) {
+    try { ws.close(1003, 'binary_frames_unsupported') } catch { /* drop */ }
+    return null
+  }
+
+  const bytes = __raw_ws_frame_bytes(data)
+  if (bytes <= 0 || bytes > __max_ws_frame_payload) {
+    try { ws.close(1009, 'frame_too_large') } catch { /* drop */ }
+    return null
+  }
+
+  const cost = Math.max(1, Math.ceil(bytes / 1024))
+  if (!rate_limit.check_rate_limit(
+    `ws_frame:${session_id}`,
+    __ws_frame_budget_window_ms,
+    __ws_frame_budget_kib,
+    cost,
+  ).allowed) {
+    try { ws.close(1008, 'frame_rate_limited') } catch { /* drop */ }
+    return null
+  }
+
+  if (typeof data === 'string') return data
+  if (Array.isArray(data)) return Buffer.concat(data).toString('utf8')
+  if (data instanceof ArrayBuffer) return Buffer.from(data).toString('utf8')
+  return data.toString('utf8')
+
+}
 
 // - isolated customer-E2E fault seam. every gate must match before a live authenticated session - \\
 // - can claim it; production traffic cannot activate it accidentally from the mode flag alone.   - \\
@@ -116,18 +169,10 @@ let __e2e_ws_fault_claimed_session: string | null = null
 let __e2e_ws_fault_block_until     = 0
 let __e2e_ws_fault_consumed        = false
 
-// !!! M-8 fix: per-session brute-force counter — keyed by (session_id, ip_prefix) for griefing-resistance !!! \\
+// !!! Per-session brute-force counter keyed by session and source prefix. !!! \\
 // - per-IP rate limit alone leaks: attacker rotating IPs (cheap on residential botnets) can grind the - \\
-// - 32-base64url-char ws_token. tracking failed attempts per session_id closes that gap — after        - \\
-// - __WS_FAIL_THRESHOLD bad token validations the session row is force-expired (token unusable until    - \\
-// - a fresh /v9/start). memory bounded by __WS_FAIL_CAP via FIFO eviction.                                - \\
-// -                                                                                                        - \\
-// - HIGH-2 fix: keying by session_id ALONE let any attacker who learns the session_id (visible in        - \\
-// - executor logs / Discord screenshots / public bug reports) burn the legitimate user's 10-fail budget   - \\
-// - from any IP, force-expiring their session = targeted DoS / griefing. now keyed by                     - \\
-// - `${session_id}:${ip_prefix}` so different sources don't share a bucket. legitimate executor + bad     - \\
-// - actor from different IPs each have their own counter; attacker can only force-expire by also          - \\
-// - burning their own bucket (which they can do, but only locks themselves out — never the victim).        - \\
+// - token. the bounded source-specific bucket rejects repeated mismatches without mutating the victim's - \\
+// - authenticated session. memory remains bounded by __WS_FAIL_CAP via FIFO eviction.                    - \\
 const __WS_FAIL_WINDOW_MS = 5 * 60_000
 const __WS_FAIL_THRESHOLD = 10
 const __WS_FAIL_CAP       = 10_000
@@ -347,7 +392,11 @@ async function __boot() {
     void __handle(req, res, __parsed_url)
   })
 
-  const __wss = new WebSocketServer({ noServer: true, perMessageDeflate: false })
+  const __wss = new WebSocketServer({
+    noServer         : true,
+    perMessageDeflate: false,
+    maxPayload       : __max_ws_frame_payload,
+  })
 
   __http.on('upgrade', (req, socket, head) => {
 
@@ -519,22 +568,16 @@ async function __boot() {
       return
     }
 
-    // - M-8 fix: per-session brute-force gate. if this (session_id, ip_bucket) has burned more than - \\
-    // - the threshold of failed validations, refuse + force-expire the session row. requires a fresh - \\
-    // - /v9/start for a new ws_token. keyed by (session, ip) per HIGH-2 fix — see __ws_record_fail.   - \\
+    if (is_token_revocation_pending(__session_id)) {
+      socket.destroy()
+      return
+    }
+
+    // - Reject a source bucket that exhausted its token-mismatch budget without mutating the session. - \\
     const __existing_fail = __ws_get_fails(__session_id, __ip)
     if (__existing_fail && __existing_fail.count >= __WS_FAIL_THRESHOLD && __existing_fail.reset_at > Date.now()) {
       console.log(`[ - SERVER - ] WS upgrade rejected: session ${__session_id} burned brute-force budget (${__existing_fail.count} fails)`)
       record_ws_event({ event: 'reject', reason: 'ws_brute_force', session_id: __session_id, ip_hash: __wsip_hash(__ip), detail: `${__existing_fail.count} failed token validations` })
-      // - fire-and-forget force-expire so a leaked session_id is unusable until the loader re-auths. - \\
-      void (async () => {
-        try {
-          const __row_for_kill = await sessions_dal.session_get(__session_id)
-          if (__row_for_kill?.project_id) {
-            await sessions_dal.session_force_expire(__session_id, __row_for_kill.project_id).catch(() => false)
-          }
-        } catch { /* best-effort */ }
-      })()
       socket.destroy()
       return
     }
@@ -544,9 +587,20 @@ async function __boot() {
     void (async () => {
       try {
 
-        const __row = await sessions_dal.session_get(__session_id)
+        if (is_token_revocation_pending(__session_id)) {
+          socket.destroy()
+          return
+        }
+
+        const __policy_mode = active_session_policy.get_active_session_policy_mode()
+        const __row         = await sessions_dal.session_get_for_policy_admission(__session_id)
         if (!__row) {
           console.log(`[ - SERVER - ] WS upgrade rejected: session ${__session_id} not found / expired`)
+          record_ws_event({ event: 'reject', reason: 'ws_no_session', session_id: __session_id, ip_hash: __wsip_hash(__ip) })
+          socket.destroy(); return
+        }
+        if (__policy_mode !== 'on' && __row.expires_at <= Math.floor(Date.now() / 1000)) {
+          console.log(`[ - SERVER - ] WS upgrade rejected: session ${__session_id} expired`)
           record_ws_event({ event: 'reject', reason: 'ws_no_session', session_id: __session_id, ip_hash: __wsip_hash(__ip) })
           socket.destroy(); return
         }
@@ -612,18 +666,137 @@ async function __boot() {
 
         // - captured at accept time — available in the 25s tick if the session is force-expired - \\
         const __connect_project_id = __row.project_id ?? null
-        const __connect_user_id    = __row.user_id    ?? null
 
         try { __wss.handleUpgrade(req, socket, head, (ws) => {
+          let __failure_cleanup : (() => void) | null = null
+          void (async () => {
 
-          register_socket(__session_id, ws, __key, __token)
-          const __claim_fault = __fault_matches
+          if (is_token_revocation_pending(__session_id)) {
+            try { ws.close(1013, 'session_revoking') } catch { /* drop */ }
+            return
+          }
+          if (!register_socket(__session_id, ws, __key, __token)) return
+
+          let __socket_cleaned   = false
+          let __claim_fault      = false
+          let __ready_timer      : NodeJS.Timeout | undefined
+          let __fault_drop_timer : NodeJS.Timeout | undefined
+          let __ping_iv          : NodeJS.Timeout | undefined
+
+          const __pre_policy_ack = (data: RawData, is_binary: boolean): void => {
+            try {
+              const __raw = __read_loader_ws_frame(__session_id, ws, data, is_binary)
+              if (!__raw) return
+              const __plain = ak1_decrypt(__raw, __key)
+              if (!__plain) return
+              const __envelope = JSON.parse(__plain) as { type?: unknown; payload?: unknown }
+              if (__envelope.type !== 'kick_ack'
+                  || typeof __envelope.payload !== 'string'
+                  || !/^[0-9a-f]{24}$/.test(__envelope.payload)) return
+              acknowledge_terminal_delivery(__session_id, __envelope.payload, ws)
+            } catch { /* drop */ }
+          }
+
+          const __cleanup_socket = (): void => {
+            if (__socket_cleaned) return
+            __socket_cleaned = true
+            ws.off('message', __pre_policy_ack)
+            if (__ready_timer) {
+              clearTimeout(__ready_timer)
+              __ready_timer = undefined
+            }
+            if (__fault_drop_timer) {
+              clearTimeout(__fault_drop_timer)
+              __fault_drop_timer = undefined
+            }
+            if (__ping_iv) {
+              clearInterval(__ping_iv)
+              __ping_iv = undefined
+            }
+            if (
+              __claim_fault
+              && !__e2e_ws_fault_consumed
+              && __e2e_ws_fault_claimed_session === __session_id
+            ) __e2e_ws_fault_claimed_session = null
+            unregister_socket(__session_id, ws)
+          }
+          __failure_cleanup = __cleanup_socket
+
+          const __on_socket_close = (__code: number): void => {
+            __cleanup_socket()
+            // - Log genuine client disconnects; terminal and replacement closes are already recorded. - \\
+            if (__code !== 4000 && __code !== 4001) {
+              record_ws_event({ event: 'disconnect', reason: `close_${__code}`, session_id: __session_id, ip_hash: __wsip_hash(__ip), code: __code })
+            }
+          }
+
+          const __on_socket_error = (): void => {
+            __cleanup_socket()
+          }
+
+          ws.once('close', __on_socket_close)
+          ws.once('error', __on_socket_error)
+          ws.on('message', __pre_policy_ack)
+
+          if (__policy_mode === 'shadow' && __connect_project_id) {
+            await active_session_policy.stamp_shadow_session_authority(
+              __session_id,
+              __connect_project_id,
+            )
+          }
+
+          let __connect_expiry = __row.expires_at
+          if (__policy_mode === 'on') {
+            if (!__connect_project_id) {
+              __cleanup_socket()
+              try { ws.close(1013, 'policy_unavailable') } catch { /* drop */ }
+              return
+            }
+            const __policy = await active_session_policy.refresh_active_session_policy(
+              __session_id,
+              __connect_project_id,
+              __hb_extend_s,
+            )
+            if (__policy.decision === 'unavailable') {
+              __cleanup_socket()
+              try { ws.close(1013, 'policy_unavailable') } catch { /* drop */ }
+              return
+            }
+            if (__policy.decision === 'terminal') {
+              const __terminal_input = {
+                project_id: __connect_project_id,
+                policy    : __policy,
+                targets   : { session_ids: [__session_id], exact_count: 1, overflow: false },
+              }
+              // - A closed or superseded generation must use durable session delivery, not stale-only delivery. - \\
+              if (__socket_cleaned || ws.readyState !== ws.OPEN) {
+                __cleanup_socket()
+                await active_session_terminal.dispatch_active_session_terminal(__terminal_input).catch(() => null)
+                return
+              }
+              const __terminal_delivery = await active_session_terminal.dispatch_active_session_terminal({
+                ...__terminal_input,
+                expected_socket: ws,
+              }).catch(() => null)
+              if (__terminal_delivery?.stale_count) {
+                await active_session_terminal.dispatch_active_session_terminal(__terminal_input).catch(() => null)
+              }
+              return
+            }
+            __connect_expiry = __policy.expires_at
+          }
+
+          ws.off('message', __pre_policy_ack)
+          if (__socket_cleaned || ws.readyState !== ws.OPEN) {
+            __cleanup_socket()
+            return
+          }
+          __claim_fault = __fault_matches
             && !__e2e_ws_fault_consumed
             && __e2e_ws_fault_claimed_session === null
           if (__claim_fault) __e2e_ws_fault_claimed_session = __session_id
-          let __fault_drop_timer: NodeJS.Timeout | null = null
-          const __ready_timer = setTimeout(() => {
-            const __ready_sent = notify_ready(__session_id, __row.expires_at, ws)
+          __ready_timer = setTimeout(() => {
+            const __ready_sent = notify_ready(__session_id, __connect_expiry, ws)
             if (!__claim_fault) return
             if (!__ready_sent) {
               if (!__e2e_ws_fault_consumed && __e2e_ws_fault_claimed_session === __session_id) {
@@ -644,23 +817,6 @@ async function __boot() {
             }, __e2e_ws_fault_drop_delay_ms)
           }, 100)
 
-          ws.on('close', (__code) => {
-            clearTimeout(__ready_timer)
-            if (__fault_drop_timer) clearTimeout(__fault_drop_timer)
-            if (
-              __claim_fault
-              && !__e2e_ws_fault_consumed
-              && __e2e_ws_fault_claimed_session === __session_id
-            ) __e2e_ws_fault_claimed_session = null
-            // - log genuine client disconnects; skip our own deliberate kick(4001)/replace(4000) so a - \\
-            // - kick isn't double-logged (notify_shutdown already records the kick).                    - \\
-            if (__code !== 4000 && __code !== 4001) {
-              record_ws_event({ event: 'disconnect', reason: `close_${__code}`, session_id: __session_id, ip_hash: __wsip_hash(__ip), code: __code })
-            }
-            unregister_socket(__session_id, ws)
-          })
-          ws.on('error', () => unregister_socket(__session_id, ws))
-
           // - inbound WS frames from the loader. expected types:                                  - \\
           // -   `pong`        → reply to the 25s server ping; reset liveness clock.                - \\
           // -   `debug`       → one bounded daily performance snapshot on the existing channel.    - \\
@@ -669,19 +825,26 @@ async function __boot() {
           // -                   delete the row immediately and notify any remaining listeners.       - \\
           // - all frames are AK1-encrypted with the same per-session key the loader used to encrypt; - \\
           // - silently drop anything that fails to decrypt or doesn't match the schema.              - \\
-          ws.on('message', (data) => {
+          ws.on('message', (data, is_binary) => {
             try {
-              const __raw = typeof data === 'string' ? data : data.toString()
-              if (!__raw || __raw.length === 0) return
+              const __raw = __read_loader_ws_frame(__session_id, ws, data, is_binary)
+              if (!__raw) return
               const __plain = ak1_decrypt(__raw, __key)
               if (!__plain) return
               const __env = JSON.parse(__plain) as { type?: unknown; payload?: unknown }
               if (!__env || typeof __env.type !== 'string') return
               if (__env.type === 'debug' &&
-                  (typeof __env.payload !== 'string' || __env.payload.length > __max_ws_debug_payload)) return
+                  (typeof __env.payload !== 'string'
+                   || Buffer.byteLength(__env.payload, 'utf8') > __max_ws_debug_payload)) return
 
               if (__env.type === 'pong') {
                 update_last_pong(__session_id, ws)
+                return
+              }
+
+              if (__env.type === 'kick_ack') {
+                if (typeof __env.payload !== 'string' || !/^[0-9a-f]{24}$/.test(__env.payload)) return
+                acknowledge_terminal_delivery(__session_id, __env.payload, ws)
                 return
               }
 
@@ -697,15 +860,20 @@ async function __boot() {
               if (__env.type === 'sessionkill') {
                 // - fire-and-forget: delete the row + flush registry. socket close runs in `on('close')`. - \\
                 void (async () => {
+                  const __notification = await notify_generation_shutdown(
+                    __session_id,
+                    '',
+                    'sessionkill',
+                    ws,
+                  ).catch(() => ({ status: 'stale' as const, token_cleared: false }))
+                  if (__notification.status === 'stale') return
                   try {
                     await sessions_dal.session_delete_by_id(__session_id)
+                    console.log(`[ - SERVER - ] sessionkill received → row deleted session=${__session_id}`)
                   } catch (e) {
                     console.log(`[ - SERVER - ] sessionkill: delete failed for ${__session_id}:`, (e as Error).message)
                   }
-                  try { await notify_shutdown(__session_id, '', 'sessionkill') } catch { /* registry may already be empty */ }
-                  try { ws.close() } catch { /* best-effort */ }
                 })()
-                console.log(`[ - SERVER - ] sessionkill received → row deleted session=${__session_id}`)
                 return
               }
             } catch { /* drop malformed frames */ }
@@ -717,45 +885,86 @@ async function __boot() {
           // - WS liveness == session liveness. extend TTL on connect + periodically below so the - \\
           // - loader can suppress its own HTTP heartbeat POST while the socket is alive. uses the  - \\
           // - shared __hb_extend_s so WS-connected sessions get the same pause-tolerance as HTTP.  - \\
-          void sessions_dal.session_refresh(__session_id, __hb_extend_s).catch(() => {})
+          if (__policy_mode !== 'on') {
+            void sessions_dal.session_refresh(__session_id, __hb_extend_s).catch(() => {})
+          }
 
           // - 25s tick: WS ping + TTL extension + scheduled-shutdown check (kick_at on metadata). - \\
           // - moves the kick_at check off the heartbeat HTTP path so scheduled shutdowns still    - \\
           // - fire when the loader has suppressed HTTP polling in favour of WebSocket.            - \\
           let __tick_in_flight = false
-          const __ping_iv = setInterval(() => {
+          __ping_iv = setInterval(() => {
 
             if (ws.readyState !== ws.OPEN) { clearInterval(__ping_iv); return }
             if (__tick_in_flight) return
-
-            // - WS-level ping is transport liveness only. the authenticated application ping is sent - \\
-            // - after session_refresh succeeds, so a dependency failure can never extend the lease.   - \\
-            try { ws.ping() } catch { clearInterval(__ping_iv); return }
-
-            // - liveness gate: a Roblox client that vanished ungracefully (crash / network drop, no   - \\
-            // - TCP FIN) leaves the socket OPEN server-side for minutes. without this the refresh below - \\
-            // - would keep pushing expires_at every 25s → the user shows "online" forever even after    - \\
-            // - they're gone. is_app_alive turns false once no pong has arrived for 60s (~2 missed ping  - \\
-            // - cycles); we then terminate the zombie socket and STOP refreshing so expires_at lapses    - \\
-            // - on its own. we do NOT force-expire — a live-but-WS-degraded client recovers via its HTTP - \\
-            // - heartbeat fallback, which refreshes the row legitimately (avoids false-kicking it).      - \\
-            if (!is_app_alive(__session_id, ws)) {
-              console.log(`[ - SERVER - ] WS pong timeout → terminating zombie socket session=${__session_id}`)
-              try { ws.terminate() } catch { /* best-effort */ }
-              clearInterval(__ping_iv)
-              return
-            }
 
             __tick_in_flight = true
             void (async () => {
 
               try {
 
-                // - extend TTL first so concurrent fallback paths (any stray heartbeat) don't 401 - \\
+                if (__policy_mode === 'on') {
+                  if (!__connect_project_id) return
+                  const __policy = await active_session_policy.refresh_active_session_policy(
+                    __session_id,
+                    __connect_project_id,
+                    __hb_extend_s,
+                  )
+                  if (__policy.decision === 'unavailable') return
+                  if (__policy.decision === 'terminal') {
+                    await active_session_terminal.dispatch_active_session_terminal({
+                      project_id     : __connect_project_id,
+                      policy         : __policy,
+                      targets        : { session_ids: [__session_id], exact_count: 1, overflow: false },
+                      expected_socket: ws,
+                    }).catch(() => null)
+                    clearInterval(__ping_iv)
+                    return
+                  }
+                  if (!is_app_alive(__session_id, ws)) {
+                    console.log(`[ - SERVER - ] WS pong timeout → terminating zombie socket session=${__session_id}`)
+                    try { ws.terminate() } catch { /* best-effort */ }
+                    clearInterval(__ping_iv)
+                    return
+                  }
+                  if (!notify_ping(__session_id, __policy.expires_at, ws)) {
+                    clearInterval(__ping_iv)
+                    return
+                  }
+                  try { ws.ping() } catch { clearInterval(__ping_iv); return }
+                  void pump_session(__session_id).catch(() => {})
+                  return
+                }
+
+                if (__policy_mode === 'shadow' && __connect_project_id) {
+                  await active_session_policy.stamp_shadow_session_authority(
+                    __session_id,
+                    __connect_project_id,
+                  )
+                }
+                if (!is_app_alive(__session_id, ws)) {
+                  console.log(`[ - SERVER - ] WS pong timeout → terminating zombie socket session=${__session_id}`)
+                  try { ws.terminate() } catch { /* best-effort */ }
+                  clearInterval(__ping_iv)
+                  return
+                }
+
                 const __refreshed = await sessions_dal.session_refresh(__session_id, __hb_extend_s)
                 if (!__refreshed) {
-                  const __payload = JSON.stringify({ t: 'Session Expired', d: 'Your session has been terminated' })
-                  await notify_shutdown(__session_id, __payload, 'session_expired')
+                  const __policy = {
+                    decision: 'terminal' as const,
+                    reason  : 'session_expired' as const,
+                    outcome : 'expired' as const,
+                    payload : JSON.stringify({ k: 'expired' }),
+                  }
+                  if (__connect_project_id) {
+                    await active_session_terminal.dispatch_active_session_terminal({
+                      project_id     : __connect_project_id,
+                      policy         : __policy,
+                      targets        : { session_ids: [__session_id], exact_count: 1, overflow: false },
+                      expected_socket: ws,
+                    }).catch(() => null)
+                  }
                   clearInterval(__ping_iv)
                   return
                 }
@@ -763,60 +972,57 @@ async function __boot() {
                   __refreshed.expires_at,
                   Math.floor(Date.now() / 1000) + __hb_extend_s,
                 )
-                notify_ping(__session_id, __lease_until, ws)
+                if (!notify_ping(__session_id, __lease_until, ws)) {
+                  clearInterval(__ping_iv)
+                  return
+                }
+                try { ws.ping() } catch { clearInterval(__ping_iv); return }
 
-                // - re-read session for fresh metadata (kick_at can be set by /actions at any time) - \\
-                const __row      = await sessions_dal.session_get(__session_id)
+                const __row      = await sessions_dal.session_get_for_policy_admission(__session_id)
                 const __meta     = (__row?.metadata ?? null) as Record<string, unknown> | null
                 const __kick_at  = typeof __meta?.kick_at === 'number' ? __meta.kick_at : null
                 const __now_s    = Math.floor(Date.now() / 1000)
-
-                // - session no longer in DB: force-expired by dashboard or TTL elapsed.             - \\
-                // - the route handler's ws_registry.notify_shutdown may have missed (empty registry - \\
-                // - due to module isolation). kick here as the authoritative fallback.              - \\
                 if (!__row) {
-                  const __payload = JSON.stringify({ t: 'Session Expired', d: 'Your session has been terminated' })
-                  try {
-                    await outbound.outbound_enqueue({
-                      session_id: __session_id,
-                      project_id: __connect_project_id,
-                      user_id   : __connect_user_id,
-                      payload   : __payload,
-                    })
-                  } catch { /* non-fatal */ }
-                  await notify_shutdown(__session_id, __payload, 'session_expired')
+                  const __policy = {
+                    decision: 'terminal' as const,
+                    reason  : 'session_expired' as const,
+                    outcome : 'expired' as const,
+                    payload : JSON.stringify({ k: 'expired' }),
+                  }
+                  if (__connect_project_id) {
+                    await active_session_terminal.dispatch_active_session_terminal({
+                      project_id     : __connect_project_id,
+                      policy         : __policy,
+                      targets        : { session_ids: [__session_id], exact_count: 1, overflow: false },
+                      expected_socket: ws,
+                    }).catch(() => null)
+                  }
                   clearInterval(__ping_iv)
                   return
                 }
 
-                // - pump any pending outbound messages the route handler couldn't deliver via WS - \\
-                // - (pump_session in the actions controller misses when the registry is empty).    - \\
                 void pump_session(__session_id).catch(() => {})
-
                 if (__kick_at != null && __kick_at <= __now_s) {
-
-                  const __title   = typeof __meta?.kick_title === 'string' ? __meta.kick_title : 'Session Expired'
-                  const __desc    = typeof __meta?.kick_desc  === 'string' ? __meta.kick_desc  : 'You have been shutdowned by the owner -- as a request'
-                  const __payload = JSON.stringify({ t: __title, d: __desc })
-
-                  // - enqueue final toast (drain inside notify_shutdown delivers it via WS) - \\
-                  try {
-                    await outbound.outbound_enqueue({
-                      session_id: __session_id,
-                      project_id: __row.project_id ?? null,
-                      user_id   : __row.user_id    ?? null,
-                      payload   : __payload,
-                    })
-                  } catch { /* non-fatal */ }
-
-                  await notify_shutdown(__session_id, __payload, 'scheduled_shutdown')
-
-                  if (__row.project_id) {
-                    await sessions_dal.session_force_expire(__session_id, __row.project_id).catch(() => false)
+                  if (!__row.project_id) {
+                    clearInterval(__ping_iv)
+                    try { ws.close(1013, 'policy_unavailable') } catch { /* drop */ }
+                    return
                   }
-
+                  const __title   = typeof __meta?.kick_title === 'string' ? __meta.kick_title : 'Session Expired'
+                  const __desc    = typeof __meta?.kick_desc  === 'string' ? __meta.kick_desc  : 'Your session was ended by the script owner.'
+                  const __policy  = {
+                    decision: 'terminal' as const,
+                    reason  : 'scheduled_shutdown' as const,
+                    outcome : 'expired' as const,
+                    payload : JSON.stringify({ t: __title, d: __desc }),
+                  }
+                  await active_session_terminal.dispatch_active_session_terminal({
+                    project_id     : __row.project_id,
+                    policy         : __policy,
+                    targets        : { session_ids: [__session_id], exact_count: 1, overflow: false },
+                    expected_socket: ws,
+                  }).catch(() => null)
                   clearInterval(__ping_iv)
-
                 }
 
               } catch { /* best-effort */ }
@@ -825,8 +1031,13 @@ async function __boot() {
             })()
 
           }, 25_000)
-          ws.on('close', () => clearInterval(__ping_iv))
 
+          })().catch((error) => {
+            if (__failure_cleanup) __failure_cleanup()
+            else unregister_socket(__session_id, ws)
+            console.log(`[ - SERVER - ] WS policy setup failed for session=${__session_id}:`, (error as Error).message)
+            try { ws.close(1013, 'policy_unavailable') } catch { /* drop */ }
+          })
         }) } finally {
           ws_admission.release_ws_upgrade(__session_id)
         }

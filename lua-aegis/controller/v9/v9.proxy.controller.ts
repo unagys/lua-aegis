@@ -4,6 +4,8 @@ import * as hash                     from '@core/crypto/hash'
 import * as exec_log                 from '@core/cache/exec_log'
 import * as sessions_dal             from '@core/database/dal/sessions'
 import * as projects_dal             from '@core/database/dal/projects'
+import * as active_session_policy    from '@core/security/active_session_policy'
+import * as active_session_terminal  from '@core/security/active_session_terminal'
 import { check_rate_limit,
          rate_limit_headers,
          rl_key_ip }                 from '@core/security/rateLimit'
@@ -236,6 +238,7 @@ export async function handle_v9_proxy(req: NextRequest): Promise<NextResponse> {
 
   const __opts_pre: v9.v9_parse_opts = { endpoint: 'v9.proxy', scope: 'proxy', envelope_key: '', nonce_ttl_s: 0, rate_hdrs: hdrs, extra: { session_id } }
   if (!session_id || !__auth_uuid_re.test(session_id)) return v9.v9_unauthorized('schema', __opts_pre, __ip_hash, { reason: 'session_id_format' })
+  const __policy_mode = active_session_policy.get_active_session_policy_mode()
 
   // - reject oversized inbound before buffering it into memory. - \\
   const __cl = Number(req.headers.get('content-length') ?? NaN)
@@ -251,7 +254,9 @@ export async function handle_v9_proxy(req: NextRequest): Promise<NextResponse> {
   // - + script_serve so a transient infra hiccup mid-proxy doesn't tear down a live session.            - \\
   let __raw_session: Awaited<ReturnType<typeof sessions_dal.session_get>>
   try {
-    __raw_session = await sessions_dal.session_get(session_id)
+    __raw_session = __policy_mode === 'on'
+      ? await sessions_dal.session_get_for_policy_admission(session_id)
+      : await sessions_dal.session_get(session_id)
   } catch {
     return v9.v9_retryable()
   }
@@ -287,13 +292,33 @@ export async function handle_v9_proxy(req: NextRequest): Promise<NextResponse> {
   }
   const { body, ip_hash } = parsed
 
-  const __script = __raw_session.script_id
-    ? await projects_dal.script_by_id(__raw_session.script_id).catch(() => null)
-    : null
-  if (!__script || __script.status !== 'active') {
-    return v9.v9_user_kick('key_invalid', opts, ip_hash,
-      'Script Disabled',
-      { session_id, script_uuid: __raw_session.script_id ?? undefined, reason: 'script_inactive' })
+  if (__policy_mode === 'on') {
+    if (!__raw_session.project_id) return v9.v9_retryable()
+    const __policy = await active_session_policy.check_active_session_policy(
+      session_id,
+      __raw_session.project_id,
+    )
+    if (__policy.decision === 'unavailable') return v9.v9_retryable()
+    if (__policy.decision === 'terminal') {
+      const __response = __seal_fail(__session_key, envelope_key, hdrs, __policy.payload)
+      await active_session_terminal.dispatch_active_session_terminal({
+        project_id: __raw_session.project_id,
+        policy    : __policy,
+        targets   : { session_ids: [session_id], exact_count: 1, overflow: false },
+      }).catch(() => null)
+      return __response
+    }
+  }
+
+  if (__policy_mode !== 'on') {
+    const __script = __raw_session.script_id
+      ? await projects_dal.script_by_id(__raw_session.script_id).catch(() => null)
+      : null
+    if (!__script || __script.status !== 'active') {
+      return v9.v9_user_kick('key_invalid', opts, ip_hash,
+        'Script Disabled',
+        { session_id, script_uuid: __raw_session.script_id ?? undefined, reason: 'script_inactive' })
+    }
   }
 
   // - per-session rate gate (after auth so it can't be tripped by unauthenticated noise). - \\

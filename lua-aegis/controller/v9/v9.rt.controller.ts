@@ -5,6 +5,8 @@ import * as audit                     from '@core/logger/audit'
 import * as session_store             from '@core/security/session_store'
 import * as sessions_dal              from '@core/database/dal/sessions'
 import * as projects_dal              from '@core/database/dal/projects'
+import * as active_session_policy     from '@core/security/active_session_policy'
+import * as active_session_terminal   from '@core/security/active_session_terminal'
 import { derive_envelope_key }        from '@core/crypto/envelope'
 import { mint_resume_token }          from '@core/security/resume_token'
 import { check_rate_limit, rl_key_ip, rl_key_credential } from '@core/security/rateLimit'
@@ -54,6 +56,7 @@ export async function handle_v9_rt(req: NextRequest): Promise<NextResponse> {
   const __opts_pre: v9.v9_parse_opts = { endpoint: 'v9.rt', scope: 'rt', envelope_key: '', nonce_ttl_s: 0, rate_hdrs: hdrs, extra: { session_id: session_id ?? undefined } }
   if (!t || !session_id)                return v9.v9_unauthorized('schema', __opts_pre, __ip_hash, { missing: !t ? 't' : 's' })
   if (!__auth_uuid_re.test(session_id)) return v9.v9_unauthorized('schema', __opts_pre, __ip_hash, { reason: 'session_id_format' })
+  const __policy_mode = active_session_policy.get_active_session_policy_mode()
 
   // - rate-limit BEFORE the DB hit: per-IP + per-session. either bucket over → 429. - \\
   const __rl_ip  = check_rate_limit(rl_key_ip('v9.rt', ip),                  __RT_RATE_WINDOW_MS, __RT_RATE_MAX_IP)
@@ -63,7 +66,14 @@ export async function handle_v9_rt(req: NextRequest): Promise<NextResponse> {
     return v9.v9_rate_limited(hdrs)
   }
 
-  const session = await session_store.session_get(session_id)
+  let session: Awaited<ReturnType<typeof session_store.session_get>>
+  try {
+    session = __policy_mode === 'on'
+      ? await session_store.session_get_for_policy_admission(session_id)
+      : await session_store.session_get(session_id)
+  } catch {
+    return v9.v9_retryable()
+  }
   if (!session)                            return v9.v9_unauthorized('session_not_found', __opts_pre, __ip_hash, { session_id })
   if (session.protocol_version === 'v8')   return v9.v9_unauthorized('session_not_found', __opts_pre, __ip_hash, { session_id, reason: 'wrong_protocol' })
   if (!session.started)                    return v9.v9_unauthorized('session_not_found', __opts_pre, __ip_hash, { session_id, reason: 'not_started' })
@@ -97,11 +107,36 @@ export async function handle_v9_rt(req: NextRequest): Promise<NextResponse> {
     if (__bind === 'unbound' || __bind === 'not_found') return v9.v9_unauthorized('binding_unbound', opts, ip_hash, { session_id })
   }
 
-  const __script = await projects_dal.script_by_id(session.script_uuid).catch(() => null)
-  if (!__script || __script.status !== 'active') {
-    return v9.v9_user_kick('key_invalid', opts, ip_hash,
-      'Script Disabled',
-      { session_id, script_uuid: session.script_uuid, reason: 'script_inactive' })
+  if (__policy_mode === 'on') {
+    if (!session.project_id) return v9.v9_retryable()
+    const __policy = await active_session_policy.check_active_session_policy(
+      session_id,
+      session.project_id,
+    )
+    if (__policy.decision === 'unavailable') return v9.v9_retryable()
+    if (__policy.decision === 'terminal') {
+      const __response = v9.seal_v9_response(
+        { __status: __policy.outcome, __messages: [__policy.payload] },
+        session.key,
+        envelope_key,
+        hdrs,
+      )
+      await active_session_terminal.dispatch_active_session_terminal({
+        project_id: session.project_id,
+        policy    : __policy,
+        targets   : { session_ids: [session_id], exact_count: 1, overflow: false },
+      }).catch(() => null)
+      return __response
+    }
+  }
+
+  if (__policy_mode !== 'on') {
+    const __script = await projects_dal.script_by_id(session.script_uuid).catch(() => null)
+    if (!__script || __script.status !== 'active') {
+      return v9.v9_user_kick('key_invalid', opts, ip_hash,
+        'Script Disabled',
+        { session_id, script_uuid: session.script_uuid, reason: 'script_inactive' })
+    }
   }
 
   const rt = await mint_resume_token(session_id)

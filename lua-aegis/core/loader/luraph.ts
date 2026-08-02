@@ -408,6 +408,12 @@ export type obfuscate_store_result =
   | { ok: true ; key: string; size: number }
   | { ok: false; error: string }
 
+export interface obfuscate_store_publish_options {
+  expected_obfuscated_file_path: string
+  injection_id                 : string
+  versioned_publish            : true
+}
+
 /**
  * @description SYNCHRONOUS obfuscate-and-store. wraps obfuscate_lua + branding + R2 upload + DB
  *   update into one awaited call so the caller blocks until the obfuscated artifact exists. this is
@@ -419,6 +425,8 @@ export type obfuscate_store_result =
  * @param {string} project_id    - script's owning project, used for the R2 key + tenant filter
  * @param {string} script_id     - DB id of the script row to update
  * @param {string} wrapped_text  - wrap_script_static output to feed into luraph
+ * @param {object} [weave] - optional weave metadata stored with the artifact
+ * @param {obfuscate_store_publish_options} [publish] - guarded immutable publish options
  * @returns {Promise<obfuscate_store_result>} the obfuscated R2 key + size, or an error string
  */
 export async function obfuscate_and_store(
@@ -426,9 +434,11 @@ export async function obfuscate_and_store(
   script_id   : string,
   wrapped_text: string,
   weave      ?: { obf_weave: boolean; weave_id: string | null; weave_local_uw?: boolean },
+  publish    ?: obfuscate_store_publish_options,
 ): Promise<obfuscate_store_result> {
 
   const __started = Date.now()
+  let __uploaded_key: string | null = null
 
   const obf = await obfuscate_lua(wrapped_text, `${script_id}.lua`)
   if (!obf.ok) {
@@ -462,9 +472,11 @@ export async function obfuscate_and_store(
     const obf_buf = __store_buf
     const __r2    = await __get_r2_mod()
     const __dal   = await __get_dal_mod()
-    const obf_key = await __r2.upload_obfuscated_file(project_id, script_id, obf_buf)
-    // - bust the delivery hot-path cache: the obfuscated key is deterministic, so a re-save overwrites - \\
-    // - the same R2 object with new content. without this, /pl would serve the stale cached blob.       - \\
+    const obf_key = publish
+      ? await __r2.upload_obfuscated_file_versioned(project_id, script_id, obf_buf)
+      : await __r2.upload_obfuscated_file(project_id, script_id, obf_buf)
+    __uploaded_key = obf_key
+    // - bust the delivery hot-path cache for both deterministic and versioned publication paths. - \\
     __r2.invalidate_script_file(obf_key)
     // - obf_format + obf_build written ATOMICALLY with the path so the server never derives IK from a   - \\
     // - build tag that doesn't match the CORE blob in R2.                                                - \\
@@ -476,10 +488,15 @@ export async function obfuscate_and_store(
       obf_weave           : weave?.obf_weave      ?? false,
       weave_id            : weave?.weave_id       ?? null,
       weave_local_uw      : weave?.weave_local_uw ?? false,
-    })
+      ...(publish ? { injection_id: publish.injection_id } : {}),
+    }, publish ? { expected_obfuscated_file_path: publish.expected_obfuscated_file_path } : undefined)
     console.log(`[ - LURAPH SYNC - ] ${script_id} done (${Date.now() - __started}ms) → ${obf_key} [fmt${__obf_format}]`)
     return { ok: true, key: obf_key, size: obf_buf.length }
   } catch (e) {
+    if (publish && __uploaded_key) {
+      const __r2 = __r2_mod
+      if (__r2) await __r2.delete_script_file(__uploaded_key).catch(() => {})
+    }
     console.error(`[ - LURAPH SYNC - ] ${script_id} persist failed (${Date.now() - __started}ms): ${(e as Error).message}`)
     return { ok: false, error: (e as Error).message || 'persist_failed' }
   }

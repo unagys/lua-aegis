@@ -14,6 +14,7 @@ import {
   users_macro_cache_seed,
   users_macro_cache_invalidate,
 } from '@core/cache/users_macro_cache'
+import { session_cache_invalidate } from '@core/cache/session_cache'
 import { record_cache_hit, record_cache_miss } from '@core/cache/_metrics'
 
 // - PATTERN A — DAL-side cache invalidation. every write fn below calls one of these helpers   - \\
@@ -1209,6 +1210,43 @@ export async function user_set_fingerprint(
 }
 
 /**
+ * @description reset a dedicated fixture fingerprint only while its complete identity still matches.
+ * @param {object} input - immutable fixture identity
+ * @returns {Promise<void>}
+ */
+export async function user_reset_fingerprint_scoped(input: {
+  user_id   : string
+  project_id: string
+  script_id : string
+  user_key  : string
+}): Promise<void> {
+
+  const __now_s = Math.floor(Date.now() / 1000)
+  const { data, error } = await get_supabase()
+    .from('users')
+    .update({ fingerprint: null, status: 'reset', last_reset: __now_s })
+    .eq('id',         input.user_id)
+    .eq('project_id', input.project_id)
+    .eq('script_id',  input.script_id)
+    .eq('user_key',   input.user_key)
+    .neq('status', 'banned')
+    .select('id')
+    .single()
+
+  if (error || !data) throw error ?? new Error('scoped fingerprint reset did not match the fixture')
+
+  const { error: __increment_error } = await get_supabase()
+    .rpc('user_increment_total_resets', { p_user_id: input.user_id })
+  if (__increment_error) {
+    console.log('[ - USERS DAL - ] user_increment_total_resets failed:', __increment_error.message, '| uid:', input.user_id)
+  }
+
+  __invalidate_project(input.project_id)
+  __invalidate_user(input.user_id)
+
+}
+
+/**
  * @description set status (no_hwid | active | reset | banned)
  * @param {string} user_id
  * @param {user_status} status
@@ -1315,6 +1353,58 @@ export async function user_delete(user_id: string): Promise<void> {
   if (error) throw error
 
   if (__project_id) __invalidate_project(__project_id)
+
+}
+
+/**
+ * @description Atomically expires every project-scoped session before deleting one claimed user.
+ * @param {string} user_id Exact claimed user identity.
+ * @param {string} project_id Exact tenant identity.
+ * @returns {Promise<{ deleted: boolean; expired_count: number; session_ids: string[] }>} Deletion and fenced-session result.
+ */
+export async function user_delete_with_session_expiry(
+
+  user_id   : string,
+  project_id: string,
+
+): Promise<{ deleted: boolean; expired_count: number; session_ids: string[] }> {
+
+  const { data, error } = await get_supabase().rpc('user_delete_with_session_expiry', {
+    p_user_id   : user_id,
+    p_project_id: project_id,
+  })
+  if (error) throw error
+
+  const row = Array.isArray(data) && data.length === 1
+    ? data[0] as { deleted?: unknown; expired_count?: unknown; session_ids?: unknown }
+    : null
+  const parsed_count = typeof row?.expired_count === 'string' && /^\d+$/.test(row.expired_count)
+    ? Number(row.expired_count)
+    : row?.expired_count
+  const raw_session_ids = row?.session_ids
+  const session_ids = Array.isArray(raw_session_ids)
+    && raw_session_ids.every(session_id => typeof session_id === 'string' && session_id.length > 0)
+    ? raw_session_ids as string[]
+    : null
+  if (!row
+      || typeof row.deleted !== 'boolean'
+      || typeof parsed_count !== 'number'
+      || !Number.isSafeInteger(parsed_count)
+      || parsed_count < 0
+      || !session_ids
+      || session_ids.length !== parsed_count
+      || new Set(session_ids).size !== session_ids.length) {
+    throw new Error('user deletion fence returned an invalid result')
+  }
+
+  // - The Redis cache can renew a throttled heartbeat without PG; clear every fence target after commit. - \\
+  await Promise.all(session_ids.map(session_id => session_cache_invalidate(session_id)))
+
+  if (row.deleted) {
+    __invalidate_user(user_id)
+    __invalidate_project(project_id)
+  }
+  return { deleted: row.deleted, expired_count: parsed_count, session_ids }
 
 }
 

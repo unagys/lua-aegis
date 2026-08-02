@@ -5638,6 +5638,13 @@ lua_aegis.bootstrapper.steps = {
             return false
         end
 
+        -- - A verified terminal resume decision must stop this VM instead of falling back to fresh auth. - \\
+        if stdlib.type(__resp.__status) == 'string' and __resp.__status ~= 'ok' then
+            lua_aegis.dev.log('resume', 'terminal policy: ' .. __resp.__status)
+            __sealed_kick_by_server_code(__resp.__status, 'access_denied')
+            return false
+        end
+
         if stdlib.type(__resp.k)  ~= 'string' or #__resp.k ~= 32 then return false end
         if stdlib.type(__resp.sid) ~= 'string' or stdlib.type(__resp.ek) ~= 'string' then return false end
         if __resp.__reblob_trailer == true
@@ -6670,6 +6677,7 @@ lua_aegis.bootstrapper.steps = {
                             -- - truth), then {t}/{d} inline override, finally owner_shutdown as last-resort fallback. - \
                             local __k_title = lua_aegis.kick_message.owner_shutdown.title
                             local __k_desc  = lua_aegis.kick_message.owner_shutdown.desc
+                            local __kick_ack = nil
                             if __payload:sub(1, 1) == '{' then
                                 local __pok, __pdec = stdlib.pcall(lua_aegis.json.decode, __payload)
                                 if __pok and stdlib.type(__pdec) == 'table' then
@@ -6679,7 +6687,25 @@ lua_aegis.bootstrapper.steps = {
                                     end
                                     if stdlib.type(__pdec.t) == 'string' and #__pdec.t > 0 then __k_title = __pdec.t end
                                     if stdlib.type(__pdec.d) == 'string' and #__pdec.d > 0 then __k_desc  = __pdec.d end
+                                    if stdlib.type(__pdec.a) == 'string'
+                                        and #__pdec.a == 24
+                                        and __pdec.a:match('^[0-9a-f]+$') then
+                                        __kick_ack = __pdec.a
+                                    end
                                 end
+                            end
+                            if __kick_ack then
+                                pcall(function()
+                                    local __ack_frame = lua_aegis.ak1.encrypt(
+                                        lua_aegis.json.encode({ type = 'kick_ack', payload = __kick_ack }),
+                                        user_key
+                                    )
+                                    local __send_fn = __ws.Send or __ws.send
+                                    if stdlib.type(__send_fn) == 'function' then
+                                        __send_fn(__ws_obj, __ack_frame)
+                                        task.wait(0.05)
+                                    end
+                                end)
                             end
                             __sealed_kick(__k_title, __k_desc)
                         end

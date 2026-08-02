@@ -46,7 +46,8 @@ export interface active_session_terminal_dependencies {
 }
 
 const __session_id_pattern    = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-const __dispatch_concurrency  = 16
+// - A full bounded sweep finishes within four acknowledgement windows instead of sixty-three. - \\
+const __dispatch_concurrency  = 256
 
 const __dependencies: active_session_terminal_dependencies = {
   enqueue: async input => {

@@ -6,6 +6,10 @@ import * as audit                     from '@core/logger/audit'
 import * as env                       from '@/lib/env'
 import { __rl_api_public }            from '@/lib/constants'
 import * as plan_enforcement          from '@core/security/plan_enforcement'
+import * as users_dal                 from '@core/database/dal/users'
+import * as sessions_dal              from '@core/database/dal/sessions'
+import * as active_session_policy     from '@core/security/active_session_policy'
+import * as active_session_terminal   from '@core/security/active_session_terminal'
 import { unused_delete }              from '@core/database/dal/unused_keys'
 import { gen_key, new_token,
          insert_minted_key,
@@ -95,10 +99,67 @@ export async function handle_store_webhook(req: NextRequest, params: { account_u
 
   // !!! REFUND !!! \\
   if (result.status === 'refunded') {
-    const refunded = await store_order_refund_by_ref(account_id, order.order_ref)
-    if (refunded?.minted_key) {
-      await store_revoke_minted_key(refunded.minted_key).catch(() => {})
-      await plan_enforcement.release_keys(account_id, 1)
+    let refunded: Awaited<ReturnType<typeof store_order_refund_by_ref>>
+    try {
+      refunded = await store_order_refund_by_ref(account_id, order.order_ref)
+    } catch (error) {
+      console.log('[ - STORE WEBHOOK - ] refund transition failed | ref:', order.order_ref, '| error:', (error as Error).message)
+      return NextResponse.json(models.err_response('Refund revocation failed', 'INTERNAL'), { status: 500 })
+    }
+
+    if (refunded) {
+      const refunded_order = refunded
+      const minted_key     = refunded.minted_key
+      if (!minted_key) return NextResponse.json(models.msg_response('ok'))
+      const project_id = refunded_order.project_id
+      if (!project_id) {
+        console.log('[ - STORE WEBHOOK - ] refunded order missing project target | ref:', order.order_ref)
+        return NextResponse.json(models.err_response('Refund revocation failed', 'INTERNAL'), { status: 500 })
+      }
+
+      let targets: Awaited<ReturnType<typeof sessions_dal.sessions_policy_targets_by_user>> | null = null
+      if (active_session_policy.get_active_session_policy_mode() === 'on') {
+        const claimed = await users_dal.user_by_key(project_id, minted_key).catch(error => {
+          console.log('[ - STORE WEBHOOK - ] refund target lookup failed | ref:', order.order_ref, '| error:', (error as Error).message)
+          return null
+        })
+        if (claimed) {
+          targets = await sessions_dal.sessions_policy_targets_by_user(claimed.id, project_id).catch(error => {
+            console.log('[ - STORE WEBHOOK - ] refund terminal snapshot failed | ref:', order.order_ref, '| error:', (error as Error).message)
+            return null
+          })
+        }
+      }
+
+      let revocation: Awaited<ReturnType<typeof store_revoke_minted_key>>
+      try {
+        revocation = await store_revoke_minted_key(minted_key, project_id)
+      } catch (error) {
+        console.log('[ - STORE WEBHOOK - ] refund fence failed | ref:', order.order_ref, '| error:', (error as Error).message)
+        return NextResponse.json(models.err_response('Refund revocation failed', 'INTERNAL'), { status: 500 })
+      }
+
+      if (targets && revocation.claimed_deleted) {
+        await active_session_terminal.dispatch_active_session_terminal({
+          project_id,
+          policy    : active_session_policy.administrative_active_session_policy('user_missing'),
+          targets,
+        }).catch(error => {
+          console.log('[ - STORE WEBHOOK - ] refund terminal delivery failed | ref:', order.order_ref, '| error:', (error as Error).message)
+          audit.audit_log({
+            event   : 'anomaly.detected',
+            metadata: {
+              result    : 'store_refund_terminal_delivery_failed',
+              project_id,
+              order_ref : order.order_ref,
+            },
+          })
+        })
+      }
+
+      if (revocation.claimed_deleted || revocation.unused_deleted) {
+        await plan_enforcement.release_keys(account_id, 1)
+      }
       console.log('[ - STORE WEBHOOK - ] refunded + revoked key | ref:', order.order_ref)
     }
     return NextResponse.json(models.msg_response('ok'))

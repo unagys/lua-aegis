@@ -15,6 +15,8 @@ import { rekey_core, weave_field, is_cache_enabled, loader_delivery_block } from
 import { consume_resume_token }       from '@core/security/resume_token'
 import { ws_upgrade_enabled }        from '@core/realtime/ws_capability'
 import * as ws_registry               from '@core/realtime/ws_registry'
+import * as active_session_policy     from '@core/security/active_session_policy'
+import * as active_session_terminal   from '@core/security/active_session_terminal'
 import { check_rate_limit, rl_key_ip, rl_key_credential } from '@core/security/rateLimit'
 import { __auth_active_session_ttl_s } from '@/lib/constants'
 import * as env                       from '@/lib/env'
@@ -121,7 +123,15 @@ export async function handle_v9_rs(req: NextRequest): Promise<NextResponse> {
   const session_id = await consume_resume_token(body.rt)
   if (!session_id) return __fallback(hdrs)
 
-  const session = await session_store.session_get(session_id)
+  const __policy_mode = active_session_policy.get_active_session_policy_mode()
+  let session: Awaited<ReturnType<typeof session_store.session_get>>
+  try {
+    session = __policy_mode === 'on'
+      ? await session_store.session_get_for_policy_admission(session_id)
+      : await session_store.session_get(session_id)
+  } catch {
+    return __fallback(hdrs)
+  }
   if (!session)                          return __fallback(hdrs)
   if (session.protocol_version === 'v8') return __fallback(hdrs)
   if (!session.started)                  return __fallback(hdrs)
@@ -150,15 +160,53 @@ export async function handle_v9_rs(req: NextRequest): Promise<NextResponse> {
     if (__bind === 'unbound' || __bind === 'not_found') return __fallback(hdrs)
   }
 
-  const __script = await projects_dal.script_by_id(session.script_uuid).catch(() => null)
+  if (__policy_mode === 'shadow' && session.project_id) {
+    await active_session_policy.stamp_shadow_session_authority(session_id, session.project_id)
+  }
+
+  let __authoritative_expiry: number | null = null
+  if (__policy_mode === 'on') {
+    if (!session.project_id) return __fallback(hdrs)
+    const __policy = await active_session_policy.refresh_active_session_policy(
+      session_id,
+      session.project_id,
+      __auth_active_session_ttl_s,
+    )
+    if (__policy.decision === 'unavailable') return __fallback(hdrs)
+    if (__policy.decision === 'terminal') {
+      const __response = v9.seal_v9_response(
+        { __status: __policy.outcome, __messages: [__policy.payload] },
+        k,
+        envelope_key,
+        hdrs,
+      )
+      await active_session_terminal.dispatch_active_session_terminal({
+        project_id: session.project_id,
+        policy    : __policy,
+        targets   : { session_ids: [session_id], exact_count: 1, overflow: false },
+      }).catch(() => null)
+      return __response
+    }
+    __authoritative_expiry = __policy.expires_at
+  }
+
+  let __script: Awaited<ReturnType<typeof projects_dal.script_by_id>>
+  try {
+    __script = await projects_dal.script_by_id(session.script_uuid)
+  } catch {
+    return __fallback(hdrs)
+  }
   if (!__script || __script.status !== 'active') {
+    if (__policy_mode === 'on') return __fallback(hdrs)
     return v9.v9_user_kick('key_invalid', __opts, ip_hash,
       'Script Disabled',
       { session_id, script_uuid: session.script_uuid, reason: 'script_inactive' })
   }
 
   // - extend the same active session after its script and binding have both passed. - \\
-  const updated = await session_store.session_refresh(session_id, __auth_active_session_ttl_s, true)
+  const updated = __authoritative_expiry == null
+    ? await session_store.session_refresh(session_id, __auth_active_session_ttl_s, true)
+    : { ...session, expires_at: __authoritative_expiry }
   if (!updated) return __fallback(hdrs)
 
   // - loader-version delivery gate (mirror /start, shared via loader_delivery_block → no drift): a    - \\

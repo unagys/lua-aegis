@@ -197,6 +197,24 @@ export async function session_get(session_id: string): Promise<session_row | nul
 }
 
 /**
+ * @description Reads one session directly from PostgreSQL for WebSocket admission policy evaluation.
+ * @param {string} session_id Exact session identity.
+ * @returns {Promise<session_row | null>} Current row without Redis participation or application-clock filtering.
+ */
+export async function session_get_for_policy_admission(session_id: string): Promise<session_row | null> {
+
+  const { data, error } = await get_supabase()
+    .from('sessions')
+    .select('*')
+    .eq('session_id', session_id)
+    .maybeSingle()
+
+  if (error) throw error
+  return (data as session_row | null) ?? null
+
+}
+
+/**
  * @description atomically claim an unstarted session, set executions=1, and extend TTL
  * @param {string} session_id
  * @param {number} extend_s
@@ -414,6 +432,34 @@ export async function sessions_policy_targets_by_user(
 
   const { data, error } = await get_supabase().rpc('v9_active_sessions_for_user', {
     p_user_id   : user_id,
+    p_project_id: project_id,
+  })
+  if (error) throw error
+  return map_active_session_target_snapshot(data)
+
+}
+
+/**
+ * @description Returns one bounded exact-session snapshot for selected users inside one project.
+ * @param {string[]} user_ids Exact claimed-user identities.
+ * @param {string} project_id Exact tenant identity.
+ * @returns {Promise<active_session_target_snapshot>} Validated target snapshot.
+ */
+export async function sessions_policy_targets_by_users(
+
+  user_ids  : string[],
+  project_id: string,
+
+): Promise<active_session_target_snapshot> {
+
+  const unique_user_ids = [...new Set(user_ids)]
+  if (unique_user_ids.length === 0
+      || unique_user_ids.length > 1000
+      || unique_user_ids.some(user_id => !__session_id_pattern.test(user_id))) {
+    throw new Error('active-session bulk-user target request is invalid')
+  }
+  const { data, error } = await get_supabase().rpc('v9_active_sessions_for_users', {
+    p_user_ids  : unique_user_ids,
     p_project_id: project_id,
   })
   if (error) throw error
@@ -902,24 +948,28 @@ export async function sessions_active_counts_by_script(project_ids: string[]): P
  * @param {string} script_id
  * @param {string} project_id
  * @param {number} expires_at - unix seconds; pass `Date.now()/1000 - 1` for immediate restart
+ * @param {'v8' | 'v9'} [protocol_version] Optional protocol-only compatibility scope.
  * @returns {Promise<number>} number of session rows updated
  */
 export async function sessions_force_expire_by_script(
 
-  script_id : string,
-  project_id: string,
-  expires_at: number,
+  script_id       : string,
+  project_id      : string,
+  expires_at      : number,
+  protocol_version?: 'v8' | 'v9',
 
 ): Promise<number> {
 
-  const { data, error } = await get_supabase()
+  let query = get_supabase()
     .from('sessions')
     .update({ expires_at })
     .eq('script_id',  script_id)
     .eq('project_id', project_id)
     .eq('started',    true)
     .gt('expires_at', expires_at)
-    .select('session_id')
+
+  if (protocol_version) query = query.eq('protocol_version', protocol_version)
+  const { data, error } = await query.select('session_id')
 
   if (error) throw error
 
@@ -939,12 +989,14 @@ export async function sessions_force_expire_by_script(
  *   past + invalidate each affected session's cache so heartbeating loaders observe the kick).
  * @param {string[]} user_ids
  * @param {string}   project_id - tenant scope guard
+ * @param {'v8' | 'v9'} [protocol_version] Optional protocol-only compatibility scope.
  * @returns {Promise<number>} number of session rows expired
  */
 export async function sessions_force_expire_by_users(
 
-  user_ids  : string[],
-  project_id: string,
+  user_ids        : string[],
+  project_id      : string,
+  protocol_version?: 'v8' | 'v9',
 
 ): Promise<number> {
 
@@ -952,13 +1004,15 @@ export async function sessions_force_expire_by_users(
 
   const __past = Math.floor(Date.now() / 1000) - 1
 
-  const { data, error } = await get_supabase()
+  let query = get_supabase()
     .from('sessions')
     .update({ expires_at: __past })
     .in('user_id',    user_ids)
     .eq('project_id', project_id)
     .gt('expires_at', __past)
-    .select('session_id')
+
+  if (protocol_version) query = query.eq('protocol_version', protocol_version)
+  const { data, error } = await query.select('session_id')
 
   if (error) throw error
 
@@ -973,19 +1027,27 @@ export async function sessions_force_expire_by_users(
  *   project. backs "Freeze All" — after freezing every key, kick their live loaders. FFA sessions
  *   (no user_id) are left alone. best-effort like the per-user variant.
  * @param {string} project_id
+ * @param {'v8' | 'v9'} [protocol_version] Optional protocol-only compatibility scope.
  * @returns {Promise<number>} number of session rows expired
  */
-export async function sessions_force_expire_by_project(project_id: string): Promise<number> {
+export async function sessions_force_expire_by_project(
+
+  project_id      : string,
+  protocol_version?: 'v8' | 'v9',
+
+): Promise<number> {
 
   const __past = Math.floor(Date.now() / 1000) - 1
 
-  const { data, error } = await get_supabase()
+  let query = get_supabase()
     .from('sessions')
     .update({ expires_at: __past })
     .eq('project_id', project_id)
     .not('user_id', 'is', null)
     .gt('expires_at', __past)
-    .select('session_id')
+
+  if (protocol_version) query = query.eq('protocol_version', protocol_version)
+  const { data, error } = await query.select('session_id')
 
   if (error) throw error
 

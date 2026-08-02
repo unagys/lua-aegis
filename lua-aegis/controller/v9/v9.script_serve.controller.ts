@@ -11,6 +11,8 @@ import * as hash                     from '@core/crypto/hash'
 import * as audit                    from '@core/logger/audit'
 import * as exec_log                 from '@core/cache/exec_log'
 import * as projects_dal             from '@core/database/dal/projects'
+import * as active_session_policy    from '@core/security/active_session_policy'
+import * as active_session_terminal  from '@core/security/active_session_terminal'
 import { get_script_file_cached }    from '@core/storage/r2'
 import { derive_envelope_key }       from '@core/crypto/envelope'
 import * as v9                       from './_v9_envelope'
@@ -52,13 +54,16 @@ export async function handle_v9_script_serve(
   const __opts_pre: v9.v9_parse_opts = { endpoint: 'v9.script_serve', scope: 'heartbeat', envelope_key: '', nonce_ttl_s: 0, rate_hdrs: hdrs, extra: { session_id } }
   if (!session_id || !__auth_uuid_re.test(session_id)) return v9.v9_unauthorized('schema',           __opts_pre, __ip_hash, { reason: 'session_id_format' })
   if (!t)                                              return v9.v9_unauthorized('schema',           __opts_pre, __ip_hash, { missing: 't' })
+  const __policy_mode = active_session_policy.get_active_session_policy_mode()
 
   // - distinguish a THROW (PG/Redis blip) from a genuine null row, same as the heartbeat path. a throw - \\
   // - means we can't tell if the session is alive → 503 retryable (loader retries) instead of an        - \\
   // - instant session_not_found kick over a transient infra hiccup at script-delivery time.             - \\
   let session: Awaited<ReturnType<typeof session_store.session_get>>
   try {
-    session = await session_store.session_get(session_id)
+    session = __policy_mode === 'on'
+      ? await session_store.session_get_for_policy_admission(session_id)
+      : await session_store.session_get(session_id)
   } catch {
     return v9.v9_retryable()
   }
@@ -125,7 +130,32 @@ export async function handle_v9_script_serve(
     exec_log.record_loader_error({ endpoint: 'v9.script_serve', reason: 'ip_roamed', ip_hash, session_id, detail: 'ip roamed (audit-only)' })
   }
 
-  if (!script_row || script_row.status !== 'active' || !script_row.obfuscated_file_path) {
+  if (__policy_mode === 'on') {
+    if (!session.project_id) return v9.v9_retryable()
+    const __policy = await active_session_policy.check_active_session_policy(
+      session_id,
+      session.project_id,
+    )
+    if (__policy.decision === 'unavailable') return v9.v9_retryable()
+    if (__policy.decision === 'terminal') {
+      const __response = v9.seal_v9_response(
+        { __status: __policy.outcome, __messages: [__policy.payload] },
+        session.key,
+        envelope_key,
+        hdrs,
+      )
+      await active_session_terminal.dispatch_active_session_terminal({
+        project_id: session.project_id,
+        policy    : __policy,
+        targets   : { session_ids: [session_id], exact_count: 1, overflow: false },
+      }).catch(() => null)
+      return __response
+    }
+  }
+
+  if (!script_row
+      || !script_row.obfuscated_file_path
+      || (__policy_mode !== 'on' && script_row.status !== 'active')) {
     return v9.v9_unauthorized('unknown', opts, ip_hash, { session_id, stage: 'script_state' })
   }
 

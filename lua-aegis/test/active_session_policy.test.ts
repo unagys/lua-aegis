@@ -112,6 +112,25 @@ test('active-session policy accepts only a positive safe authoritative expiry', 
   }), { decision: 'allow', expires_at: 1785660000 })
 })
 
+test('administrative active-session policies reuse the stable terminal mapping', () => {
+  const cases = [
+    ['user_banned', 'key_banned'],
+    ['user_frozen', 'key_invalid'],
+    ['user_expired', 'key_expired'],
+    ['user_missing', 'key_invalid'],
+    ['script_inactive', 'script_inactive'],
+  ] as const
+
+  for (const [reason, outcome] of cases) {
+    assert.deepEqual(active_policy.administrative_active_session_policy(reason), {
+      decision: 'terminal',
+      reason,
+      outcome,
+      payload: JSON.stringify({ k: outcome }),
+    })
+  }
+})
+
 test('session creation centrally derives a fail-closed authority marker before persistence', async () => {
   const store = await readFile(resolve(__root, 'core/security/session_store.ts'), 'utf8')
   const v8    = await readFile(resolve(__root, 'controller/v8/v8.auth_init.controller.ts'), 'utf8')
@@ -125,4 +144,18 @@ test('session creation centrally derives a fail-closed authority marker before p
     assert.match(controller, /key_label\s+: 'ffa'/)
     assert.doesNotMatch(controller, /auth_kind\s+:/)
   }
+})
+
+test('non-renewing active-session checks use the dedicated RPC without cache renewal side effects', async () => {
+  const policy = await readFile(resolve(__root, 'core/security/active_session_policy.ts'), 'utf8')
+  const start  = policy.indexOf('export async function check_active_session_policy(')
+  const end    = policy.indexOf('export async function stamp_shadow_session_authority(', start)
+  const body   = policy.slice(start, end)
+
+  assert.ok(start >= 0)
+  assert.match(body, /rpc\('v9_check_active_session_policy'/)
+  assert.match(body, /p_session_id\s+: session_id/)
+  assert.match(body, /p_expected_project_id: project_id/)
+  assert.match(body, /map_active_session_policy_row\(data\[0\]\)/)
+  assert.doesNotMatch(body, /session_cache_invalidate|session_refresh|p_extend_s/)
 })
