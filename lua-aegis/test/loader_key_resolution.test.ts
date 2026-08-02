@@ -26,8 +26,37 @@ test('loader consumes a key from the executor shared environment', async () => {
   )
 })
 
-test('loader clears the consumed key from the executor shared environment', async () => {
+test('loader treats the private entry key as consume-once and does not fall back when it is malformed', async () => {
   const source = await loader_key_resolver_source()
 
-  assert.match(source, /local g = getgenv\(\); if stdlib\.type\(g\) == 'table' then rawset\(g, 'script_key', nil\) end/)
+  assert.match(source, /local __consumed_script_key = __entry_user_key/)
+  assert.match(source, /__entry_user_key\s+= nil/)
+  assert.match(source, /if __consumed_script_key == nil then __consumed_script_key = __try_env\(_G\) end/)
+  assert.ok(
+    source.indexOf('local __consumed_script_key = __entry_user_key') < source.indexOf('__try_env(_G)'),
+    'private key capture must precede every legacy lookup',
+  )
+})
+
+test('loader clears the consumed key from every supported legacy environment', async () => {
+  const source = await loader_key_resolver_source()
+
+  assert.match(source, /stdlib\.pcall\(rawset, __env_tbl, 'script_key', nil\)/)
+  assert.match(source, /stdlib\.pcall\(getgenv\)/)
+  assert.match(source, /stdlib\.pcall\(getfenv, 0\)/)
+  assert.match(source, /stdlib\.pcall\(getfenv, 1\)/)
+  assert.match(source, /stdlib\.pcall\(getrenv\)/)
+  assert.match(source, /stdlib\.pcall\(getsenv\)/)
+  assert.match(source, /stdlib\.pcall\(function\(\) script_key = nil end\)/)
+})
+
+test('loader rejects non-alphanumeric key shapes before authentication', async () => {
+  const source = await loader_key_resolver_source()
+
+  assert.match(source, /stdlib\.string\.match\(__candidate, '\^\[a-zA-Z0-9\]\+\$'\) ~= nil/)
+  assert.match(source, /elseif not __valid_key_shape\(user_key\) then/)
+  assert.ok(
+    source.indexOf('__valid_key_shape(user_key)') < source.indexOf("lua_aegis.dev.log('key', 'mode=whitelist, script_key resolved')"),
+    'key shape must be accepted before the resolver reports success',
+  )
 })

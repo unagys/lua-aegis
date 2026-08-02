@@ -4828,58 +4828,78 @@ lua_aegis.bootstrapper.steps = {
         local config = ctx.config
         local bsdata = ctx.bsdata
 
-        -- - CONSUME-ONCE: prefer the private vararg key, else snapshot script_key and rawset-nil it out - \
-        -- - (rawset bypasses attacker _G metatables). siblings reading `script_key` after this see nil.   - \
-        -- - MULTI-ENV SCAN: sandboxed executors don't inherit the user's globals, so probe _G first, then - \
-        -- - getgenv(), getfenv(0)/getfenv(1), and getrenv()/getsenv(). on total miss → Loader Error      - \
-        -- - (not "Invalid Key"), so an executor-compat issue isn't blamed on the user.                      - \
-        local __consumed_script_key
+        -- - CONSUME-ONCE: an explicit private vararg wins even when malformed, so the loader fails closed - \
+        -- - instead of silently falling back to a different global key. with no private value, scan every  - \
+        -- - supported legacy environment. clear all environments immediately after the snapshot.           - \
+        local __consumed_script_key = __entry_user_key
+        __entry_user_key            = nil
+
         local function __try_env(__env_tbl)
             if stdlib.type(__env_tbl) ~= 'table' then return nil end
             local __ok, __v = stdlib.pcall(function() return rawget(__env_tbl, 'script_key') end)
             if __ok and stdlib.type(__v) == 'string' and #__v > 0 then return __v end
             return nil
         end
-        -- - probe priority order: _G first, then the executor-shared getgenv table, chunk-local env, and    - \
-        -- - exposed real/script envs. stop at the first non-empty string hit.                                - \
-        if stdlib.type(__entry_user_key) == 'string' and #__entry_user_key > 0 then
-            __consumed_script_key = __entry_user_key
-            __entry_user_key      = nil
-        end
-        if not __consumed_script_key then __consumed_script_key = __try_env(_G) end
-        if not __consumed_script_key and stdlib.type(getgenv) == 'function' then
+
+        -- - probe priority order: _G, executor-shared getgenv, both chunk environments, and exposed       - \
+        -- - real/script environments. only a nil private argument permits the compatibility scan.          - \
+        if __consumed_script_key == nil then __consumed_script_key = __try_env(_G) end
+        if __consumed_script_key == nil and stdlib.type(getgenv) == 'function' then
             local __genv_ok, __genv = stdlib.pcall(getgenv)
             if __genv_ok then __consumed_script_key = __try_env(__genv) end
         end
-        if not __consumed_script_key and stdlib.type(getfenv) == 'function' then
-            __consumed_script_key = __try_env(stdlib.pcall(getfenv, 0) and getfenv(0))
-            if not __consumed_script_key then __consumed_script_key = __try_env(stdlib.pcall(getfenv, 1) and getfenv(1)) end
+        if __consumed_script_key == nil and stdlib.type(getfenv) == 'function' then
+            local __fenv_ok, __fenv = stdlib.pcall(getfenv, 0)
+            if __fenv_ok then __consumed_script_key = __try_env(__fenv) end
+            if __consumed_script_key == nil then
+                __fenv_ok, __fenv = stdlib.pcall(getfenv, 1)
+                if __fenv_ok then __consumed_script_key = __try_env(__fenv) end
+            end
         end
-        if not __consumed_script_key and stdlib.type(getrenv) == 'function' then
+        if __consumed_script_key == nil and stdlib.type(getrenv) == 'function' then
             local __renv_ok, __renv = stdlib.pcall(getrenv)
             if __renv_ok then __consumed_script_key = __try_env(__renv) end
         end
-        if not __consumed_script_key and stdlib.type(getsenv) == 'function' then
+        if __consumed_script_key == nil and stdlib.type(getsenv) == 'function' then
             local __senv_ok, __senv = stdlib.pcall(getsenv)
             if __senv_ok then __consumed_script_key = __try_env(__senv) end
         end
-        -- - bare global read as the absolute last resort. in some sandboxes the lexical `script_key`         - \
-        -- - resolution succeeds even when none of the explicit env lookups above do.                          - \
-        if not __consumed_script_key and stdlib.type(script_key) == 'string' and #script_key > 0 then
+        -- - bare global read is the last compatibility source for proxy-backed executor environments. - \
+        if __consumed_script_key == nil and stdlib.type(script_key) == 'string' and #script_key > 0 then
             __consumed_script_key = script_key
         end
 
-        -- - nil out the global in every env we just read so a sibling script can't exfil the plaintext       - \
-        -- - key after we resolved it. pcall everything — readonly metatables / locked envs shouldn't crash    - \
-        -- - the loader.                                                                                       - \
-        pcall(function()
-            local env = (stdlib.type(getfenv) == 'function') and getfenv(0) or _G
-            rawset(env, 'script_key', nil)
-            if env ~= _G then pcall(function() rawset(_G, 'script_key', nil) end) end
-            if stdlib.type(getgenv) == 'function' then pcall(function() local g = getgenv(); if stdlib.type(g) == 'table' then rawset(g, 'script_key', nil) end end) end
-            if stdlib.type(getrenv) == 'function' then pcall(function() local r = getrenv(); if stdlib.type(r) == 'table' then rawset(r, 'script_key', nil) end end) end
-            if stdlib.type(getsenv) == 'function' then pcall(function() local s = getsenv(); if stdlib.type(s) == 'table' then rawset(s, 'script_key', nil) end end) end
-        end)
+        local function __clear_env(__env_tbl)
+            if stdlib.type(__env_tbl) ~= 'table' then return end
+            stdlib.pcall(rawset, __env_tbl, 'script_key', nil)
+        end
+
+        __clear_env(_G)
+        if stdlib.type(getgenv) == 'function' then
+            local __ok, __env = stdlib.pcall(getgenv)
+            if __ok then __clear_env(__env) end
+        end
+        if stdlib.type(getfenv) == 'function' then
+            local __ok, __env = stdlib.pcall(getfenv, 0)
+            if __ok then __clear_env(__env) end
+            __ok, __env = stdlib.pcall(getfenv, 1)
+            if __ok then __clear_env(__env) end
+        end
+        if stdlib.type(getrenv) == 'function' then
+            local __ok, __env = stdlib.pcall(getrenv)
+            if __ok then __clear_env(__env) end
+        end
+        if stdlib.type(getsenv) == 'function' then
+            local __ok, __env = stdlib.pcall(getsenv)
+            if __ok then __clear_env(__env) end
+        end
+        stdlib.pcall(function() script_key = nil end)
+
+        local function __valid_key_shape(__candidate)
+            return stdlib.type(__candidate) == 'string'
+                and #__candidate == config.key_length
+                and stdlib.string.match(__candidate, '^[a-zA-Z0-9]+$') ~= nil
+        end
 
         -- - resolve user key: FFA skips script_key requirement - \
         local feature_flags = bsdata[10] or 0
@@ -4907,7 +4927,7 @@ lua_aegis.bootstrapper.steps = {
             -- -   (b) script_key NOT set at all (nil)         → generate random hex key (fallback path).        - \
             -- -   (c) script_key set BUT malformed/invalid    → KICK with invalid_key. user clearly intended    - \
             -- -       to authenticate; silently substituting a random key would mask their input error.          - \
-            if stdlib.type(__consumed_script_key) == 'string' and #__consumed_script_key == config.key_length then
+            if __valid_key_shape(__consumed_script_key) then
                 user_key = __consumed_script_key
                 lua_aegis.dev.log('key', 'mode=ffa, using script_key (whitelisted execution under ffa script)')
             elseif stdlib.type(__consumed_script_key) ~= 'nil' then
@@ -4936,9 +4956,9 @@ lua_aegis.bootstrapper.steps = {
                 lua_aegis.dev.log('key', 'FATAL: script_key missing across all probed envs (_G, getgenv, getfenv, getrenv, getsenv)')
                 __sealed_kick_by_key('invalid_key')
                 return false
-            elseif #user_key ~= config.key_length then
-                -- - present but wrong length → user typo'd or pasted with extra chars. blame the key shape. - \
-                lua_aegis.dev.log('key', 'FATAL: script_key wrong length (got=' .. stdlib.tostring(#user_key) .. ', expected=' .. stdlib.tostring(config.key_length) .. ')')
+            elseif not __valid_key_shape(user_key) then
+                -- - present but malformed → reject before any credential-bearing network request. - \
+                lua_aegis.dev.log('key', 'FATAL: script_key has an invalid shape (len=' .. stdlib.tostring(#user_key) .. ', expected=' .. stdlib.tostring(config.key_length) .. ')')
                 __sealed_kick_by_key('invalid_key_format')
                 return false
             end

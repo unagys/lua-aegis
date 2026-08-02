@@ -4,7 +4,7 @@
   local api = loadstring(game:HttpGet("__AEGIS_BASE_URL__/sdk/library.lua"))()
   api.script_id = "your-script-uuid"
   local status = api.check_key(user_key)   -- { code, message, data? }
-  if status.code == "KEY_VALID" then script_key = user_key; api.load_script() end
+  if status.code == "KEY_VALID" then api.load_script() end
 
   The public surface is dispatched through a hashed-key metatable, and every check_key request is
   signed with a time-stamped digest the server re-derives — so calls can't be enumerated, forged, or
@@ -24,8 +24,12 @@ local sync_constant = {
   magic_numbers   = { 0x85ebca6b, 0xc2b2ae35, 0x27d4eb2f, 0x165667b1 },
 }
 
--- - script_id the consumer sets through `api.script_id` (routed via __newindex). -- \\
-local __the_script_id = ""
+-- - script identity + consume-once validated-key handoff state. -- \\
+local __the_script_id        = ""
+local __validated_key        = nil
+local __validated_script_id  = ""
+local __key_check_generation = 0
+local __load_in_flight       = false
 
 -- - sync state: clock offset (server_time - os.time()) so signed timestamps survive a skewed -- \\
 -- - executor clock. resolved lazily; __clock_synced flips true only once we actually applied  -- \\
@@ -123,6 +127,13 @@ sync_function.find_the_plug = function()
     or (type(http) == "table" and type(http.request) == "function" and http.request)
 end
 
+-- - exact server-compatible key shape. historical keys may contain letters and digits. -- \\
+sync_function.key_shape_ok = function(__candidate)
+  return type(__candidate) == "string"
+    and #__candidate == 32
+    and not __candidate:find("[^a-zA-Z0-9]")
+end
+
 -- - hit /sync once: server time + regional node list. returns the data table, or nil on any failure. -- \\
 sync_function.we_syncin_it = function(__the_plug)
   local __it_worked, __the_response = pcall(__the_plug, {
@@ -184,8 +195,19 @@ end
 
 -- - check_key: signs the request with two time-stamped digests the server re-derives. -- \\
 sync_function.we_checkin_the_key = sync_function.keep_it_lowkey(function(__key_they_gave)
+  __key_check_generation = __key_check_generation + 1
+  local __this_generation = __key_check_generation
+  __validated_key         = nil
+  __validated_script_id   = ""
+
   if __the_script_id == "" then
     return { code = "REQUEST_FAILED", message = "api.script_id is not set." }
+  end
+
+  local __clean_key = tostring(__key_they_gave or "")
+  local __clean_sid = tostring(__the_script_id)
+  if not sync_function.key_shape_ok(__clean_key) then
+    return { code = "KEY_INCORRECT", message = "Key format is invalid." }
   end
 
   local __the_plug = sync_function.find_the_plug()
@@ -196,8 +218,6 @@ sync_function.we_checkin_the_key = sync_function.keep_it_lowkey(function(__key_t
   -- - sync once: corrects the clock + picks a validated geo node before we sign. -- \\
   sync_function.get_em_synced(__the_plug)
 
-  local __clean_key = tostring(__key_they_gave or "")
-  local __clean_sid = tostring(__the_script_id)
   local __query     = sync_constant.path_to_check .. sync_constant.script_id_query .. __clean_sid .. sync_constant.key_query .. __clean_key
 
   -- - one attempt vs a base url → the server's { code, ... } data table, or a REQUEST_FAILED table. -- \\
@@ -245,13 +265,71 @@ sync_function.we_checkin_the_key = sync_function.keep_it_lowkey(function(__key_t
     if __clock_synced then __result = __sign_and_send() end
   end
 
+  -- - only the newest check may retain a key, and only for the script id it actually checked. -- \\
+  if __this_generation == __key_check_generation then
+    if type(__result) == "table"
+      and __result.code == "KEY_VALID"
+      and sync_function.key_shape_ok(__clean_key)
+      and tostring(__the_script_id) == __clean_sid then
+      __validated_key       = __clean_key
+      __validated_script_id = __clean_sid
+    else
+      __validated_key       = nil
+      __validated_script_id = ""
+    end
+  end
+
   return __result
 end)
 
--- - load_script: fetch + run the protected loader (it carries its own auth gate). -- \\
-sync_function.we_runnin_it = sync_function.keep_it_lowkey(function()
+-- - load_script: consume a validated key and pass it privately into the protected loader bootstrap. -- \\
+sync_function.we_runnin_it = sync_function.keep_it_lowkey(function(__explicit_key)
   assert(__the_script_id ~= "", "api.script_id is not set")
-  return loadstring(game:HttpGet(sync_constant.home_base .. sync_constant.path_to_loader .. tostring(__the_script_id) .. sync_constant.dot_lua))()
+  if __load_in_flight then error("api.load_script is already running", 0) end
+
+  local __clean_sid    = tostring(__the_script_id)
+  local __retained_key = nil
+  if __validated_script_id == __clean_sid and sync_function.key_shape_ok(__validated_key) then
+    __retained_key = __validated_key
+  end
+
+  -- - consume retained state before validating or yielding so every load attempt is one-shot. -- \\
+  __validated_key       = nil
+  __validated_script_id = ""
+
+  if __explicit_key ~= nil and not sync_function.key_shape_ok(__explicit_key) then
+    __explicit_key = nil
+    __retained_key = nil
+    error("api.load_script key is malformed", 0)
+  end
+
+  local __handoff_key = nil
+  if __explicit_key ~= nil then
+    __handoff_key = __explicit_key
+  else
+    __handoff_key = __retained_key
+  end
+
+  __explicit_key   = nil
+  __retained_key   = nil
+  if __handoff_key == nil then
+    error("api.load_script requires a validated key", 0)
+  end
+  __load_in_flight = true
+
+  local __did_run, __loader_result = pcall(function()
+    local __source = game:HttpGet(sync_constant.home_base .. sync_constant.path_to_loader .. __clean_sid .. sync_constant.dot_lua)
+    local __loader, __compile_error = loadstring(__source)
+    if type(__loader) ~= "function" then
+      error(__compile_error or "Loader bootstrap could not compile.", 0)
+    end
+    return __loader(__handoff_key)
+  end)
+
+  __handoff_key    = nil
+  __load_in_flight = false
+  if not __did_run then error(__loader_result, 0) end
+  return __loader_result
 end)
 
 -- - public surface: hashed-key dispatch; methods aren't enumerable; __metatable hides the metatable. -- \\
@@ -266,7 +344,13 @@ return setmetatable({}, {
   end),
   __newindex = sync_function.keep_it_lowkey(function(_, __what_they_settin, __the_value)
     if sync_function.which_one_you_want(tostring(__what_they_settin)) == 2622993548 then
-      __the_script_id = __the_value  -- script_id
+      local __next_script_id = tostring(__the_value or "")
+      if __next_script_id ~= tostring(__the_script_id) then
+        __key_check_generation = __key_check_generation + 1
+        __validated_key        = nil
+        __validated_script_id  = ""
+      end
+      __the_script_id = __next_script_id  -- script_id
     end
   end),
 })

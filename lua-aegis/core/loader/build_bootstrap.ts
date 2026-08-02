@@ -413,7 +413,8 @@ export function build_bootstrap(params: {
     `"${__bsdata_hmac}"`,                              // - slot 21: bsdata HMAC; loader verifies in __validate_bsdata - \\
   ].join(',') + __trailer
 
-  // - no key embed — user sets script_key global before loadstring; FFA generates key in luaegisinit - \\
+  // - user keys are never embedded. SDK callers pass a private vararg; direct legacy callers are    - \\
+  // - captured once from script_key and immediately cleared before the full loader is compiled.     - \\
   // - DEV: when a dev_token is passed (operator dev snippet via v4 ?dev=1&t=), the bootstrap fetches  - \\
   // - the custom-obf dev artifact (luaegisdev.luau, dev-flag + token gated) instead of the normal init. - \\
 
@@ -457,6 +458,7 @@ export function build_bootstrap(params: {
   const _vlgs = _rv(), _vfn = _rv(), _vfn2 = _rv(), _vr = _rv(), _vgm = _rv(), _vhg = _rv()
   const _vfnt = _rv(), _vstt = _rv()
   const _vmk = _rv(), _veu = _rv(), _vdu = _rv(), _vi = _rv()
+  const _vuk = _rv(), _vpk = _rv(), _vkn = _rv(), _vke = _rv(), _vkc = _rv()
   const _jv   = Array.from({ length: 9 }, () => _rv())
 
   // - XOR-encode the URL with a random per-build 8-byte mask - \\
@@ -467,8 +469,31 @@ export function build_bootstrap(params: {
   // - char-encode all other string literals - \\
   const _cc = (s: string) => Array.from(s).map(c => c.charCodeAt(0)).join(',')
 
+  // - capture one private entry key, or bridge one legacy script_key value when no argument exists.  - \\
+  // - every readable environment is cleared regardless of which source won, minimizing plaintext     - \\
+  // - lifetime while keeping old direct-loader snippets compatible.                                   - \\
+  const __key_capture = [
+    `local ${_vuk}=select(1,...)`,
+    `local ${_vkn}=string.char(${_cc('script_key')})`,
+    `local ${_vke}=function(e) if type(e)~="table" then return nil end;local o,v=pcall(function()return rawget(e,${_vkn})end);if o and type(v)=="string" and #v>0 then return v end;return nil end`,
+    `if ${_vuk}==nil then ${_vuk}=${_vke}(_G) end`,
+    `if ${_vuk}==nil and type(getgenv)=="function" then local o,e=pcall(getgenv);if o then ${_vuk}=${_vke}(e) end end`,
+    `if ${_vuk}==nil and type(getfenv)=="function" then local o,e=pcall(getfenv,0);if o then ${_vuk}=${_vke}(e) end;if ${_vuk}==nil then o,e=pcall(getfenv,1);if o then ${_vuk}=${_vke}(e) end end end`,
+    `if ${_vuk}==nil and type(getrenv)=="function" then local o,e=pcall(getrenv);if o then ${_vuk}=${_vke}(e) end end`,
+    `if ${_vuk}==nil and type(getsenv)=="function" then local o,e=pcall(getsenv);if o then ${_vuk}=${_vke}(e) end end`,
+    `if ${_vuk}==nil then local o,v=pcall(function()return script_key end);if o and type(v)=="string" and #v>0 then ${_vuk}=v end end`,
+    `local ${_vkc}=function(e) if type(e)=="table" then pcall(rawset,e,${_vkn},nil) end end`,
+    `${_vkc}(_G)`,
+    `if type(getgenv)=="function" then local o,e=pcall(getgenv);if o then ${_vkc}(e) end end`,
+    `if type(getfenv)=="function" then local o,e=pcall(getfenv,0);if o then ${_vkc}(e) end;o,e=pcall(getfenv,1);if o then ${_vkc}(e) end end`,
+    `if type(getrenv)=="function" then local o,e=pcall(getrenv);if o then ${_vkc}(e) end end`,
+    `if type(getsenv)=="function" then local o,e=pcall(getsenv);if o then ${_vkc}(e) end end`,
+    `pcall(function()script_key=nil end)`,
+  ].join(';')
+
   // - body statements — all joined with ; onto one line - \\
   const body: string[] = [
+    `local ${_vpk}=select(1,...)`,
     // stdlib aliases
     `local ${_vsc}=string.char`,
     `local ${_vbx}=bit32.bxor`,
@@ -508,7 +533,7 @@ export function build_bootstrap(params: {
     // cache hit
     `local ${_vlgs}`,
     `if ${_vty}(${_vrf})==${_vfnt} then ${_vpc}(function()${_vlgs}=${_vrf}(${_vcf})end) end`,
-    `if ${_vlgs} and #${_vlgs}>0x7D0 and #${_vlgs}<0x200000 and ${_vck}(${_vlgs})==true then local ${_vfn};${_vpc}(function()${_vfn}=${_vls}(${_vlgs})end);if ${_vty}(${_vfn})==${_vfnt} then return ${_vfn}() end end`,
+    `if ${_vlgs} and #${_vlgs}>0x7D0 and #${_vlgs}<0x200000 and ${_vck}(${_vlgs})==true then local ${_vfn};${_vpc}(function()${_vfn}=${_vls}(${_vlgs})end);if ${_vty}(${_vfn})==${_vfnt} then return ${_vfn}(${_vpk}) end end`,
     // folder creation: make __lgcache7 then __lgcache7/bsloader (parent first). if isfolder is absent
     // just makefolder unconditionally — pcall swallows "already exists".
     `if ${_vty}(${_vmf})==${_vfnt} then if ${_vty}(${_vif})==${_vfnt} then if not ${_vif}(${_vcr}) then ${_vpc}(${_vmf},${_vcr}) end;if not ${_vif}(${_vcd}) then ${_vpc}(${_vmf},${_vcd}) end else ${_vpc}(${_vmf},${_vcr});${_vpc}(${_vmf},${_vcd}) end end`,
@@ -520,7 +545,7 @@ export function build_bootstrap(params: {
     `${_vpc}(function()${_vr}=${_vhg}(${_vgm},${_vsc}(table.unpack(${_vdu})))end)`,
     `local ${_jv[8]}=${_vty}(${_vr})`,
     // Compile before promotion so a truncated fetch never replaces a usable workspace generation.
-    `if ${_vty}(${_vr})==${_vstt} and #${_vr}>0x7D0 and #${_vr}<0x200000 then local ${_vco}=${_vck}(${_vr});if ${_vco}==false then error(${_vsc}(${_cc('[ae] init integrity failed')})) end;local ${_vfn2};${_vpc}(function()${_vfn2}=${_vls}(${_vr})end);if ${_vty}(${_vfn2})==${_vfnt} then if ${_vco}==true and ${_vty}(${_vwf})==${_vfnt} then ${_vpc}(${_vwf},${_vcf},${_vr}) end;return ${_vfn2}() end end`,
+    `if ${_vty}(${_vr})==${_vstt} and #${_vr}>0x7D0 and #${_vr}<0x200000 then local ${_vco}=${_vck}(${_vr});if ${_vco}==false then error(${_vsc}(${_cc('[ae] init integrity failed')})) end;local ${_vfn2};${_vpc}(function()${_vfn2}=${_vls}(${_vr})end);if ${_vty}(${_vfn2})==${_vfnt} then if ${_vco}==true and ${_vty}(${_vwf})==${_vfnt} then ${_vpc}(${_vwf},${_vcf},${_vr}) end;return ${_vfn2}(${_vpk}) end end`,
     // error
     `error(${_vsc}(${_cc('[ae] init load failed')}))`,
   ]
@@ -530,6 +555,7 @@ export function build_bootstrap(params: {
   // - cached copy, AND the dev fetch must not share the prod cache file). mirrors the existing fetch    - \\
   // - path's invocation so the init runs identically.                                                   - \\
   const __dev_body: string[] = [
+    `local ${_vpk}=select(1,...)`,
     `local ${_vsc}=string.char`,
     `local ${_vbx}=bit32.bxor`,
     `local ${_vty},${_vpc},${_vls}=type,pcall,loadstring`,
@@ -543,7 +569,7 @@ export function build_bootstrap(params: {
     `local ${_vhg}=${_vgm}.HttpGet`,
     `local ${_vr}`,
     `${_vpc}(function()${_vr}=${_vhg}(${_vgm},${_vsc}(table.unpack(${_vdu})))end)`,
-    `if ${_vty}(${_vr})==${_vstt} and #${_vr}>0x7D0 then local ${_vfn2};${_vpc}(function()${_vfn2}=${_vls}(${_vr})end);if ${_vty}(${_vfn2})==${_vfnt} then return ${_vfn2}() end end`,
+    `if ${_vty}(${_vr})==${_vstt} and #${_vr}>0x7D0 then local ${_vfn2};${_vpc}(function()${_vfn2}=${_vls}(${_vr})end);if ${_vty}(${_vfn2})==${_vfnt} then return ${_vfn2}(${_vpk}) end end`,
     `error(${_vsc}(${_cc('[ae] dev init load failed')}))`,
   ]
 
@@ -551,6 +577,6 @@ export function build_bootstrap(params: {
   // - v2 renames the global table `_bsdata0`→`_7sync` (loader reads both via dual-name forward-compat). - \\
   const __body_lines = __is_dev_bs ? __dev_body : body
   const __tbl_name   = __v2 ? '_7sync' : '_bsdata0'
-  return `${__tbl_name}={${bsdata}};\nreturn (function(...)${__body_lines.join(';')} end)()`
+  return `${__tbl_name}={${bsdata}};\n${__key_capture};return (function(...)${__body_lines.join(';')} end)(${_vuk})`
 
 }

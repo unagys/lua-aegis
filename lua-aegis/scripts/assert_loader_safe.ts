@@ -66,9 +66,13 @@ if (!__pv_match) {
 if (!__template_src.includes('local __entry_user_key = select(1, ...)')) {
   __failures.push({ rule: 'entry_key_vararg', detail: 'loader.template.lua must accept private self-heal key via chunk vararg' })
 }
-if (!__template_src.includes("local __genv_ok, __genv = stdlib.pcall(getgenv)") ||
-    !__template_src.includes("rawset(g, 'script_key', nil)")) {
-  __failures.push({ rule: 'shared_env_key_resolution', detail: 'loader.template.lua must consume and clear script_key from the executor-shared getgenv table' })
+if (!__template_src.includes('local __consumed_script_key = __entry_user_key') ||
+    !__template_src.includes("local __genv_ok, __genv = stdlib.pcall(getgenv)") ||
+    !__template_src.includes("stdlib.pcall(rawset, __env_tbl, 'script_key', nil)")) {
+  __failures.push({ rule: 'private_and_shared_key_resolution', detail: 'loader.template.lua must prioritize the private key and clear script_key from every supported legacy environment' })
+}
+if (!__template_src.includes("stdlib.string.match(__candidate, '^[a-zA-Z0-9]+$')")) {
+  __failures.push({ rule: 'key_shape_fail_closed', detail: 'loader.template.lua must reject non-alphanumeric keys before authentication requests' })
 }
 if (__template_src.includes("rawset(_G, 'script_key', user_key)") || __template_src.includes("rawset(r, 'script_key', user_key)") || __template_src.includes("rawset(s, 'script_key', user_key)")) {
   __failures.push({ rule: 'no_self_heal_global_key_restore', detail: 'self-heal must not restore user_key into global script_key' })
