@@ -13,6 +13,7 @@ on:
           - diagnose
           - build-loader
           - build-customer-e2e
+          - migrate-active-session-policy
           - stage-loader
           - restore-loader-dev
           - refresh
@@ -170,7 +171,7 @@ jobs:
           npx tsx --env-file=.env.local scripts/__production_pending_loader_dev.ts
 
       - name: Create persistent database backup
-        if: inputs.action == 'refresh'
+        if: inputs.action == 'refresh' || inputs.action == 'migrate-active-session-policy'
         id: backup
         shell: bash
         working-directory: ${{ env.MAINTENANCE_WORKTREE }}/lua-aegis
@@ -198,6 +199,18 @@ jobs:
           chmod -R go-rwx "$destination"
           echo "PRODUCTION_MCP_FIXTURE_BACKUP_PATH=$destination" >> "$GITHUB_ENV"
           echo "Persistent database backup verified"
+
+      - name: Apply active-session policy migration
+        if: inputs.action == 'migrate-active-session-policy'
+        shell: bash
+        working-directory: ${{ env.MAINTENANCE_WORKTREE }}/lua-aegis
+        env:
+          ACTIVE_SESSION_POLICY_MIGRATION_APPROVED: '1'
+          ACTIVE_SESSION_POLICY_BACKUP_CONFIRMED: '1'
+          ACTIVE_SESSION_POLICY_REFRESH: 'off'
+        run: |
+          set -euo pipefail
+          npm run db:migrate-active-session-policy
 
       - name: Refresh the dedicated fixture
         if: inputs.action == 'refresh'
