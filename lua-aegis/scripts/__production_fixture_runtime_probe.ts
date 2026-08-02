@@ -1,3 +1,4 @@
+import { createHash }     from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import { join }           from 'node:path'
 import { pathToFileURL }  from 'node:url'
@@ -43,16 +44,17 @@ interface fixture_user_probe {
 }
 
 interface fixture_runtime_probe_input {
-  now_ms               : number
-  window_minutes       : number
-  session_count        : number
-  started_session_count: number
-  newest_session       : fixture_session_probe | null
-  activity_count       : number
-  auth_failure_count   : number
-  script               : fixture_script_probe | null
-  user                 : fixture_user_probe | null
-  loader_env_alignment : loader_env_alignment
+  now_ms                    : number
+  window_minutes            : number
+  session_count             : number
+  started_session_count     : number
+  newest_session            : fixture_session_probe | null
+  activity_count            : number
+  auth_failure_count        : number
+  script                    : fixture_script_probe | null
+  user                      : fixture_user_probe | null
+  loader_env_alignment      : loader_env_alignment
+  loader_artifact_alignment : loader_artifact_alignment
 }
 
 interface loader_env_alignment {
@@ -62,11 +64,21 @@ interface loader_env_alignment {
   multiple_secret_values: boolean
 }
 
+interface loader_artifact_alignment {
+  artifact_bytes            : number
+  artifact_sha256_prefix    : string | null
+  artifact_manifest_tracked : boolean
+  artifact_version          : number | null
+  artifact_status           : string | null
+  min_loader_version        : number | null
+  artifact_version_allowed  : boolean | null
+}
+
 interface fixture_runtime_summary {
-  window_minutes       : number
-  session_count        : number
-  started_session_count: number
-  newest_session       : {
+  window_minutes            : number
+  session_count             : number
+  started_session_count     : number
+  newest_session            : {
     started               : boolean
     executions            : number
     age_seconds           : number | null
@@ -74,9 +86,9 @@ interface fixture_runtime_summary {
     protocol_version      : string | null
     executor_is_potassium : boolean
   } | null
-  activity_count        : number
-  auth_failure_count    : number
-  script                : {
+  activity_count            : number
+  auth_failure_count        : number
+  script                    : {
     obf_format          : number
     obf_build_present   : boolean
     obf_weave           : boolean
@@ -84,11 +96,12 @@ interface fixture_runtime_summary {
     versioned_artifact  : boolean
     injection_bound     : boolean
   } | null
-  user                  : {
+  user                      : {
     status             : string | null
     fingerprint_bound  : boolean
   } | null
-  loader_env_alignment  : loader_env_alignment
+  loader_env_alignment      : loader_env_alignment
+  loader_artifact_alignment : loader_artifact_alignment
 }
 
 function finite_nonnegative_integer(value: unknown): number {
@@ -163,6 +176,56 @@ async function inspect_loader_env_alignment(): Promise<loader_env_alignment> {
 
 }
 
+async function inspect_loader_artifact_alignment(): Promise<loader_artifact_alignment> {
+
+  const __vps_app_dir = process.env.PRODUCTION_MCP_FIXTURE_VPS_APP_DIR
+  if (__vps_app_dir !== '/srv/lua-aegis/lua-aegis') {
+    throw new Error('production fixture VPS application path is invalid')
+  }
+
+  const __loader_dir    = join(__vps_app_dir, 'core', 'loader')
+  const __artifact_path = join(__loader_dir, 'loader.obfuscated.luau')
+  const __manifest_path = join(__loader_dir, 'loader_builds', 'manifest.json')
+  const __minimum_path  = join(__loader_dir, '.min_loader_version')
+  const [__artifact, __manifest_raw, __minimum_raw] = await Promise.all([
+    readFile(__artifact_path),
+    readFile(__manifest_path, 'utf8'),
+    readFile(__minimum_path, 'utf8'),
+  ])
+  const __artifact_sha = createHash('sha256').update(__artifact).digest('hex')
+  const __manifest     = JSON.parse(__manifest_raw) as unknown
+  const __minimum      = Number.parseInt(__minimum_raw.trim(), 10)
+  if (!Array.isArray(__manifest) || !Number.isSafeInteger(__minimum) || __minimum < 0) {
+    throw new Error('production loader artifact manifest or minimum version is invalid')
+  }
+
+  const __tracked = __manifest.find(__entry => {
+    if (typeof __entry !== 'object' || __entry === null) return false
+    const __record = __entry as Record<string, unknown>
+    return typeof __record.sha256 === 'string' && __record.sha256 === __artifact_sha
+  }) as Record<string, unknown> | undefined
+  const __version = typeof __tracked?.version === 'number'
+    && Number.isSafeInteger(__tracked.version)
+    && __tracked.version >= 0
+    ? __tracked.version
+    : null
+  const __status = typeof __tracked?.status === 'string'
+    && ['pending', 'live', 'archived'].includes(__tracked.status)
+    ? __tracked.status
+    : null
+
+  return {
+    artifact_bytes           : __artifact.length,
+    artifact_sha256_prefix   : __artifact_sha.slice(0, 16),
+    artifact_manifest_tracked: __tracked !== undefined,
+    artifact_version         : __version,
+    artifact_status          : __status,
+    min_loader_version       : __minimum,
+    artifact_version_allowed : __version === null ? null : __version >= __minimum,
+  }
+
+}
+
 /**
  * @description Build a secret-free production fixture runtime summary from narrow database fields.
  * @param {fixture_runtime_probe_input} input Narrow production probe input.
@@ -226,6 +289,31 @@ export function build_production_fixture_runtime_summary(
         ? input.loader_env_alignment.secret_values_match
         : null,
       multiple_secret_values: input.loader_env_alignment.multiple_secret_values === true,
+    },
+    loader_artifact_alignment: {
+      artifact_bytes           : finite_nonnegative_integer(input.loader_artifact_alignment.artifact_bytes),
+      artifact_sha256_prefix   : typeof input.loader_artifact_alignment.artifact_sha256_prefix === 'string'
+        && /^[0-9a-f]{16}$/i.test(input.loader_artifact_alignment.artifact_sha256_prefix)
+        ? input.loader_artifact_alignment.artifact_sha256_prefix.toLowerCase()
+        : null,
+      artifact_manifest_tracked: input.loader_artifact_alignment.artifact_manifest_tracked === true,
+      artifact_version         : typeof input.loader_artifact_alignment.artifact_version === 'number'
+        && Number.isSafeInteger(input.loader_artifact_alignment.artifact_version)
+        && input.loader_artifact_alignment.artifact_version >= 0
+        ? input.loader_artifact_alignment.artifact_version
+        : null,
+      artifact_status          : typeof input.loader_artifact_alignment.artifact_status === 'string'
+        && ['pending', 'live', 'archived'].includes(input.loader_artifact_alignment.artifact_status)
+        ? input.loader_artifact_alignment.artifact_status
+        : null,
+      min_loader_version       : typeof input.loader_artifact_alignment.min_loader_version === 'number'
+        && Number.isSafeInteger(input.loader_artifact_alignment.min_loader_version)
+        && input.loader_artifact_alignment.min_loader_version >= 0
+        ? input.loader_artifact_alignment.min_loader_version
+        : null,
+      artifact_version_allowed : typeof input.loader_artifact_alignment.artifact_version_allowed === 'boolean'
+        ? input.loader_artifact_alignment.artifact_version_allowed
+        : null,
     },
   }
 
@@ -333,7 +421,8 @@ async function main(): Promise<void> {
     auth_failure_count   : __auth_failures.count ?? 0,
     script               : (__script.data as fixture_script_probe | null) ?? null,
     user                 : (__user.data as fixture_user_probe | null) ?? null,
-    loader_env_alignment : await inspect_loader_env_alignment(),
+    loader_env_alignment      : await inspect_loader_env_alignment(),
+    loader_artifact_alignment : await inspect_loader_artifact_alignment(),
   })
   console.log(`[ - PRODUCTION_MCP_FIXTURE - ] runtime ${JSON.stringify(__summary)}`)
 

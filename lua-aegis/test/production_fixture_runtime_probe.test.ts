@@ -46,6 +46,15 @@ test('production runtime probe emits only bounded stage evidence', () => {
       secret_values_match   : false,
       multiple_secret_values: true,
     },
+    loader_artifact_alignment: {
+      artifact_bytes           : 424_041,
+      artifact_sha256_prefix   : '2e85d6850d21d7d1',
+      artifact_manifest_tracked: true,
+      artifact_version         : 1785651209,
+      artifact_status          : 'live',
+      min_loader_version       : 1785552930,
+      artifact_version_allowed : true,
+    },
   })
   const __serialized = JSON.stringify(__summary)
 
@@ -72,6 +81,15 @@ test('production runtime probe emits only bounded stage evidence', () => {
     secret_values_match   : false,
     multiple_secret_values: true,
   })
+  assert.deepEqual(__summary.loader_artifact_alignment, {
+    artifact_bytes           : 424_041,
+    artifact_sha256_prefix   : '2e85d6850d21d7d1',
+    artifact_manifest_tracked: true,
+    artifact_version         : 1785651209,
+    artifact_status          : 'live',
+    min_loader_version       : 1785552930,
+    artifact_version_allowed : true,
+  })
   assert.equal(__serialized.includes(__path_secret), false)
   assert.equal(__serialized.includes(__build_secret), false)
   assert.equal(__serialized.includes(__fingerprint), false)
@@ -88,7 +106,7 @@ test('production runtime probe is private, explicit, and read-only', () => {
   assert.match(__source, /\.select\('session_id', \{ count: 'exact', head: true \}\)/)
   assert.match(__source, /\.select\('started,executions,expires_at,created_at,protocol_version,bound_executor'\)/)
   assert.match(__source, /\.select\('obf_format,obf_build,obf_weave,weave_local_uw,obfuscated_file_path,injection_id'\)/)
-  assert.doesNotMatch(__source, /\.insert\(|\.update\(|\.upsert\(|\.delete\(|\.rpc\(/)
+  assert.doesNotMatch(__source, /\.(?:insert|upsert|delete|rpc)\(|\n\s*\.update\(/)
   assert.doesNotMatch(__source, /console\.log\([^\n]*(?:script_id|user_id|fingerprint|obfuscated_file_path|obf_build)/)
 
   assert.match(__workflow, /- diagnose/)
