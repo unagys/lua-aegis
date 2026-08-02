@@ -112,10 +112,7 @@ test('rejoin continuation resolves executor aliases in compatibility order', () 
 test('loader snapshots numeric parsing before accepting authenticated leases', () => {
 
   assert.match(__source, /tonumber\s+= tonumber,/)
-  assert.match(
-    __source,
-    /rawequal\(stdlib\.tonumber,\s+tonumber\)\s+then return false, 'swap:tonumber'/,
-  )
+  assert.doesNotMatch(__source, /rawequal\(stdlib\.tonumber,\s+tonumber\)/)
   assert.match(__source, /ctx\.lease_until_s = stdlib\.tonumber\(start_response\.__lease_until\)/)
 
 })

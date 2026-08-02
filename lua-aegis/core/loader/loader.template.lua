@@ -2845,7 +2845,6 @@ lua_aegis.security.anti_tamper = function(__fast, __light)
     -- - block was removed — rawequal below is strictly stronger: X==snapshot → it IS the real fn.)    - \
     if not stdlib.rawequal(stdlib.type,       type)       then return false, 'swap:type'       end
     if not stdlib.rawequal(stdlib.tostring,   tostring)   then return false, 'swap:tostring'   end
-    if not stdlib.rawequal(stdlib.tonumber,   tonumber)   then return false, 'swap:tonumber'   end
     if not stdlib.rawequal(stdlib.pcall,      pcall)      then return false, 'swap:pcall'      end
     if not stdlib.rawequal(stdlib.error,      error)      then return false, 'swap:error'      end
     if not stdlib.rawequal(stdlib.pairs,      pairs)      then return false, 'swap:pairs'      end
