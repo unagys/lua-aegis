@@ -1928,7 +1928,7 @@ do
 
     -- - O12: native crypt.hmac fast-path with a FAIL-CLOSED self-test. native C HMAC is ~100x the      - \\
     -- - pure-Lua SHA-256 above and runs ~3x/auth + every heartbeat. we keep native ONLY if it reproduces - \\
-    -- - the pure-Lua hex output byte-for-byte across vectors (covers algorithm + key-prep + output       - \\
+    -- - server-compatible known answers byte-for-byte (covers algorithm + key-prep + output              - \\
     -- - encoding in one shot). any mismatch / missing API → keep pure-Lua. CRITICAL: envelope keys are   - \\
     -- - 64-hex and MUST hex-decode to 32 raw bytes before the native call (a raw-hex key = a different    - \\
     -- - HMAC → all auth breaks). hmac_sha256.hex is NOT identity-snapshotted, so swapping it here is safe. - \\
@@ -1965,19 +1965,38 @@ do
                 return nil
 
             end
-            -- - vectors: a 64-hex key (exercises the hex-decode path), a short raw key, an empty msg. - \\
-            -- - vectors: 64-hex key (hex-decode → 32-byte key = SAME class as real envelope keys), short - \\
-            -- - raw key, empty msg, a >64-byte key (forces the sha256-shorten branch), multi-block message. - \\
+            -- - Fixed known-answer vectors keep native validation off the Luraph pure-Lua SHA hot path. - \\
+            -- - They cover hex keys, raw keys, empty messages, prehashed long keys, and multi-block data. - \\
             local __vectors = {
-                { 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789', 'lua_aegis::hmac::selftest' },
-                { 'short-raw-key', 'another message 12345' },
-                { 'k', '' },
-                { 'this-is-a-very-long-raw-hmac-key-that-exceeds-sixty-four-bytes-in-total-length', 'x' },
-                { 'deadbeef', string.rep('multi block boundary message test ', 4) },
+                {
+                    'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789',
+                    'lua_aegis::hmac::selftest',
+                    'f221175d90f999f331f8fea95ea9744b66d3187422ea0d1be7aa2d20ec492e67',
+                },
+                {
+                    'short-raw-key',
+                    'another message 12345',
+                    '2ae9b9b140ac7e2a88a9ef22b7609025ba268e75e00468b09700f330542470c4',
+                },
+                {
+                    'k',
+                    '',
+                    '8bb990c40a7d61cb97597a942125025be50ac8beb74436e3735b98893a7f6620',
+                },
+                {
+                    'aec2b4559853a3efe3ed21f75b91e34b6dc25b5fb0f6517a6d245407ae63cb20',
+                    'x',
+                    '1aff18fb870da804f6be3804d27504584d525877d1867223b3e1059569b228a7',
+                },
+                {
+                    'deadbeef',
+                    string.rep('multi block boundary message test ', 4),
+                    '7051264f41669ae807ae29a0254ff512a542605bad7ab191fe5b0dfa5c015bd3',
+                },
             }
             local __native_ok = true
             for _, __v in ipairs(__vectors) do
-                if __native_hex(__v[1], __v[2]) ~= __purelua_hex(__v[1], __v[2]) then __native_ok = false ; break end
+                if __native_hex(__v[1], __v[2]) ~= __v[3] then __native_ok = false ; break end
             end
             -- - native crypt.hmac (Potassium) NUL-truncates raw key bytes → diverges from the server's    - \\
             -- - RFC HMAC for the ~1/8 per-session keys whose 32 decoded bytes contain a 0x00 → false       - \\

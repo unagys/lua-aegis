@@ -110,7 +110,7 @@ test('production runtime probe is private, explicit, and read-only', () => {
   assert.doesNotMatch(__source, /console\.log\([^\n]*(?:script_id|user_id|fingerprint|obfuscated_file_path|obf_build)/)
 
   assert.match(__workflow, /- diagnose/)
-  assert.match(__workflow, /if: inputs\.action != 'diagnose'/)
+  assert.match(__workflow, /if: inputs\.action == 'probe' \|\| inputs\.action == 'refresh'/)
   assert.match(__workflow, /if: inputs\.action == 'diagnose'/)
   assert.match(__workflow, /PRODUCTION_MCP_FIXTURE_RUNTIME_PROBE: '1'/)
   assert.match(__workflow, /PRODUCTION_MCP_FIXTURE_VPS_APP_DIR: \/srv\/lua-aegis\/lua-aegis/)
