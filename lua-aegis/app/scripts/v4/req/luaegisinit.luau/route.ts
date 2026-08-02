@@ -32,12 +32,12 @@ let __rendered_fallback: { contract_id: string; identity: string; value: string 
 /**
  * @description hash every runtime value consumed by development placeholder substitution. The
  *   digest scopes Redis and fallback entries without exposing secret-derived material in cache keys.
- * @param {boolean} is_prod - whether the route serves a pre-rendered production artifact
+ * @param {boolean} use_artifact - whether the route serves a pre-rendered artifact
  * @returns {string} stable render contract identity
  */
-function __render_contract_id(is_prod: boolean): string {
+function __render_contract_id(use_artifact: boolean): string {
 
-  if (is_prod) return 'production-artifact'
+  if (use_artifact) return 'rendered-artifact'
 
   const __secret = req_secret('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
   const __master = createHmac('sha256', __secret).update('bsdata-master-v1').digest('hex')
@@ -60,10 +60,10 @@ function __render_contract_id(is_prod: boolean): string {
  *   placeholder in DEV builds (template is the source of truth); silently skips in PROD because
  *   the obfuscated file may have either pre-substituted them or had Luraph encrypt the literal.
  * @param {string}  raw     - file bytes
- * @param {boolean} is_prod - whether NODE_ENV === 'production'
+ * @param {boolean} use_artifact - whether placeholders were rendered before this process started
  * @returns {string}
  */
-function __substitute(raw: string, is_prod: boolean): string {
+function __substitute(raw: string, use_artifact: boolean): string {
 
   let __src = raw
 
@@ -72,7 +72,7 @@ function __substitute(raw: string, is_prod: boolean): string {
   // - to the attacker-controllable _bsdata0[14] (see V1 hardening in patch_loader.ts).                - \\
   if (__src.includes('__AEGIS_BASE_URL__')) {
     __src = __src.replace(/__AEGIS_BASE_URL__/g, env.app_url.replace(/'/g, "\\'"))
-  } else if (!is_prod) {
+  } else if (!use_artifact) {
     throw new Error('dev template missing __AEGIS_BASE_URL__ placeholder')
   }
 
@@ -84,7 +84,7 @@ function __substitute(raw: string, is_prod: boolean): string {
     const __bs_secret = req_secret('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
     const __master    = createHmac('sha256', __bs_secret).update('bsdata-master-v1').digest('hex')
     __src = __src.replace(/__AEGIS_BSDATA_HMAC_KEY__/g, __master)
-  } else if (!is_prod) {
+  } else if (!use_artifact) {
     throw new Error('dev template missing __AEGIS_BSDATA_HMAC_KEY__ placeholder')
   }
 
@@ -101,7 +101,7 @@ function __substitute(raw: string, is_prod: boolean): string {
     const __bs_secret_c = req_secret('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
     const __cipher      = createHmac('sha256', __bs_secret_c).update('bsdata-cipher-v1').digest('hex')
     __src = __src.replace(/__AEGIS_BSDATA_CIPHER_KEY__/g, __cipher)
-  } else if (!is_prod) {
+  } else if (!use_artifact) {
     throw new Error('dev template missing __AEGIS_BSDATA_CIPHER_KEY__ placeholder')
   }
 
@@ -112,7 +112,7 @@ function __substitute(raw: string, is_prod: boolean): string {
     __src = __src
       .replace(/__AEGIS_SDK_HANDOFF_CIPHER_KEY__/g, __handoff_cipher)
       .replace(/__AEGIS_SDK_HANDOFF_MAC_KEY__/g, __handoff_mac)
-  } else if (!is_prod) {
+  } else if (!use_artifact) {
     throw new Error('dev template missing SDK handoff key placeholders')
   }
 
@@ -136,10 +136,11 @@ const __EDGE_CDN_MAX_AGE_S  = 0
 export async function GET(req: NextRequest): Promise<NextResponse> {
 
   const __t_total = performance.now()
-  const __is_prod     = process.env.NODE_ENV === 'production'
-  const __path        = __is_prod ? __obfuscated_path : __template_path
-  const __prefix      = __is_prod ? 'luaegisinit_prod' : 'luaegisinit_dev'
-  const __contract_id = __render_contract_id(__is_prod)
+  const __use_artifact = process.env.NODE_ENV === 'production'
+    || process.env.LOADER_CUSTOMER_E2E_RUNTIME === '1'
+  const __path        = __use_artifact ? __obfuscated_path : __template_path
+  const __prefix      = __use_artifact ? 'luaegisinit_artifact' : 'luaegisinit_dev'
+  const __contract_id = __render_contract_id(__use_artifact)
 
   let __src     : string
   let __timing  : string
@@ -150,7 +151,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       file_path: __path,
       prefix   : __prefix,
       variant  : __contract_id,
-      render   : (raw) => __substitute(raw, __is_prod),
+      render   : (raw) => __substitute(raw, __use_artifact),
     })
     __src      = __r.value
     __identity = __r.identity
@@ -165,7 +166,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       __src      = __rendered_fallback.value
       __identity = __rendered_fallback.identity
       __timing   = `error;desc="${(e as Error).message.replace(/[",;]/g, ' ')}"`
-    } else if (__is_prod) {
+    } else if (__use_artifact) {
       console.log(`[ - LUAEGISINIT - ] FATAL: no payload available (${(e as Error).message}) — refusing to serve plain source`)
       return new NextResponse('-- unavailable\n', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
     } else {

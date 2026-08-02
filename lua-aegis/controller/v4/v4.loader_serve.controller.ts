@@ -88,7 +88,12 @@ export async function handle_loader_serve(
   // - must stop working immediately after an operator disables its script.                            - \\
   const __want_dev  = req.nextUrl.searchParams.get('dev') === '1' && !!req.nextUrl.searchParams.get('t')
   const __country   = (req.headers.get('cf-ipcountry') ?? 'XX').toUpperCase()
-  const __nodes     = await inspect_auth_nodes(env.auth_nodes, env.auth_nodes_drained)
+  // - Keep isolated customer-path bootstraps on their local contract origin. Production auth nodes - \\
+  // - carry another secret and cannot validate this build's signed bootstrap or SDK handoff.          - \\
+  const __isolated_runtime = process.env.LOADER_CUSTOMER_E2E_RUNTIME === '1'
+  const __nodes = __isolated_runtime
+    ? { contract_id: '', live: [], unavailable: [] }
+    : await inspect_auth_nodes(env.auth_nodes, env.auth_nodes_drained)
   const __geo_nodes = select_geo_nodes(__country, __nodes.live)
   const __node_key  = `${__nodes.contract_id}|${__geo_nodes.join(',')}|${__nodes.unavailable.join(',')}`
 

@@ -341,7 +341,7 @@ const __loader_luraph_profile = {
   DISABLE_LINE_INFORMATION : true,
   USE_DEBUG_LIBRARY        : true,
   SMALL_INTEGERS           : false,
-  OPTIMIZATION_LEVEL       : 'Level 3',
+  OPTIMIZATION_LEVEL       : 'Level 2',
 } as const
 
 const __loader_profile_start = __luraph_src.indexOf('const __loader_options: LuraphOptionList = {')

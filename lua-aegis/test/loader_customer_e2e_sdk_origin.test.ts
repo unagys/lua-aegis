@@ -21,3 +21,38 @@ test('customer E2E SDK renders the same gated runtime origin as the loader boots
   assert.ok(__replace > __origin, 'SDK source must embed the resolved runtime origin')
 
 })
+
+test('customer E2E runtime excludes production auth nodes from SDK and bootstrap routing', () => {
+
+  const __sync_source   = readFileSync('controller/v3/system/v3.system_sync.controller.ts', 'utf8')
+  const __loader_source = readFileSync('controller/v4/v4.loader_serve.controller.ts', 'utf8')
+
+  for (const __source of [__sync_source, __loader_source]) {
+    const __runtime_gate = __source.indexOf("process.env.LOADER_CUSTOMER_E2E_RUNTIME === '1'")
+    const __empty_nodes  = __source.indexOf('live: [], unavailable: []', __runtime_gate)
+    const __inspection   = __source.indexOf('inspect_auth_nodes(', __runtime_gate)
+
+    assert.ok(__runtime_gate >= 0, 'isolated auth routing must require the explicit runtime flag')
+    assert.ok(__empty_nodes > __runtime_gate, 'isolated auth routing must emit no production nodes')
+    assert.ok(__inspection > __empty_nodes, 'production node inspection must remain the non-E2E branch')
+  }
+
+})
+
+test('customer E2E runtime serves and fingerprints the isolated obfuscated artifact', () => {
+
+  const __route_source     = readFileSync('app/scripts/v4/req/luaegisinit.luau/route.ts', 'utf8')
+  const __bootstrap_source = readFileSync('core/loader/build_bootstrap.ts', 'utf8')
+  const __version_source   = readFileSync('core/loader/loader_version.ts', 'utf8')
+
+  for (const __source of [__route_source, __bootstrap_source, __version_source]) {
+    const __production_gate = __source.indexOf("process.env.NODE_ENV === 'production'")
+    const __runtime_gate    = __source.indexOf("process.env.LOADER_CUSTOMER_E2E_RUNTIME === '1'", __production_gate)
+    const __artifact_path   = __source.indexOf('loader.obfuscated.luau')
+
+    assert.ok(__production_gate >= 0, 'artifact selection must retain the production gate')
+    assert.ok(__runtime_gate > __production_gate, 'artifact selection must include the isolated runtime gate')
+    assert.ok(__artifact_path >= 0, 'artifact selection must target the obfuscated loader')
+  }
+
+})

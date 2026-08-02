@@ -45,13 +45,15 @@ const __obfuscated_path = join(process.cwd(), 'core', 'loader', 'loader.obfuscat
  */
 function __served_artifact_identity(): { tag: string; sha256: string } {
 
-  const __path = process.env.NODE_ENV === 'production' ? __obfuscated_path : __template_path
+  const __use_artifact = process.env.NODE_ENV === 'production'
+    || process.env.LOADER_CUSTOMER_E2E_RUNTIME === '1'
+  const __path = __use_artifact ? __obfuscated_path : __template_path
 
   try {
     const __st = statSync(__path)
     let __body = readFileSync(__path, 'utf8')
 
-    if (process.env.NODE_ENV !== 'production') {
+    if (!__use_artifact) {
       const __secret = req_secret('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
       const __master = createHmac('sha256', __secret).update('bsdata-master-v1').digest('hex')
       const __cipher = createHmac('sha256', __secret).update('bsdata-cipher-v1').digest('hex')

@@ -5,11 +5,13 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join }                     from 'node:path'
 
 const __min_lv_path = join(process.cwd(), 'core', 'loader', '.min_loader_version')
+const __use_obfuscated_artifact = process.env.NODE_ENV === 'production'
+  || process.env.LOADER_CUSTOMER_E2E_RUNTIME === '1'
 const __loader_artifact_path = join(
   process.cwd(),
   'core',
   'loader',
-  process.env.NODE_ENV === 'production' ? 'loader.obfuscated.luau' : 'loader.template.lua',
+  __use_obfuscated_artifact ? 'loader.obfuscated.luau' : 'loader.template.lua',
 )
 
 let __artifact_hash_cache: { tag: string; value: string } | null = null
