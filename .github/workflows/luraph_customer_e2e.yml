@@ -25,7 +25,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: production-fixture-maintenance
+  group: deploy-vps
   cancel-in-progress: false
 
 jobs:
@@ -38,7 +38,7 @@ jobs:
       PRODUCTION_MCP_FIXTURE_VPS_APP_DIR: /srv/lua-aegis/lua-aegis
       STAGED_SERVER_CANARY_APP_DIR: /srv/lua-aegis/lua-aegis
       STAGED_SERVER_CANARY_BACKUP_DIR: /srv/lua-aegis/lua-aegis/.next.staged-loader-backup
-      STAGED_SERVER_CANARY_STATE_FILE: /srv/lua-aegis/.staged-loader-canary-loader-sha
+      STAGED_SERVER_CANARY_STATE_FILE: /srv/lua-aegis/.staged-loader-canary-state.json
 
     steps:
       - name: Prepare isolated maintenance worktree
@@ -202,8 +202,14 @@ jobs:
         working-directory: ${{ env.MAINTENANCE_WORKTREE }}
         run: |
           set -euo pipefail
-          git -C /srv/lua-aegis fetch origin main:refs/remotes/origin/main
-          git restore --source=origin/main --staged --worktree -- .
+          live_head="$(git -C /srv/lua-aegis rev-parse HEAD)"
+          if ! printf '%s' "$live_head" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "Invalid live deployment revision"
+            exit 1
+          fi
+          git -C /srv/lua-aegis diff --quiet
+          git -C /srv/lua-aegis diff --cached --quiet
+          git restore --source="$live_head" --staged --worktree -- .
 
           overlay_paths=(
             lua-aegis/app/scripts/v4/req/luaegisdev.luau/route.ts
@@ -219,7 +225,7 @@ jobs:
           git restore --source="$GITHUB_SHA" --staged --worktree -- "${overlay_paths[@]}"
 
           expected="$(printf '%s\n' "${overlay_paths[@]}" | sort)"
-          actual="$(git diff --name-only origin/main -- | sort)"
+          actual="$(git diff --name-only "$live_head" -- | sort)"
           if [ "$actual" != "$expected" ]; then
             echo "The staged server canary overlay is not minimal"
             diff -u <(printf '%s\n' "$expected") <(printf '%s\n' "$actual") || true
@@ -235,6 +241,7 @@ jobs:
           npx next build --webpack
           bash scripts/patch_build_stealth.sh
           test -f .next.staged-loader-canary/BUILD_ID
+          echo "STAGED_SERVER_CANARY_BASE_HEAD=$live_head" >> "$GITHUB_ENV"
 
       - name: Activate staged server canary
         if: inputs.action == 'deploy-staged-server-canary'
@@ -251,7 +258,7 @@ jobs:
 
           [ "$app_dir" = "/srv/lua-aegis/lua-aegis" ]
           [ "$backup_dir" = "/srv/lua-aegis/lua-aegis/.next.staged-loader-backup" ]
-          [ "$state_file" = "/srv/lua-aegis/.staged-loader-canary-loader-sha" ]
+          [ "$state_file" = "/srv/lua-aegis/.staged-loader-canary-state.json" ]
           case "$candidate_dir" in
             /srv/lua-aegis/worktrees/fixture-*/lua-aegis/.next.staged-loader-canary) ;;
             *) echo "Unsafe staged server canary candidate path"; exit 1 ;;
@@ -261,6 +268,9 @@ jobs:
           [ -d "$app_dir/.next" ]
           [ -f "$app_dir/.next/BUILD_ID" ]
           [ -f "$loader_file" ]
+          [ "$(git -C /srv/lua-aegis rev-parse HEAD)" = "$STAGED_SERVER_CANARY_BASE_HEAD" ]
+          git -C /srv/lua-aegis diff --quiet
+          git -C /srv/lua-aegis diff --cached --quiet
           if [ -e "$backup_dir" ] || [ -e "$state_file" ]; then
             echo "A staged server canary backup already exists; restore it first"
             exit 1
@@ -316,8 +326,35 @@ jobs:
             [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
             *) echo "Invalid live loader digest"; exit 1 ;;
           esac
+          base_build_id="$(tr -d '\n' < "$app_dir/.next/BUILD_ID")"
+          candidate_build_id="$(tr -d '\n' < "$candidate_dir/BUILD_ID")"
+          if ! printf '%s' "$base_build_id" | grep -Eq '^[A-Za-z0-9_-]{1,128}$'; then
+            echo "Invalid base build identity"
+            exit 1
+          fi
+          if ! printf '%s' "$candidate_build_id" | grep -Eq '^[A-Za-z0-9_-]{1,128}$'; then
+            echo "Invalid candidate build identity"
+            exit 1
+          fi
+          if [ "$candidate_build_id" = "$base_build_id" ]; then
+            echo "Candidate build identity did not change"
+            exit 1
+          fi
           umask 077
-          printf '%s\n' "$before_loader_sha" > "$state_file"
+          CANARY_STATE_FILE="$state_file" \
+            CANARY_BASE_HEAD="$STAGED_SERVER_CANARY_BASE_HEAD" \
+            CANARY_BASE_BUILD_ID="$base_build_id" \
+            CANARY_BUILD_ID="$candidate_build_id" \
+            CANARY_LOADER_SHA="$before_loader_sha" \
+            node -e '
+              const { writeFileSync } = require("node:fs")
+              writeFileSync(process.env.CANARY_STATE_FILE, JSON.stringify({
+                base_head    : process.env.CANARY_BASE_HEAD,
+                base_build_id: process.env.CANARY_BASE_BUILD_ID,
+                canary_build_id: process.env.CANARY_BUILD_ID,
+                loader_sha256: process.env.CANARY_LOADER_SHA,
+              }), { flag: "wx", mode: 0o600 })
+            '
 
           swapped=0
           rollback_canary() {
@@ -351,6 +388,8 @@ jobs:
             echo "Live loader changed during staged server canary activation"
             false
           fi
+          [ "$(tr -d '\n' < "$app_dir/.next/BUILD_ID")" = "$candidate_build_id" ]
+          [ "$(git -C /srv/lua-aegis rev-parse HEAD)" = "$STAGED_SERVER_CANARY_BASE_HEAD" ]
 
           rm -f "$token_file"
           trap - ERR
@@ -370,7 +409,7 @@ jobs:
 
           [ "$app_dir" = "/srv/lua-aegis/lua-aegis" ]
           [ "$backup_dir" = "/srv/lua-aegis/lua-aegis/.next.staged-loader-backup" ]
-          [ "$state_file" = "/srv/lua-aegis/.staged-loader-canary-loader-sha" ]
+          [ "$state_file" = "/srv/lua-aegis/.staged-loader-canary-state.json" ]
           case "$retired_dir" in
             /srv/lua-aegis/worktrees/fixture-*/lua-aegis/.next.staged-loader-canary.retired) ;;
             *) echo "Unsafe staged server canary retirement path"; exit 1 ;;
@@ -382,9 +421,45 @@ jobs:
           [ -f "$loader_file" ]
           [ ! -e "$retired_dir" ]
 
-          expected_loader_sha="$(tr -d '\n' < "$state_file")"
+          readarray -t state_values < <(CANARY_STATE_FILE="$state_file" node -e '
+            const { readFileSync } = require("node:fs")
+            const value = JSON.parse(readFileSync(process.env.CANARY_STATE_FILE, "utf8"))
+            for (const key of ["base_head", "base_build_id", "canary_build_id", "loader_sha256"]) {
+              if (typeof value[key] !== "string" || value[key].includes("\n")) process.exit(1)
+              console.log(value[key])
+            }
+          ')
+          [ "${#state_values[@]}" = '4' ]
+          expected_base_head="${state_values[0]}"
+          expected_base_build_id="${state_values[1]}"
+          expected_canary_build_id="${state_values[2]}"
+          expected_loader_sha="${state_values[3]}"
+          if ! printf '%s' "$expected_base_head" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "Invalid staged server canary revision state"
+            exit 1
+          fi
           if ! printf '%s' "$expected_loader_sha" | grep -Eq '^[0-9a-f]{64}$'; then
             echo "Invalid staged server canary state"
+            exit 1
+          fi
+          if ! printf '%s' "$expected_base_build_id" | grep -Eq '^[A-Za-z0-9_-]{1,128}$'; then
+            echo "Invalid staged server canary base build state"
+            exit 1
+          fi
+          if ! printf '%s' "$expected_canary_build_id" | grep -Eq '^[A-Za-z0-9_-]{1,128}$'; then
+            echo "Invalid staged server canary build state"
+            exit 1
+          fi
+          if [ "$(git -C /srv/lua-aegis rev-parse HEAD)" != "$expected_base_head" ]; then
+            echo "Production source changed while the staged server canary was active"
+            exit 1
+          fi
+          if [ "$(tr -d '\n' < "$app_dir/.next/BUILD_ID")" != "$expected_canary_build_id" ]; then
+            echo "Production build changed while the staged server canary was active"
+            exit 1
+          fi
+          if [ "$(tr -d '\n' < "$backup_dir/BUILD_ID")" != "$expected_base_build_id" ]; then
+            echo "Staged server canary backup identity changed"
             exit 1
           fi
           before_restore_loader_sha="$(sha256sum "$loader_file" | awk '{print $1}')"
@@ -445,6 +520,8 @@ jobs:
             echo "Live loader changed during staged server canary restoration"
             false
           fi
+          [ "$(tr -d '\n' < "$app_dir/.next/BUILD_ID")" = "$expected_base_build_id" ]
+          [ "$(git -C /srv/lua-aegis rev-parse HEAD)" = "$expected_base_head" ]
 
           rm -f "$state_file"
           trap - ERR
