@@ -199,7 +199,14 @@ export async function handle_v9_rs(req: NextRequest): Promise<NextResponse> {
     metadata : { result: 'ok_resume', protocol: 'v9', session_id, executions: updated.executions },
   })
 
-  const __body: Record<string, unknown> = { k: cdn_key, m: __marker, ek: __ek, sid: session_id }
+  const __body: Record<string, unknown> = {
+    k               : cdn_key,
+    m               : __marker,
+    ek              : __ek,
+    sid             : session_id,
+    __lease_until   : updated.expires_at,
+    __lease_sequence: updated.expires_at,
+  }
   if (__ws_token) __body.w = __ws_token
   const __use_trailer = Boolean(__reblob && body.tr === true && process.env.LUA_AEGIS_BODY_TRAILER === '1')
   if (__reblob && !__use_trailer) __body.s = __reblob

@@ -264,11 +264,8 @@ export async function session_refresh(
     known_expires_at != null &&
     known_expires_at - __now > __hb_pg_write_threshold_s
   ) {
-    const __alive = await session_cache_refresh_ttl(session_id, extend_s)
-    if (__alive) {
-      const __cached = await session_cache_get(session_id)
-      if (__cached) return __cached
-    }
+    const __cached = await session_cache_refresh_ttl(session_id, extend_s, __expires_at)
+    if (__cached) return __cached
     // - cache miss / Redis down → fall through to the authoritative PG write (current behavior) - \\
   }
 

@@ -107,9 +107,14 @@ export async function handle_v9_heartbeat(req: NextRequest): Promise<NextRespons
   }
   const { ip_hash } = parsed
 
-  const __script = __raw_session.script_id
-    ? await projects_dal.script_by_id(__raw_session.script_id).catch(() => null)
-    : null
+  let __script: Awaited<ReturnType<typeof projects_dal.script_by_id>> = null
+  if (__raw_session.script_id) {
+    try {
+      __script = await projects_dal.script_by_id(__raw_session.script_id)
+    } catch {
+      return v9.v9_retryable()
+    }
+  }
   if (!__script || __script.status !== 'active') {
     return v9.v9_user_kick('key_invalid', opts, ip_hash,
       'Script Disabled',
@@ -188,10 +193,16 @@ export async function handle_v9_heartbeat(req: NextRequest): Promise<NextRespons
   // - serves both and /heartbeat (the highest-frequency endpoint) pays one RTT instead of two. pass the - \\
   // - started flag from the row we already loaded so session_refresh skips its internal re-read. .catch  - \\
   // - keeps a transient outbound-read blip from 500-ing a beat — matches this endpoint's retryable bias. - \\
-  const [refreshed, __messages] = await Promise.all([
-    session_store.session_refresh(session_id, __hb_extend_s, __raw_session.started, __raw_session.expires_at),
-    outbound.outbound_drain_for_session(session_id).catch(() => [] as string[]),
-  ])
+  let refreshed: Awaited<ReturnType<typeof session_store.session_refresh>>
+  let __messages: string[]
+  try {
+    [refreshed, __messages] = await Promise.all([
+      session_store.session_refresh(session_id, __hb_extend_s, __raw_session.started, __raw_session.expires_at),
+      outbound.outbound_drain_for_session(session_id).catch(() => [] as string[]),
+    ])
+  } catch {
+    return v9.v9_retryable()
+  }
 
   if (!refreshed) {
     audit.audit_log({
@@ -208,9 +219,17 @@ export async function handle_v9_heartbeat(req: NextRequest): Promise<NextRespons
     )
   }
 
+  const __lease_until = Math.max(
+    refreshed.expires_at,
+    Math.floor(Date.now() / 1000) + __hb_extend_s,
+  )
+
   return v9.seal_v9_response({
-    __status    : 'ok',
-    __expires_at: refreshed.expires_at,
+    __status        : 'ok',
+    __expires_at    : refreshed.expires_at,
+    __lease_until,
+    __lease_sequence: __lease_until,
+    __retry_after_ms: 30_000,
     __messages,
   }, __session_key, envelope_key, hdrs)
 

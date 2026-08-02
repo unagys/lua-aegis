@@ -347,7 +347,12 @@ export async function handle_v9_auth_start(
     const __ffa_marker = _derive_cdn_marker(ffa_cdn_key, updated_ffa.script_uuid, __bs_secret)
     // - s = re-keyed body (format-2 only). loader decrypts it with the rk it recomputes locally; for  - \\
     // - format-1 it's absent and the loader uses the cdn_key path. NEVER logged.                       - \\
-    const __body_ffa: Record<string, unknown> = { k: ffa_cdn_key, m: __ffa_marker }
+    const __body_ffa: Record<string, unknown> = {
+      k               : ffa_cdn_key,
+      m               : __ffa_marker,
+      __lease_until   : updated_ffa.expires_at,
+      __lease_sequence: updated_ffa.expires_at,
+    }
     if (__ws_token_ff) __body_ffa.w = __ws_token_ff
     if (__reblob_ffa) __body_ffa.s = __reblob_ffa
     // - g = per-session weave key W (woven scripts only). loader decrypts with the rk it recomputes. - \\
@@ -545,7 +550,12 @@ export async function handle_v9_auth_start(
   const __wl_marker = _derive_cdn_marker(cdn_key, updated.script_uuid, __bs_secret)
   // - s = re-keyed body (format-2 only); absent for format-1. NEVER logged. - \\
   const __reblob_wl = __reblob_computed_wl
-  const __body_wl: Record<string, unknown> = { k: cdn_key, m: __wl_marker }
+  const __body_wl: Record<string, unknown> = {
+    k               : cdn_key,
+    m               : __wl_marker,
+    __lease_until   : updated.expires_at,
+    __lease_sequence: updated.expires_at,
+  }
   if (__ws_token) __body_wl.w = __ws_token
   if (__reblob_wl) __body_wl.s = __reblob_wl
   // - g = per-session weave key W (woven scripts only). loader decrypts with the rk it recomputes. - \\

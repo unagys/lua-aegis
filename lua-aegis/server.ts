@@ -22,6 +22,7 @@ import {
   pump_session,
   notify_shutdown,
   notify_ping,
+  notify_ready,
   update_last_pong,
   is_app_alive,
   ws_count,
@@ -547,8 +548,12 @@ async function __boot() {
         __wss.handleUpgrade(req, socket, head, (ws) => {
 
           register_socket(__session_id, ws, __key)
+          const __ready_timer = setTimeout(() => {
+            notify_ready(__session_id, __row.expires_at, ws)
+          }, 100)
 
           ws.on('close', (__code) => {
+            clearTimeout(__ready_timer)
             // - log genuine client disconnects; skip our own deliberate kick(4001)/replace(4000) so a - \\
             // - kick isn't double-logged (notify_shutdown already records the kick).                    - \\
             if (__code !== 4000 && __code !== 4001) {
@@ -577,13 +582,12 @@ async function __boot() {
               if (__env.type === 'debug' &&
                   (typeof __env.payload !== 'string' || __env.payload.length > __max_ws_debug_payload)) return
 
-              // - log every inbound frame (incl. pong heartbeat) for the operator WS message log. - \\
-              record_ws_msg({ direction: 'recv', type: __env.type, message: __plain, session_id: __session_id, ip_hash: __wsip_hash(__ip) })
-
               if (__env.type === 'pong') {
                 update_last_pong(__session_id, ws)
                 return
               }
+
+              record_ws_msg({ direction: 'recv', type: __env.type, message: __plain, session_id: __session_id, ip_hash: __wsip_hash(__ip) })
 
               if (__env.type === 'debug') {
                 const __snapshot = JSON.parse(__env.payload as string) as v9_debug_snapshot
@@ -620,15 +624,15 @@ async function __boot() {
           // - 25s tick: WS ping + TTL extension + scheduled-shutdown check (kick_at on metadata). - \\
           // - moves the kick_at check off the heartbeat HTTP path so scheduled shutdowns still    - \\
           // - fire when the loader has suppressed HTTP polling in favour of WebSocket.            - \\
+          let __tick_in_flight = false
           const __ping_iv = setInterval(() => {
 
             if (ws.readyState !== ws.OPEN) { clearInterval(__ping_iv); return }
+            if (__tick_in_flight) return
 
-            // - WS-level ping (auto-handled by node-ws + auto-pong by client) PLUS an encrypted - \\
-            // - application-level ping envelope. the loader's watchdog resets a 60s timer on any  - \\
-            // - frame received — sending one envelope per 25s keeps the watchdog quiet.            - \\
+            // - WS-level ping is transport liveness only. the authenticated application ping is sent - \\
+            // - after session_refresh succeeds, so a dependency failure can never extend the lease.   - \\
             try { ws.ping() } catch { clearInterval(__ping_iv); return }
-            notify_ping(__session_id, ws)
 
             // - liveness gate: a Roblox client that vanished ungracefully (crash / network drop, no   - \\
             // - TCP FIN) leaves the socket OPEN server-side for minutes. without this the refresh below - \\
@@ -644,12 +648,24 @@ async function __boot() {
               return
             }
 
+            __tick_in_flight = true
             void (async () => {
 
               try {
 
                 // - extend TTL first so concurrent fallback paths (any stray heartbeat) don't 401 - \\
-                await sessions_dal.session_refresh(__session_id, __hb_extend_s)
+                const __refreshed = await sessions_dal.session_refresh(__session_id, __hb_extend_s)
+                if (!__refreshed) {
+                  const __payload = JSON.stringify({ t: 'Session Expired', d: 'Your session has been terminated' })
+                  await notify_shutdown(__session_id, __payload, 'session_expired')
+                  clearInterval(__ping_iv)
+                  return
+                }
+                const __lease_until = Math.max(
+                  __refreshed.expires_at,
+                  Math.floor(Date.now() / 1000) + __hb_extend_s,
+                )
+                notify_ping(__session_id, __lease_until, ws)
 
                 // - re-read session for fresh metadata (kick_at can be set by /actions at any time) - \\
                 const __row      = await sessions_dal.session_get(__session_id)
@@ -706,6 +722,7 @@ async function __boot() {
                 }
 
               } catch { /* best-effort */ }
+              finally { __tick_in_flight = false }
 
             })()
 

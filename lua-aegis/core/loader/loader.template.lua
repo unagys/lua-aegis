@@ -4563,6 +4563,12 @@ lua_aegis.bootstrapper.init_macros = function(ctx)
 
         __m.LGS_ExecOnRejoin = __ncl_wrap(function()
             local __qot = queue_on_teleport
+            if __ce_type(__qot) ~= 'function' then __qot = queueonteleport end
+            if __ce_type(__qot) ~= 'function'
+                and __ce_type(syn) == 'table'
+                and __ce_type(syn.queue_on_teleport) == 'function' then
+                __qot = syn.queue_on_teleport
+            end
             if __ce_type(__qot) ~= 'function' then return false end
 
             -- - mint resume token: envelope keyed to the per-session key (proves session ownership). - \\
@@ -5555,6 +5561,9 @@ lua_aegis.bootstrapper.steps = {
 
         ctx.cdn_key    = __cdn_key
         ctx.ws_token   = __ws_token
+        ctx.lease_until_s = stdlib.tonumber(start_response.__lease_until)
+            or stdlib.tonumber(ctx.init_response and ctx.init_response.__expires_at)
+            or 0
         ctx.cdn_marker = __cdn_marker
         ctx.reblob     = __reblob
         ctx.reblob_sig = stdlib.type(start_response.sh) == 'string' and start_response.sh or nil
@@ -5634,6 +5643,7 @@ lua_aegis.bootstrapper.steps = {
         ctx.session_envelope_key = __resp.ek
         ctx.cdn_key              = __resp.k
         ctx.ws_token             = stdlib.type(__resp.w) == 'string' and __resp.w or nil
+        ctx.lease_until_s         = stdlib.tonumber(__resp.__lease_until) or 0
         ctx.cdn_marker           = stdlib.type(__resp.m) == 'string' and __resp.m or nil
         ctx.reblob               = stdlib.type(__resp.s) == 'string' and __resp.s or nil
         ctx.reblob_sig           = stdlib.type(__resp.sh) == 'string' and __resp.sh or nil
@@ -6287,6 +6297,34 @@ lua_aegis.bootstrapper.steps = {
         local __ws_token              = ctx.ws_token
         local __heartbeat_enabled     = ctx.heartbeat_enabled
         local __hwid_string           = ctx.hwid_string
+        local __lease_until_s          = stdlib.tonumber(ctx.lease_until_s)
+            or stdlib.tonumber(ctx.init_response and ctx.init_response.__expires_at)
+            or 0
+        local __lease_sequence         = __lease_until_s
+        local __lease_received_at      = tick()
+        local __lease_headroom_s       = stdlib.math.max(0, __lease_until_s - lua_aegis.server_time())
+
+        local function __accept_lease(__value, __sequence, __source)
+
+            local __next_until = stdlib.tonumber(__value)
+            local __next_seq   = stdlib.tonumber(__sequence) or __next_until
+            if not __next_until or not __next_seq then return false end
+            if __next_until <= lua_aegis.server_time() or __next_seq < __lease_sequence then return false end
+            if __next_until > __lease_until_s then __lease_until_s = __next_until end
+            if __next_seq > __lease_sequence then __lease_sequence = __next_seq end
+            __lease_received_at = tick()
+            __lease_headroom_s  = stdlib.math.max(0, __lease_until_s - lua_aegis.server_time())
+            lua_aegis.dev.log('heartbeat', 'authenticated lease renewed from ' .. stdlib.tostring(__source))
+            return true
+
+        end
+
+        local function __lease_expired()
+
+            if __lease_until_s <= 0 then return true end
+            return tick() - __lease_received_at >= __lease_headroom_s
+
+        end
 
         lua_aegis.dev.section('STEP 4.5 — heartbeat channel (ws + http fallback)')
 
@@ -6446,6 +6484,7 @@ lua_aegis.bootstrapper.steps = {
             -- - counter ignores late close/watchdog events from a socket we already replaced.          - \
             local __ws_generation    = 0
             local __ws_max_reconnect = 3
+            local __ws_reprobe_cooldown_s = 30
 
             local function __ws_connect_and_wire()
 
@@ -6465,7 +6504,7 @@ lua_aegis.bootstrapper.steps = {
                 end
 
                 __ws        = __ws_obj
-                __ws_active = true
+                __ws_active = false
 
                 -- - server protocol: ak1_encrypt(JSON.stringify({type, payload}), user_key). decrypt - \
                 -- - matches /init + /start wire. plaintext frames (legacy/replay/MITM) are dropped.   - \
@@ -6473,9 +6512,7 @@ lua_aegis.bootstrapper.steps = {
                 if __on_message and stdlib.type(__on_message.Connect) == 'function' then
                     lua_aegis.dev.log('ws', 'OnMessage signal wired')
                     __on_message:Connect(__ncl_wrap(function(raw)
-                        if __my_gen ~= __ws_generation then return end
-                        -- - any frame from the server proves liveness; reset the watchdog timer. - \
-                        __ws_last_frame_at = tick()
+                        if __my_gen ~= __ws_generation or __ws ~= __ws_obj then return end
                         lua_aegis.dev.log('ws', 'frame received len=' .. stdlib.tostring(#stdlib.tostring(raw)))
                         if stdlib.type(raw) ~= 'string' then
                             lua_aegis.dev.log('ws', 'frame: not string, dropping')
@@ -6492,15 +6529,26 @@ lua_aegis.bootstrapper.steps = {
                             return
                         end
                         local __payload = stdlib.type(__envelope.payload) == 'string' and __envelope.payload or ''
-                        -- - frame-auth (2026-07-02): verify per-frame HMAC (server 'mac', keyed by        - \\
-                        -- - session_envelope_key). ws_token authenticates the CHANNEL; this authenticates   - \\
-                        -- - each FRAME so a relay lacking BOOTSTRAP_SECRET can't forge a kick/message.       - \\
-                        -- - verify-if-present → older servers (no 'mac') still work; forged frame → ignore.  - \\
+                        local __frame_authenticated = false
                         if stdlib.type(__envelope.mac) == 'string' and stdlib.type(__session_envelope_key) == 'string' then
                             local __fm = lua_aegis.hmac_sha256.hex(__session_envelope_key, stdlib.tostring(__envelope.type) .. '|' .. __payload)
-                            if not lua_aegis.hmac_sha256.eq_ct(__fm, __envelope.mac) then
-                                lua_aegis.dev.log('ws', 'frame HMAC mismatch — ignoring (forged?)')
-                                return
+                            __frame_authenticated = lua_aegis.hmac_sha256.eq_ct(__fm, __envelope.mac)
+                        end
+                        if not __frame_authenticated then
+                            lua_aegis.dev.log('ws', 'frame authentication failed — ignoring')
+                            return
+                        end
+
+                        __ws_last_frame_at = tick()
+                        if not __ws_active then
+                            __ws_active = true
+                            lua_aegis.dev.log('ws', 'authenticated frame received — WebSocket is primary')
+                        end
+
+                        if __envelope.type == 'ready' or __envelope.type == 'ping' then
+                            local __lease_ok, __lease_body = stdlib.pcall(lua_aegis.json.decode, __payload)
+                            if __lease_ok and stdlib.type(__lease_body) == 'table' then
+                                __accept_lease(__lease_body.__lease_until, __lease_body.__lease_sequence, 'ws')
                             end
                         end
                         if __envelope.type == 'message' then
@@ -6549,6 +6597,10 @@ lua_aegis.bootstrapper.steps = {
                     end))
                 else
                     lua_aegis.dev.log('ws', 'WARN: no OnMessage/MessageReceived/Message signal found on ws object')
+                    local __close_fn = __ws_obj.Close or __ws_obj.close
+                    if stdlib.type(__close_fn) == 'function' then pcall(__close_fn, __ws_obj) end
+                    if __ws == __ws_obj then __ws = nil end
+                    return false
                 end
 
                 -- - OnClose: flip __ws_active=false so the supervisor reconnects (HTTP fills the gap    - \
@@ -6556,8 +6608,9 @@ lua_aegis.bootstrapper.steps = {
                 local __on_close = __ws.OnClose or __ws.Closed
                 if __on_close and stdlib.type(__on_close.Connect) == 'function' then
                     __on_close:Connect(__ncl_wrap(function()
-                        if __my_gen ~= __ws_generation then return end
+                        if __my_gen ~= __ws_generation or __ws ~= __ws_obj then return end
                         __ws_active = false
+                        __ws = nil
                         if __ws_kicked_by_envelope then
                             lua_aegis.dev.log('ws', 'closed (after kick envelope) — already terminated session')
                             return
@@ -6568,26 +6621,28 @@ lua_aegis.bootstrapper.steps = {
 
                 -- - watchdog: no server frame within __ws_silence_threshold → drop the socket so the   - \
                 -- - supervisor reconnects. gen guard so a stale watchdog can't touch a newer socket.    - \
-                __ws_last_frame_at = tick()
+                __ws_last_frame_at = 0
                 task.spawn(__ncl_wrap(function()
-                    while __ws_active and __my_gen == __ws_generation do
+                    while __my_gen == __ws_generation and not __session_terminated do
                         task.wait(config.ws_watchdog_tick_s)
-                        if not __ws_active or __my_gen ~= __ws_generation then return end
-                        local __silence = tick() - __ws_last_frame_at
-                        if __silence > __ws_silence_threshold then
-                            __ws_active = false
-                            lua_aegis.dev.log('ws', string.format('silent for %.1fs (>%ds threshold) — dropping socket for reconnect', __silence, __ws_silence_threshold))
-                            local __close_fn = __ws_obj.Close or __ws_obj.close
-                            if stdlib.type(__close_fn) == 'function' then
-                                pcall(__close_fn, __ws_obj)
+                        if __my_gen ~= __ws_generation or __ws ~= __ws_obj then return end
+                        if __ws_active then
+                            local __silence = tick() - __ws_last_frame_at
+                            if __silence > __ws_silence_threshold then
+                                __ws_active = false
+                                lua_aegis.dev.log('ws', string.format('silent for %.1fs (>%ds threshold) — dropping socket for reconnect', __silence, __ws_silence_threshold))
+                                local __close_fn = __ws_obj.Close or __ws_obj.close
+                                if stdlib.type(__close_fn) == 'function' then
+                                    pcall(__close_fn, __ws_obj)
+                                end
+                                if __ws == __ws_obj then __ws = nil end
+                                return
                             end
-                            if __ws == __ws_obj then __ws = nil end
-                            return
                         end
                     end
                 end))
 
-                lua_aegis.dev.log('ws', 'connected — WebSocket is the primary heartbeat; HTTP path disabled')
+                lua_aegis.dev.log('ws', 'socket connected — awaiting authenticated readiness frame')
                 return true
 
             end
@@ -6600,6 +6655,19 @@ lua_aegis.bootstrapper.steps = {
                     local __connected_at = tick()
                     local __ok = __ws_connect_and_wire()
                     if __ok then
+                        local __ready_deadline = tick() + stdlib.math.min(10, config.heartbeat_interval)
+                        while not __ws_active and not __session_terminated and tick() < __ready_deadline do
+                            task.wait(0.25)
+                        end
+                        if not __ws_active and not __session_terminated then
+                            lua_aegis.dev.log('ws', 'authenticated readiness timeout — closing candidate socket')
+                            local __candidate = __ws
+                            if __candidate then
+                                local __close_fn = __candidate.Close or __candidate.close
+                                if stdlib.type(__close_fn) == 'function' then pcall(__close_fn, __candidate) end
+                            end
+                            if __ws == __candidate then __ws = nil end
+                        end
                         -- - hold while the socket is alive; OnClose / watchdog flip __ws_active false. - \
                         while __ws_active and not __session_terminated do
                             task.wait(1)
@@ -6613,8 +6681,14 @@ lua_aegis.bootstrapper.steps = {
                     end
                     __attempt = __attempt + 1
                     if __attempt > __ws_max_reconnect then
-                        lua_aegis.dev.log('ws', string.format('WS reconnect exhausted (%d tries) — staying on HTTP heartbeat', __ws_max_reconnect))
-                        return
+                        lua_aegis.dev.log('ws', string.format('WS reconnect exhausted (%d tries) — HTTP-only cooldown', __ws_max_reconnect))
+                        local __cooldown_waited = 0
+                        while __cooldown_waited < __ws_reprobe_cooldown_s do
+                            task.wait(1)
+                            if __session_terminated then return end
+                            __cooldown_waited = __cooldown_waited + 1
+                        end
+                        __attempt = 0
                     end
                     -- - backoff 2s/4s/8s, chunked so __session_terminated breaks out promptly. - \
                     local __target = 2 ^ __attempt
@@ -6856,15 +6930,10 @@ lua_aegis.bootstrapper.steps = {
         local hardware_id = __hwid_string
         if __heartbeat_enabled then task.spawn(__ncl_wrap(function()
 
-            -- - retry policy: tolerate up to __hb_max_attempts consecutive TRANSPORT-LEVEL failures   - \
-            -- - (response==nil — server unreachable). between attempts, sleep __hb_retry_cooloff_s on  - \
-            -- - top of the normal heartbeat_interval so a single Roblox WiFi blip or short server      - \
-            -- - outage doesn't yeet the player out mid-session. counter resets on the next successful  - \
-            -- - tick. server-supplied non-'ok' statuses (expired / terminated / toast-override) STILL  - \
-            -- - kick immediately — those are definitive, not transient.                                 - \
+            -- - retry counts control backoff only. authorization ends at the latest authenticated lease, - \
+            -- - never because an arbitrary number of transport attempts failed. authenticated terminal   - \
+            -- - server responses still stop immediately.                                                  - \
             local __hb_consec_fail     = 0
-            -- - 3 attempts (up from 2) to absorb one more mobile WiFi blip before kicking. worst case   - \
-            -- - 3×(interval ~20s + cool-off 30s) ≈ 150s, still inside the server TTL window (now 180s). - \
             local __hb_max_attempts    = 3
             -- - cool-off MUST stay shorter than the server session TTL window (extended +__hb_extend_s   - \
             -- - = 180s per successful heartbeat). if cool-off > TTL, the retry hits expired-session 401  - \
@@ -6994,9 +7063,13 @@ lua_aegis.bootstrapper.steps = {
                             __hb_consec_fail = __hb_consec_fail + 1
                             lua_aegis.dev.log('heartbeat', string.format('transport failure %d/%d (%s)',
                                 __hb_consec_fail, __hb_max_attempts, stdlib.tostring(__code)))
-                            if __hb_consec_fail >= __hb_max_attempts then
-                                lua_aegis.dev.log('heartbeat', 'max consecutive transport failures — kicking client_error')
+                            if __lease_expired() then
+                                lua_aegis.dev.log('heartbeat', 'authenticated lease expired during transport outage — kicking client_error')
                                 __sealed_kick_by_key('client_error') ; break
+                            end
+                            if __hb_consec_fail >= __hb_max_attempts then
+                                lua_aegis.dev.log('heartbeat', 'transport retry budget exhausted — remaining degraded inside lease')
+                                __hb_consec_fail = 0
                             end
                             -- - cool-off chunked into 5s slices so __session_terminated stops the wait    - \
                             -- - promptly instead of dragging out the kick by up to 3 minutes.              - \
@@ -7017,6 +7090,12 @@ lua_aegis.bootstrapper.steps = {
                             __sealed_kick_by_server_code(__code, 'client_error') ; break
                         end
                     else
+                        __accept_lease(
+                            heartbeat_response.__lease_until or heartbeat_response.__expires_at,
+                            heartbeat_response.__lease_sequence,
+                            'http'
+                        )
+                        lua_aegis.dev.log('heartbeat', 'authenticated lease renewed')
                         if __debug_snapshot and lua_aegis.__dbg.pending == __debug_snapshot then
                             lua_aegis.__dbg.pending = nil
                             lua_aegis.dev.log('debug', 'snapshot delivered through HTTP heartbeat')

@@ -66,28 +66,41 @@ export async function session_cache_get(session_id: string): Promise<session_row
 }
 
 /**
- * @description atomically refresh the cache row's TTL. returns true if the key existed (cache
- *   was alive and TTL extended), false if cache miss or Redis unavailable. callers should fall
- *   back to PG on false.
+ * @description atomically refresh the cache row's embedded expiry and Redis TTL. keeping both values
+ *   aligned prevents a live key from carrying an already-expired row that session_get must reject.
  * @param {string} session_id
  * @param {number} ttl_s
- * @returns {Promise<boolean>}
+ * @param {number} expires_at - new authenticated lease expiry in Unix seconds
+ * @returns {Promise<session_row | null>} refreshed row, or null on miss or Redis unavailability
  */
 export async function session_cache_refresh_ttl(
   session_id: string,
   ttl_s     : number,
-): Promise<boolean> {
+  expires_at: number,
+): Promise<session_row | null> {
 
   const redis = get_redis()
-  if (!redis) return false
-  if (ttl_s <= 0) return false
+  if (!redis) return null
+  if (ttl_s <= 0 || expires_at <= 0) return null
   try {
-    // EXPIRE returns 1 if key existed + TTL applied, 0 if key didn't exist.
-    const r = await redis.expire(__ROW_KEY(session_id), ttl_s)
-    return r === 1
+    const __result = await redis.eval(
+      `local raw = redis.call('GET', KEYS[1])
+       if not raw then return nil end
+       local row = cjson.decode(raw)
+       row.expires_at = tonumber(ARGV[2])
+       local encoded = cjson.encode(row)
+       redis.call('SET', KEYS[1], encoded, 'EX', ARGV[1], 'XX')
+       return encoded`,
+      1,
+      __ROW_KEY(session_id),
+      String(ttl_s),
+      String(expires_at),
+    )
+    if (typeof __result !== 'string') return null
+    return JSON.parse(__result) as session_row
   } catch (e) {
-    console.log('[ - SESS_CACHE - ] expire failed', (e as Error).message)
-    return false
+    console.log('[ - SESS_CACHE - ] refresh failed', (e as Error).message)
+    return null
   }
 
 }

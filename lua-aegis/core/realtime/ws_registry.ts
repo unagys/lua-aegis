@@ -58,13 +58,22 @@ function __sockets(): Map<string, __live_socket> {
  * @param {string} inner_payload
  * @returns {string}
  */
-function __seal(key: string, env_key: string, type: 'message' | 'kick' | 'ping', inner_payload: string): string {
+function __seal(key: string, env_key: string, type: 'message' | 'kick' | 'ping' | 'ready', inner_payload: string): string {
   const __frame: Record<string, string> = { type, payload: inner_payload }
   // - per-frame HMAC (2026-07-02) so a relay/MITM without BOOTSTRAP_SECRET can't forge a kick/message - \\
   // - frame (the ws_token only gates the CHANNEL). additive field → older loaders ignore `mac`, newer  - \\
   // - ones verify it. omitted when env_key is unavailable → loader falls back to legacy (no mac).       - \\
   if (env_key) __frame.mac = hmac_hex(env_key, `${type}|${inner_payload}`)
   return ak1_encrypt(JSON.stringify(__frame), key)
+}
+
+function __lease_payload(lease_until: number): string {
+
+  return JSON.stringify({
+    __lease_until   : lease_until,
+    __lease_sequence: lease_until,
+  })
+
 }
 
 /**
@@ -215,16 +224,33 @@ export async function pump_session(session_id: string): Promise<boolean> {
  *   self-kicking on dev pauses or transient network silence. the loader treats `type:'ping'` as
  *   a no-op envelope (no toast, no kick) — only the OnMessage timestamp matters.
  * @param {string} session_id
+ * @param {number} lease_until - authenticated server-side session expiry in Unix seconds
  * @param {WebSocket} ws - socket whose timer requested the ping
  * @returns {boolean} true when sent on a live socket
  */
-export function notify_ping(session_id: string, ws?: WebSocket): boolean {
+export function notify_ping(session_id: string, lease_until: number, ws?: WebSocket): boolean {
 
   const __live = __sockets().get(session_id)
   if (!__live || __live.ws.readyState !== __live.ws.OPEN) return false
   if (ws && __live.ws !== ws) return false
-  try { __live.ws.send(__seal(__live.key, __live.env_key, 'ping', '')) } catch { return false }
-  record_ws_msg({ direction: 'send', type: 'ping', message: '', session_id })
+  try { __live.ws.send(__seal(__live.key, __live.env_key, 'ping', __lease_payload(lease_until))) } catch { return false }
+  return true
+
+}
+
+/**
+ * @description send the authenticated readiness frame that proves the current socket can decrypt
+ *   and dispatch server messages before the loader allows it to suppress HTTP heartbeat fallback.
+ * @param {string} session_id
+ * @param {number} lease_until - authenticated server-side session expiry in Unix seconds
+ * @param {WebSocket} ws - exact socket that owns the registry slot
+ * @returns {boolean} true when the frame was sent on the current live socket
+ */
+export function notify_ready(session_id: string, lease_until: number, ws: WebSocket): boolean {
+
+  const __live = __sockets().get(session_id)
+  if (!__live || __live.ws !== ws || __live.ws.readyState !== __live.ws.OPEN) return false
+  try { __live.ws.send(__seal(__live.key, __live.env_key, 'ready', __lease_payload(lease_until))) } catch { return false }
   return true
 
 }
