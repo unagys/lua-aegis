@@ -2348,6 +2348,13 @@ end
 -- - blocking http_request with a deadline. some executors (Delta iOS) hang forever on `request`; run - \\
 -- - it on a side thread and give up after timeout_s → kickable 'request_timeout' instead of a freeze. - \\
 -- - returns (pcall_ok, response), a drop-in for pcall(lua_aegis.http_request, ...).                    - \\
+local __native_transport_poisoned = false
+local function __mark_native_transport_poisoned(ctx)
+    if not ctx or not ctx.serial_http then return end
+    ctx.transport_poisoned      = true
+    __native_transport_poisoned = true
+end
+
 lua_aegis.http.request_timed = function(request_table, timeout_s)
 
     timeout_s = timeout_s or 20
@@ -3824,7 +3831,7 @@ lua_aegis.security.kick_by_key = function(key, desc_override)
     -- - and-forget, pcall-wrapped — never blocks the kick. skip 'anti_tamper' (already reported via    - \
     -- - __send_tamper_report(5) → avoid a double entry). guarded so an ultra-early kick (before the     - \
     -- - bootstrapper is built) just no-ops instead of erroring.                                          - \
-    if key ~= 'anti_tamper' then
+    if key ~= 'anti_tamper' and not __native_transport_poisoned then
         pcall(function()
             local __br = lua_aegis.bootstrapper
             if __br and type(__br.__send_kick_report) == 'function' then
@@ -4806,6 +4813,9 @@ lua_aegis.bootstrapper.steps = {
         -- - Fetch regional nodes and clock skew from the sealed base URL. - \\
         local body, err = lua_aegis.http.get_raw(__sealed_base_url .. '/server/sync')
         if not body then
+            if ctx.serial_http and stdlib.tostring(err or '') == 'request_timeout' then
+                __mark_native_transport_poisoned(ctx)
+            end
             lua_aegis.dev.log('sync', 'failed: ' .. stdlib.tostring(err) .. '; using home base')
             return true
         end
@@ -4855,6 +4865,9 @@ lua_aegis.bootstrapper.steps = {
 
         if #__cands == 1 then
             -- - Use the only candidate directly to avoid another startup probe round trip. - \\
+            __resolved_base_url = __cands[1]
+        elseif #__cands > 1 and ctx.serial_http then
+            -- - Avoid uncancellable losing health probes on the serialized transport path. - \
             __resolved_base_url = __cands[1]
         elseif #__cands > 1 then
             -- - Race health probes and use the first healthy node, falling back to the nearest one. - \\
@@ -5303,6 +5316,10 @@ lua_aegis.bootstrapper.steps = {
                 __blob, __err = lua_aegis.http.get_raw(__u, ctx.cdn_headers)
                 if __blob then break end
                 if stdlib.tostring(__err or ''):sub(1, 2) == '! ' then break end
+                if ctx.serial_http and stdlib.tostring(__err or '') == 'request_timeout' then
+                    __mark_native_transport_poisoned(ctx)
+                    break
+                end
                 if __try < 2 then task.wait(0.3) end
             end
             ctx.cdn_blob  = __blob
@@ -5328,7 +5345,7 @@ lua_aegis.bootstrapper.steps = {
 
         lua_aegis.dev.section('STEP 1 — /api/v9/auth/init')
         local version_nodots   = config.version:gsub('%.', '')
-        local __executor_label = identifyexecutor and identifyexecutor() or 'Unknown'
+        local __executor_label = ctx.executor_label or 'Unknown'
 
         -- - player country via LocalizationService (better than IP geo) but the Async call can hang     - \\
         -- - forever (Delta iOS), so __start_region_probe runs it early on a side thread; by now it's     - \\
@@ -5411,6 +5428,10 @@ lua_aegis.bootstrapper.steps = {
                 break
             end
             if __try_error:sub(1, 2) == '! ' then break end
+            if ctx.serial_http and __try_error == 'request_timeout' then
+                __mark_native_transport_poisoned(ctx)
+                break
+            end
             if __try < 3 then task.wait(0.4 * __try) end
         end
         __init_body.dt = nil
@@ -5445,6 +5466,9 @@ lua_aegis.bootstrapper.steps = {
                 -- - so the version refetch always resolves the mismatch in one shot.                       - \\
                 local __cb        = stdlib.tostring(os.time()) .. stdlib.tostring(math.random(100000, 999999))
                 local __fresh_src, __fresh_err, __fresh_hdrs = lua_aegis.http.get_raw(__sealed_base_url .. '/scripts/v4/req/luaegisinit.luau?cb=' .. __cb)
+                if ctx.serial_http and stdlib.tostring(__fresh_err or '') == 'request_timeout' then
+                    __mark_native_transport_poisoned(ctx)
+                end
                 if __fresh_src and not lua_aegis._served_sig_ok(__fresh_src, __fresh_hdrs) then
                     lua_aegis.dev.log('selfheal', 'luaegisinit signature verify FAILED — refusing fetched bootstrap')
                     __fresh_src = nil
@@ -5716,6 +5740,10 @@ lua_aegis.bootstrapper.steps = {
                 break
             end
             if __try_error:sub(1, 2) == '! ' then break end
+            if ctx.serial_http and __try_error == 'request_timeout' then
+                __mark_native_transport_poisoned(ctx)
+                break
+            end
             if __try < 3 then task.wait(0.4 * __try) end
         end
 
@@ -5738,6 +5766,9 @@ lua_aegis.bootstrapper.steps = {
                 end
                 local __cb        = stdlib.tostring(os.time()) .. stdlib.tostring(math.random(100000, 999999))
                 local __fresh_src, __fresh_err, __fresh_hdrs = lua_aegis.http.get_raw(__sealed_base_url .. '/scripts/v4/req/luaegisinit.luau?cb=' .. __cb)
+                if ctx.serial_http and stdlib.tostring(__fresh_err or '') == 'request_timeout' then
+                    __mark_native_transport_poisoned(ctx)
+                end
                 if __fresh_src and not lua_aegis._served_sig_ok(__fresh_src, __fresh_hdrs) then
                     lua_aegis.dev.log('selfheal', 'luaegisinit signature verify FAILED — refusing fetched bootstrap')
                     __fresh_src = nil
@@ -5856,6 +5887,11 @@ lua_aegis.bootstrapper.steps = {
         if not __resp then
             local __e    = stdlib.tostring(__err or '')
             local __norm = __e:gsub('^!%s*', ''):gsub('%s+$', ''):lower()
+            if ctx.serial_http and __e == 'request_timeout' then
+                __mark_native_transport_poisoned(ctx)
+                __sealed_kick_by_server_code(__e, 'connection_failed')
+                return false
+            end
             -- - ! Undefined = the token was presented from a different device (HWID mismatch) → kick. - \\
             if __norm == 'undefined' then
                 lua_aegis.dev.log('resume', 'KICK ! Undefined (hwid mismatch)')
@@ -6251,7 +6287,10 @@ lua_aegis.bootstrapper.steps = {
             lua_aegis.dev.log('cdn', 'blob cache STALE (' .. __compile_state .. ' failed) — refetching /pl')
             __emit_test('warn', 'cdn', 'stale cached blob rejected during ' .. __compile_state .. ' · refetching')
             lua_aegis.blob_cache.drop(ctx.config.script_uuid)
-            local __fresh_blob = lua_aegis.http.get_raw(ctx.cdn_url, ctx.cdn_headers)
+            local __fresh_blob, __fresh_error = lua_aegis.http.get_raw(ctx.cdn_url, ctx.cdn_headers)
+            if ctx.serial_http and stdlib.tostring(__fresh_error or '') == 'request_timeout' then
+                __mark_native_transport_poisoned(ctx)
+            end
             if stdlib.type(__fresh_blob) == 'string' and #__fresh_blob >= 34 then
                 ctx.cdn_blob       = __fresh_blob
                 ctx.cdn_from_cache = false
@@ -7520,6 +7559,19 @@ lua_aegis.bootstrapper.run = function()
 
     }
 
+    -- - Potassium native HTTP calls cannot be cancelled. Keep startup authentication serial so a - \
+    -- - timed-out speculative request cannot strand /init behind it.                              - \
+    local __executor_label = 'Unknown'
+    ctx.stdlib.pcall(function()
+        local __identify = identifyexecutor or getexecutorname
+        if ctx.stdlib.type(__identify) == 'function' then
+            __executor_label = ctx.stdlib.tostring(__identify())
+        end
+    end)
+    local __is_potassium = __executor_label:lower():find('potassium', 1, true) ~= nil
+    ctx.executor_label   = __executor_label
+    ctx.serial_http      = __is_potassium
+
     -- - kick off the region probe ASAP so its yield overlaps the whole pipeline (see __start_region_probe). - \\
     __start_region_probe()
 
@@ -7582,7 +7634,9 @@ lua_aegis.bootstrapper.run = function()
         __sealed_sync_nodes(ctx)
         ctx.sync_done = true
     end
-    task.spawn(__ncl_wrap(__sync_run))
+    if not ctx.sync_done then
+        task.spawn(__ncl_wrap(__sync_run))
+    end
 
     if __resume then
         -- - resume path: user_key comes from the queued stub, not script_key resolution. - \\
@@ -7630,18 +7684,20 @@ lua_aegis.bootstrapper.run = function()
 
     lua_aegis.dev.log('hwid', 'local_hwid=' .. ctx.stdlib.tostring(ctx.local_hwid) .. ' pin=' .. ctx.stdlib.tostring(ctx.device_pin ~= nil))
 
-    -- - JOIN the async __sync_nodes ONLY when the bootstrap did not already hand us a node. with a      - \\
-    -- - seeded node, __resolved_base_url is final before any network happened, so this whole            - \\
-    -- - round-trip leaves the critical path and /server/sync becomes a background refresh whose result  - \\
-    -- - lands in the NEXT execution's bootstrap. bounded exactly as before on the unseeded path.        - \\
+    -- - Seeded nodes normally leave /server/sync in the background. Serialized transports await its - \\
+    -- - clock correction so envelope freshness remains valid without overlapping the auth request. - \\
     __mcp_checkpoint('node_sync_join_started')
-    if (not __nodes_seeded) and ctx.sync_done == false then
+    if (ctx.serial_http or not __nodes_seeded) and ctx.sync_done == false then
         local __sync_wait = 0
         while ctx.sync_done == false and __sync_wait < 25 do
             __sync_wait = __sync_wait + (task.wait() or 0.03)
         end
     end
     __mcp_checkpoint('node_sync_join_ready')
+    if ctx.transport_poisoned then
+        __sealed_kick_by_server_code('request_timeout', 'connection_failed')
+        return
+    end
     __emit_test('info', 'flow', 'node ready · base=' .. ctx.stdlib.tostring(__resolved_base_url)
         .. (__nodes_seeded and ' (bsdata seeded)' or ' (synced)'))
     __ts_boot('node_ready')
@@ -7650,7 +7706,7 @@ lua_aegis.bootstrapper.run = function()
     -- - origin, so without this the first request to a regional node still handshakes from cold. carries - \\
     -- - no secret and its response is discarded — purely a connection warmer. format-1 gets this for     - \\
     -- - free via /pl, so it only fires when the preload is going to be skipped.                           - \\
-    if ctx.defer_body and __resolved_base_url ~= __sealed_base_url then
+    if not __is_potassium and ctx.defer_body and __resolved_base_url ~= __sealed_base_url then
         local __warm_url = __resolved_base_url .. '/system/health'
         ctx.stdlib.pcall(task.spawn, __ncl_wrap(function()
             ctx.stdlib.pcall(lua_aegis.http.get_raw, __warm_url)
@@ -7688,19 +7744,30 @@ lua_aegis.bootstrapper.run = function()
         return __start_preload()
     end
 
+    local function __start_preload_before_auth()
+        if __is_potassium then return true end
+        return __start_preload()
+    end
+
+    local function __start_preload_after_auth()
+        if not __is_potassium or ctx.reblob then return true end
+        return __start_preload()
+    end
+
     if __resume then
         -- - try to resume the same session. __auth_resume KICKs internally on ! Undefined (hwid       - \\
         -- - mismatch, never returns); returns true on success, false on a benign fallback → run the    - \\
         -- - normal fresh /init+/start path. Known format-1 (and legacy no-hint) starts /pl first so     - \\
         -- - its RTT overlaps /rs; known format-2 skips the unused fetch. A changed server-side format   - \\
         -- - is corrected after /rs from the actual presence of ctx.reblob.                               - \\
-        if __resume.f2 ~= true and not __start_preload() then return end
+        if __resume.f2 ~= true and not __start_preload_before_auth() then return end
         __mcp_checkpoint('auth_resume_started')
         local __resume_ok = __sealed_auth_resume(ctx)
         __mcp_checkpoint('auth_resume_returned')
+        if ctx.transport_poisoned then return end
         if not __resume_ok then
             __emit_test('info', 'flow', 'resume fallback → fresh auth')
-            if not __start_preload()                then return end
+            if not __start_preload_before_auth()    then return end
             __mcp_checkpoint('auth_init_started')
             if not __sealed_auth_init(ctx)          then return end
             __mcp_checkpoint('auth_init_ready')
@@ -7710,11 +7777,12 @@ lua_aegis.bootstrapper.run = function()
             __mcp_checkpoint('auth_start_started')
             if not __sealed_auth_start(ctx)         then return end
             __mcp_checkpoint('auth_start_ready')
+            if not __start_preload_after_auth()     then return end
         elseif not ctx.reblob then
             if not __start_preload()                then return end
         end
     else
-        if not __start_preload()                then return end
+        if not __start_preload_before_auth()    then return end
         __mcp_checkpoint('auth_init_started')
         if not __sealed_auth_init(ctx)          then return end
         __mcp_checkpoint('auth_init_ready')
@@ -7724,6 +7792,7 @@ lua_aegis.bootstrapper.run = function()
         __mcp_checkpoint('auth_start_started')
         if not __sealed_auth_start(ctx)         then return end
         __mcp_checkpoint('auth_start_ready')
+        if not __start_preload_after_auth()     then return end
     end
     __emit_test('info', 'flow', '/start ok · session active')
     __ts_boot('auth')

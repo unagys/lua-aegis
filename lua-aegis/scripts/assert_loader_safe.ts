@@ -116,9 +116,22 @@ if (!__template_src.includes("if stdlib.type(ctx.weave_g_sig) == 'string' then")
   __failures.push({ rule: 'weave_verifies_optional_integrity_proof', detail: 'woven delivery must verify the defense-in-depth proof when an authenticated head carries it' })
 }
 if (!__template_src.includes(".. ',f2=' .. ((ctx.reblob ~= nil) and 'true' or 'false')") ||
-    !__template_src.includes('if __resume.f2 ~= true and not __start_preload() then return end') ||
+    !__template_src.includes('if __resume.f2 ~= true and not __start_preload_before_auth() then return end') ||
+    !__template_src.includes('if __is_potassium then return true end') ||
+    !__template_src.includes('if not __is_potassium or ctx.reblob then return true end') ||
     !__template_src.includes('elseif not ctx.reblob then')) {
-  __failures.push({ rule: 'resume_preload_by_format', detail: 'format-1 resume must overlap preload with auth while format-2 avoids the unused request' })
+  __failures.push({ rule: 'resume_preload_by_format', detail: 'format-1 resume must preserve preload overlap except on the serialized Potassium startup lane' })
+}
+const __serial_timeout_stops = __template_src.match(/if ctx\.serial_http and __try_error == 'request_timeout' then/g) ?? []
+const __serial_self_heal_stops = __template_src.match(/if ctx\.serial_http and stdlib\.tostring\(__fresh_err or ''\) == 'request_timeout' then/g) ?? []
+if (__serial_timeout_stops.length !== 2 ||
+    __serial_self_heal_stops.length !== 2 ||
+    !__template_src.includes("if ctx.serial_http and __e == 'request_timeout' then") ||
+    !__template_src.includes("if ctx.serial_http and stdlib.tostring(__err or '') == 'request_timeout' then") ||
+    !__template_src.includes("if ctx.serial_http and stdlib.tostring(__fresh_error or '') == 'request_timeout' then") ||
+    !__template_src.includes('__mark_native_transport_poisoned(ctx)') ||
+    !__template_src.includes('elseif #__cands > 1 and ctx.serial_http then')) {
+  __failures.push({ rule: 'potassium_timeout_stops', detail: 'Potassium must not retry an uncancellable native HTTP timeout' })
 }
 if (!__template_src.includes('return __sealed_gated_unhook_loaders()')) {
   __failures.push({ rule: 'compiler_verified_before_decrypt', detail: 'loader must restore and verify the compiler before plaintext decryption' })

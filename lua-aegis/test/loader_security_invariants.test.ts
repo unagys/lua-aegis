@@ -142,10 +142,62 @@ test('loader pre-auth checkpoint call sites are fixed and boundary anchored', as
   assert.match(loader, /__mcp_checkpoint\('user_key_resolution_started'\)\s+if not __sealed_resolve_user_key\(ctx\)\s+then return end\s+__mcp_checkpoint\('user_key_resolved'\)/)
   assert.match(loader, /__mcp_checkpoint\('anti_tamper_started'\)\s+if not __sealed_anti_tamper_gate\(ctx\)\s+then return end\s+__mcp_checkpoint\('anti_tamper_ready'\)/)
   assert.match(loader, /__mcp_checkpoint\('hwid_started'\)[\s\S]+?ctx\.local_hwid\s+= ctx\.device_pin or __sealed_hwid_get\(\)\s+__mcp_checkpoint\('hwid_ready'\)/)
-  assert.match(loader, /__mcp_checkpoint\('node_sync_join_started'\)[\s\S]+?__mcp_checkpoint\('node_sync_join_ready'\)\s+__emit_test\('info', 'flow', 'node ready/)
+  assert.match(loader, /__mcp_checkpoint\('node_sync_join_started'\)[\s\S]+?__mcp_checkpoint\('node_sync_join_ready'\)[\s\S]+?__emit_test\('info', 'flow', 'node ready/)
   assert.match(loader, /if __preload_started then return true end\s+__mcp_checkpoint\('preload_started'\)/)
   assert.match(loader, /__mcp_checkpoint\('auth_init_started'\)\s+if not __sealed_auth_init\(ctx\)\s+then return end\s+__mcp_checkpoint\('auth_init_ready'\)/)
   assert_before(loader, "__mcp_checkpoint('bsdata_validation_started')", "__mcp_checkpoint('bsdata_validated')")
+
+})
+
+test('Potassium serializes startup HTTP before speculative preload work', async () => {
+
+  const loader      = await source('core/loader/loader.template.lua')
+  const __run_start = loader.indexOf('lua_aegis.bootstrapper.run = function()')
+  const __run_end   = loader.indexOf('local __sealed_run = lua_aegis.bootstrapper.run', __run_start)
+  const __run       = loader.slice(__run_start, __run_end)
+  const __fresh_at  = __run.indexOf('else\n        if not __start_preload_before_auth()')
+  const __fresh_end = __run.indexOf("__emit_test('info', 'flow', '/start ok · session active')", __fresh_at)
+  const __fresh     = __run.slice(__fresh_at, __fresh_end)
+  const __auth_at   = loader.indexOf('__auth_init = function(ctx)')
+  const __auth_end  = loader.indexOf('__build_session_info = function(ctx)', __auth_at)
+  const __auth      = loader.slice(__auth_at, __auth_end)
+
+  assert.ok(__run_start >= 0 && __run_end > __run_start)
+  assert.ok(__fresh_at >= 0 && __fresh_end > __fresh_at)
+  assert.ok(__auth_at >= 0 && __auth_end > __auth_at)
+  assert.match(__run, /local __is_potassium = __executor_label:lower\(\):find\('potassium', 1, true\) ~= nil/)
+  assert.match(__run, /ctx\.serial_http\s+= __is_potassium/)
+  assert.match(__run, /ctx\.sync_done = false/)
+  assert.match(__run, /if not ctx\.sync_done then\s+task\.spawn\(__ncl_wrap\(__sync_run\)\)\s+end/)
+  assert.match(__run, /if \(ctx\.serial_http or not __nodes_seeded\) and ctx\.sync_done == false then/)
+  assert.match(__run, /if ctx\.transport_poisoned then\s+__sealed_kick_by_server_code\('request_timeout', 'connection_failed'\)\s+return\s+end/)
+  assert.match(__run, /if not __is_potassium and ctx\.defer_body and __resolved_base_url ~= __sealed_base_url then/)
+  assert.match(__run, /local function __start_preload_before_auth\(\)\s+if __is_potassium then return true end/)
+  assert.match(__run, /local function __start_preload_after_auth\(\)\s+if not __is_potassium or ctx\.reblob then return true end/)
+  assert_before(__fresh, '__sealed_auth_init(ctx)', '__sealed_auth_start(ctx)')
+  assert_before(__fresh, '__sealed_auth_start(ctx)', '__start_preload_after_auth()')
+  assert.match(__auth, /local __executor_label = ctx\.executor_label or 'Unknown'/)
+  assert.match(__auth, /if ctx\.serial_http and __try_error == 'request_timeout' then\s+__mark_native_transport_poisoned\(ctx\)\s+break/)
+  assert_before(
+    __auth,
+    "if ctx.serial_http and __try_error == 'request_timeout' then",
+    'if __try < 3 then task.wait',
+  )
+  assert.equal(
+    loader.match(/if ctx\.serial_http and __try_error == 'request_timeout' then/g)?.length,
+    2,
+  )
+  assert.match(loader, /elseif #__cands > 1 and ctx\.serial_http then\s+[^\n]*\s+__resolved_base_url = __cands\[1\]/)
+  assert.match(loader, /if ctx\.serial_http and stdlib\.tostring\(err or ''\) == 'request_timeout' then\s+__mark_native_transport_poisoned\(ctx\)/)
+  assert.match(loader, /if ctx\.serial_http and stdlib\.tostring\(__err or ''\) == 'request_timeout' then\s+__mark_native_transport_poisoned\(ctx\)\s+break/)
+  assert.match(loader, /if ctx\.serial_http and __e == 'request_timeout' then\s+__mark_native_transport_poisoned\(ctx\)\s+__sealed_kick_by_server_code\(__e, 'connection_failed'\)/)
+  assert.match(loader, /if key ~= 'anti_tamper' and not __native_transport_poisoned then/)
+  assert.equal(
+    loader.match(/if ctx\.serial_http and stdlib\.tostring\(__fresh_err or ''\) == 'request_timeout' then/g)?.length,
+    2,
+  )
+  assert.match(loader, /local __fresh_blob, __fresh_error = lua_aegis\.http\.get_raw\(ctx\.cdn_url, ctx\.cdn_headers\)\s+if ctx\.serial_http and stdlib\.tostring\(__fresh_error or ''\) == 'request_timeout' then\s+__mark_native_transport_poisoned\(ctx\)/)
+  assert.match(__run, /local __resume_ok = __sealed_auth_resume\(ctx\)\s+__mcp_checkpoint\('auth_resume_returned'\)\s+if ctx\.transport_poisoned then return end/)
 
 })
 
