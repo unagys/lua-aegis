@@ -1,6 +1,6 @@
 # V9 active-session policy enforcement design
 
-Status: awaiting written-spec review
+Status: approved; amended during implementation planning
 
 Date: 2026-08-02
 
@@ -67,6 +67,10 @@ The operation locks the session row `FOR UPDATE`, then locks the referenced user
 
 The operation verifies the session is started, unexpired, and still belongs to the expected project. For claimed-key sessions it joins the user row by `session.user_id` and project. FFA sessions skip the user join. It reads script state directly from PostgreSQL. No Redis result participates in the decision. Existing refresh-throttle headroom may skip the expiry write, but it never skips the policy checks or returns a lease beyond the authoritative session expiry.
 
+The current `sessions.user_id` foreign key uses `ON DELETE SET NULL`, while FFA sessions also store a null user ID. The migration therefore adds a nullable `auth_kind` column constrained to `claimed` or `ffa`, and every new session creation writes it explicitly. Policy refresh never infers FFA from a null user ID. A missing marker is terminal once the new policy path is enabled.
+
+The nullable column avoids a bulk backfill. Rollout uses `ACTIVE_SESSION_POLICY_REFRESH=off|shadow|on`. The migration and explicit writer deploy first in `off`. In `shadow`, a service-role-only helper locks each renewing legacy session and stamps the marker once before the old refresh path runs. A legacy row with a non-null user ID becomes `claimed`. A null-user row becomes `ffa` only when its script is FFA and its legacy key label is exactly `ffa`; every other ambiguous row becomes `claimed`. After at least one 360-second maximum lease window plus margin, an exact query must show zero active null-marker sessions before switching to `on`. The one-time shadow rule is not used after cutover.
+
 PostgreSQL exceptions surface as unavailable in TypeScript. A successful RPC result is never reconstructed from cached rows. The function returns only the typed policy code, refreshed expiry, and bounded terminal display fields. It never returns session metadata, keys, tokens, or envelopes.
 
 The migration defines an explicit `search_path`, revokes public execution, and grants execution only to the service-role path already used by server DALs. It does not add a client-callable policy surface.
@@ -79,7 +83,7 @@ The terminal result contains an internal reason and a stable client outcome. Ini
 | User has `frozen_at` | `key_invalid` | `user_frozen` |
 | User `key_expire` is in the past | `key_expired` | `user_expired` |
 | Claimed user row is missing or belongs to another project | `key_invalid` | `user_missing` or `user_scope_mismatch` |
-| Script is missing or inactive | `key_invalid` | `script_inactive` |
+| Script is missing or inactive | `script_inactive` | `script_inactive` |
 
 Terminal precedence is deterministic: missing or expired session, scheduled owner shutdown, banned user, frozen user, time-expired user, missing or cross-project user, then missing or inactive script. `key_expire < database_now` is terminal, matching the current key resolver boundary. Scheduled shutdown returns only its bounded title, description, or kick key fields. The operation does not read the raw customer key.
 
@@ -211,14 +215,15 @@ Simulated modes prove loader behavior without modifying shared user, script, Red
 
 ## Rollout
 
-1. Back up the database and add the policy-refresh RPC as a new additive migration. Do not edit an existing migration.
-2. Land the typed mapper and RPC tests without enabling administrative sweeps.
-3. Wire HTTP heartbeat, WebSocket connect, and WebSocket renewal to the operation.
-4. Enable revoke, disable, and freeze notification sweeps behind their existing authenticated controllers.
-5. Run the full automated suite, typecheck, loader safety guard, production build, security review, and code review.
-6. Run exact-fixture executor acceptance with no shared configuration mutation.
-7. Run approved real administrative mutation tests only on isolated disposable resources.
-8. Keep BRY-77 and BRY-82 In Progress until rollback and six-hour soak gates also pass.
+1. Back up the database and add `sessions.auth_kind`, the policy-refresh RPC, and bounded target RPCs as a new additive migration. Do not edit an existing migration or bulk-backfill active sessions.
+2. Deploy explicit `claimed` or `ffa` session writes and wire HTTP heartbeat, WebSocket connect, and WebSocket renewal under `ACTIVE_SESSION_POLICY_REFRESH=off`.
+3. Switch to `shadow`, wait at least one 360-second maximum lease window plus margin, and verify an exact query returns zero active null-marker sessions.
+4. Switch a scoped canary to `on`; do not enable the administrative sweeps until that canary passes.
+5. Enable revoke, disable, and freeze notification sweeps behind their existing authenticated controllers after the canary passes.
+6. Run the full automated suite, typecheck, loader safety guard, production build, security review, and code review.
+7. Run exact-fixture executor acceptance with no shared configuration mutation.
+8. Run approved real administrative mutation tests only on isolated disposable resources.
+9. Keep BRY-77 and BRY-82 In Progress until rollback and six-hour soak gates also pass.
 
 ## Non-goals
 
@@ -232,6 +237,7 @@ Simulated modes prove loader behavior without modifying shared user, script, Red
 
 - HTTP heartbeat, WebSocket connect, and WebSocket renewal use the same atomic active-session policy refresh.
 - No terminal or unavailable decision can extend a lease.
+- Every new session has an explicit `claimed` or `ffa` marker before policy refresh can be enabled; a deleted claimed user cannot become FFA through `ON DELETE SET NULL`.
 - Revoke, disable, and freeze immediately terminate every matching live local WebSocket found in the 1,000-session notification snapshot. Every other matching session is denied before its next lease extension at WebSocket connect, WebSocket renewal, or HTTP heartbeat.
 - Transport and dependency failures remain retryable until the last authenticated lease expires.
 - Automated and real-executor evidence covers both terminal and recoverable outcomes.
