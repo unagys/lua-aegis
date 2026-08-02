@@ -2,6 +2,8 @@ import { createHash }     from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import { join }           from 'node:path'
 import { pathToFileURL }  from 'node:url'
+import * as exec_log      from '@core/cache/exec_log'
+import { close_redis }    from '@core/cache/redis'
 import { get_supabase }   from '@core/database/supabase'
 
 const __state_path = join(
@@ -14,10 +16,40 @@ const __safe_statuses    = new Set(['no_hwid', 'active', 'reset', 'banned', 'fro
 const __safe_protocols   = new Set(['v8', 'v9'])
 const __safe_env_files   = new Set(['.env.production.local', '.env.production', '.env.local', '.env'])
 const __build_env_order  = ['.env.local', '.env.production.local', '.env.production', '.env'] as const
+const __safe_auth_failure_reasons = new Set([
+  'envelope_sig',
+  'envelope_stale',
+  'envelope_future',
+  'envelope_parse',
+  'nonce_replay',
+  'nonce_store_error',
+  'binding_mismatch',
+  'ip_roamed',
+  'binding_unbound',
+  'session_expired',
+  'session_not_found',
+  'key_invalid',
+  'key_banned',
+  'key_expired',
+  'key_frozen',
+  'hwid_mismatch',
+  'rate_limit_key',
+  'rate_limit_script',
+  'schema',
+  'outdated_loader',
+  'metrics_unavailable',
+  'unknown',
+])
 
 interface fixture_runtime_state {
   script_id?: unknown
   user_id  ?: unknown
+  user_key ?: unknown
+}
+
+interface fixture_auth_failure_probe {
+  ts    ?: unknown
+  reason?: unknown
 }
 
 interface fixture_session_probe {
@@ -51,6 +83,7 @@ interface fixture_runtime_probe_input {
   newest_session            : fixture_session_probe | null
   activity_count            : number
   auth_failure_count        : number
+  newest_auth_failure       : fixture_auth_failure_probe | null
   script                    : fixture_script_probe | null
   user                      : fixture_user_probe | null
   loader_env_alignment      : loader_env_alignment
@@ -88,6 +121,10 @@ interface fixture_runtime_summary {
   } | null
   activity_count            : number
   auth_failure_count        : number
+  newest_auth_failure       : {
+    reason     : string | null
+    age_seconds: number | null
+  } | null
   script                    : {
     obf_format          : number
     obf_build_present   : boolean
@@ -241,6 +278,11 @@ export function build_production_fixture_runtime_summary(
   const __expires_at_seconds = Number(input.newest_session?.expires_at)
   const __protocol           = input.newest_session?.protocol_version
   const __status             = input.user?.status
+  const __failure_ts         = typeof input.newest_auth_failure?.ts === 'number'
+    && Number.isFinite(input.newest_auth_failure.ts)
+    ? input.newest_auth_failure.ts
+    : null
+  const __failure_reason     = input.newest_auth_failure?.reason
 
   return {
     window_minutes       : finite_nonnegative_integer(input.window_minutes),
@@ -263,6 +305,14 @@ export function build_production_fixture_runtime_summary(
     } : null,
     activity_count       : finite_nonnegative_integer(input.activity_count),
     auth_failure_count   : finite_nonnegative_integer(input.auth_failure_count),
+    newest_auth_failure  : input.newest_auth_failure ? {
+      reason     : typeof __failure_reason === 'string' && __safe_auth_failure_reasons.has(__failure_reason)
+        ? __failure_reason
+        : null,
+      age_seconds: __failure_ts === null
+        ? null
+        : Math.max(0, Math.round((input.now_ms - __failure_ts) / 1000)),
+    } : null,
     script               : input.script ? {
       obf_format         : finite_nonnegative_integer(input.script.obf_format),
       obf_build_present  : typeof input.script.obf_build === 'string' && input.script.obf_build.length > 0,
@@ -336,6 +386,8 @@ async function main(): Promise<void> {
     || !__uuid_pattern.test(__state.script_id)
     || typeof __state.user_id !== 'string'
     || !__uuid_pattern.test(__state.user_id)
+    || typeof __state.user_key !== 'string'
+    || !/^[A-Za-z0-9]{32}$/.test(__state.user_key)
   ) {
     throw new Error('production MCP fixture state contains an invalid runtime identity')
   }
@@ -411,6 +463,17 @@ async function main(): Promise<void> {
     if (__response.error) throw new Error(`production fixture runtime probe failed: ${__response.error.message}`)
   }
 
+  const __failure_since_ms = __now_ms - __window_minutes * 60_000
+  const __key_prefix       = __state.user_key.slice(0, 12)
+  const __newest_auth_failure = (await exec_log.read_loader_errors()).find(__entry =>
+    __entry.endpoint === 'v9.init'
+    && __entry.key_prefix === __key_prefix
+    && (__entry.script_uuid === undefined || __entry.script_uuid === __state.script_id)
+    && Number.isFinite(__entry.ts)
+    && __entry.ts >= __failure_since_ms
+    && __entry.ts <= __now_ms + 60_000,
+  ) ?? null
+
   const __summary = build_production_fixture_runtime_summary({
     now_ms               : __now_ms,
     window_minutes       : __window_minutes,
@@ -419,6 +482,10 @@ async function main(): Promise<void> {
     newest_session       : (__newest_session.data as fixture_session_probe | null) ?? null,
     activity_count       : __activity.count ?? 0,
     auth_failure_count   : __auth_failures.count ?? 0,
+    newest_auth_failure  : __newest_auth_failure ? {
+      ts    : __newest_auth_failure.ts,
+      reason: __newest_auth_failure.reason,
+    } : null,
     script               : (__script.data as fixture_script_probe | null) ?? null,
     user                 : (__user.data as fixture_user_probe | null) ?? null,
     loader_env_alignment      : await inspect_loader_env_alignment(),
@@ -436,9 +503,11 @@ function invoked_directly(): boolean {
 }
 
 if (invoked_directly()) {
-  main().catch(error => {
-    const __message = error instanceof Error ? error.message : 'production fixture runtime probe failed'
-    console.error(`[ - PRODUCTION_MCP_FIXTURE - ] ${__message}`)
-    process.exitCode = 1
-  })
+  main()
+    .catch(error => {
+      const __message = error instanceof Error ? error.message : 'production fixture runtime probe failed'
+      console.error(`[ - PRODUCTION_MCP_FIXTURE - ] ${__message}`)
+      process.exitCode = 1
+    })
+    .finally(() => close_redis())
 }

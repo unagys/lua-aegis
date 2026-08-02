@@ -28,6 +28,10 @@ test('production runtime probe emits only bounded stage evidence', () => {
     },
     activity_count    : 1,
     auth_failure_count: 0,
+    newest_auth_failure: {
+      ts    : __now_ms - 10_000,
+      reason: 'envelope_sig',
+    },
     script            : {
       obf_format          : 2,
       obf_build           : __build_secret,
@@ -75,6 +79,10 @@ test('production runtime probe emits only bounded stage evidence', () => {
     injection_bound    : true,
   })
   assert.deepEqual(__summary.user, { status: 'active', fingerprint_bound: true })
+  assert.deepEqual(__summary.newest_auth_failure, {
+    reason     : 'envelope_sig',
+    age_seconds: 10,
+  })
   assert.deepEqual(__summary.loader_env_alignment, {
     runtime_source        : '.env.production.local',
     build_loader_source   : '.env.local',
@@ -106,6 +114,12 @@ test('production runtime probe is private, explicit, and read-only', () => {
   assert.match(__source, /\.select\('session_id', \{ count: 'exact', head: true \}\)/)
   assert.match(__source, /\.select\('started,executions,expires_at,created_at,protocol_version,bound_executor'\)/)
   assert.match(__source, /\.select\('obf_format,obf_build,obf_weave,weave_local_uw,obfuscated_file_path,injection_id'\)/)
+  assert.match(__source, /exec_log\.read_loader_errors\(\)/)
+  assert.match(__source, /__entry\.endpoint === 'v9\.init'/)
+  assert.match(__source, /__entry\.key_prefix === __key_prefix/)
+  assert.match(__source, /__entry\.script_uuid === undefined \|\| __entry\.script_uuid === __state\.script_id/)
+  assert.match(__source, /\^\[A-Za-z0-9\]\{32\}\$/)
+  assert.match(__source, /\.finally\(\(\) => close_redis\(\)\)/)
   assert.doesNotMatch(__source, /\.(?:insert|upsert|delete|rpc)\(|\n\s*\.update\(/)
   assert.doesNotMatch(__source, /console\.log\([^\n]*(?:script_id|user_id|fingerprint|obfuscated_file_path|obf_build)/)
 
