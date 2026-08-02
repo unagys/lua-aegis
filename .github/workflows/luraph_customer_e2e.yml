@@ -12,6 +12,7 @@ on:
           - probe
           - diagnose
           - build-loader
+          - build-customer-e2e
           - stage-loader
           - restore-loader-dev
           - refresh
@@ -119,6 +120,42 @@ jobs:
           npm run loader-safe
           npx tsx --env-file=.env.local scripts/build_loader.ts
           npx tsx --env-file=.env.local scripts/__publish_production_pending_loader.ts
+
+      - name: Build isolated customer-path loader
+        if: inputs.action == 'build-customer-e2e'
+        shell: bash
+        working-directory: ${{ env.MAINTENANCE_WORKTREE }}/lua-aegis
+        env:
+          LOADER_CUSTOMER_E2E_BUILD: '1'
+          LUA_AEGIS_E2E_CONTRACT_ID: customer-e2e-lh2-20260802-a
+          E2E_LOADER_ORIGIN: http://192.168.1.9:3000
+        run: |
+          set -euo pipefail
+          node -e '
+            const { createHash } = require("node:crypto")
+            const { spawnSync } = require("node:child_process")
+            const contract = process.env.LUA_AEGIS_E2E_CONTRACT_ID
+            const secret = createHash("sha256")
+              .update("lua-aegis/customer-e2e/bootstrap-secret/v1\0")
+              .update(contract)
+              .digest("hex")
+            const result = spawnSync("npx", ["tsx", "--env-file=.env.local", "scripts/__build_loader_customer_e2e.ts"], {
+              env: { ...process.env, BOOTSTRAP_SECRET: secret },
+              stdio: "inherit",
+            })
+            process.exit(result.status ?? 1)
+          '
+
+      - name: Upload isolated customer-path loader
+        if: inputs.action == 'build-customer-e2e'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: customer-e2e-loader-${{ github.run_id }}
+          if-no-files-found: error
+          retention-days: 1
+          path: |
+            ${{ env.MAINTENANCE_WORKTREE }}/lua-aegis/core/loader/loader.obfuscated.luau
+            ${{ env.MAINTENANCE_WORKTREE }}/lua-aegis/artifacts/e2e_audit/runtime/customer_path_artifact_current.json
 
       - name: Stage or restore pending loader development config
         if: inputs.action == 'stage-loader' || inputs.action == 'restore-loader-dev'
