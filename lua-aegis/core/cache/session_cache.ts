@@ -118,3 +118,16 @@ export async function session_cache_invalidate(session_id: string): Promise<void
   try { await redis.del(__ROW_KEY(session_id)) } catch { /* swallow */ }
 
 }
+
+/**
+ * @description Invalidates a cached session and propagates Redis failures to security-critical callers.
+ * @param {string} session_id Exact session identity.
+ * @returns {Promise<void>}
+ */
+export async function session_cache_invalidate_strict(session_id: string): Promise<void> {
+
+  const redis = get_redis()
+  if (!redis) return
+  await redis.del(__ROW_KEY(session_id))
+
+}

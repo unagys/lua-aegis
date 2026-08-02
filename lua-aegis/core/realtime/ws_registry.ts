@@ -33,10 +33,11 @@ interface __live_socket {
 // - <100ms; a 60s window allows for one full ping cycle to be missed before treating the         - \\
 // - session as application-stale. matches the loader's __ws_silence_threshold so both sides agree. - \\
 const __APP_ALIVE_THRESHOLD_MS = 60_000
+const __revocation_hold_ms      = 6 * 60 * 1000
 
 declare global {
-  // eslint-disable-next-line no-var
   var __aegis_ws_sockets: Map<string, __live_socket> | undefined
+  var __aegis_ws_token_revocations: Map<string, number> | undefined
 }
 
 // - per-module-instance fingerprint. when register_socket and pump_session log DIFFERENT ids, - \\
@@ -53,11 +54,40 @@ function __sockets(): Map<string, __live_socket> {
   return globalThis.__aegis_ws_sockets
 }
 
+function __revocations(): Map<string, number> {
+
+  if (!globalThis.__aegis_ws_token_revocations) globalThis.__aegis_ws_token_revocations = new Map<string, number>()
+  return globalThis.__aegis_ws_token_revocations
+
+}
+
+function __mark_token_revocation(session_id: string): void {
+
+  __revocations().set(session_id, Date.now() + __revocation_hold_ms)
+
+}
+
+/**
+ * @description Returns whether one session is inside the in-process token-revocation barrier.
+ * @param {string} session_id Exact session identity.
+ * @returns {boolean}
+ */
+export function is_token_revocation_pending(session_id: string): boolean {
+
+  const revocations = __revocations()
+  const until       = revocations.get(session_id)
+  if (until == null) return false
+  if (until > Date.now()) return true
+  revocations.delete(session_id)
+  return false
+
+}
+
 /**
  * @description build the on-wire envelope: `{type,payload}` JSON → ak1-encrypted with the session's
  *   user_key. matches the loader's decrypt path.
  * @param {string} key
- * @param {'message' | 'kick'} type
+ * @param {'message' | 'kick' | 'ping' | 'ready'} type
  * @param {string} inner_payload
  * @returns {string}
  */
@@ -86,8 +116,14 @@ function __lease_payload(lease_until: number): string {
  * @param {WebSocket} ws
  * @param {string} key - session user_key used to ak1-encrypt outgoing frames
  * @param {string} ws_token - authenticated upgrade token, retained only as a SHA-256 digest
+ * @returns {boolean} True when the socket became the registered generation.
  */
-export function register_socket(session_id: string, ws: WebSocket, key: string, ws_token: string): void {
+export function register_socket(session_id: string, ws: WebSocket, key: string, ws_token: string): boolean {
+
+  if (is_token_revocation_pending(session_id)) {
+    try { ws.close(1013, 'session_revoking') } catch { /* drop */ }
+    return false
+  }
 
   const __map   = __sockets()
   const __prior = __map.get(session_id)
@@ -104,6 +140,7 @@ export function register_socket(session_id: string, ws: WebSocket, key: string, 
   const __ws_token_hash = createHash('sha256').update(ws_token, 'utf8').digest()
   __map.set(session_id, { ws, key, env_key: __env_key, ws_token_hash: __ws_token_hash, last_pong_at: Date.now() })
   console.log(`[ - WS_REGISTRY - ] register session=${session_id} (total live=${__map.size}) module=${__module_id}`)
+  return true
 
 }
 
@@ -312,49 +349,159 @@ function __kick_title(payload: string): string {
 
 }
 
-/**
- * @description push final shutdown notification + close the socket with a "kick" code.
- *   the loader's OnClose handler treats code 4001 as "shutdown by owner" and calls security.kick
- *   immediately — no need to wait for the next heartbeat 401.
- * @param {string} session_id
- * @param {string} fallback_payload - JSON string sent if no message was queued
- * @returns {Promise<boolean>} true when a live socket existed and was closed
- */
-export async function notify_shutdown(
+export type shutdown_notification_status = 'delivered' | 'missing' | 'send_failed' | 'stale'
+
+export interface shutdown_notification_result {
+  status       : shutdown_notification_status
+  token_cleared: boolean
+}
+
+type shutdown_delivery = {
+  status          : shutdown_notification_status
+  token_hash_hex  : string | null
+}
+
+function __shutdown_socket(
 
   session_id      : string,
-  fallback_payload: string,
-  reason          : string = 'owner_shutdown',
+  payload         : string,
+  reason          : string,
+  expected_socket?: WebSocket,
 
-): Promise<boolean> {
+): shutdown_delivery {
 
   const __map  = __sockets()
   const __live = __map.get(session_id)
-
-  // - L-1 fix: revoke ws_token regardless of whether a live socket exists. previously a kick that  - \\
-  // - missed the live socket (registry cleared / multi-process) left metadata.ws_token intact —    - \\
-  // - meaning a leaked token could reconnect after the kick. fire this BEFORE any early return so   - \\
-  // - every notify_shutdown invocation revokes the token. errors swallowed: never let the cleanup   - \\
-  // - block the actual kick.                                                                         - \\
-  void sessions_dal.session_clear_ws_token(session_id).catch(() => {})
-
+  if (expected_socket && (!__live || __live.ws !== expected_socket || __live.ws.readyState !== __live.ws.OPEN)) {
+    return { status: 'stale', token_hash_hex: null }
+  }
   if (!__live || __live.ws.readyState !== __live.ws.OPEN) {
-    console.log(`[ - WS_REGISTRY - ] kick miss session=${session_id} (live=${__map.size})`)
-    record_ws_event({ event: 'kick', reason, session_id, detail: __kick_title(fallback_payload) })
-    return false
+    return { status: 'missing', token_hash_hex: null }
   }
 
-  // - drain whatever the dashboard just enqueued; falls back to a default kick payload - \\
-  const __msgs   = await outbound.outbound_drain_for_session(session_id).catch(() => [] as string[])
-  const __chosen = __msgs[0] ?? fallback_payload
+  __mark_token_revocation(session_id)
+  const __token_hash_hex = __live.ws_token_hash?.toString('hex') ?? null
+  __live.ws_token_hash    = null
+  let __sent = false
+  try {
+    __live.ws.send(__seal(__live.key, __live.env_key, 'kick', payload))
+    __sent = true
+  } catch { /* drop */ }
+  try {
+    if (__sent) __live.ws.close(4001, 'session_terminated')
+    else        __live.ws.close(1013, 'terminal_delivery_retry')
+  } catch { /* drop */ }
+  if (__map.get(session_id)?.ws === __live.ws) __map.delete(session_id)
+  if (!__sent) return { status: 'send_failed', token_hash_hex: __token_hash_hex }
+
+  record_ws_event({ event: 'kick', reason, session_id, detail: __kick_title(payload) })
+  record_ws_msg({ direction: 'send', type: 'kick', message: payload, session_id })
+  return { status: 'delivered', token_hash_hex: __token_hash_hex }
+
+}
+
+/**
+ * @description Synchronously sends one terminal payload only to the exact current socket owner.
+ * @param {string} session_id Exact session identity.
+ * @param {string} payload Terminal payload selected by the authority layer.
+ * @param {string} reason Sanitized internal terminal reason.
+ * @param {WebSocket} [expected_socket] Exact callback owner when called from a socket generation.
+ * @returns {shutdown_notification_status} Local delivery result.
+ */
+export function shutdown_socket_if_current(
+
+  session_id      : string,
+  payload         : string,
+  reason          : string,
+  expected_socket?: WebSocket,
+
+): shutdown_notification_status {
+
+  return __shutdown_socket(session_id, payload, reason, expected_socket).status
+
+}
+
+/**
+ * @description Terminates one exact socket generation without touching a replacement generation.
+ * @param {string} session_id Exact session identity.
+ * @param {string} payload Authoritative terminal payload.
+ * @param {string} reason Sanitized internal terminal reason.
+ * @param {WebSocket} expected_socket Exact callback owner for generation-safe delivery.
+ * @returns {Promise<shutdown_notification_result>} Delivery and conditional token-cleanup result.
+ */
+export async function notify_generation_shutdown(
+
+  session_id     : string,
+  payload        : string,
+  reason         : string,
+  expected_socket: WebSocket,
+
+): Promise<shutdown_notification_result> {
+
+  const delivery = __shutdown_socket(session_id, payload, reason, expected_socket)
+  if (delivery.status === 'stale') return { status: 'stale', token_cleared: false }
+
+  let token_cleared = false
+  try {
+    token_cleared = delivery.token_hash_hex != null
+      && await sessions_dal.session_clear_ws_token(session_id, delivery.token_hash_hex)
+  } catch { /* retain false */ }
+  return { status: delivery.status, token_cleared }
+
+}
+
+/**
+ * @description Terminates the current session socket, revokes every token generation, and drains its queue.
+ * @param {string} session_id Exact session identity.
+ * @param {string} payload Authoritative terminal payload.
+ * @param {string} reason Sanitized internal terminal reason.
+ * @returns {Promise<shutdown_notification_result>} Delivery and unconditional token-cleanup result.
+ */
+export async function notify_session_shutdown(
+
+  session_id: string,
+  payload   : string,
+  reason    : string = 'owner_shutdown',
+
+): Promise<shutdown_notification_result> {
+
+  __mark_token_revocation(session_id)
+  const delivery = __shutdown_socket(session_id, payload, reason)
+  let token_cleared = false
+  try {
+    token_cleared = await sessions_dal.session_clear_ws_token(session_id)
+  } catch { /* retain false */ }
+
+  if (delivery.status === 'missing' || delivery.status === 'send_failed') {
+    console.log(`[ - WS_REGISTRY - ] kick miss session=${session_id} (live=${__sockets().size})`)
+    record_ws_event({ event: 'kick', reason, session_id, detail: __kick_title(payload) })
+    return { status: delivery.status, token_cleared }
+  }
+
+  // - The explicit terminal payload was already sent; drain older messages only after delivery. - \\
+  const __msgs = await outbound.outbound_drain_for_session(session_id).catch(() => [] as string[])
 
   console.log(`[ - WS_REGISTRY - ] kick session=${session_id} drained=${__msgs.length}`)
-  record_ws_event({ event: 'kick', reason, session_id, detail: __kick_title(__chosen) })
-  record_ws_msg({ direction: 'send', type: 'kick', message: __chosen, session_id })
-  try { __live.ws.send(__seal(__live.key, __live.env_key, 'kick', __chosen)) } catch { /* drop */ }
-  try { __live.ws.close(4001, 'session_terminated') }         catch { /* drop */ }
+  return { status: delivery.status, token_cleared }
 
-  __map.delete(session_id)
-  return true
+}
+
+/**
+ * @description Preserves the legacy boolean shutdown contract for existing session-wide callers.
+ * @param {string} session_id Exact session identity.
+ * @param {string} payload Authoritative terminal payload.
+ * @param {string} reason Sanitized internal terminal reason.
+ * @returns {Promise<boolean>} True when a live socket received the terminal frame.
+ */
+export async function notify_shutdown(
+
+  session_id: string,
+  payload   : string,
+  reason    : string = 'owner_shutdown',
+
+): Promise<boolean> {
+
+  const result = await notify_session_shutdown(session_id, payload, reason)
+  return result.status === 'delivered'
 
 }

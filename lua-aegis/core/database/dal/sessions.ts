@@ -2,6 +2,7 @@ import { get_supabase }              from '@core/database/supabase'
 import type { session_row }           from '@/models/db'
 import { session_cache_seed,
          session_cache_invalidate,
+         session_cache_invalidate_strict,
          session_cache_get,
          session_cache_refresh_ttl }    from '@core/cache/session_cache'
 import { __hb_pg_write_threshold_s }   from '@/lib/constants'
@@ -32,6 +33,90 @@ export interface session_create_input {
   metadata       ?: Record<string, unknown> | null
   expires_at      : number    // - unix seconds - \\
   protocol_version: 'v8' | 'v9'
+  auth_kind       : 'claimed' | 'ffa'
+}
+
+export interface active_session_target_snapshot {
+  session_ids: string[]
+  exact_count: number
+  overflow   : boolean
+}
+
+type active_session_target_row = {
+  session_id : string | null
+  exact_count: number | string
+}
+
+const __session_id_pattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
+function __safe_exact_count(value: unknown): number | null {
+
+  const parsed = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value
+  return typeof parsed === 'number' && Number.isSafeInteger(parsed) && parsed >= 0
+    ? parsed
+    : null
+
+}
+
+/**
+ * @description Converts a target RPC row set into a strict bounded exact-session snapshot.
+ * @param {unknown} rows Raw PostgREST RPC rows.
+ * @returns {active_session_target_snapshot} Validated snapshot.
+ */
+export function map_active_session_target_snapshot(rows: unknown): active_session_target_snapshot {
+
+  if (!Array.isArray(rows) || rows.length === 0 || rows.length > 1000) {
+    throw new Error('active-session target RPC returned an invalid row set')
+  }
+
+  for (const row of rows) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)
+        || Object.keys(row).length !== 2
+        || !Object.prototype.hasOwnProperty.call(row, 'session_id')
+        || !Object.prototype.hasOwnProperty.call(row, 'exact_count')) {
+      throw new Error('active-session target RPC returned an invalid row shape')
+    }
+  }
+
+  const typed_rows  = rows as active_session_target_row[]
+  const exact_count = __safe_exact_count(typed_rows[0]?.exact_count)
+  if (exact_count == null) {
+    throw new Error('active-session target RPC returned an invalid exact count')
+  }
+
+  if (exact_count === 0) {
+    if (typed_rows.length !== 1 || typed_rows[0].session_id !== null) {
+      throw new Error('active-session target RPC returned an invalid empty sentinel')
+    }
+    return { session_ids: [], exact_count: 0, overflow: false }
+  }
+
+  const session_ids: string[] = []
+  const seen                  = new Set<string>()
+  for (const row of typed_rows) {
+    const row_count = __safe_exact_count(row.exact_count)
+    if (row_count !== exact_count) {
+      throw new Error('active-session target RPC returned inconsistent exact counts')
+    }
+    if (row.session_id == null) {
+      throw new Error('active-session target RPC returned an unexpected empty sentinel')
+    }
+    if (!__session_id_pattern.test(row.session_id) || seen.has(row.session_id)) {
+      throw new Error('active-session target RPC returned an invalid session identity')
+    }
+    seen.add(row.session_id)
+    session_ids.push(row.session_id)
+  }
+
+  if (session_ids.length !== Math.min(exact_count, 1000)) {
+    throw new Error('active-session target RPC returned an incomplete snapshot')
+  }
+  return {
+    session_ids,
+    exact_count,
+    overflow: exact_count > session_ids.length,
+  }
+
 }
 
 /**
@@ -60,6 +145,7 @@ export async function session_create(input: session_create_input): Promise<sessi
       started         : false,
       executions      : 0,
       protocol_version: input.protocol_version,
+      auth_kind       : input.auth_kind,
     })
     .select()
     .single()
@@ -199,32 +285,19 @@ export async function session_set_metadata(
  *   closing the live socket. session_set_metadata above filters null values (to avoid clobbering on
  *   partial patches), so this dedicated path explicitly strips the key from the merged object.
  * @param {string} session_id
- * @returns {Promise<void>}
+ * @param {string} [expected_token_hash] Optional exact generation digest for conditional cleanup.
+ * @returns {Promise<boolean>} True when the requested token is absent after the operation.
  */
-export async function session_clear_ws_token(session_id: string): Promise<void> {
+export async function session_clear_ws_token(session_id: string, expected_token_hash?: string): Promise<boolean> {
 
-  const __sb = get_supabase()
-
-  const { data: __existing, error: __read_err } = await __sb.from('sessions')
-    .select('metadata')
-    .eq('session_id', session_id)
-    .maybeSingle()
-
-  if (__read_err) throw __read_err
-  if (!__existing) return
-
-  const __meta = (__existing.metadata as Record<string, unknown> | null) ?? {}
-  if (!('ws_token' in __meta)) return                          // - already absent, no write needed - \\
-
-  const __stripped: Record<string, unknown> = { ...__meta }
-  delete __stripped.ws_token
-
-  const { error: __write_err } = await __sb.from('sessions')
-    .update({ metadata: __stripped })
-    .eq('session_id', session_id)
-  if (__write_err) throw __write_err
-
-  await session_cache_invalidate(session_id)
+  const { data, error } = await get_supabase().rpc('session_clear_ws_token_atomic', {
+    p_session_id         : session_id,
+    p_expected_token_hash: expected_token_hash ?? null,
+  })
+  if (error) throw error
+  if (typeof data !== 'boolean') throw new Error('session token revocation RPC returned an invalid result')
+  await session_cache_invalidate_strict(session_id)
+  return data
 
 }
 
@@ -296,6 +369,96 @@ export async function session_refresh(
   // - and skips the PG round-trip.                                                                  - \\
   await session_cache_seed(row, extend_s)
   return row
+
+}
+
+/**
+ * @description Stamps one legacy v9 session with its locked rollout authority marker.
+ * @param {string} session_id Exact session identity.
+ * @param {string} project_id Expected tenant identity.
+ * @returns {Promise<'claimed' | 'ffa' | null>} Persisted marker or null when the row is ineligible.
+ */
+export async function session_stamp_auth_kind(
+
+  session_id: string,
+  project_id: string,
+
+): Promise<'claimed' | 'ffa' | null> {
+
+  const { data, error } = await get_supabase().rpc('v9_stamp_active_session_auth_kind', {
+    p_session_id         : session_id,
+    p_expected_project_id: project_id,
+  })
+  if (error) throw error
+  if (data === 'claimed' || data === 'ffa') {
+    await session_cache_invalidate(session_id)
+    return data
+  }
+  if (data == null) return null
+  throw new Error('active-session marker RPC returned an invalid authority kind')
+
+}
+
+/**
+ * @description Returns a bounded exact-session snapshot for one user inside one project.
+ * @param {string} user_id Exact claimed-user identity.
+ * @param {string} project_id Exact tenant identity.
+ * @returns {Promise<active_session_target_snapshot>} Validated target snapshot.
+ */
+export async function sessions_policy_targets_by_user(
+
+  user_id   : string,
+  project_id: string,
+
+): Promise<active_session_target_snapshot> {
+
+  const { data, error } = await get_supabase().rpc('v9_active_sessions_for_user', {
+    p_user_id   : user_id,
+    p_project_id: project_id,
+  })
+  if (error) throw error
+  return map_active_session_target_snapshot(data)
+
+}
+
+/**
+ * @description Returns a bounded exact-session snapshot for one script inside one project.
+ * @param {string} script_id Exact script identity.
+ * @param {string} project_id Exact tenant identity.
+ * @returns {Promise<active_session_target_snapshot>} Validated target snapshot.
+ */
+export async function sessions_policy_targets_by_script(
+
+  script_id : string,
+  project_id: string,
+
+): Promise<active_session_target_snapshot> {
+
+  const { data, error } = await get_supabase().rpc('v9_active_sessions_for_script', {
+    p_script_id : script_id,
+    p_project_id: project_id,
+  })
+  if (error) throw error
+  return map_active_session_target_snapshot(data)
+
+}
+
+/**
+ * @description Returns a bounded exact-session snapshot for every claimed v9 session in one project.
+ * @param {string} project_id Exact tenant identity.
+ * @returns {Promise<active_session_target_snapshot>} Validated target snapshot.
+ */
+export async function sessions_policy_targets_claimed_by_project(
+
+  project_id: string,
+
+): Promise<active_session_target_snapshot> {
+
+  const { data, error } = await get_supabase().rpc('v9_active_claimed_sessions_for_project', {
+    p_project_id: project_id,
+  })
+  if (error) throw error
+  return map_active_session_target_snapshot(data)
 
 }
 

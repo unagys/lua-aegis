@@ -30,4 +30,5 @@ export interface session_row {
   // - the cross-protocol downgrade (v9 envelope HMAC bypassed by activating via /v8/start). - \\
   // - legacy rows pre-migration 042 may be null; treat null as 'v8' (only path that existed). - \\
   protocol_version?: 'v8' | 'v9' | null
+  auth_kind?: 'claimed' | 'ffa' | null
 }

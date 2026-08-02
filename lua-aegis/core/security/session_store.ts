@@ -23,6 +23,7 @@ export interface whitelist_session {
   // - which auth protocol issued this session row. used by v8/v9 controllers to refuse cross- - \\
   // - protocol activation (closes the v9 → v8 downgrade that bypassed envelope HMAC).          - \\
   protocol_version?: 'v8' | 'v9' | null
+  auth_kind      ?: 'claimed' | 'ffa' | null
   // - raw metadata JSONB (executor, uid, region, ws_token, kick_at/key, roblox_username, etc).   - \\
   // - exposed so v9 controllers can read data-only fields like roblox_username on tamper sites    - \\
   // - without an extra round-trip to sessions_dal.session_get. optional on the create-input shape  - \\
@@ -55,6 +56,7 @@ function __row_to_session(row: session_row): whitelist_session {
     expires_at      : row.expires_at,
     started         : row.started,
     protocol_version: row.protocol_version ?? null,
+    auth_kind       : row.auth_kind ?? null,
     metadata        : __metadata,
   }
 
@@ -71,7 +73,7 @@ function __row_to_session(row: session_row): whitelist_session {
  */
 export async function session_create(
 
-  data           : Omit<whitelist_session, 'executions' | 'created_at' | 'started'>,
+  data           : Omit<whitelist_session, 'executions' | 'created_at' | 'started' | 'auth_kind'>,
   extra_metadata?: Record<string, unknown>,
 
 ): Promise<whitelist_session> {
@@ -80,6 +82,12 @@ export async function session_create(
   // - undefined so a partial patch can't clobber) instead of a second UPDATE — the row is brand new,  - \\
   // - so there is nothing to merge against and the read-modify-write is pure waste.                    - \\
   const __metadata: Record<string, unknown> = { key: data.key, key_label: data.key_label }
+  const __auth_kind = data.user_id != null
+    ? 'claimed'
+    : data.key_id == null && data.key_label === 'ffa'
+      ? 'ffa'
+      : null
+  if (!__auth_kind) throw new Error('session authority could not be derived from its authenticated path')
   if (extra_metadata) {
     for (const [k, v] of Object.entries(extra_metadata)) {
       if (v != null) __metadata[k] = v
@@ -99,6 +107,7 @@ export async function session_create(
     expires_at      : data.expires_at,
     metadata        : __metadata,
     protocol_version: data.protocol_version ?? 'v8',
+    auth_kind       : __auth_kind,
   })
 
   // - bust the proj-users list cache so dashboard's "Active Sessions" / "Active Instances" counts     - \\
@@ -112,6 +121,7 @@ export async function session_create(
     executions: 0,
     created_at: Math.floor(Date.now() / 1000),
     started   : false,
+    auth_kind : __auth_kind,
   }
 
 }
