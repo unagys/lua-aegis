@@ -30,6 +30,11 @@ const __HOST_APP      = __host_from(env.app_url)
 const __HOST_DOCS     = __host_from(env.docs_url)
 const __HOST_SDK      = __host_from(env.sdk_url)
 const __HOST_REDIRECT = __host_from(env.redirect_url)
+const __HOST_CUSTOMER_E2E = process.env.LOADER_CUSTOMER_E2E_RUNTIME === '1'
+  ? __host_from(process.env.E2E_LOADER_ORIGIN ?? '')
+  : ''
+
+type __subdomain = 'api' | 'ads' | 'loader' | 'docs' | 'sdk' | 'redirect' | 'auth' | 'e2e' | 'main' | 'unknown'
 
 // - regional auth-node hosts (from AUTH_NODES, e.g. sg1-auth.luaegis.net). these serve ONLY the     - \\
 // - loader's v9 auth surface — dashboard, marketing, /api/v3, login etc. all 404 here. derived from  - \\
@@ -116,9 +121,11 @@ const __is_main_path = (p: string): boolean =>
 
 // - is the request's Host one of the recognised subdomains? unknown hosts (e.g. preview deploys, - \\
 // - direct-IP probes) are passed through without filtering so we don't 404 on legitimate test traffic. - \\
-function __subdomain_for(host: string): 'api' | 'ads' | 'loader' | 'docs' | 'sdk' | 'redirect' | 'auth' | 'main' | 'unknown' {
+function __subdomain_for(host: string): __subdomain {
   const __h = host.toLowerCase().split(':')[0]
   const __strip = (s: string) => s.split(':')[0]
+  // - The isolated customer-path runtime uses one RFC1918 host for loader delivery and auth. - \\
+  if (__HOST_CUSTOMER_E2E && __h === __strip(__HOST_CUSTOMER_E2E)) return 'e2e'
   // - auth nodes checked first: a dedicated regional-auth host must never fall through to 'main'. - \\
   if (__AUTH_HOSTS.has(__h))            return 'auth'
   if (__h === __strip(__HOST_API))      return 'api'
@@ -483,7 +490,7 @@ function apply_cf_cache_headers(res: NextResponse, pathname: string): NextRespon
  * @param {'api' | 'ads' | 'loader' | 'main' | 'unknown'} sub
  * @returns {void}
  */
-function __apply_cors_headers(res: NextResponse, req: NextRequest, sub: 'api' | 'ads' | 'loader' | 'docs' | 'sdk' | 'redirect' | 'auth' | 'main' | 'unknown'): void {
+function __apply_cors_headers(res: NextResponse, req: NextRequest, sub: __subdomain): void {
 
   if (sub !== 'api') return
   const __origin = req.headers.get('origin') ?? ''
@@ -680,6 +687,7 @@ export async function middleware(req: NextRequest) {
     if (__sub === 'sdk'      && !__is_sdk_path(pathname))      return new NextResponse('Not Found', { status: 404 })
     if (__sub === 'redirect' && !__is_redirect_path(pathname)) return new NextResponse('Not Found', { status: 404 })
     if (__sub === 'auth'     && !__is_auth_path(pathname))     return new NextResponse('Not Found', { status: 404 })
+    if (__sub === 'e2e'      && !(__is_loader_path(pathname) || __is_auth_path(pathname))) return new NextResponse('Not Found', { status: 404 })
     if (__sub === 'main'     && !__is_main_path(pathname))     return new NextResponse('Not Found', { status: 404 })
 
     // - CORS preflight on the api subdomain. dashboard JS at luaegis.net does cross-origin fetch to - \\
