@@ -178,15 +178,17 @@ export function customer_e2e_origin(raw: string): string {
  * @param {string} production_origin - normal public loader origin
  * @param {string | undefined} enabled - isolated runtime flag
  * @param {string | undefined} raw_origin - requested isolated runtime origin
+ * @param {string | undefined} node_env - process environment used by the fail-closed production gate
  * @returns {string}
  */
 export function customer_e2e_runtime_origin(
   production_origin: string,
   enabled          : string | undefined,
   raw_origin       : string | undefined,
+  node_env         : string | undefined = process.env.NODE_ENV,
 ): string {
 
-  if (enabled !== '1') return production_origin
+  if (node_env === 'production' || enabled !== '1') return production_origin
   return customer_e2e_origin(raw_origin ?? '')
 
 }

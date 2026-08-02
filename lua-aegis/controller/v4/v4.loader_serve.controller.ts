@@ -90,7 +90,8 @@ export async function handle_loader_serve(
   const __country   = (req.headers.get('cf-ipcountry') ?? 'XX').toUpperCase()
   // - Keep isolated customer-path bootstraps on their local contract origin. Production auth nodes - \\
   // - carry another secret and cannot validate this build's signed bootstrap or SDK handoff.          - \\
-  const __isolated_runtime = process.env.LOADER_CUSTOMER_E2E_RUNTIME === '1'
+  const __isolated_runtime = process.env.NODE_ENV !== 'production'
+    && process.env.LOADER_CUSTOMER_E2E_RUNTIME === '1'
   const __nodes = __isolated_runtime
     ? { contract_id: '', live: [], unavailable: [] }
     : await inspect_auth_nodes(env.auth_nodes, env.auth_nodes_drained)
@@ -99,7 +100,9 @@ export async function handle_loader_serve(
 
   // - cache fast-path is safe only after the authoritative active-state check above. - \\
   const __now_ms = Date.now()
-  const __cached = __want_dev ? null : bootstrap_cache_get(script_id, __country, __node_key, __now_ms)
+  const __cached = (__want_dev || __isolated_runtime)
+    ? null
+    : bootstrap_cache_get(script_id, __country, __node_key, __now_ms)
   if (__cached) {
     return new NextResponse(__cached, {
       status : 200,
@@ -183,7 +186,9 @@ export async function handle_loader_serve(
     return new NextResponse('-- build_failed\n', { status: 500, headers: hdrs })
   }
 
-  bootstrap_cache_set(script_id, __country, __node_key, bootstrap_src, __now_ms)
+  if (!__isolated_runtime) {
+    bootstrap_cache_set(script_id, __country, __node_key, bootstrap_src, __now_ms)
+  }
 
   return new NextResponse(bootstrap_src, {
     status : 200,

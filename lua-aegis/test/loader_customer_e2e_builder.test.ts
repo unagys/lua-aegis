@@ -154,6 +154,17 @@ test('customer E2E runtime origin requires an explicit flag and validated local 
 
 })
 
+test('customer E2E runtime origin fails closed in production', () => {
+
+  const __production = 'https://loader.example.com'
+
+  assert.equal(
+    customer_e2e_runtime_origin(__production, '1', 'http://192.168.1.9:3000', 'production'),
+    __production,
+  )
+
+})
+
 test('customer E2E template patch uses the approved origin and secret derivatives', () => {
 
   const __secret = 'test-bootstrap-secret'

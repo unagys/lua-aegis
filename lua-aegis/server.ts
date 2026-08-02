@@ -157,7 +157,8 @@ const __e2e_ws_fault_block_ms      = Math.min(
   Math.max(25_000, Number.isFinite(__e2e_ws_fault_block_raw) ? __e2e_ws_fault_block_raw : 30_000),
 )
 const __e2e_ws_fault_drop_delay_ms = 150
-const __e2e_ws_fault_enabled       = process.env.LOADER_CUSTOMER_E2E_RUNTIME === '1'
+const __e2e_ws_fault_enabled       = process.env.NODE_ENV !== 'production'
+  && process.env.LOADER_CUSTOMER_E2E_RUNTIME === '1'
   && __e2e_ws_fault_mode === 'ready-drop-recover'
   && __e2e_ws_fault_uuid_re.test(__e2e_ws_fault_script_id)
   && __e2e_ws_fault_uuid_re.test(__e2e_ws_fault_user_id)

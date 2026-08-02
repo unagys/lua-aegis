@@ -30,7 +30,8 @@ const __HOST_APP      = __host_from(env.app_url)
 const __HOST_DOCS     = __host_from(env.docs_url)
 const __HOST_SDK      = __host_from(env.sdk_url)
 const __HOST_REDIRECT = __host_from(env.redirect_url)
-const __HOST_CUSTOMER_E2E = process.env.LOADER_CUSTOMER_E2E_RUNTIME === '1'
+const __HOST_CUSTOMER_E2E = process.env.NODE_ENV !== 'production'
+  && process.env.LOADER_CUSTOMER_E2E_RUNTIME === '1'
   ? __host_from(process.env.E2E_LOADER_ORIGIN ?? '')
   : ''
 

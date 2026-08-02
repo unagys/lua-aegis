@@ -28,11 +28,13 @@ test('customer E2E runtime excludes production auth nodes from SDK and bootstrap
   const __loader_source = readFileSync('controller/v4/v4.loader_serve.controller.ts', 'utf8')
 
   for (const __source of [__sync_source, __loader_source]) {
+    const __production_gate = __source.indexOf("process.env.NODE_ENV !== 'production'")
     const __runtime_gate = __source.indexOf("process.env.LOADER_CUSTOMER_E2E_RUNTIME === '1'")
     const __empty_nodes  = __source.indexOf('live: [], unavailable: []', __runtime_gate)
     const __inspection   = __source.indexOf('inspect_auth_nodes(', __runtime_gate)
 
-    assert.ok(__runtime_gate >= 0, 'isolated auth routing must require the explicit runtime flag')
+    assert.ok(__production_gate >= 0, 'isolated auth routing must reject production processes')
+    assert.ok(__runtime_gate > __production_gate, 'isolated auth routing must require the explicit runtime flag')
     assert.ok(__empty_nodes > __runtime_gate, 'isolated auth routing must emit no production nodes')
     assert.ok(__inspection > __empty_nodes, 'production node inspection must remain the non-E2E branch')
   }
@@ -54,5 +56,16 @@ test('customer E2E runtime serves and fingerprints the isolated obfuscated artif
     assert.ok(__runtime_gate > __production_gate, 'artifact selection must include the isolated runtime gate')
     assert.ok(__artifact_path >= 0, 'artifact selection must target the obfuscated loader')
   }
+
+})
+
+test('customer E2E bootstrap bypasses process cache across artifact rebuilds', () => {
+
+  const __loader_source = readFileSync('controller/v4/v4.loader_serve.controller.ts', 'utf8')
+  const __cache_read    = __loader_source.indexOf('(__want_dev || __isolated_runtime)')
+  const __cache_write   = __loader_source.indexOf('if (!__isolated_runtime)')
+
+  assert.ok(__cache_read >= 0, 'isolated bootstrap reads must bypass the process cache')
+  assert.ok(__cache_write > __cache_read, 'isolated bootstrap writes must bypass the process cache')
 
 })

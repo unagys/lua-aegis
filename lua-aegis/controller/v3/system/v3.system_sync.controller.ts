@@ -31,7 +31,8 @@ export async function handle_system_sync(req: NextRequest): Promise<NextResponse
   const __cf      = (__cf_ray.includes('-') ? __cf_ray.split('-').pop()! : __country).toUpperCase()
   // - Isolated customer-path runs must stay on their contract-bound local origin. A production  - \\
   // - regional node uses a different bootstrap secret, so advertising it would invalidate LH2. - \\
-  const __isolated_runtime = process.env.LOADER_CUSTOMER_E2E_RUNTIME === '1'
+  const __isolated_runtime = process.env.NODE_ENV !== 'production'
+    && process.env.LOADER_CUSTOMER_E2E_RUNTIME === '1'
   const __nodes = __isolated_runtime
     ? { live: [], unavailable: [] }
     : await inspect_auth_nodes(env.auth_nodes, env.auth_nodes_drained)
