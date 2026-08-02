@@ -1,13 +1,14 @@
-import { get_redis }   from '@core/cache/redis'
+import { createHash }             from 'node:crypto'
 import { statSync, readFileSync } from 'node:fs'
+import { get_redis }              from '@core/cache/redis'
 
 // - server-side cache for the rendered Lua loader sources served by /scripts/v4/req/*. replaces the   - \\
 // - old CF s-maxage=3600 strategy — moved off the edge because a 1h TTL made deploys feel laggy       - \\
 // - (users got the previous loader for up to an hour after `npm run build-loader`, and the            - \\
 // - OUTDATED_LOADER re-fetch path looped the same CF cache back at itself).                            - \\
 // -                                                                                                    - \\
-// - cache key embeds the file's mtimeMs: a build_loader.ts rewrite bumps the mtime → next request      - \\
-// - misses the old key → reads disk → seeds the new key. old entry expires on its own TTL. so a        - \\
+// - cache identity embeds the file's mtimeMs plus an optional render variant: a rebuild or runtime      - \\
+// - contract rotation misses the old key → reads disk → seeds the new key. old entries expire by TTL.  - \\
 // - deploy is effectively instant from the client's perspective and we never serve stale bytes.        - \\
 // - manual flush still available via `redis-cli DEL loader:src:*` when needed.                          - \\
 // -                                                                                                      - \\
@@ -30,8 +31,29 @@ export interface load_loader_src_timings {
 
 export interface load_loader_src_result {
   value   : string
-  mtime_ms: number    // - source file mtime — handler uses this as the ETag so CF can revalidate cheaply - \\
+  mtime_ms: number    // - source file mtime used as one component of the opaque identity                 - \\
+  identity: string    // - opaque cache/ETag identity bound to file version and render variant             - \\
   timings : load_loader_src_timings
+}
+
+/**
+ * @description derive an opaque cache identity from the source revision and every input that can
+ *   change rendered wire bytes. hashing keeps secrets and derived key material out of Redis keys.
+ * @param {string} prefix - source namespace
+ * @param {number} mtime_ms - source file modification time
+ * @param {string} variant - caller-owned render contract; empty for byte-static sources
+ * @returns {string} lowercase SHA-256 identity
+ */
+export function loader_src_cache_identity(prefix: string, mtime_ms: number, variant = ''): string {
+
+  return createHash('sha256')
+    .update(prefix)
+    .update('\0')
+    .update(String(mtime_ms))
+    .update('\0')
+    .update(variant)
+    .digest('hex')
+
 }
 
 /**
@@ -40,12 +62,14 @@ export interface load_loader_src_result {
  *   substitution), seeds Redis, returns the rendered text. when `render` is undefined the raw file
  *   bytes are cached as-is.
  *
- *   cache key shape: `loader:src:<prefix>:<mtime_ms>` — different files get different prefixes,
- *   different builds of the same file get different mtime suffixes.
+ *   cache key shape: `loader:src:<prefix>:<identity>` — the identity binds file mtime and an
+ *   optional render variant so runtime configuration changes cannot reuse stale rendered bytes.
  *
  * @param {object} opts
  * @param {string} opts.file_path - absolute path to the file on disk
  * @param {string} opts.prefix    - cache key prefix, e.g. `luaegisinit_prod` / `msg_module`
+ * @param {string} [opts.variant] - stable identity for non-file inputs consumed by render; the
+ *   value is hashed and never included directly in the Redis key
  * @param {(raw: string) => string} [opts.render] - optional transform applied AFTER reading from
  *   disk and BEFORE seeding the cache. used for placeholder substitution so the cached payload is
  *   the final wire bytes.
@@ -57,6 +81,7 @@ export interface load_loader_src_result {
 export async function load_loader_src(opts: {
   file_path: string
   prefix   : string
+  variant ?: string
   render  ?: (raw: string) => string
   ttl_s   ?: number
 }): Promise<load_loader_src_result> {
@@ -69,7 +94,8 @@ export async function load_loader_src(opts: {
   const __mtime_ms = statSync(opts.file_path).mtimeMs
   __timings.stat_ms = performance.now() - __t_stat
 
-  const __key      = `loader:src:${opts.prefix}:${__mtime_ms}`
+  const __identity = loader_src_cache_identity(opts.prefix, __mtime_ms, opts.variant)
+  const __key      = `loader:src:${opts.prefix}:${__identity}`
   const __ttl_s    = opts.ttl_s ?? __DEFAULT_TTL_S
 
   // - Redis GET; on any error / Redis down, fall through to disk read. cache MUST NOT block serving. - \\
@@ -81,7 +107,7 @@ export async function load_loader_src(opts: {
       __timings.redis_ms = performance.now() - __t_redis
       if (__cached !== null) {
         __timings.cache_hit = true
-        return { value: __cached, mtime_ms: __mtime_ms, timings: __timings }
+        return { value: __cached, mtime_ms: __mtime_ms, identity: __identity, timings: __timings }
       }
     } catch (e) {
       __timings.redis_ms = performance.now() - __t_redis
@@ -105,6 +131,6 @@ export async function load_loader_src(opts: {
     })
   }
 
-  return { value: __rendered, mtime_ms: __mtime_ms, timings: __timings }
+  return { value: __rendered, mtime_ms: __mtime_ms, identity: __identity, timings: __timings }
 
 }

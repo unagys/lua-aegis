@@ -2,12 +2,13 @@
 // - Roblox/WinInet UA check removed: game:HttpGet UA varies across executor versions/proxies                    - \\
 
 import { NextRequest, NextResponse } from 'next/server'
-import { createHmac }                from 'node:crypto'
+import { createHash, createHmac }    from 'node:crypto'
 import { join }                      from 'node:path'
 import { env, req_secret }           from '@/lib/env'
 import { load_loader_src }           from '@core/cache/loader_src_cache'
 
-// - no rate limit: cache lives in Redis (core/cache/loader_src_cache.ts) — keyed by file mtime so a   - \\
+// - no rate limit: cache lives in Redis (core/cache/loader_src_cache.ts) — keyed by source revision    - \\
+// - plus the render contract, so rebuilds and runtime secret/origin rotations invalidate immediately.  - \\
 // - build_loader.ts rewrite auto-invalidates without a CF purge round-trip. middleware sends `no-store` - \\
 // - so CF passes through; Redis absorbs the hot path. browsers get rewritten to /forbidden by middleware - \\
 // - before they reach this handler; executors + curl-style scrapers reach here. Redis cache hit ~1ms.    - \\
@@ -26,7 +27,33 @@ const __obfuscated_path = join(process.cwd(), 'core', 'loader', 'loader.obfuscat
 // - in-memory fallback for when statSync / readFileSync briefly fails (mid-deploy file swap). holds  - \\
 // - the LAST successfully rendered payload, so we keep serving valid bytes through transient disk     - \\
 // - errors. Redis cache covers the hot path; this is the defensive last line BEFORE 503.              - \\
-let __rendered_fallback: string | null = null
+let __rendered_fallback: { contract_id: string; identity: string; value: string } | null = null
+
+/**
+ * @description hash every runtime value consumed by development placeholder substitution. The
+ *   digest scopes Redis and fallback entries without exposing secret-derived material in cache keys.
+ * @param {boolean} is_prod - whether the route serves a pre-rendered production artifact
+ * @returns {string} stable render contract identity
+ */
+function __render_contract_id(is_prod: boolean): string {
+
+  if (is_prod) return 'production-artifact'
+
+  const __secret = req_secret('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
+  const __master = createHmac('sha256', __secret).update('bsdata-master-v1').digest('hex')
+  const __cipher = createHmac('sha256', __secret).update('bsdata-cipher-v1').digest('hex')
+
+  return createHash('sha256')
+    .update(env.app_url)
+    .update('\0')
+    .update(__master)
+    .update('\0')
+    .update(__cipher)
+    .update('\0')
+    .update('0')
+    .digest('hex')
+
+}
 
 /**
  * @description run the 3 placeholder substitutions on a raw loader source. throws on missing
@@ -83,8 +110,8 @@ function __substitute(raw: string, is_prod: boolean): string {
 }
 
 /**
- * @description GET /scripts/v4/req/luaegisinit.luau
- *   serves the shared luaegisinit loader. Redis-cached by file mtime, with an in-memory fallback for
+* @description GET /scripts/v4/req/luaegisinit.luau
+ *   serves the shared luaegisinit loader. Redis-cached by source and render identity, with a fallback for
  *   transient disk errors. UA check removed because game:HttpGet UA varies across executor versions.
  * @param {NextRequest} _req
  * @returns {NextResponse} 200 lua source | 500 | 503
@@ -98,32 +125,34 @@ const __EDGE_CDN_MAX_AGE_S  = 0
 export async function GET(req: NextRequest): Promise<NextResponse> {
 
   const __t_total = performance.now()
-  const __is_prod = process.env.NODE_ENV === 'production'
-  const __path    = __is_prod ? __obfuscated_path : __template_path
-  const __prefix  = __is_prod ? 'luaegisinit_prod' : 'luaegisinit_dev'
+  const __is_prod     = process.env.NODE_ENV === 'production'
+  const __path        = __is_prod ? __obfuscated_path : __template_path
+  const __prefix      = __is_prod ? 'luaegisinit_prod' : 'luaegisinit_dev'
+  const __contract_id = __render_contract_id(__is_prod)
 
   let __src     : string
   let __timing  : string
-  let __mtime_ms: number
+  let __identity: string
 
   try {
     const __r = await load_loader_src({
       file_path: __path,
       prefix   : __prefix,
+      variant  : __contract_id,
       render   : (raw) => __substitute(raw, __is_prod),
     })
     __src      = __r.value
-    __mtime_ms = __r.mtime_ms
-    __rendered_fallback = __src
+    __identity = __r.identity
+    __rendered_fallback = { contract_id: __contract_id, identity: __identity, value: __src }
     const __t  = __r.timings
     __timing   = `stat;dur=${__t.stat_ms.toFixed(2)}, cache;desc="hit=${__t.cache_hit}";dur=${__t.redis_ms.toFixed(2)}, disk;dur=${__t.disk_ms.toFixed(2)}, render;dur=${__t.render_ms.toFixed(2)}`
   } catch (e) {
     // - disk read / stat / substitute failed. fall back to the last good rendered payload.       - \\
     // - prod with no fallback → 503. dev with no fallback → 500. NEVER serve plain template in prod. - \\
-    if (__rendered_fallback !== null) {
+    if (__rendered_fallback?.contract_id === __contract_id) {
       console.log(`[ - LUAEGISINIT - ] WARN: source unreadable (${(e as Error).message}), serving in-memory fallback`)
-      __src      = __rendered_fallback
-      __mtime_ms = 0  // - fallback path has no fresh mtime; use 0 sentinel so ETag doesn't collide with a real build - \\
+      __src      = __rendered_fallback.value
+      __identity = __rendered_fallback.identity
       __timing   = `error;desc="${(e as Error).message.replace(/[",;]/g, ' ')}"`
     } else if (__is_prod) {
       console.log(`[ - LUAEGISINIT - ] FATAL: no payload available (${(e as Error).message}) — refusing to serve plain source`)
@@ -134,8 +163,8 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     }
   }
 
-  // - ETag = mtime in ms (file timestamp). build_loader.ts bumps mtime → new ETag → cache revalidates. - \\
-  const __etag = `"${__mtime_ms}"`
+  // - ETag binds the file revision and render contract, so a rebuild or secret/origin rotation revalidates. - \\
+  const __etag = `"${__identity}"`
 
   // - If-None-Match short-circuit. CF (or any cache) sends back the previous ETag on revalidate; if it - \\
   // - matches we skip the 254KB body and return 304. typical 304 = ~5-10ms vs ~100-400ms full transfer. - \\
