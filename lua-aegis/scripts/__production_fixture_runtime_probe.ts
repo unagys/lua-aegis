@@ -11,6 +11,8 @@ const __window_minutes   = 180
 const __uuid_pattern     = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const __safe_statuses    = new Set(['no_hwid', 'active', 'reset', 'banned', 'frozen'])
 const __safe_protocols   = new Set(['v8', 'v9'])
+const __safe_env_files   = new Set(['.env.production.local', '.env.production', '.env.local', '.env'])
+const __build_env_order  = ['.env.local', '.env.production.local', '.env.production', '.env'] as const
 
 interface fixture_runtime_state {
   script_id?: unknown
@@ -50,6 +52,14 @@ interface fixture_runtime_probe_input {
   auth_failure_count   : number
   script               : fixture_script_probe | null
   user                 : fixture_user_probe | null
+  loader_env_alignment : loader_env_alignment
+}
+
+interface loader_env_alignment {
+  runtime_source        : string | null
+  build_loader_source   : string | null
+  secret_values_match   : boolean | null
+  multiple_secret_values: boolean
 }
 
 interface fixture_runtime_summary {
@@ -78,6 +88,7 @@ interface fixture_runtime_summary {
     status             : string | null
     fingerprint_bound  : boolean
   } | null
+  loader_env_alignment  : loader_env_alignment
 }
 
 function finite_nonnegative_integer(value: unknown): number {
@@ -92,6 +103,63 @@ function safe_timestamp_ms(value: unknown): number | null {
   if (typeof value !== 'string') return null
   const __timestamp = Date.parse(value)
   return Number.isFinite(__timestamp) ? __timestamp : null
+
+}
+
+async function read_bootstrap_secret(file_path: string): Promise<string | null> {
+
+  let __raw: string
+  try {
+    __raw = await readFile(file_path, 'utf8')
+  } catch {
+    return null
+  }
+
+  for (const __line of __raw.split(/\r?\n/)) {
+    const __match = __line.match(/^\s*BOOTSTRAP_SECRET\s*=\s*(.*)\s*$/)
+    if (!__match) continue
+    let __value = __match[1]
+    if (
+      (__value.startsWith('"') && __value.endsWith('"'))
+      || (__value.startsWith("'") && __value.endsWith("'"))
+    ) {
+      __value = __value.slice(1, -1)
+    }
+    return __value.length > 0 ? __value : null
+  }
+  return null
+
+}
+
+async function inspect_loader_env_alignment(): Promise<loader_env_alignment> {
+
+  const __vps_app_dir    = process.env.PRODUCTION_MCP_FIXTURE_VPS_APP_DIR
+  const __runtime_source = process.env.PRODUCTION_MCP_FIXTURE_VPS_ENV_SOURCE
+  if (__vps_app_dir !== '/srv/lua-aegis/lua-aegis') {
+    throw new Error('production fixture VPS application path is invalid')
+  }
+  if (typeof __runtime_source !== 'string' || !__safe_env_files.has(__runtime_source)) {
+    throw new Error('production fixture VPS environment source is invalid')
+  }
+
+  const __values = new Map<string, string>()
+  for (const __file_name of __safe_env_files) {
+    const __value = await read_bootstrap_secret(join(__vps_app_dir, __file_name))
+    if (__value !== null) __values.set(__file_name, __value)
+  }
+
+  const __build_loader_source = __build_env_order.find(__file_name => __values.has(__file_name)) ?? null
+  const __build_secret        = __build_loader_source ? __values.get(__build_loader_source) ?? null : null
+  const __runtime_secret      = process.env.BOOTSTRAP_SECRET ?? null
+
+  return {
+    runtime_source        : __runtime_source,
+    build_loader_source   : __build_loader_source,
+    secret_values_match   : __build_secret !== null && __runtime_secret !== null
+      ? __build_secret === __runtime_secret
+      : null,
+    multiple_secret_values: new Set(__values.values()).size > 1,
+  }
 
 }
 
@@ -138,13 +206,27 @@ export function build_production_fixture_runtime_summary(
       obf_weave          : input.script.obf_weave === true,
       weave_local_uw     : input.script.weave_local_uw === true,
       versioned_artifact : typeof input.script.obfuscated_file_path === 'string'
-        && input.script.obfuscated_file_path.includes('/builds/'),
+        && /\.[0-9a-f]{24}\.lua$/i.test(input.script.obfuscated_file_path),
       injection_bound    : typeof input.script.injection_id === 'string' && input.script.injection_id.length > 0,
     } : null,
     user                 : input.user ? {
       status            : typeof __status === 'string' && __safe_statuses.has(__status) ? __status : null,
       fingerprint_bound : typeof input.user.fingerprint === 'string' && input.user.fingerprint.length > 0,
     } : null,
+    loader_env_alignment : {
+      runtime_source        : typeof input.loader_env_alignment.runtime_source === 'string'
+        && __safe_env_files.has(input.loader_env_alignment.runtime_source)
+        ? input.loader_env_alignment.runtime_source
+        : null,
+      build_loader_source   : typeof input.loader_env_alignment.build_loader_source === 'string'
+        && __safe_env_files.has(input.loader_env_alignment.build_loader_source)
+        ? input.loader_env_alignment.build_loader_source
+        : null,
+      secret_values_match   : typeof input.loader_env_alignment.secret_values_match === 'boolean'
+        ? input.loader_env_alignment.secret_values_match
+        : null,
+      multiple_secret_values: input.loader_env_alignment.multiple_secret_values === true,
+    },
   }
 
 }
@@ -251,6 +333,7 @@ async function main(): Promise<void> {
     auth_failure_count   : __auth_failures.count ?? 0,
     script               : (__script.data as fixture_script_probe | null) ?? null,
     user                 : (__user.data as fixture_user_probe | null) ?? null,
+    loader_env_alignment : await inspect_loader_env_alignment(),
   })
   console.log(`[ - PRODUCTION_MCP_FIXTURE - ] runtime ${JSON.stringify(__summary)}`)
 

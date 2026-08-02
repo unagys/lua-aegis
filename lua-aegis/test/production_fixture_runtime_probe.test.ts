@@ -10,7 +10,7 @@ const __workflow = readFileSync(resolve('../.github/workflows/luraph_customer_e2
 test('production runtime probe emits only bounded stage evidence', () => {
 
   const __now_ms       = Date.parse('2026-08-02T15:00:00.000Z')
-  const __path_secret  = 'fixture/path/builds/secret-object.lua'
+  const __path_secret  = 'fixture/path/script.1234567890abcdef12345678.lua'
   const __build_secret = 'secret-build-tag'
   const __fingerprint  = 'secret-fingerprint'
   const __summary = build_production_fixture_runtime_summary({
@@ -40,6 +40,12 @@ test('production runtime probe emits only bounded stage evidence', () => {
       status     : 'active',
       fingerprint: __fingerprint,
     },
+    loader_env_alignment: {
+      runtime_source        : '.env.production.local',
+      build_loader_source   : '.env.local',
+      secret_values_match   : false,
+      multiple_secret_values: true,
+    },
   })
   const __serialized = JSON.stringify(__summary)
 
@@ -60,6 +66,12 @@ test('production runtime probe emits only bounded stage evidence', () => {
     injection_bound    : true,
   })
   assert.deepEqual(__summary.user, { status: 'active', fingerprint_bound: true })
+  assert.deepEqual(__summary.loader_env_alignment, {
+    runtime_source        : '.env.production.local',
+    build_loader_source   : '.env.local',
+    secret_values_match   : false,
+    multiple_secret_values: true,
+  })
   assert.equal(__serialized.includes(__path_secret), false)
   assert.equal(__serialized.includes(__build_secret), false)
   assert.equal(__serialized.includes(__fingerprint), false)
@@ -70,6 +82,8 @@ test('production runtime probe emits only bounded stage evidence', () => {
 test('production runtime probe is private, explicit, and read-only', () => {
 
   assert.match(__source, /PRODUCTION_MCP_FIXTURE_RUNTIME_PROBE/)
+  assert.match(__source, /PRODUCTION_MCP_FIXTURE_VPS_APP_DIR/)
+  assert.match(__source, /PRODUCTION_MCP_FIXTURE_VPS_ENV_SOURCE/)
   assert.match(__source, /__state_file\.mode & 0o077/)
   assert.match(__source, /\.select\('session_id', \{ count: 'exact', head: true \}\)/)
   assert.match(__source, /\.select\('started,executions,expires_at,created_at,protocol_version,bound_executor'\)/)
@@ -81,5 +95,6 @@ test('production runtime probe is private, explicit, and read-only', () => {
   assert.match(__workflow, /if: inputs\.action != 'diagnose'/)
   assert.match(__workflow, /if: inputs\.action == 'diagnose'/)
   assert.match(__workflow, /PRODUCTION_MCP_FIXTURE_RUNTIME_PROBE: '1'/)
+  assert.match(__workflow, /PRODUCTION_MCP_FIXTURE_VPS_APP_DIR: \/srv\/lua-aegis\/lua-aegis/)
 
 })

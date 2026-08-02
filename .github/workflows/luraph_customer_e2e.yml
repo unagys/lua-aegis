@@ -27,6 +27,7 @@ jobs:
     timeout-minutes: 30
     env:
       MAINTENANCE_WORKTREE: /srv/lua-aegis/worktrees/fixture-${{ github.run_id }}-${{ github.run_attempt }}
+      PRODUCTION_MCP_FIXTURE_VPS_APP_DIR: /srv/lua-aegis/lua-aegis
 
     steps:
       - name: Prepare isolated maintenance worktree
@@ -66,6 +67,7 @@ jobs:
           state_target="$state_dir/real_roblox_mcp_fixture_current.json"
           umask 077
           cp "$env_source" "$env_target"
+          echo "PRODUCTION_MCP_FIXTURE_VPS_ENV_SOURCE=$(basename "$env_source")" >> "$GITHUB_ENV"
           mkdir -p "$state_dir"
           printf '%s' "$FIXTURE_STATE_B64" | base64 --decode > "$state_target"
           chmod 600 "$env_target" "$state_target"
