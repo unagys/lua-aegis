@@ -525,6 +525,7 @@ lua_aegis.stdlib = {
 
     type         = type,
     tostring     = tostring,
+    tonumber     = tonumber,
     pcall        = pcall,
     rawequal     = rawequal,
     rawget       = rawget,
@@ -2844,6 +2845,7 @@ lua_aegis.security.anti_tamper = function(__fast, __light)
     -- - block was removed — rawequal below is strictly stronger: X==snapshot → it IS the real fn.)    - \
     if not stdlib.rawequal(stdlib.type,       type)       then return false, 'swap:type'       end
     if not stdlib.rawequal(stdlib.tostring,   tostring)   then return false, 'swap:tostring'   end
+    if not stdlib.rawequal(stdlib.tonumber,   tonumber)   then return false, 'swap:tonumber'   end
     if not stdlib.rawequal(stdlib.pcall,      pcall)      then return false, 'swap:pcall'      end
     if not stdlib.rawequal(stdlib.error,      error)      then return false, 'swap:error'      end
     if not stdlib.rawequal(stdlib.pairs,      pairs)      then return false, 'swap:pairs'      end
@@ -5846,6 +5848,7 @@ lua_aegis.bootstrapper.steps = {
                     end
                 end
             end
+            __ts('advisory_scan')
         end
 
         -- - step 3.5: decrypt the CDN blob with the key from /start. The frame snapshot now covers - \\
@@ -5961,10 +5964,12 @@ lua_aegis.bootstrapper.steps = {
             -- - compiler check and AK1 decode are synchronous, so only a yielding compile advances it. - \\
             local __frame_t0 = (stdlib.type(__sealed_frame_snapshot) == 'function')
                 and __sealed_frame_snapshot() or nil
+            __emit_test('info', 'execute', 'compiler precheck started')
             local __compiler_ok, __compiler_reason = __compiler_ready()
             if not __compiler_ok then
                 return nil, nil, __frame_t0, nil, 'compiler', __compiler_reason
             end
+            __emit_test('info', 'execute', 'compiler precheck passed')
 
             local __source = lua_aegis.ak1.decrypt_b64(__blob, __key)
             if not __source then
@@ -5979,7 +5984,9 @@ lua_aegis.bootstrapper.steps = {
             end
             local __fn, __fn_error = stdlib.loadstring(__source)
             __source = nil
-            return __fn, __fn_error, __frame_t0, __source_length, 'compiled', nil
+            __emit_test('info', 'execute', 'compiler postcheck passed')
+            local __state = stdlib.type(__fn) == 'function' and 'compiled' or 'compile'
+            return __fn, __fn_error, __frame_t0, __source_length, __state, nil
 
         end
 
@@ -5991,12 +5998,14 @@ lua_aegis.bootstrapper.steps = {
             return false
         end
 
-        -- - STALE-CACHE FALLBACK: a cached blob that won't decrypt = the build rotated (cdn_key       - \\
-        -- - changed) or the file is corrupt. drop it, refetch /pl once, retry. format-1 + cache only;  - \\
+        -- - STALE-CACHE FALLBACK: a cached blob that will not decrypt or compile means the build       - \\
+        -- - rotated (cdn_key changed) or the file is corrupt. drop it, refetch /pl once, retry.         - \\
         -- - reblob has no cache path. __decrypt_key here is ctx.cdn_key (set above for the non-reblob   - \\
         -- - branch), so the retry decrypts with the fresh session key.                                 - \\
-        if __compile_state == 'decrypt' and ctx.cdn_from_cache and (not ctx.reblob) then
-            lua_aegis.dev.log('cdn', 'blob cache STALE (decrypt failed) — refetching /pl')
+        if (__compile_state == 'decrypt' or __compile_state == 'compile')
+            and ctx.cdn_from_cache and (not ctx.reblob) then
+            lua_aegis.dev.log('cdn', 'blob cache STALE (' .. __compile_state .. ' failed) — refetching /pl')
+            __emit_test('warn', 'cdn', 'stale cached blob rejected during ' .. __compile_state .. ' · refetching')
             lua_aegis.blob_cache.drop(ctx.config.script_uuid)
             local __fresh_blob = lua_aegis.http.get_raw(ctx.cdn_url, ctx.cdn_headers)
             if stdlib.type(__fresh_blob) == 'string' and #__fresh_blob >= 34 then
@@ -6013,8 +6022,9 @@ lua_aegis.bootstrapper.steps = {
         end
 
         if __compile_state ~= 'compiled' then
-            lua_aegis.dev.log('cdn', 'FATAL: cdn decrypt failed')
-            __emit_test('error', 'decrypt', 'cdn decrypt failed')
+            local __failed_stage = __compile_state == 'compile' and 'compile' or 'decrypt'
+            lua_aegis.dev.log('cdn', 'FATAL: cdn ' .. __failed_stage .. ' failed')
+            __emit_test('error', __failed_stage, 'cdn ' .. __failed_stage .. ' failed')
             __sealed_kick_by_key('script_load_failed')
             return false
         end
@@ -6038,9 +6048,14 @@ lua_aegis.bootstrapper.steps = {
                 return false
             end
         end
+        __emit_test('info', 'execute', 'frame-gap check passed')
 
         if stdlib.type(__script_function) ~= 'function' then
             lua_aegis.dev.log('exec', 'FATAL loadstring: ' .. stdlib.tostring(__script_function_error))
+            __emit_test('error', 'compile', 'script compile failed: ' .. stdlib.tostring(__script_function_error))
+            if lua_aegis.config.loader_version == 0 then
+                stdlib.pcall(warn, '[ Lua Aegis ] script compile failed: ' .. stdlib.tostring(__script_function_error))
+            end
             -- - loadstring failed → COMPILE error, not exec. surface as "Load Failed" not "Execution Failed". - \
             __sealed_kick_by_key('script_load_failed')
             return false
@@ -6054,12 +6069,18 @@ lua_aegis.bootstrapper.steps = {
             local __env_ok = false
             if stdlib.type(setfenv) == 'function' and stdlib.type(getfenv) == 'function' and stdlib.type(setmetatable) == 'function' then
                 __env_ok = stdlib.pcall(function()
+                    __emit_test('info', 'execute', 'script environment lookup started')
                     local __real = getfenv(__script_function)
+                    __emit_test('info', 'execute', 'script environment lookup passed')
                     -- - real env must be a table or the __index fallthrough breaks ALL global reads in - \\
                     -- - the wrapped script (instant wrapper kick). bail to the global fallback instead.  - \\
                     if stdlib.type(__real) ~= 'table' then error('no_env', 0) end
+                    __emit_test('info', 'execute', 'macro metatable install started')
                     setmetatable(ctx.macros, { __index = __real, __newindex = __real })
+                    __emit_test('info', 'execute', 'macro metatable install passed')
+                    __emit_test('info', 'execute', 'script environment bind started')
                     setfenv(__script_function, ctx.macros)
+                    __emit_test('info', 'execute', 'script environment bind passed')
                 end)
             end
             if not __env_ok then
@@ -6068,6 +6089,7 @@ lua_aegis.bootstrapper.steps = {
                 for __k, __v in next, ctx.macros do __g[__k] = __v end
             end
         end
+        __emit_test('info', 'execute', 'macro environment installed')
 
         -- - newcclosure-wrap the loaded user script: kills getproto/getconstants/getupvalues on it. - \\
         -- - skipped without newcclosure; zero behavioral change (same args + return path).            - \\
@@ -6077,9 +6099,11 @@ lua_aegis.bootstrapper.steps = {
                 __script_function = __wrapped
             end
         end
+        __emit_test('info', 'execute', 'script closure protected')
         -- - setstackhidden the user chunk (FP-safe in-place): hides its frame from callstack loggers.   - \\
         -- - does NOT affect error surfacing — errors propagate naturally via the task.spawn handoff below. - \\
         if stdlib.type(__sealed_setstackhidden) == 'function' then stdlib.pcall(__sealed_setstackhidden, __script_function, true) end
+        __emit_test('info', 'execute', 'script stack protection applied')
 
         __emit_test('info', 'execute', 'script compiled (' .. lua_aegis.stdlib.tostring(__script_source_length) .. ' bytes) · executing')
 
@@ -7388,18 +7412,38 @@ end -- - close sealed-locals wrap around run() - \
 do
     
     local __sealed_run = lua_aegis.bootstrapper.run
-    -- !!! pcall side-channel: a honest pcall runs run() → __init_ok=true → loop exits; a lying pcall !!! \\
-    -- !!! hook (returns success without invoking) leaves __init_ok false → busy-loop hangs forever.   !!! \\
-    -- !!! dev_mode bypasses for DX; reads the sealed __sealed_dev_mode upvalue.                        !!! \\
+    -- !!! pcall side-channel: a lying pcall returns without invoking the closure, so __run_called  !!! \\
+    -- !!! remains false. An honest runtime error must not share that infinite-wait path: it gets a  !!! \\
+    -- !!! generic loader failure, while a local development loader emits the diagnostic first.     !!! \\
     if __sealed_dev_mode then
         __sealed_run()
     else
-        local __init_ok = false
-        lua_aegis.stdlib.pcall(function()
+        local __run_called = false
+        local __run_finished = false
+        local function __invoke_run()
+            __run_called = true
             __sealed_run()
-            __init_ok = true
-        end)
-        while not __init_ok do task.wait() end
+            __run_finished = true
+        end
+        local __run_ok, __run_error
+        if lua_aegis.config.loader_version == 0
+            and type(xpcall) == 'function'
+            and type(debug) == 'table'
+            and type(debug.traceback) == 'function' then
+            __run_ok, __run_error = xpcall(__invoke_run, debug.traceback)
+        else
+            __run_ok, __run_error = lua_aegis.stdlib.pcall(__invoke_run)
+        end
+        if not __run_called then
+            while true do task.wait() end
+        elseif not __run_finished and __run_ok then
+            while true do task.wait() end
+        elseif not __run_finished then
+            if lua_aegis.config.loader_version == 0 then
+                pcall(warn, '[ Lua Aegis ] initialization failed: ' .. tostring(__run_error))
+            end
+            lua_aegis.security.kick_by_key('client_error')
+        end
     end
 
 end

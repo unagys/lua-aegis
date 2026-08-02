@@ -108,3 +108,47 @@ test('rejoin continuation resolves executor aliases in compatibility order', () 
   assert.ok(__syn > __unc)
 
 })
+
+test('loader snapshots numeric parsing before accepting authenticated leases', () => {
+
+  assert.match(__source, /tonumber\s+= tonumber,/)
+  assert.match(
+    __source,
+    /rawequal\(stdlib\.tonumber,\s+tonumber\)\s+then return false, 'swap:tonumber'/,
+  )
+  assert.match(__source, /ctx\.lease_until_s = stdlib\.tonumber\(start_response\.__lease_until\)/)
+
+})
+
+test('loader refetches a cached blob when decrypted source does not compile', () => {
+
+  const __state      = __source.indexOf("and 'compiled' or 'compile'")
+  const __stale_gate = __source.indexOf("__compile_state == 'decrypt' or __compile_state == 'compile'", __state)
+  const __drop       = __source.indexOf('lua_aegis.blob_cache.drop(ctx.config.script_uuid)', __stale_gate)
+  const __refetch    = __source.indexOf('lua_aegis.http.get_raw(ctx.cdn_url, ctx.cdn_headers)', __drop)
+
+  assert.ok(__state >= 0, 'loadstring failures must have a distinct compile state')
+  assert.ok(__stale_gate > __state, 'compile failures from cache must enter stale recovery')
+  assert.ok(__drop > __stale_gate, 'stale ciphertext must be removed before recovery')
+  assert.ok(__refetch > __drop, 'the loader must refetch the protected payload after eviction')
+
+})
+
+test('loader does not turn an honest initialization error into an infinite wait', () => {
+
+  const __entry       = __source.indexOf('local __run_called = false')
+  const __called      = __source.indexOf('__run_called = true', __entry)
+  const __run         = __source.indexOf('__sealed_run()', __called)
+  const __finished    = __source.indexOf('__run_finished = true', __run)
+  const __lying_guard = __source.indexOf('if not __run_called then', __run)
+  const __runtime     = __source.indexOf('elseif not __run_finished then', __lying_guard)
+  const __kick        = __source.indexOf("lua_aegis.security.kick_by_key('client_error')", __runtime)
+
+  assert.ok(__entry >= 0)
+  assert.ok(__called > __entry && __called < __run)
+  assert.ok(__finished > __run)
+  assert.ok(__lying_guard > __run)
+  assert.ok(__runtime > __lying_guard)
+  assert.ok(__kick > __runtime, 'honest runtime errors must take the normal loader failure path')
+
+})
