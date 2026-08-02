@@ -1,0 +1,146 @@
+name: production-fixture-maintenance
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Fixed production fixture maintenance action
+        required: true
+        default: probe
+        type: choice
+        options:
+          - probe
+          - refresh
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-fixture-maintenance
+  cancel-in-progress: false
+
+jobs:
+  maintain:
+    if: github.actor == 'bimoraa' && github.ref_name == 'codex/brainstromming'
+    runs-on: [self-hosted, lua-aegis-vps]
+    timeout-minutes: 30
+    env:
+      MAINTENANCE_WORKTREE: /srv/lua-aegis/worktrees/fixture-${{ github.run_id }}-${{ github.run_attempt }}
+
+    steps:
+      - name: Prepare isolated maintenance worktree
+        shell: bash
+        env:
+          FIXTURE_STATE_B64: ${{ secrets.PRODUCTION_MCP_FIXTURE_STATE_B64 }}
+        run: |
+          set -euo pipefail
+          case "$MAINTENANCE_WORKTREE" in
+            /srv/lua-aegis/worktrees/fixture-*) ;;
+            *) echo "Unsafe maintenance worktree path"; exit 1 ;;
+          esac
+          if [ -z "$FIXTURE_STATE_B64" ]; then
+            echo "The encrypted production fixture state is unavailable"
+            exit 1
+          fi
+
+          git check-ref-format --branch "$GITHUB_REF_NAME" >/dev/null
+          git -C /srv/lua-aegis fetch origin "${GITHUB_REF_NAME}:refs/remotes/origin/${GITHUB_REF_NAME}"
+          mkdir -p /srv/lua-aegis/worktrees
+          git -C /srv/lua-aegis worktree add --detach "$MAINTENANCE_WORKTREE" "origin/${GITHUB_REF_NAME}"
+
+          env_source=""
+          for candidate in .env.production.local .env.production .env.local .env; do
+            if [ -f "/srv/lua-aegis/lua-aegis/${candidate}" ]; then
+              env_source="/srv/lua-aegis/lua-aegis/${candidate}"
+              break
+            fi
+          done
+          if [ -z "$env_source" ]; then
+            echo "No VPS environment file is available"
+            exit 1
+          fi
+
+          env_target="$MAINTENANCE_WORKTREE/lua-aegis/.env.local"
+          state_dir="$MAINTENANCE_WORKTREE/lua-aegis/artifacts/e2e_audit/runtime"
+          state_target="$state_dir/real_roblox_mcp_fixture_current.json"
+          umask 077
+          cp "$env_source" "$env_target"
+          mkdir -p "$state_dir"
+          printf '%s' "$FIXTURE_STATE_B64" | base64 --decode > "$state_target"
+          chmod 600 "$env_target" "$state_target"
+          ln -s /srv/lua-aegis/lua-aegis/node_modules "$MAINTENANCE_WORKTREE/lua-aegis/node_modules"
+
+          for required_name in \
+            SUPABASE_SERVICE_ROLE_KEY R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_ENDPOINT R2_BUCKET \
+            LURAPH_API_KEY BOOTSTRAP_SECRET REDIS_URL REGIONAL_AUTH; do
+            if ! grep -q "^${required_name}=" "$env_target"; then
+              echo "Required VPS environment value is missing: ${required_name}"
+              exit 1
+            fi
+          done
+
+      - name: Verify production cache subscriber
+        shell: bash
+        working-directory: ${{ env.MAINTENANCE_WORKTREE }}/lua-aegis
+        env:
+          PRODUCTION_MCP_FIXTURE_CACHE_PROBE: '1'
+        run: |
+          set -euo pipefail
+          npx tsx --env-file=.env.local scripts/__production_fixture_cache_probe.ts
+
+      - name: Create persistent database backup
+        if: inputs.action == 'refresh'
+        id: backup
+        shell: bash
+        working-directory: ${{ env.MAINTENANCE_WORKTREE }}/lua-aegis
+        run: |
+          set -euo pipefail
+          node --env-file=.env.local scripts/db_backup.mjs
+          snapshot="$(find "$MAINTENANCE_WORKTREE/backups" -mindepth 1 -maxdepth 1 -type d -name 'snapshot_*' -print | sort | tail -n 1)"
+          if [ -z "$snapshot" ] || [ ! -f "$snapshot/manifest.json" ]; then
+            echo "Verified backup snapshot was not produced"
+            exit 1
+          fi
+
+          mkdir -p /srv/lua-aegis/backups
+          chmod 700 /srv/lua-aegis/backups
+          destination="/srv/lua-aegis/backups/$(basename "$snapshot")"
+          case "$destination" in
+            /srv/lua-aegis/backups/snapshot_*) ;;
+            *) echo "Unsafe backup destination"; exit 1 ;;
+          esac
+          if [ -e "$destination" ]; then
+            echo "Backup destination already exists"
+            exit 1
+          fi
+          mv "$snapshot" "$destination"
+          chmod -R go-rwx "$destination"
+          echo "PRODUCTION_MCP_FIXTURE_BACKUP_PATH=$destination" >> "$GITHUB_ENV"
+          echo "Persistent database backup verified"
+
+      - name: Refresh the dedicated fixture
+        if: inputs.action == 'refresh'
+        shell: bash
+        working-directory: ${{ env.MAINTENANCE_WORKTREE }}/lua-aegis
+        env:
+          PRODUCTION_MCP_FIXTURE_REFRESH: '1'
+          E2E_DB_BACKUP_CONFIRMED: '1'
+        run: |
+          set -euo pipefail
+          npx tsx --env-file=.env.local scripts/__refresh_production_roblox_mcp_fixture.ts
+
+      - name: Remove isolated maintenance worktree
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${MAINTENANCE_WORKTREE:-}" in
+            /srv/lua-aegis/worktrees/fixture-*) ;;
+            *) echo "Unsafe maintenance worktree path"; exit 1 ;;
+          esac
+          if [ -d "$MAINTENANCE_WORKTREE" ]; then
+            rm -f \
+              "$MAINTENANCE_WORKTREE/lua-aegis/.env.local" \
+              "$MAINTENANCE_WORKTREE/lua-aegis/artifacts/e2e_audit/runtime/real_roblox_mcp_fixture_current.json"
+            git -C /srv/lua-aegis worktree remove --force "$MAINTENANCE_WORKTREE"
+          fi
