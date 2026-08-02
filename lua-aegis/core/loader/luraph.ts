@@ -147,17 +147,16 @@ const __default_options: LuraphOptionList = {
 
 }
 
-// - Loader-only profile: exact values were verified against the live main and beta node surfaces.  - \\
-// - Intense is disabled to remove the measured bootstrap freeze. Level 1 avoids the runtime          - \\
-// - integrity failures reproduced at Levels 2 and 3; customer-script jobs continue using the stronger - \\
-// - __default_options unchanged. The strict build guard attests every field below.                   - \\
+// - Loader-only profile: Roblox compatibility preserves bit32 semantics used by bootstrap HMAC.   - \\
+// - Intense is disabled to remove the measured bootstrap freeze; customer-script jobs continue     - \\
+// - using __default_options unchanged. The strict build guard attests every field below.            - \\
 const __loader_options: LuraphOptionList = {
 
-  TARGET_VERSION           : 'Luau',
+  TARGET_VERSION           : 'Roblox',
   STATIC_ENVIRONMENT       : false,
   HARDCODE_GLOBALS         : false,
   ENABLE_FFI_LIBRARY       : false,
-  ENABLE_COMPATIBILITY_MODE: false,
+  ENABLE_COMPATIBILITY_MODE: true,
   ENABLE_GC_FIXES          : false,
   INTENSE_VM_STRUCTURE     : false,
   VM_COMPRESSION           : false,
