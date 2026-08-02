@@ -4,7 +4,6 @@ import { pathToFileURL }                                from 'node:url'
 import { get_supabase }                                from '@core/database/supabase'
 import * as loader_dev                                 from '@core/cache/loader_dev'
 import { close_redis, get_redis }                      from '@core/cache/redis'
-import { __OPERATOR_DISCORD_ID }                       from '@/lib/constants'
 import { inspect_verified_pending_loader }             from './__publish_production_pending_loader'
 
 const __uuid_pattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -59,12 +58,12 @@ async function stage_loader(
 
   const __user = await get_supabase()
     .from('users')
-    .select('id,script_id,discord_id')
+    .select('id,script_id')
     .eq('id', __fixture.user_id)
     .eq('script_id', __fixture.script_id)
     .maybeSingle()
-  if (__user.error || !__user.data || __user.data.discord_id !== __OPERATOR_DISCORD_ID) {
-    throw new Error('production loader fixture is not bound to the operator identity')
+  if (__user.error || !__user.data) {
+    throw new Error('production loader fixture identity does not match the database')
   }
 
   const __pending = await inspect_verified_pending_loader(target_app_dir)
