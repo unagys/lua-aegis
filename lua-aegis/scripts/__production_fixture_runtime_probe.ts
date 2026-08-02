@@ -1,0 +1,272 @@
+import { readFile, stat } from 'node:fs/promises'
+import { join }           from 'node:path'
+import { pathToFileURL }  from 'node:url'
+import { get_supabase }   from '@core/database/supabase'
+
+const __state_path = join(
+  process.cwd(),
+  'artifacts/e2e_audit/runtime/real_roblox_mcp_fixture_current.json',
+)
+const __window_minutes   = 180
+const __uuid_pattern     = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const __safe_statuses    = new Set(['no_hwid', 'active', 'reset', 'banned', 'frozen'])
+const __safe_protocols   = new Set(['v8', 'v9'])
+
+interface fixture_runtime_state {
+  script_id?: unknown
+  user_id  ?: unknown
+}
+
+interface fixture_session_probe {
+  started         ?: unknown
+  executions      ?: unknown
+  expires_at      ?: unknown
+  created_at      ?: unknown
+  protocol_version?: unknown
+  bound_executor  ?: unknown
+}
+
+interface fixture_script_probe {
+  obf_format          ?: unknown
+  obf_build           ?: unknown
+  obf_weave           ?: unknown
+  weave_local_uw      ?: unknown
+  obfuscated_file_path?: unknown
+  injection_id        ?: unknown
+}
+
+interface fixture_user_probe {
+  status     ?: unknown
+  fingerprint?: unknown
+}
+
+interface fixture_runtime_probe_input {
+  now_ms               : number
+  window_minutes       : number
+  session_count        : number
+  started_session_count: number
+  newest_session       : fixture_session_probe | null
+  activity_count       : number
+  auth_failure_count   : number
+  script               : fixture_script_probe | null
+  user                 : fixture_user_probe | null
+}
+
+interface fixture_runtime_summary {
+  window_minutes       : number
+  session_count        : number
+  started_session_count: number
+  newest_session       : {
+    started               : boolean
+    executions            : number
+    age_seconds           : number | null
+    expires_in_seconds    : number | null
+    protocol_version      : string | null
+    executor_is_potassium : boolean
+  } | null
+  activity_count        : number
+  auth_failure_count    : number
+  script                : {
+    obf_format          : number
+    obf_build_present   : boolean
+    obf_weave           : boolean
+    weave_local_uw      : boolean
+    versioned_artifact  : boolean
+    injection_bound     : boolean
+  } | null
+  user                  : {
+    status             : string | null
+    fingerprint_bound  : boolean
+  } | null
+}
+
+function finite_nonnegative_integer(value: unknown): number {
+
+  const __number = Number(value)
+  return Number.isFinite(__number) && __number >= 0 ? Math.floor(__number) : 0
+
+}
+
+function safe_timestamp_ms(value: unknown): number | null {
+
+  if (typeof value !== 'string') return null
+  const __timestamp = Date.parse(value)
+  return Number.isFinite(__timestamp) ? __timestamp : null
+
+}
+
+/**
+ * @description Build a secret-free production fixture runtime summary from narrow database fields.
+ * @param {fixture_runtime_probe_input} input Narrow production probe input.
+ * @returns {fixture_runtime_summary} Sanitized counts, booleans, and bounded stage evidence.
+ */
+export function build_production_fixture_runtime_summary(
+
+  input: fixture_runtime_probe_input,
+
+): fixture_runtime_summary {
+
+  const __session_created_ms = safe_timestamp_ms(input.newest_session?.created_at)
+  const __expires_at_seconds = Number(input.newest_session?.expires_at)
+  const __protocol           = input.newest_session?.protocol_version
+  const __status             = input.user?.status
+
+  return {
+    window_minutes       : finite_nonnegative_integer(input.window_minutes),
+    session_count        : finite_nonnegative_integer(input.session_count),
+    started_session_count: finite_nonnegative_integer(input.started_session_count),
+    newest_session       : input.newest_session ? {
+      started               : input.newest_session.started === true,
+      executions            : finite_nonnegative_integer(input.newest_session.executions),
+      age_seconds           : __session_created_ms === null
+        ? null
+        : Math.max(0, Math.round((input.now_ms - __session_created_ms) / 1000)),
+      expires_in_seconds    : Number.isFinite(__expires_at_seconds)
+        ? Math.round(__expires_at_seconds - input.now_ms / 1000)
+        : null,
+      protocol_version      : typeof __protocol === 'string' && __safe_protocols.has(__protocol)
+        ? __protocol
+        : null,
+      executor_is_potassium : typeof input.newest_session.bound_executor === 'string'
+        && input.newest_session.bound_executor.toLowerCase().includes('potassium'),
+    } : null,
+    activity_count       : finite_nonnegative_integer(input.activity_count),
+    auth_failure_count   : finite_nonnegative_integer(input.auth_failure_count),
+    script               : input.script ? {
+      obf_format         : finite_nonnegative_integer(input.script.obf_format),
+      obf_build_present  : typeof input.script.obf_build === 'string' && input.script.obf_build.length > 0,
+      obf_weave          : input.script.obf_weave === true,
+      weave_local_uw     : input.script.weave_local_uw === true,
+      versioned_artifact : typeof input.script.obfuscated_file_path === 'string'
+        && input.script.obfuscated_file_path.includes('/builds/'),
+      injection_bound    : typeof input.script.injection_id === 'string' && input.script.injection_id.length > 0,
+    } : null,
+    user                 : input.user ? {
+      status            : typeof __status === 'string' && __safe_statuses.has(__status) ? __status : null,
+      fingerprint_bound : typeof input.user.fingerprint === 'string' && input.user.fingerprint.length > 0,
+    } : null,
+  }
+
+}
+
+async function main(): Promise<void> {
+
+  if (process.env.PRODUCTION_MCP_FIXTURE_RUNTIME_PROBE !== '1') {
+    throw new Error('production fixture runtime probe requires explicit acknowledgement')
+  }
+
+  const __state_file = await stat(__state_path)
+  if (!__state_file.isFile() || (__state_file.mode & 0o077) !== 0) {
+    throw new Error('production MCP fixture state must be a private file')
+  }
+
+  const __state = JSON.parse(await readFile(__state_path, 'utf8')) as fixture_runtime_state
+  if (
+    typeof __state.script_id !== 'string'
+    || !__uuid_pattern.test(__state.script_id)
+    || typeof __state.user_id !== 'string'
+    || !__uuid_pattern.test(__state.user_id)
+  ) {
+    throw new Error('production MCP fixture state contains an invalid runtime identity')
+  }
+
+  const __supabase = get_supabase()
+  const __now_ms   = Date.now()
+  const __since    = new Date(__now_ms - __window_minutes * 60_000).toISOString()
+  const [
+    __sessions,
+    __started_sessions,
+    __newest_session,
+    __activity,
+    __auth_failures,
+    __script,
+    __user,
+  ] = await Promise.all([
+    __supabase
+      .from('sessions')
+      .select('session_id', { count: 'exact', head: true })
+      .eq('user_id', __state.user_id)
+      .eq('script_id', __state.script_id)
+      .gte('created_at', __since),
+    __supabase
+      .from('sessions')
+      .select('session_id', { count: 'exact', head: true })
+      .eq('user_id', __state.user_id)
+      .eq('script_id', __state.script_id)
+      .eq('started', true)
+      .gte('created_at', __since),
+    __supabase
+      .from('sessions')
+      .select('started,executions,expires_at,created_at,protocol_version,bound_executor')
+      .eq('user_id', __state.user_id)
+      .eq('script_id', __state.script_id)
+      .gte('created_at', __since)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    __supabase
+      .from('activity')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', __state.user_id)
+      .eq('script_id', __state.script_id)
+      .gte('created_at', __since),
+    __supabase
+      .from('audit_logs')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', __state.user_id)
+      .eq('script_id', __state.script_id)
+      .eq('event', 'auth.failure')
+      .gte('created_at', __since),
+    __supabase
+      .from('scripts')
+      .select('obf_format,obf_build,obf_weave,weave_local_uw,obfuscated_file_path,injection_id')
+      .eq('id', __state.script_id)
+      .maybeSingle(),
+    __supabase
+      .from('users')
+      .select('status,fingerprint')
+      .eq('id', __state.user_id)
+      .maybeSingle(),
+  ])
+
+  for (const __response of [
+    __sessions,
+    __started_sessions,
+    __newest_session,
+    __activity,
+    __auth_failures,
+    __script,
+    __user,
+  ]) {
+    if (__response.error) throw new Error(`production fixture runtime probe failed: ${__response.error.message}`)
+  }
+
+  const __summary = build_production_fixture_runtime_summary({
+    now_ms               : __now_ms,
+    window_minutes       : __window_minutes,
+    session_count        : __sessions.count ?? 0,
+    started_session_count: __started_sessions.count ?? 0,
+    newest_session       : (__newest_session.data as fixture_session_probe | null) ?? null,
+    activity_count       : __activity.count ?? 0,
+    auth_failure_count   : __auth_failures.count ?? 0,
+    script               : (__script.data as fixture_script_probe | null) ?? null,
+    user                 : (__user.data as fixture_user_probe | null) ?? null,
+  })
+  console.log(`[ - PRODUCTION_MCP_FIXTURE - ] runtime ${JSON.stringify(__summary)}`)
+
+}
+
+function invoked_directly(): boolean {
+
+  const __entry = process.argv[1]
+  return typeof __entry === 'string' && import.meta.url === pathToFileURL(__entry).href
+
+}
+
+if (invoked_directly()) {
+  main().catch(error => {
+    const __message = error instanceof Error ? error.message : 'production fixture runtime probe failed'
+    console.error(`[ - PRODUCTION_MCP_FIXTURE - ] ${__message}`)
+    process.exitCode = 1
+  })
+}
