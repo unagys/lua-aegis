@@ -61,6 +61,52 @@ test('staged loader authorization is fail-closed before session creation and liv
 
 })
 
+test('loader pre-auth checkpoint call sites are fixed and boundary anchored', async () => {
+
+  const loader   = await source('core/loader/loader.template.lua')
+  const builder  = await source('scripts/build_loader.ts')
+  const workflow = await source('../.github/workflows/luraph_customer_e2e.yml')
+
+  assert.match(loader, /local __mcp_checkpoint_enabled = false/)
+  assert.match(loader, /rawget\(__env, '__lua_aegis_production_mcp_run_id'\)/)
+  assert.match(loader, /type\(__uuid\) == 'string' and #__uuid == 36/)
+  assert.match(loader, /\[LUA_AEGIS_LOADER_CHECKPOINT\] run=/)
+  assert.match(loader, /pcall\(task\.spawn, print, __message\)/)
+  assert.match(builder, /PRODUCTION_PENDING_LOADER_DIAGNOSTICS === '1'/)
+  assert.match(builder, /PRODUCTION_PENDING_LOADER_PUBLISH !== '1'/)
+  assert.match(workflow, /PRODUCTION_PENDING_LOADER_DIAGNOSTICS: '1'/)
+  const __checkpoint_args = [...loader.matchAll(/__mcp_checkpoint\(([^)]*)\)/g)]
+    .map(__match => __match[1])
+    .filter(__arg => __arg !== '__stage')
+  assert.deepEqual(__checkpoint_args, [
+    "'loader_entry'",
+    "'config_ready'",
+    "'http_hardening_started'",
+    "'http_hardening_ready'",
+    "'stdlib_ready'",
+    "'closure_probe_ready'",
+    "'bsdata_validation_started'",
+    "'run_entered'",
+    "'bsdata_validated'",
+    "'run_dispatch'",
+  ])
+  assert_before(loader, "__mcp_checkpoint('loader_entry')", "__mcp_checkpoint('config_ready')")
+  assert_before(loader, "__mcp_checkpoint('http_hardening_started')", "__mcp_checkpoint('http_hardening_ready')")
+  assert_before(loader, "__mcp_checkpoint('stdlib_ready')", "__mcp_checkpoint('closure_probe_ready')")
+  assert.match(loader, /end\s+__mcp_checkpoint\('loader_entry'\)\s+-- - stamp boot start/)
+  assert.match(loader, /local __sealed_dev_mode = \(lua_aegis\.config\.dev_mode == true\)\s+__mcp_checkpoint\('config_ready'\)/)
+  assert.match(loader, /__mcp_checkpoint\('http_hardening_started'\)\s+do\s+local function __resolve\(name\)/)
+  assert.match(loader, /assert\(type\(lua_aegis\.http_request\) == 'function',[^\n]+\)\s+__mcp_checkpoint\('http_hardening_ready'\)/)
+  assert.match(loader, /os\s+= os,\s+}\s+__mcp_checkpoint\('stdlib_ready'\)/)
+  assert.match(loader, /while true do pcall\(task\.wait, 0\.1\) end[\s\S]+?end\s+__mcp_checkpoint\('closure_probe_ready'\)\s+-- !!! __ncl_wrap/)
+  assert.match(loader, /bootstrapper\.run = function\(\)\s+__mcp_checkpoint\('run_entered'\)/)
+  assert.match(loader, /__validate_bsdata = function\(ctx\)\s+__mcp_checkpoint\('bsdata_validation_started'\)/)
+  assert.match(loader, /if not __sealed_validate_bsdata\(ctx\)\s+then return end\s+__mcp_checkpoint\('bsdata_validated'\)/)
+  assert.match(loader, /local __sealed_run = lua_aegis\.bootstrapper\.run\s+__mcp_checkpoint\('run_dispatch'\)/)
+  assert_before(loader, "__mcp_checkpoint('bsdata_validation_started')", "__mcp_checkpoint('bsdata_validated')")
+
+})
+
 test('v9 start is rate-limited, one-shot, and independent of client identity claims', async () => {
   const controller = await source('controller/v9/v9.auth_start.controller.ts')
   const dal        = await source('core/database/dal/sessions.ts')

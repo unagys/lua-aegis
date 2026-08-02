@@ -78,6 +78,43 @@ do
 end
 local lua_aegis = {}
 
+-- - Run-scoped customer E2E checkpoints expose only fixed stages and a public run UUID. - \\
+local __mcp_checkpoint_enabled = false
+local __mcp_checkpoint_run_id  = nil
+if __mcp_checkpoint_enabled then
+    local __ok, __env = pcall(function()
+        return type(getgenv) == 'function' and getgenv() or _G
+    end)
+    local __value = __ok and type(__env) == 'table'
+        and rawget(__env, '__lua_aegis_production_mcp_run_id') or nil
+    local __prefix
+    local __uuid
+    if type(__value) == 'string' then
+        __prefix = string.match(__value, '^(production%-)') or string.match(__value, '^(staged%-)')
+        __uuid = __prefix and string.sub(__value, #__prefix + 1) or nil
+    end
+    if type(__uuid) == 'string' and #__uuid == 36
+        and string.sub(__uuid, 9, 9) == '-'
+        and string.sub(__uuid, 14, 14) == '-'
+        and string.sub(__uuid, 19, 19) == '-'
+        and string.sub(__uuid, 24, 24) == '-'
+        and string.find(string.sub(__uuid, 15, 15), '[1-5]')
+        and string.find(string.sub(__uuid, 20, 20), '[89ab]') then
+        local __flat_uuid = string.gsub(__uuid, '%-', '')
+        if #__flat_uuid == 32 and not string.find(__flat_uuid, '[^0-9a-f]') then
+            __mcp_checkpoint_run_id = __value
+        end
+    end
+end
+local function __mcp_checkpoint(__stage)
+    if not __mcp_checkpoint_run_id then return end
+    if type(task) ~= 'table' or type(task.spawn) ~= 'function' then return end
+    local __message = '[LUA_AEGIS_LOADER_CHECKPOINT] run=' .. __mcp_checkpoint_run_id
+        .. ' stage=' .. __stage
+    pcall(task.spawn, print, __message)
+end
+__mcp_checkpoint('loader_entry')
+
 -- - stamp boot start at the VERY top so the user-facing "Authenticated in" reflects the FULL load - \
 -- - time (decrypt + anti-tamper + key resolve + auth), not just from auth_start_time. os.clock-stubbed - \
 -- - executors fall back to auth_start_time at display time. - \
@@ -245,6 +282,7 @@ lua_aegis.config = {
 
 -- !!! sealed dev_mode — captured once as upvalue, so a mid-session flip can't disable anti_tamper. !!! \
 local __sealed_dev_mode = (lua_aegis.config.dev_mode == true)
+__mcp_checkpoint('config_ready')
 
 -- !!! sealed dev-zone advisory switch — a runtime flip cannot turn dev-zone hooks back into bans. !!! \
 local __sealed_devzone_advisory = (lua_aegis.config.devzone_advisory ~= false)
@@ -397,6 +435,7 @@ lua_aegis.services.player = lua_aegis.services.players.LocalPlayer
 -- - points at the clone so later hooks never see our traffic. (3) getgc: flip HttpSpy `enabled`      - \\
 -- - upvalues false (deferred, layer 3 below).                                                         - \\
 
+__mcp_checkpoint('http_hardening_started')
 do
     local function __resolve(name)
         local v = rawget(_G, name)
@@ -545,6 +584,7 @@ do
 end
 
 assert(type(lua_aegis.http_request) == 'function', '[aegis] no http request function available')
+__mcp_checkpoint('http_hardening_ready')
 
 --#endregion ═══════════════════════════════════════════════════════════════════════════════
 --#region ══╗ Standard Library Snapshots ╔══════════════════════════════════════════════════
@@ -573,6 +613,7 @@ lua_aegis.stdlib = {
     os           = os,
 
 }
+__mcp_checkpoint('stdlib_ready')
 
 --#endregion ═══════════════════════════════════════════════════════════════════════════════
 --#region ══╗ Executor Anti-Tamper API ╔════════════════════════════════════════════════════
@@ -638,6 +679,7 @@ do
         end
     end
 end
+__mcp_checkpoint('closure_probe_ready')
 
 -- !!! __ncl_wrap — newcclosure helper for inline-spawned closures. !!! \\
 -- - returns a C-closure wrap when newcclosure exists, else the original. used on the task.spawn / - \\
@@ -4848,6 +4890,8 @@ lua_aegis.bootstrapper.steps = {
 
     __validate_bsdata = function(ctx)
 
+        __mcp_checkpoint('bsdata_validation_started')
+
         local stdlib = ctx.stdlib
         local config = ctx.config
 
@@ -7467,6 +7511,8 @@ do
 --# (the failing step has already called security.kick_by_key with the appropriate message).
 lua_aegis.bootstrapper.run = function()
 
+    __mcp_checkpoint('run_entered')
+
     local ctx = {
 
         config = lua_aegis.config,
@@ -7522,6 +7568,7 @@ lua_aegis.bootstrapper.run = function()
     end
 
     if not __sealed_validate_bsdata(ctx)   then return end
+    __mcp_checkpoint('bsdata_validated')
     __emit_test('info', 'flow', 'bsdata validated')
     __ts_boot('bootstrap')
 
@@ -7688,6 +7735,7 @@ end -- - close sealed-locals wrap around run() - \
 do
     
     local __sealed_run = lua_aegis.bootstrapper.run
+    __mcp_checkpoint('run_dispatch')
     -- !!! pcall side-channel: a lying pcall returns without invoking the closure, so __run_called  !!! \\
     -- !!! remains false. An honest runtime error must not share that infinite-wait path: it gets a  !!! \\
     -- !!! generic loader failure, while a local development loader emits the diagnostic first.     !!! \\

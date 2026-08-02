@@ -113,6 +113,7 @@ async function main() {
   // - loader version: unix-seconds timestamp. baked pre-Luraph so Luraph alphabet-encodes it as an  - \\
   // - opaque constant. old loaders without a matching lv field get OUTDATED_LOADER kick.              - \\
   const __loader_version      = Math.floor(Date.now() / 1000)
+  const __mcp_checkpoints     = process.env.PRODUCTION_PENDING_LOADER_DIAGNOSTICS === '1'
 
   // - SECURITY: the loader must NEVER ship un-obfuscated. when Luraph is unavailable we restore the    - \\
   // - last-good obfuscated payload from cache and exit 0 (deploy proceeds with a slightly stale but    - \\
@@ -125,6 +126,10 @@ async function main() {
     console.error(`[ - BUILD-LOADER - ] FATAL: ${reason} — live loader unchanged, no pending build created.`)
     process.exit(1)
 
+  }
+
+  if (__mcp_checkpoints && (!__is_prod || process.env.PRODUCTION_PENDING_LOADER_PUBLISH !== '1')) {
+    __fail('MCP checkpoints require the production pending-loader workflow')
   }
 
   if (!existsSync(__template_path)) {
@@ -194,11 +199,21 @@ async function main() {
   }
   __src = __src.replace(/__AEGIS_LOADER_VERSION__/g, String(__loader_version))
 
+  const __mcp_marker = 'local __mcp_checkpoint_enabled = false'
+  const __mcp_count  = __src.split(__mcp_marker).length - 1
+  if (__mcp_count !== 1) {
+    __fail('loader template must contain one disabled MCP checkpoint gate')
+  }
+  if (__mcp_checkpoints) {
+    __src = __src.replace(__mcp_marker, 'local __mcp_checkpoint_enabled = true')
+  }
+
   console.log(`[ - BUILD-LOADER - ]   __AEGIS_BASE_URL__       : ${__base_url_count} replacement(s) → ${__app_url}`)
   console.log(`[ - BUILD-LOADER - ]   __AEGIS_BSDATA_HMAC_KEY__: ${__bsdata_count} replacement(s)`)
   console.log(`[ - BUILD-LOADER - ]   __AEGIS_BSDATA_CIPHER_KEY__: ${__cipher_count} replacement(s)`)
   console.log(`[ - BUILD-LOADER - ]   SDK handoff key placeholders: ${__handoff_cipher_count + __handoff_mac_count} replacement(s)`)
   console.log(`[ - BUILD-LOADER - ]   __AEGIS_LOADER_VERSION__ : ${__lv_count} replacement(s) → ${__loader_version}`)
+  console.log(`[ - BUILD-LOADER - ]   pending MCP checkpoints: ${__mcp_checkpoints ? 'enabled' : 'disabled'}`)
   console.log(`[ - BUILD-LOADER - ]   patched size: ${(__src.length / 1024).toFixed(1)} KB`)
 
   // - STEP 2: run Luraph on the patched template - \\
