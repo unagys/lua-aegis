@@ -5,7 +5,7 @@ import { resolve }               from 'node:path'
 
 const __source = readFileSync(resolve(process.cwd(), 'middleware.ts'), 'utf8')
 
-test('customer E2E host routing is opt-in and limited to loader and auth surfaces', () => {
+test('customer E2E host routing is opt-in and limited to SDK, loader, and auth surfaces', () => {
 
   const __host_gate  = __source.indexOf("process.env.LOADER_CUSTOMER_E2E_RUNTIME === '1'")
   const __e2e_match  = __source.indexOf("return 'e2e'", __host_gate)
@@ -16,7 +16,7 @@ test('customer E2E host routing is opt-in and limited to loader and auth surface
   assert.ok(__e2e_match < __auth_match, 'customer E2E host must be classified before auth nodes')
   assert.match(
     __source,
-    /__sub === 'e2e'\s+&& !\(__is_loader_path\(pathname\) \|\| __is_auth_path\(pathname\)\)/,
+    /__sub === 'e2e'\s+&& !\(__is_sdk_path\(pathname\) \|\| __is_loader_path\(pathname\) \|\| __is_auth_path\(pathname\)\)/,
   )
 
 })

@@ -124,7 +124,7 @@ const __is_main_path = (p: string): boolean =>
 function __subdomain_for(host: string): __subdomain {
   const __h = host.toLowerCase().split(':')[0]
   const __strip = (s: string) => s.split(':')[0]
-  // - The isolated customer-path runtime uses one RFC1918 host for loader delivery and auth. - \\
+  // - The isolated customer-path runtime uses one RFC1918 host for SDK, loader, and auth. - \\
   if (__HOST_CUSTOMER_E2E && __h === __strip(__HOST_CUSTOMER_E2E)) return 'e2e'
   // - auth nodes checked first: a dedicated regional-auth host must never fall through to 'main'. - \\
   if (__AUTH_HOSTS.has(__h))            return 'auth'
@@ -687,7 +687,7 @@ export async function middleware(req: NextRequest) {
     if (__sub === 'sdk'      && !__is_sdk_path(pathname))      return new NextResponse('Not Found', { status: 404 })
     if (__sub === 'redirect' && !__is_redirect_path(pathname)) return new NextResponse('Not Found', { status: 404 })
     if (__sub === 'auth'     && !__is_auth_path(pathname))     return new NextResponse('Not Found', { status: 404 })
-    if (__sub === 'e2e'      && !(__is_loader_path(pathname) || __is_auth_path(pathname))) return new NextResponse('Not Found', { status: 404 })
+    if (__sub === 'e2e'      && !(__is_sdk_path(pathname) || __is_loader_path(pathname) || __is_auth_path(pathname))) return new NextResponse('Not Found', { status: 404 })
     if (__sub === 'main'     && !__is_main_path(pathname))     return new NextResponse('Not Found', { status: 404 })
 
     // - CORS preflight on the api subdomain. dashboard JS at luaegis.net does cross-origin fetch to - \\
