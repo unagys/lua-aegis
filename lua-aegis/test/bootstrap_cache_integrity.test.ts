@@ -65,7 +65,9 @@ test('bootstrap carries a VM-safe proof without removing the legacy proof', asyn
 
   assert.match(__source, /,__h2="[0-9a-f]{64}"/)
   assert.match(__source, /(?:_7sync|_bsdata0)=\{[^\n]+,"[0-9a-f]{64}",/)
-  assert.match(__loader, /local expected_hmac = bsdata\.__h2 or bsdata\[21\]/)
+  assert.match(__loader, /local __hmac_v2\s+= stdlib\.rawget\(bsdata, '__h2'\)/)
+  assert.match(__loader, /if __use_hmac_v2 and stdlib\.type\(__hmac_v2\) ~= 'string' then/)
+  assert.match(__loader, /local expected_hmac\s+= __use_hmac_v2 and __hmac_v2 or bsdata\[21\]/)
   assert.match(__loader, /len_prefix = stdlib\.tostring\(len\) \.\. ':'/)
 
 })

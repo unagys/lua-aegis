@@ -4880,8 +4880,14 @@ lua_aegis.bootstrapper.steps = {
         -- - Canonical v2 uses decimal length + ':' + raw bytes. It stays unambiguous for binary slots - \
         -- - without bit32/string.char length-prefix operations that change under some virtual VMs.    - \
         -- - Slot 21 keeps the legacy proof so already-deployed loaders remain rollout-compatible.      - \
-        local expected_hmac = bsdata.__h2 or bsdata[21]
-        local __use_hmac_v2 = stdlib.type(bsdata.__h2) == 'string'
+        local __hmac_v2      = stdlib.rawget(bsdata, '__h2')
+        local __use_hmac_v2  = __hmac_v2 ~= nil
+        local expected_hmac  = __use_hmac_v2 and __hmac_v2 or bsdata[21]
+        if __use_hmac_v2 and stdlib.type(__hmac_v2) ~= 'string' then
+            lua_aegis.bootstrapper.__send_tamper_report(4)
+            __sealed_kick_by_key('bootstrap_missing')
+            return false
+        end
         if stdlib.type(expected_hmac) == 'string' and stdlib.type(lua_aegis._bs_hmac_hex) == 'function' then
             local canonical_chunks = {}
             for slot_index = 1, 20 do
