@@ -1,7 +1,7 @@
 // - serves the in-game message dialog UI module — fetched lazily by the loader the first  - \\
 // - time a message arrives, then cached in the loader's memory for the rest of the session.  - \\
 // -                                                                                              - \\
-// - server-side Redis cache (via load_loader_src). cache key embeds the file mtime so a rebuild   - \\
+// - server-side Redis cache (via load_loader_src). cache identity embeds the file mtime so a rebuild - \\
 // - auto-invalidates without CF purge. middleware sends no-store so CF passes through.            - \\
 
 import { NextRequest, NextResponse } from 'next/server'
@@ -20,7 +20,7 @@ const __module_path = join(process.cwd(), 'core', 'loader', 'cdn', '_msg.lg.luau
  * @param {NextRequest} _req
  * @returns {NextResponse} 200 lua source | 500 on disk read failure
  */
-// - CF edge cache strategy: same as luaegisinit.luau — short s-maxage + mtime-based ETag. - \\
+// - CF edge cache strategy: same as luaegisinit.luau — short s-maxage + source-identity ETag. - \\
 const __EDGE_MAX_AGE_S     = 60
 const __EDGE_CDN_MAX_AGE_S = 300
 
@@ -30,7 +30,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 
   let __src     : string
   let __timing  : string
-  let __mtime_ms: number
+  let __identity: string
 
   try {
     const __r = await load_loader_src({
@@ -38,7 +38,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       prefix   : 'msg_module',
     })
     __src      = __r.value
-    __mtime_ms = __r.mtime_ms
+    __identity = __r.identity
     const __t  = __r.timings
     __timing   = `stat;dur=${__t.stat_ms.toFixed(2)}, cache;desc="hit=${__t.cache_hit}";dur=${__t.redis_ms.toFixed(2)}, disk;dur=${__t.disk_ms.toFixed(2)}`
   } catch (e) {
@@ -46,9 +46,9 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     return new NextResponse('-- internal\n', { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
   }
 
-  const __etag = `"${__mtime_ms}"`
+  const __etag = `"${__identity}"`
 
-  // - revalidation short-circuit: CF sends If-None-Match on expired cache; matching mtime → 304. - \\
+  // - revalidation short-circuit: CF sends If-None-Match on expired cache; matching identity → 304. - \\
   const __if_none_match = req.headers.get('if-none-match')
   if (__if_none_match === __etag) {
     const __total_ms = performance.now() - __t_total
