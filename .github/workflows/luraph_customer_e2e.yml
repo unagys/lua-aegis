@@ -228,10 +228,12 @@ jobs:
           git diff --check
 
           cd lua-aegis
-          NEXT_DIST_DIR=.next.staged-loader-canary \
-            NEXT_DEPLOYMENT_ID="staged-loader-${GITHUB_RUN_ID}" \
-            NODE_ENV=production \
-            npm run build
+          export NEXT_DIST_DIR=.next.staged-loader-canary
+          export NEXT_DEPLOYMENT_ID="staged-loader-${GITHUB_RUN_ID}"
+          export NODE_ENV=production
+          npm run prebuild
+          npx next build --webpack
+          bash scripts/patch_build_stealth.sh
           test -f .next.staged-loader-canary/BUILD_ID
 
       - name: Activate staged server canary
