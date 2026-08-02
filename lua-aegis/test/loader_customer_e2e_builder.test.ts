@@ -1,7 +1,8 @@
 import assert                                  from 'node:assert/strict'
 import { spawnSync }                           from 'node:child_process'
 import { createHmac }                          from 'node:crypto'
-import { mkdtempSync, rmSync, writeFileSync }  from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync,
+         writeFileSync }                      from 'node:fs'
 import { tmpdir }                              from 'node:os'
 import { join, resolve }                       from 'node:path'
 import test                                    from 'node:test'
@@ -162,6 +163,21 @@ test('customer E2E runtime origin fails closed in production', () => {
     customer_e2e_runtime_origin(__production, '1', 'http://192.168.1.9:3000', 'production'),
     __production,
   )
+
+})
+
+test('customer E2E payload proof follows the authoritative production fixture object', () => {
+
+  const __source = readFileSync('scripts/__sdk_loader_handoff_mcp_e2e.ts', 'utf8')
+  const __row     = __source.indexOf('script_by_id(state.script_id)')
+  const __path    = __source.indexOf('__script?.obfuscated_file_path ?? state.r2_key', __row)
+  const __run_id  = __source.indexOf('__lua_aegis_production_mcp_run_id', __path)
+  const __binding = __source.indexOf('__payload.run_id == __production_run_id', __run_id)
+
+  assert.ok(__row >= 0, 'payload proof must resolve the live script row')
+  assert.ok(__path > __row, 'the live object path must win over persisted fixture state')
+  assert.ok(__run_id > __path, 'the production fixture must receive a per-run marker')
+  assert.ok(__binding > __run_id, 'payload proof must bind execution to the current run')
 
 })
 

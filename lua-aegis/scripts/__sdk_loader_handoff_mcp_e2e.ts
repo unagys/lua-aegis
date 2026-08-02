@@ -1,4 +1,5 @@
 import { loadEnvConfig }                          from '@next/env'
+import { randomUUID }                             from 'node:crypto'
 import { readFile }                               from 'node:fs/promises'
 import { join }                                   from 'node:path'
 import { require_customer_e2e_manifest_contract } from '@core/loader/customer_e2e_build'
@@ -22,6 +23,7 @@ interface fixture_state {
 
 type payload_proof =
   | { type: 'runtime_marker'; marker: 'optimized-post-handoff' }
+  | { type: 'production_runtime_marker'; marker: 'protected payload executed' }
   | { type: 'console'; marker: 'hello_world' }
 
 interface mcp_client {
@@ -121,12 +123,9 @@ async function select_client(): Promise<mcp_client> {
 async function detect_payload_proof(state: fixture_state): Promise<payload_proof> {
 
   loadEnvConfig(process.cwd(), true)
-  let __r2_key = state.r2_key
-  if (!__r2_key) {
-    const __projects = await import('@core/database/dal/projects')
-    const __script   = await __projects.script_by_id(state.script_id)
-    __r2_key = __script?.obfuscated_file_path ?? undefined
-  }
+  const __projects = await import('@core/database/dal/projects')
+  const __script   = await __projects.script_by_id(state.script_id)
+  const __r2_key   = __script?.obfuscated_file_path ?? state.r2_key
   if (!__r2_key) throw new Error('the disposable E2E fixture has no protected object path')
   const { get_script_file } = await import('@core/storage/r2')
   const __source            = await get_script_file(__r2_key)
@@ -139,6 +138,12 @@ async function detect_payload_proof(state: fixture_state): Promise<payload_proof
   }
   if (/print\(["']hello_world["']\)\s*$/.test(__source)) {
     return { type: 'console', marker: 'hello_world' }
+  }
+  const __versioned_fixture = new RegExp(
+    `^scripts/obfuscated/[^/]+/${state.script_id}\.[0-9a-f]{24}\.lua$`,
+  )
+  if (__versioned_fixture.test(__r2_key) && __source.length > 50_000) {
+    return { type: 'production_runtime_marker', marker: 'protected payload executed' }
   }
   throw new Error('the disposable E2E fixture has no supported execution proof')
 
@@ -218,6 +223,7 @@ function executor_code(
   cache_hash           : string,
   cache_root           : string,
   expect_runtime_marker: boolean,
+  production_run_id    : string | null,
 ): string {
 
   const __case_name             = JSON.stringify(case_name)
@@ -227,6 +233,7 @@ function executor_code(
   const __cache_hash            = JSON.stringify(cache_hash)
   const __cache_root            = JSON.stringify(cache_root)
   const __expect_runtime_marker = expect_runtime_marker ? 'true' : 'false'
+  const __production_run_id     = JSON.stringify(production_run_id)
 
   return `
 local __http = game:GetService("HttpService")
@@ -237,6 +244,7 @@ local __user_key = ${__user_key}
 local __cache_hash = ${__cache_hash}
 local __cache_root = ${__cache_root}
 local __expect_runtime_marker = ${__expect_runtime_marker}
+local __production_run_id = ${__production_run_id}
 local __folder_path = __cache_root .. "/bsloader/" .. __cache_hash .. ".lua"
 local __flat_path = __cache_root .. "_" .. __cache_hash .. ".lua"
 
@@ -267,6 +275,7 @@ local function __clear_runtime_state()
     end
     rawset(getgenv(), "__lua_aegis_e2e_loader_thread", nil)
     getgenv().__lua_aegis_e2e_result = nil
+    rawset(getgenv(), "__lua_aegis_production_mcp_run_id", nil)
     pcall(function() script_key = nil end)
     pcall(function() rawset(getgenv(), "script_key", nil) end)
     pcall(function() __lgs_tsk = nil end)
@@ -280,6 +289,9 @@ local function __runtime_key_cleared()
 end
 
 __clear_runtime_state()
+if type(__production_run_id) == "string" then
+    rawset(getgenv(), "__lua_aegis_production_mcp_run_id", __production_run_id)
+end
 if __case_name == "cold_sdk_customer" then
     assert(__clear_cache(), "scoped loader cache could not be cleared")
 end
@@ -332,22 +344,29 @@ for _ = 1, 600 do
 end
 
 local __payload = getgenv().__lua_aegis_e2e_result
+local __production_payload_ok = type(__production_run_id) == "string"
+    and type(__payload) == "table"
+    and __payload.executed == true
+    and __payload.run_id == __production_run_id
+    and __payload.instance_ok == true
 if not __loader_done and type(__loader_thread) == "thread" and type(task.cancel) == "function" then
     pcall(task.cancel, __loader_thread)
 end
 rawset(getgenv(), "__lua_aegis_e2e_loader_thread", nil)
+rawset(getgenv(), "__lua_aegis_production_mcp_run_id", nil)
 return __http:JSONEncode({
     case_name = __case_name,
     status_code = __status_code,
     loader_done = __loader_done,
-    loader_ok = (type(__payload) == "table" and __payload.executed == true) or __loader_ok,
+    loader_ok = __production_payload_ok or (type(__payload) == "table" and __payload.executed == true) or __loader_ok,
     loader_error = __loader_error and tostring(__loader_error):sub(1, 240) or nil,
     key_cleared = __runtime_key_cleared(),
     cache_supported = __cache_supported(),
     cache_before = __cache_before,
     cache_after = __cache_present(),
-    payload_executed = type(__payload) == "table" and __payload.executed == true,
-    payload_marker = type(__payload) == "table" and tostring(__payload.marker) or nil,
+    payload_executed = __production_payload_ok or (type(__payload) == "table" and __payload.executed == true),
+    payload_marker = __production_payload_ok and "protected payload executed"
+        or (type(__payload) == "table" and tostring(__payload.marker) or nil),
 })`
 
 }
@@ -365,6 +384,9 @@ async function run_case(
   const __console_before = proof.type === 'console'
     ? await latest_console_time(client_id, proof.marker)
     : 0
+  const __production_run_id = proof.type === 'production_runtime_marker'
+    ? `production-${randomUUID()}`
+    : null
 
   const __response = await fetch(`${__mcp_origin}/api/tool`, {
     method : 'POST',
@@ -379,7 +401,8 @@ async function run_case(
         state.user_key,
         cache_hash,
         cache_root,
-        proof.type === 'runtime_marker',
+        proof.type !== 'console',
+        __production_run_id,
       ),
       timeout : 120_000,
     }),
