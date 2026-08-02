@@ -20,6 +20,40 @@ export interface pending_loader_publish_summary {
   target_status: 'pending'
 }
 
+/**
+ * @description Resolve and verify the newest pending loader artifact in an application directory.
+ * @param {string} app_dir Application directory containing the loader build archive.
+ * @returns {Promise<pending_loader_publish_summary>} Verified pending artifact identity.
+ */
+export async function inspect_verified_pending_loader(
+  app_dir: string,
+): Promise<pending_loader_publish_summary> {
+
+  const __builds_dir    = join(app_dir, 'core', 'loader', 'loader_builds')
+  const __manifest_path = join(__builds_dir, 'manifest.json')
+  const __rows = parse_manifest(await readFile(__manifest_path, 'utf8'), 'target')
+  if (!__rows.every(valid_build_row)) throw new Error('target loader manifest has an invalid row')
+  const __pending = __rows
+    .filter(row => row.status === 'pending')
+    .sort((left, right) => right.version - left.version)[0]
+  if (!__pending || __pending.safety_profile !== 'balanced-v1') {
+    throw new Error('target loader has no balanced pending build')
+  }
+  const __artifact_path = join(__builds_dir, String(__pending.version), 'loader.obfuscated.luau')
+  const __artifact      = await readFile(__artifact_path)
+  const __sha256        = createHash('sha256').update(__artifact).digest('hex')
+  if (__sha256 !== __pending.sha256 || __artifact.length !== __pending.size_bytes) {
+    throw new Error('target pending loader artifact does not match its manifest')
+  }
+  return {
+    version      : __pending.version,
+    size_bytes   : __pending.size_bytes,
+    sha256       : __pending.sha256,
+    target_status: 'pending',
+  }
+
+}
+
 function parse_manifest(raw: string, label: string): loader_build_row[] {
 
   let parsed: unknown
