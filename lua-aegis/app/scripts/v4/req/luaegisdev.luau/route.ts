@@ -7,8 +7,6 @@
 // - until a build is staged ("Development mode first") this route 404s even with a valid token.            - \\
 
 import { NextRequest, NextResponse } from 'next/server'
-import { createHmac }                from 'node:crypto'
-import { env, req_secret }           from '@/lib/env'
 import { get_dev_config,
          is_pinned_dev_config }      from '@core/cache/loader_dev'
 import { verify_dev_token }          from '@core/auth/dev_loader_token'
@@ -25,44 +23,6 @@ function __not_found(): NextResponse {
     status : 404,
     headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
   })
-
-}
-
-/**
- * @description best-effort placeholder substitution. the dev artifact is already substituted at build
- *   time (build_loader.ts runs before Luraph), so this is a no-op safety net — replace-if-present, never
- *   throws (unlike the dev-template path in luaegisinit, this route only ever serves a built artifact).
- * @param {string} raw
- * @returns {string}
- */
-export function substitute_dev_loader_placeholders(raw: string): string {
-
-  let __src = raw
-  if (__src.includes('__AEGIS_BASE_URL__')) {
-    __src = __src.replace(/__AEGIS_BASE_URL__/g, env.app_url.replace(/'/g, "\\'"))
-  }
-  if (__src.includes('__AEGIS_BSDATA_HMAC_KEY__')) {
-    const __bs_secret = req_secret('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
-    const __master    = createHmac('sha256', __bs_secret).update('bsdata-master-v1').digest('hex')
-    __src = __src.replace(/__AEGIS_BSDATA_HMAC_KEY__/g, __master)
-  }
-  if (__src.includes('__AEGIS_BSDATA_CIPHER_KEY__')) {
-    const __bs_secret = req_secret('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
-    const __cipher    = createHmac('sha256', __bs_secret).update('bsdata-cipher-v1').digest('hex')
-    __src = __src.replace(/__AEGIS_BSDATA_CIPHER_KEY__/g, __cipher)
-  }
-  if (__src.includes('__AEGIS_SDK_HANDOFF_CIPHER_KEY__') || __src.includes('__AEGIS_SDK_HANDOFF_MAC_KEY__')) {
-    const __bs_secret      = req_secret('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
-    const __handoff_cipher = createHmac('sha256', __bs_secret).update('sdk-loader-handoff-cipher-v2').digest('hex')
-    const __handoff_mac    = createHmac('sha256', __bs_secret).update('sdk-loader-handoff-mac-v2').digest('hex')
-    __src = __src
-      .replace(/__AEGIS_SDK_HANDOFF_CIPHER_KEY__/g, __handoff_cipher)
-      .replace(/__AEGIS_SDK_HANDOFF_MAC_KEY__/g, __handoff_mac)
-  }
-  if (__src.includes('__AEGIS_LOADER_VERSION__')) {
-    __src = __src.replace(/__AEGIS_LOADER_VERSION__/g, '0')
-  }
-  return __src
 
 }
 
@@ -94,7 +54,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     || __pending.build.sha256 !== cfg.dev_sha256
     || __pending.build.size_bytes !== cfg.dev_size_bytes
   ) return __not_found()
-  const __src = substitute_dev_loader_placeholders(__pending.content)
+  const __src = __pending.content
 
   return new NextResponse(__src, {
     status : 200,

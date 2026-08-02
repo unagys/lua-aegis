@@ -1,15 +1,15 @@
-import assert                                      from 'node:assert/strict'
-import { readFileSync }                            from 'node:fs'
-import { resolve }                                 from 'node:path'
-import test                                        from 'node:test'
-import { substitute_dev_loader_placeholders }     from '@/app/scripts/v4/req/luaegisdev.luau/route'
+import assert           from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { resolve }      from 'node:path'
+import test             from 'node:test'
 
-test('development loader fallback resolves every loader template placeholder', () => {
+test('development loader route serves only exact verified pending bytes', () => {
 
-  const template = readFileSync(resolve('core/loader/loader.template.lua'), 'utf8')
-  const served   = substitute_dev_loader_placeholders(template)
+  const route = readFileSync(resolve('app/scripts/v4/req/luaegisdev.luau/route.ts'), 'utf8')
 
-  assert.doesNotMatch(served, /__AEGIS_[A-Z0-9_]+__/)
-  assert.doesNotMatch(served, /__AEGIS_BSDATA_CIPHER_KEY__/)
+  assert.match(route, /read_verified_pending_build/)
+  assert.match(route, /const __src = __pending\.content/)
+  assert.doesNotMatch(route, /substitute_dev_loader_placeholders/)
+  assert.doesNotMatch(route, /read_manifest|readFileSync/)
 
 })
