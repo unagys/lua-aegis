@@ -83,8 +83,17 @@ test('loader pre-auth checkpoint call sites are fixed and boundary anchored', as
   assert.deepEqual([...new Set(__checkpoint_stages)].sort(), [
     'anti_tamper_ready',
     'anti_tamper_started',
+    'auth_init_body_ready',
+    'auth_init_encrypt_started',
+    'auth_init_envelope_ready',
+    'auth_init_native_get_returned',
+    'auth_init_native_get_started',
     'auth_init_ready',
+    'auth_init_response_decode_ready',
+    'auth_init_response_decode_started',
     'auth_init_started',
+    'auth_init_token_ready',
+    'auth_init_token_started',
     'auth_resume_returned',
     'auth_resume_started',
     'auth_start_ready',
@@ -145,6 +154,35 @@ test('loader pre-auth checkpoint call sites are fixed and boundary anchored', as
   assert.match(loader, /__mcp_checkpoint\('node_sync_join_started'\)[\s\S]+?__mcp_checkpoint\('node_sync_join_ready'\)[\s\S]+?__emit_test\('info', 'flow', 'node ready/)
   assert.match(loader, /if __preload_started then return true end\s+__mcp_checkpoint\('preload_started'\)/)
   assert.match(loader, /__mcp_checkpoint\('auth_init_started'\)\s+if not __sealed_auth_init\(ctx\)\s+then return end\s+__mcp_checkpoint\('auth_init_ready'\)/)
+  const __bs_init_get_at  = loader.indexOf('local function __bs_init_get(url, ak1_key, __trace_auth_init)')
+  const __bs_init_get_end = loader.indexOf('if type(__sealed_newcclosure)', __bs_init_get_at)
+  const __bs_init_get     = loader.slice(__bs_init_get_at, __bs_init_get_end)
+  const __auth_init_at    = loader.indexOf('__auth_init = function(ctx)')
+  const __auth_init_end   = loader.indexOf('__build_session_info = function(ctx)', __auth_init_at)
+  const __auth_init       = loader.slice(__auth_init_at, __auth_init_end)
+  const __auth_resume_at  = loader.indexOf('__auth_resume = function(ctx)')
+  const __auth_resume_end = loader.indexOf('__execute_script = function(ctx)', __auth_resume_at)
+  const __auth_resume     = loader.slice(__auth_resume_at, __auth_resume_end)
+  assert.ok(__bs_init_get_at >= 0 && __bs_init_get_end > __bs_init_get_at)
+  assert.ok(__auth_init_at >= 0 && __auth_init_end > __auth_init_at)
+  assert.ok(__auth_resume_at >= 0 && __auth_resume_end > __auth_resume_at)
+  assert_before(__auth_init, "__mcp_checkpoint('auth_init_body_ready')", 'local function __new_init_token()')
+  assert_before(__auth_init, "__mcp_checkpoint('auth_init_token_started')", 'lua_aegis._bs_seal(__init_body)')
+  assert_before(__auth_init, 'lua_aegis._bs_seal(__init_body)', "__mcp_checkpoint('auth_init_envelope_ready')")
+  assert_before(__auth_init, "__mcp_checkpoint('auth_init_encrypt_started')", 'lua_aegis.ak1.encrypt(__init_envelope_str, user_key)')
+  assert_before(__auth_init, 'lua_aegis.ak1.encrypt(__init_envelope_str, user_key)', "__mcp_checkpoint('auth_init_token_ready')")
+  assert_before(__bs_init_get, "__mcp_checkpoint('auth_init_native_get_started')", 'lua_aegis.http.get_raw(url)')
+  assert_before(__bs_init_get, 'lua_aegis.http.get_raw(url)', "__mcp_checkpoint('auth_init_native_get_returned')")
+  assert_before(__bs_init_get, "__mcp_checkpoint('auth_init_response_decode_started')", 'lua_aegis.ak1.decrypt(body, ak1_key)')
+  assert_before(__bs_init_get, 'lua_aegis.ak1.decrypt(body, ak1_key)', 'lua_aegis.envelope.open(envelope_str, __bs_k)')
+  assert_before(__bs_init_get, 'lua_aegis.envelope.open(envelope_str, __bs_k)', "__mcp_checkpoint('auth_init_response_decode_ready')")
+  assert.equal(
+    __bs_init_get.match(/if __trace_auth_init then __mcp_checkpoint\('auth_init_[a-z_]+'\) end/g)?.length,
+    4,
+  )
+  assert.equal(__auth_init.match(/lua_aegis\._bs_init_get\(/g)?.length, 2)
+  assert.equal(__auth_init.match(/user_key, true\)/g)?.length, 2)
+  assert.doesNotMatch(__auth_resume, /user_key,\s*true\)/)
   assert_before(loader, "__mcp_checkpoint('bsdata_validation_started')", "__mcp_checkpoint('bsdata_validated')")
 
 })

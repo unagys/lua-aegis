@@ -2617,11 +2617,14 @@ do
         return __payload.k
     end
     -- - get_v9 for /init using the sealed bsdata key internally (callsites don't pass the key) - \\
-    local function __bs_init_get(url, ak1_key)
+    local function __bs_init_get(url, ak1_key, __trace_auth_init)
+        if __trace_auth_init then __mcp_checkpoint('auth_init_native_get_started') end
         local body, err = lua_aegis.http.get_raw(url)
+        if __trace_auth_init then __mcp_checkpoint('auth_init_native_get_returned') end
         if not body then return nil, err end
         if body:sub(1, 2) == '! ' then return nil, body end
 
+        if __trace_auth_init then __mcp_checkpoint('auth_init_response_decode_started') end
         local __nl = body:find('\n', 1, true)
         local __trailer
         if __nl then
@@ -2633,6 +2636,7 @@ do
         if not envelope_str then return nil, 'ak1_decrypt_failed' end
         local inner = lua_aegis.envelope.open(envelope_str, __bs_k)
         if not inner then return nil, 'envelope_open_failed' end
+        if __trace_auth_init then __mcp_checkpoint('auth_init_response_decode_ready') end
         if __trailer and lua_aegis.stdlib.type(inner) == 'table' then
             inner.s                 = __trailer
             inner.__reblob_trailer = true
@@ -5388,6 +5392,7 @@ lua_aegis.bootstrapper.steps = {
             lh = ctx.loader_handoff,
             dt = ctx.dev_token,
         }
+        __mcp_checkpoint('auth_init_body_ready')
 
         -- - v9: wrap body in envelope (HMAC + nonce + ts) using the sealed bsdata_hmac_key as the   - \
         -- - /init envelope key. server derives same via HMAC(BS_SECRET,'bsdata-master-v1'). then     - \
@@ -5395,8 +5400,13 @@ lua_aegis.bootstrapper.steps = {
         -- - opacity, the envelope adds proper integrity inside. _bs_seal hides the key in a sealed    - \
         -- - newcclosure → debug.getupvalue can't extract it.                                            - \
         local function __new_init_token()
+            __mcp_checkpoint('auth_init_token_started')
             local __init_envelope_str = lua_aegis._bs_seal(__init_body)
-            return lua_aegis.ak1.encrypt(__init_envelope_str, user_key)
+            __mcp_checkpoint('auth_init_envelope_ready')
+            __mcp_checkpoint('auth_init_encrypt_started')
+            local __token = lua_aegis.ak1.encrypt(__init_envelope_str, user_key)
+            __mcp_checkpoint('auth_init_token_ready')
+            return __token
         end
         local __init_token = __new_init_token()
         lua_aegis.dev.log('init', string.format('GET %s/api/v9/auth/init?k=...', __resolved_base_url))
@@ -5415,7 +5425,7 @@ lua_aegis.bootstrapper.steps = {
             init_response, init_error = lua_aegis._bs_init_get(string.format(
                 '%s/api/v9/auth/init?t=%s&k=%s',
                 __base, __try_init_token, user_key
-            ), user_key)
+            ), user_key, true)
             if init_response then break end
             local __try_error = stdlib.tostring(init_error or '')
             if __base ~= __sealed_base_url and __try_error:find('OUTDATED_LOADER', 1, true) then
@@ -5424,7 +5434,7 @@ lua_aegis.bootstrapper.steps = {
                 init_response, init_error = lua_aegis._bs_init_get(string.format(
                     '%s/api/v9/auth/init?t=%s&k=%s',
                     __sealed_base_url, __new_init_token(), user_key
-                ), user_key)
+                ), user_key, true)
                 break
             end
             if __try_error:sub(1, 2) == '! ' then break end
