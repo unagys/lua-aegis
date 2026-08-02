@@ -10,6 +10,7 @@ These instructions are **absolute law**. No exceptions, no improvisation.
 - Ask before introducing any pattern not already present.
 - Ask before any destructive DB op. Never bypass the production guard.
 - If ambiguous → ask first, do not execute.
+- When GPT/Codex has independent, bounded workstreams, use available sub-agents when they are likely to reduce latency or improve verification. Give each sub-agent an explicit scope and file ownership, avoid overlapping edits, and consolidate all findings through the primary agent. Use sub-agents only when they materially help the task and stay within the available concurrency limit.
 
 ---
 
