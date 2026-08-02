@@ -641,13 +641,20 @@ local function __start_region_probe()
     lua_aegis.stdlib.pcall(task.spawn, __probe)
 end
 
--- - debug.setsafeenv: a flag that flips to false when any global is replaced via getfenv. we set - \\
--- - it true at load; anti_tamper re-reads getsafeenv to spot mid-session env tampering. cheap     - \\
--- - executor-managed canary.                                                                      - \\
+-- - Enforce safeenv only after the executor proves it can arm and read the canary as true. - \\
+-- - Some supported executors expose both functions but permanently report false.          - \\
+-- - Seal the verified getter as an upvalue so later global replacement cannot bypass it.   - \\
+local __sealed_getsafeenv = nil
 do
     local __dbg = rawget(_G, 'debug')
-    if type(__dbg) == 'table' and type(__dbg.setsafeenv) == 'function' then
-        pcall(__dbg.setsafeenv, true)
+    if type(__dbg) == 'table'
+        and type(__dbg.setsafeenv) == 'function'
+        and type(__dbg.getsafeenv) == 'function' then
+        local __set_ok       = pcall(__dbg.setsafeenv, true)
+        local __get_ok, __on = pcall(__dbg.getsafeenv)
+        if __set_ok and __get_ok and __on == true then
+            __sealed_getsafeenv = __dbg.getsafeenv
+        end
     end
 end
 
@@ -2769,12 +2776,9 @@ lua_aegis.security.anti_tamper = function(__fast, __light)
     end
 
 
-    do
-        local __dbg = stdlib.rawget(_G, 'debug')
-        if stdlib.type(__dbg) == 'table' and stdlib.type(__dbg.getsafeenv) == 'function' then
-            local __ok, __safe = stdlib.pcall(__dbg.getsafeenv)
-            if __ok and __safe == false then return false, 'safeenv_flipped' end
-        end
+    if stdlib.type(__sealed_getsafeenv) == 'function' then
+        local __ok, __safe = stdlib.pcall(__sealed_getsafeenv)
+        if __ok and __safe == false then return false, 'safeenv_flipped' end
     end
 
     -- !!! VULN-002: verify isfunctionhooked isn't lying — re-hash it vs the load snapshot (oth.hook ref swap) !!! \\
