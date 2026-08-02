@@ -220,6 +220,7 @@ jobs:
 
           overlay_paths=(
             lua-aegis/app/scripts/v4/req/luaegisdev.luau/route.ts
+            lua-aegis/controller/v3/sync/v3.loader.controller.ts
             lua-aegis/controller/v4/v4.loader_serve.controller.ts
             lua-aegis/controller/v9/v9.auth_init.controller.ts
             lua-aegis/controller/v9/v9.tlog.controller.ts
