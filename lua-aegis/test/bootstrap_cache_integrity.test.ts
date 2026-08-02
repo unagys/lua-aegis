@@ -57,3 +57,15 @@ test('workspace source is accepted only after a positive digest result', () => {
   assert.match(source, /==false then error\(/)
   assert.match(source, /==true and _[0-9a-f]+\(_[0-9a-f]+\)==_[0-9a-f]+ then _[0-9a-f]+\(/)
 })
+
+test('bootstrap carries a VM-safe proof without removing the legacy proof', async () => {
+
+  const __source = bootstrap_source()
+  const __loader = await readFile(resolve(process.cwd(), 'core/loader/loader.template.lua'), 'utf8')
+
+  assert.match(__source, /,__h2="[0-9a-f]{64}"/)
+  assert.match(__source, /(?:_7sync|_bsdata0)=\{[^\n]+,"[0-9a-f]{64}",/)
+  assert.match(__loader, /local expected_hmac = bsdata\.__h2 or bsdata\[21\]/)
+  assert.match(__loader, /len_prefix = stdlib\.tostring\(len\) \.\. ':'/)
+
+})

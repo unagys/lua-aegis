@@ -364,6 +364,13 @@ export function build_bootstrap(params: {
   }
   const __canonical = Buffer.concat(__canonical_chunks)
 
+  // - VM-safe canonical v2 uses an ASCII decimal length and colon before every raw slot. The length - \\
+  // - keeps binary values unambiguous without relying on virtualized bit32/string.char operations. - \\
+  const __canonical_v2 = Buffer.concat(__slots.flatMap((__s) => [
+    Buffer.from(`${__s.length}:`, 'ascii'),
+    __s,
+  ]))
+
   // - v9 bsdata HMAC: keyed by `bsdata-master-v1` derived from BOOTSTRAP_SECRET. same derivation   - \\
   // - as the luaegisinit.luau route uses to bake the key into the loader template — both sides     - \\
   // - resolve to the same 32-byte key material so the HMAC matches end-to-end. master-key model:   - \\
@@ -372,6 +379,7 @@ export function build_bootstrap(params: {
   // - BOOTSTRAP_SECRET directly so a forged bsdata alone can't unlock anything.                     - \\
   const __master_key_buf = createHmac('sha256', secret).update('bsdata-master-v1').digest()       // - raw 32 bytes - \\
   const __bsdata_hmac    = createHmac('sha256', __master_key_buf).update(__canonical).digest('hex')
+  const __bsdata_hmac_v2 = createHmac('sha256', __master_key_buf).update(__canonical_v2).digest('hex')
 
   if (process.env.NODE_ENV !== 'production') {
     const __lens_csv = __slots.map(s => s.length).join(',')
@@ -398,6 +406,9 @@ export function build_bootstrap(params: {
     const __pi_sig = createHmac('sha256', __master_key_buf).update(__pi_ct).digest('hex')
     __trailer += `,"${__pi_ct}","${__pi_sig}"`        // - slot 23 = pre-init AK1 ct · slot 24 = keyed HMAC sig - \\
   }
+
+  // - Keep slot 21 byte-compatible for deployed loaders; new loaders prefer this named v2 proof. - \\
+  __trailer += `,__h2="${__bsdata_hmac_v2}"`
 
   // - Auth nodes use named trailer fields so slots 1..24 remain stable for deployed loaders. The     - \\
   // - dedicated signature binds the exact live, unavailable, and compatibility values without       - \\

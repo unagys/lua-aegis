@@ -4877,11 +4877,11 @@ lua_aegis.bootstrapper.steps = {
             config.version     = bsdata[15] or config.version
         end
         -- !!! v9 BSDATA INTEGRITY CHECK !!! \\
-        -- - canonical layout: for each slot 1..20, emit 4-byte big-endian length followed by the    - \
-        -- - slot's raw byte string. no separators. binary slots (4, 12) are byte-strings already;    - \
-        -- - numeric slots are tostring()-ed. length-prefixing makes the wire format unambiguous so    - \
-        -- - server and loader agree even if a slot happens to contain a separator byte.               - \
-        local expected_hmac = bsdata[21]
+        -- - Canonical v2 uses decimal length + ':' + raw bytes. It stays unambiguous for binary slots - \
+        -- - without bit32/string.char length-prefix operations that change under some virtual VMs.    - \
+        -- - Slot 21 keeps the legacy proof so already-deployed loaders remain rollout-compatible.      - \
+        local expected_hmac = bsdata.__h2 or bsdata[21]
+        local __use_hmac_v2 = stdlib.type(bsdata.__h2) == 'string'
         if stdlib.type(expected_hmac) == 'string' and stdlib.type(lua_aegis._bs_hmac_hex) == 'function' then
             local canonical_chunks = {}
             for slot_index = 1, 20 do
@@ -4895,12 +4895,17 @@ lua_aegis.bootstrapper.steps = {
                     part = stdlib.tostring(slot_val)
                 end
                 local len = #part
-                local len_prefix = stdlib.string.char(
-                    bit32.band(bit32.rshift(len, 24), 0xff),
-                    bit32.band(bit32.rshift(len, 16), 0xff),
-                    bit32.band(bit32.rshift(len,  8), 0xff),
-                    bit32.band(len, 0xff)
-                )
+                local len_prefix
+                if __use_hmac_v2 then
+                    len_prefix = stdlib.tostring(len) .. ':'
+                else
+                    len_prefix = stdlib.string.char(
+                        bit32.band(bit32.rshift(len, 24), 0xff),
+                        bit32.band(bit32.rshift(len, 16), 0xff),
+                        bit32.band(bit32.rshift(len,  8), 0xff),
+                        bit32.band(len, 0xff)
+                    )
+                end
                 canonical_chunks[#canonical_chunks + 1] = len_prefix
                 canonical_chunks[#canonical_chunks + 1] = part
             end
