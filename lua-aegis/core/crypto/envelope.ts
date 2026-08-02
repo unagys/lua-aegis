@@ -41,6 +41,7 @@ export interface envelope_open_ok<T> {
 export interface envelope_open_err {
   ok    : false
   reason: 'parse' | 'shape' | 'sig' | 'stale' | 'future'
+  skew_s?: number
 }
 
 export type envelope_open_result<T> = envelope_open_ok<T> | envelope_open_err
@@ -127,8 +128,9 @@ export function open_v9<T = unknown>(
 
   const __now       = Math.floor(Date.now() / 1000)
   const __tolerance = opts?.tolerance_s ?? __envelope_ts_tolerance_s
-  if (__env.ts > __now + __tolerance) return { ok: false, reason: 'future' }
-  if (__env.ts < __now - __tolerance) return { ok: false, reason: 'stale'  }
+  const __skew_s    = Math.max(-86_400, Math.min(86_400, __env.ts - __now))
+  if (__env.ts > __now + __tolerance) return { ok: false, reason: 'future', skew_s: __skew_s }
+  if (__env.ts < __now - __tolerance) return { ok: false, reason: 'stale',  skew_s: __skew_s }
 
   let __body: T
   try { __body = JSON.parse(__env.b) as T }

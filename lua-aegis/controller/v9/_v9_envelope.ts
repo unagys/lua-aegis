@@ -483,7 +483,16 @@ export async function parse_v9_request<T = unknown>(
     if (__opened.reason === 'sig') {
       try { __unverified = JSON.parse((JSON.parse(__plain) as { b: string }).b) } catch { /* leave undefined */ }
     }
-    return { ok: false, reason: __reason, ip_hash, unverified_body: __unverified, response: v9_unauthorized(__reason, opts, ip_hash) }
+    const __skew_meta = typeof __opened.skew_s === 'number'
+      ? { skew_s: __opened.skew_s }
+      : undefined
+    return {
+      ok             : false,
+      reason         : __reason,
+      ip_hash,
+      unverified_body: __unverified,
+      response       : v9_unauthorized(__reason, opts, ip_hash, __skew_meta),
+    }
   }
 
   // - 3. nonce consume — atomic count-and-cap via Redis (INCR+EX) with PG fallback. replay = false.   - \\

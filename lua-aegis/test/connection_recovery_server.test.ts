@@ -178,3 +178,12 @@ test('Redis heartbeat refresh advances the embedded expiry and key TTL atomicall
   assert.match(__dal, /session_cache_refresh_ttl\(session_id, extend_s, __expires_at\)/)
 
 })
+
+test('v9 freshness failures preserve a bounded clock-skew diagnostic', () => {
+
+  const __envelope = source('controller/v9/_v9_envelope.ts')
+
+  assert.match(__envelope, /typeof __opened\.skew_s === 'number'/)
+  assert.match(__envelope, /v9_unauthorized\(__reason, opts, ip_hash, __skew_meta\)/)
+
+})
