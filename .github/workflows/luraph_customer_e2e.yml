@@ -11,6 +11,7 @@ on:
         options:
           - probe
           - diagnose
+          - build-loader
           - refresh
 
 permissions:
@@ -83,7 +84,7 @@ jobs:
           done
 
       - name: Verify production cache subscriber
-        if: inputs.action != 'diagnose'
+        if: inputs.action == 'probe' || inputs.action == 'refresh'
         shell: bash
         working-directory: ${{ env.MAINTENANCE_WORKTREE }}/lua-aegis
         env:
@@ -102,6 +103,20 @@ jobs:
         run: |
           set -euo pipefail
           npx tsx --env-file=.env.local scripts/__production_fixture_runtime_probe.ts
+
+      - name: Build and publish fixed loader as pending
+        if: inputs.action == 'build-loader'
+        shell: bash
+        working-directory: ${{ env.MAINTENANCE_WORKTREE }}/lua-aegis
+        env:
+          NODE_ENV: production
+          PRODUCTION_PENDING_LOADER_PUBLISH: '1'
+          PRODUCTION_PENDING_LOADER_TARGET_APP_DIR: /srv/lua-aegis/lua-aegis
+        run: |
+          set -euo pipefail
+          npm run loader-safe
+          npx tsx --env-file=.env.local scripts/build_loader.ts
+          npx tsx --env-file=.env.local scripts/__publish_production_pending_loader.ts
 
       - name: Create persistent database backup
         if: inputs.action == 'refresh'
