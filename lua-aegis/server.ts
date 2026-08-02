@@ -554,9 +554,9 @@ async function __boot() {
             if (__code !== 4000 && __code !== 4001) {
               record_ws_event({ event: 'disconnect', reason: `close_${__code}`, session_id: __session_id, ip_hash: __wsip_hash(__ip), code: __code })
             }
-            unregister_socket(__session_id)
+            unregister_socket(__session_id, ws)
           })
-          ws.on('error', () => unregister_socket(__session_id))
+          ws.on('error', () => unregister_socket(__session_id, ws))
 
           // - inbound WS frames from the loader. expected types:                                  - \\
           // -   `pong`        → reply to the 25s server ping; reset liveness clock.                - \\
@@ -581,7 +581,7 @@ async function __boot() {
               record_ws_msg({ direction: 'recv', type: __env.type, message: __plain, session_id: __session_id, ip_hash: __wsip_hash(__ip) })
 
               if (__env.type === 'pong') {
-                update_last_pong(__session_id)
+                update_last_pong(__session_id, ws)
                 return
               }
 
@@ -628,7 +628,7 @@ async function __boot() {
             // - application-level ping envelope. the loader's watchdog resets a 60s timer on any  - \\
             // - frame received — sending one envelope per 25s keeps the watchdog quiet.            - \\
             try { ws.ping() } catch { clearInterval(__ping_iv); return }
-            notify_ping(__session_id)
+            notify_ping(__session_id, ws)
 
             // - liveness gate: a Roblox client that vanished ungracefully (crash / network drop, no   - \\
             // - TCP FIN) leaves the socket OPEN server-side for minutes. without this the refresh below - \\
@@ -637,7 +637,7 @@ async function __boot() {
             // - cycles); we then terminate the zombie socket and STOP refreshing so expires_at lapses    - \\
             // - on its own. we do NOT force-expire — a live-but-WS-degraded client recovers via its HTTP - \\
             // - heartbeat fallback, which refreshes the row legitimately (avoids false-kicking it).      - \\
-            if (!is_app_alive(__session_id)) {
+            if (!is_app_alive(__session_id, ws)) {
               console.log(`[ - SERVER - ] WS pong timeout → terminating zombie socket session=${__session_id}`)
               try { ws.terminate() } catch { /* best-effort */ }
               clearInterval(__ping_iv)

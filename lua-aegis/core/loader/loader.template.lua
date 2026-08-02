@@ -6469,6 +6469,7 @@ lua_aegis.bootstrapper.steps = {
                 if __on_message and stdlib.type(__on_message.Connect) == 'function' then
                     lua_aegis.dev.log('ws', 'OnMessage signal wired')
                     __on_message:Connect(__ncl_wrap(function(raw)
+                        if __my_gen ~= __ws_generation then return end
                         -- - any frame from the server proves liveness; reset the watchdog timer. - \
                         __ws_last_frame_at = tick()
                         lua_aegis.dev.log('ws', 'frame received len=' .. stdlib.tostring(#stdlib.tostring(raw)))
@@ -6512,7 +6513,7 @@ lua_aegis.bootstrapper.steps = {
                                 )
                                 local __send_fn = __ws.Send or __ws.send
                                 if stdlib.type(__send_fn) == 'function' then
-                                    __send_fn(__ws, __pong_frame)
+                                    __send_fn(__ws_obj, __pong_frame)
                                 end
                             end)
                         elseif __envelope.type == 'kick' then
@@ -6572,6 +6573,11 @@ lua_aegis.bootstrapper.steps = {
                         if __silence > __ws_silence_threshold then
                             __ws_active = false
                             lua_aegis.dev.log('ws', string.format('silent for %.1fs (>%ds threshold) — dropping socket for reconnect', __silence, __ws_silence_threshold))
+                            local __close_fn = __ws_obj.Close or __ws_obj.close
+                            if stdlib.type(__close_fn) == 'function' then
+                                pcall(__close_fn, __ws_obj)
+                            end
+                            if __ws == __ws_obj then __ws = nil end
                             return
                         end
                     end
@@ -6587,15 +6593,18 @@ lua_aegis.bootstrapper.steps = {
             task.spawn(__ncl_wrap(function()
                 local __attempt = 0
                 while not __session_terminated do
+                    local __connected_at = tick()
                     local __ok = __ws_connect_and_wire()
                     if __ok then
-                        __attempt = 0
                         -- - hold while the socket is alive; OnClose / watchdog flip __ws_active false. - \
                         while __ws_active and not __session_terminated do
                             task.wait(1)
                         end
                         -- - real session end (kick envelope / external shutdown) → stop supervising. - \
                         if __session_terminated or __ws_kicked_by_envelope then return end
+                        -- - only a connection that survived a full liveness window earns a retry reset. - \
+                        -- - short accept/close loops must exhaust the bounded budget and settle on HTTP. - \
+                        if tick() - __connected_at >= __ws_silence_threshold then __attempt = 0 end
                         lua_aegis.dev.log('ws', 'socket dropped — attempting WS reconnect')
                     end
                     __attempt = __attempt + 1

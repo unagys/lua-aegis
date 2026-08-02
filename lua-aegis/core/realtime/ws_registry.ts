@@ -94,15 +94,24 @@ export function register_socket(session_id: string, ws: WebSocket, key: string):
 }
 
 /**
- * @description remove a session from the registry. called on socket close.
+ * @description remove a session from the registry only when the closing socket still owns the
+ *   session slot. A replaced socket can emit its close event after the replacement was registered;
+ *   deleting by session id alone would erase the new live connection.
  * @param {string} session_id
+ * @param {WebSocket} ws - socket whose close/error event requested the removal
+ * @returns {boolean} true when the matching live socket was removed
  */
-export function unregister_socket(session_id: string): void {
+export function unregister_socket(session_id: string, ws: WebSocket): boolean {
 
-  const __map = __sockets()
+  const __map  = __sockets()
+  const __live = __map.get(session_id)
+  if (!__live || __live.ws !== ws) return false
+
   if (__map.delete(session_id)) {
     console.log(`[ - WS_REGISTRY - ] unregister session=${session_id} (total live=${__map.size})`)
+    return true
   }
+  return false
 
 }
 
@@ -120,8 +129,8 @@ export function has_socket(session_id: string): boolean {
 }
 
 /**
- * @description jumlah WS loader yang lagi live (TCP-open count — gak ngecek app-level pong).
- *   buat operator System tab; baca langsung dari globalThis map, null-safe pas registry kosong.
+ * @description count live loader WebSockets at the TCP layer without checking application pongs.
+ *   Used by the operator System tab and safe when the registry is empty.
  * @returns {number}
  */
 export function ws_count(): number {
@@ -145,11 +154,12 @@ export function ws_session_ids(): string[] {
  * @description record an application-level pong from the loader. called by server.ts inside the
  *   per-socket message handler whenever a decrypted envelope of `type:'pong'` arrives.
  * @param {string} session_id
+ * @param {WebSocket} ws - socket that produced the pong
  */
-export function update_last_pong(session_id: string): void {
+export function update_last_pong(session_id: string, ws: WebSocket): void {
 
   const __live = __sockets().get(session_id)
-  if (!__live) return
+  if (!__live || __live.ws !== ws) return
   __live.last_pong_at = Date.now()
 
 }
@@ -160,12 +170,14 @@ export function update_last_pong(session_id: string): void {
  *   /api/v3/.../actions use this to decide whether the WS path is reliable enough to attempt
  *   instant delivery, or whether to expect HTTP heartbeat fallback to deliver the message.
  * @param {string} session_id
+ * @param {WebSocket} ws - socket whose timer is checking liveness
  * @returns {boolean}
  */
-export function is_app_alive(session_id: string): boolean {
+export function is_app_alive(session_id: string, ws?: WebSocket): boolean {
 
   const __live = __sockets().get(session_id)
   if (!__live || __live.ws.readyState !== __live.ws.OPEN) return false
+  if (ws && __live.ws !== ws) return false
   return Date.now() - __live.last_pong_at <= __APP_ALIVE_THRESHOLD_MS
 
 }
@@ -203,12 +215,14 @@ export async function pump_session(session_id: string): Promise<boolean> {
  *   self-kicking on dev pauses or transient network silence. the loader treats `type:'ping'` as
  *   a no-op envelope (no toast, no kick) — only the OnMessage timestamp matters.
  * @param {string} session_id
+ * @param {WebSocket} ws - socket whose timer requested the ping
  * @returns {boolean} true when sent on a live socket
  */
-export function notify_ping(session_id: string): boolean {
+export function notify_ping(session_id: string, ws?: WebSocket): boolean {
 
   const __live = __sockets().get(session_id)
   if (!__live || __live.ws.readyState !== __live.ws.OPEN) return false
+  if (ws && __live.ws !== ws) return false
   try { __live.ws.send(__seal(__live.key, __live.env_key, 'ping', '')) } catch { return false }
   record_ws_msg({ direction: 'send', type: 'ping', message: '', session_id })
   return true
