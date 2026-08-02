@@ -113,6 +113,11 @@ test('customer E2E WebSocket fault drops only after authenticated ready and reco
 test('authenticated duplicate upgrades preserve a healthy session owner', () => {
 
   const __server       = source('server.ts')
+  const __path_match   = __server.indexOf('const __session_id = __m[1]')
+  const __length_gate  = __server.indexOf("if (__token.length === 0 || __token.length > 256)", __path_match)
+  const __fast_owner   = __server.indexOf('if (is_authenticated_duplicate(__session_id, __token))', __length_gate)
+  const __fast_bucket  = __server.indexOf('`ws_duplicate:${__ip}`', __fast_owner)
+  const __main_bucket  = __server.indexOf('`ws_upgrade:${__ip}`', __fast_bucket)
   const __token_gate   = __server.indexOf('!timingSafeEqual(__exp_buf, __tok_buf)')
   const __key_gate     = __server.indexOf('if (!__key)', __token_gate)
   const __duplicate    = __server.indexOf('!ws_admission.claim_ws_upgrade(__session_id, is_app_alive(__session_id))', __key_gate)
@@ -120,15 +125,46 @@ test('authenticated duplicate upgrades preserve a healthy session owner', () => 
   const __upgrade      = __server.indexOf('__wss.handleUpgrade(req, socket, head', __claim)
   const __release      = __server.indexOf('ws_admission.release_ws_upgrade(__session_id)', __upgrade)
 
-  assert.ok(__token_gate >= 0)
+  assert.ok(__path_match >= 0)
+  assert.ok(__length_gate > __path_match)
+  assert.ok(__fast_owner > __length_gate)
+  assert.ok(__fast_bucket > __fast_owner)
+  assert.ok(__main_bucket > __fast_bucket)
+  assert.ok(__token_gate > __main_bucket)
   assert.ok(__key_gate > __token_gate)
   assert.ok(__duplicate > __key_gate)
   assert.equal(__claim, __duplicate)
   assert.ok(__upgrade > __claim)
   assert.ok(__release > __upgrade)
   assert.match(__server, /HTTP\/1\.1 409 Conflict/)
+  assert.match(__server, /function __end_duplicate_upgrade\(socket: Duplex\): void/)
   assert.match(__server, /socket\.end\('HTTP\/1\.1 409 Conflict/)
+  assert.equal((__server.match(/__end_duplicate_upgrade\(socket\)/g) ?? []).length, 2)
+  assert.doesNotMatch(__server, /console\.log\(`\[ - SERVER - \] WS upgrade attempt/)
+  assert.doesNotMatch(__server, /console\.log\(`\[ - SERVER - \] WS duplicate suppressed/)
   assert.doesNotMatch(__server, /token_prefix=/)
+  assert.doesNotMatch(__server, /expected_prefix=/)
+  assert.doesNotMatch(__server, /got_prefix=/)
+
+})
+
+test('resume publishes a rotated WebSocket token only after persistence and registry synchronization', () => {
+
+  const __resume       = source('controller/v9/v9.rs.controller.ts')
+  const __token_create = __resume.indexOf("const __ws_token = ws_upgrade_enabled() ? randomBytes(24).toString('base64url') : null")
+  const __persist      = __resume.indexOf('await session_store.session_set_metadata(session_id, updated.project_id, { ws_token: __ws_token })', __token_create)
+  const __rotate       = __resume.indexOf('ws_registry.rotate_authenticated_token(session_id, __ws_token)', __persist)
+  const __delivery_set = __resume.indexOf('__delivered_ws_token = __ws_token', __rotate)
+  const __catch        = __resume.indexOf('} catch { /* non-fatal — loader falls back to HTTP heartbeat */ }', __delivery_set)
+  const __body_token   = __resume.indexOf('if (__delivered_ws_token) __body.w = __delivered_ws_token', __catch)
+
+  assert.ok(__token_create >= 0)
+  assert.ok(__persist > __token_create)
+  assert.ok(__rotate > __persist)
+  assert.ok(__delivery_set > __rotate)
+  assert.ok(__catch > __delivery_set)
+  assert.ok(__body_token > __catch)
+  assert.doesNotMatch(__resume, /if \(__ws_token\) __body\.w = __ws_token/)
 
 })
 

@@ -7,10 +7,12 @@
 // - nothing here is durable: messages still hit script_outbound_messages so heartbeat HTTP      - \\
 // - fallback delivers them on executors that lack WebSocket support.                            - \\
 
-import type { WebSocket }      from 'ws'
-import * as outbound           from '@core/database/dal/outbound_messages'
-import * as sessions_dal       from '@core/database/dal/sessions'
-import { ak1_encrypt }         from '@core/crypto/ak1'
+import type { WebSocket }        from 'ws'
+import { createHash,
+         timingSafeEqual }       from 'node:crypto'
+import * as outbound             from '@core/database/dal/outbound_messages'
+import * as sessions_dal         from '@core/database/dal/sessions'
+import { ak1_encrypt }           from '@core/crypto/ak1'
 import { record_ws_event, record_ws_msg } from '@core/cache/exec_log'
 import { derive_envelope_key, hmac_hex } from '@core/crypto/envelope'
 import { req_secret }          from '@/lib/env'
@@ -20,10 +22,11 @@ import { req_secret }          from '@/lib/env'
 // - app-level pong from the loader (server pings every 25s, loader replies immediately with    - \\
 // - an encrypted pong); used by is_app_alive to distinguish TCP-open from handler-healthy.      - \\
 interface __live_socket {
-  ws           : WebSocket
-  key          : string
-  env_key      : string
-  last_pong_at : number
+  ws            : WebSocket
+  key           : string
+  env_key       : string
+  ws_token_hash : Buffer | null
+  last_pong_at  : number
 }
 
 // - app-level liveness threshold. server pings every 25s and a healthy loader pongs back in     - \\
@@ -82,8 +85,9 @@ function __lease_payload(lease_until: number): string {
  * @param {string} session_id
  * @param {WebSocket} ws
  * @param {string} key - session user_key used to ak1-encrypt outgoing frames
+ * @param {string} ws_token - authenticated upgrade token, retained only as a SHA-256 digest
  */
-export function register_socket(session_id: string, ws: WebSocket, key: string): void {
+export function register_socket(session_id: string, ws: WebSocket, key: string, ws_token: string): void {
 
   const __map   = __sockets()
   const __prior = __map.get(session_id)
@@ -97,7 +101,8 @@ export function register_socket(session_id: string, ws: WebSocket, key: string):
   try { __env_key = derive_envelope_key(req_secret('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap'), session_id, 'session') } catch { __env_key = '' }
   // - last_pong_at seeded with now: a freshly-connected session is considered alive immediately - \\
   // - so the first /actions call after upgrade doesn't have to wait for the first ping cycle.    - \\
-  __map.set(session_id, { ws, key, env_key: __env_key, last_pong_at: Date.now() })
+  const __ws_token_hash = createHash('sha256').update(ws_token, 'utf8').digest()
+  __map.set(session_id, { ws, key, env_key: __env_key, ws_token_hash: __ws_token_hash, last_pong_at: Date.now() })
   console.log(`[ - WS_REGISTRY - ] register session=${session_id} (total live=${__map.size}) module=${__module_id}`)
 
 }
@@ -188,6 +193,51 @@ export function is_app_alive(session_id: string, ws?: WebSocket): boolean {
   if (!__live || __live.ws.readyState !== __live.ws.OPEN) return false
   if (ws && __live.ws !== ws) return false
   return Date.now() - __live.last_pong_at <= __APP_ALIVE_THRESHOLD_MS
+
+}
+
+/**
+ * @description verify that a candidate presents the token of the healthy authenticated owner.
+ *   This supports a cheap duplicate fast path without exposing owner liveness to invalid tokens.
+ * @param {string} session_id
+ * @param {string} ws_token
+ * @returns {boolean}
+ */
+export function is_authenticated_duplicate(session_id: string, ws_token: string): boolean {
+
+  const __live = __sockets().get(session_id)
+  if (!__live?.ws_token_hash || !is_app_alive(session_id)) return false
+  const __candidate_hash = createHash('sha256').update(ws_token, 'utf8').digest()
+  return timingSafeEqual(__live.ws_token_hash, __candidate_hash)
+
+}
+
+/**
+ * @description synchronize a healthy owner's token digest after a persisted session-token rotation.
+ * @param {string} session_id
+ * @param {string} ws_token
+ * @returns {boolean} true when an in-process owner was updated
+ */
+export function rotate_authenticated_token(session_id: string, ws_token: string): boolean {
+
+  const __live = __sockets().get(session_id)
+  if (!__live) return false
+  __live.ws_token_hash = createHash('sha256').update(ws_token, 'utf8').digest()
+  return true
+
+}
+
+/**
+ * @description revoke the in-process duplicate fast-path token for a live session owner.
+ * @param {string} session_id
+ * @returns {boolean} true when an in-process owner was updated
+ */
+export function revoke_authenticated_token(session_id: string): boolean {
+
+  const __live = __sockets().get(session_id)
+  if (!__live) return false
+  __live.ws_token_hash = null
+  return true
 
 }
 

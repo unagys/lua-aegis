@@ -40,5 +40,5 @@ test('start and resume omit ws_token when the upgrade runtime is unavailable', a
   assert.match(__start, /if \(__ws_token_ff\) __body_ffa\.w = __ws_token_ff/)
   assert.match(__start, /if \(__ws_token\) __body_wl\.w = __ws_token/)
   assert.match(__resume, /ws_upgrade_enabled\(\) \? randomBytes/)
-  assert.match(__resume, /if \(__ws_token\) __body\.w = __ws_token/)
+  assert.match(__resume, /if \(__delivered_ws_token\) __body\.w = __delivered_ws_token/)
 })

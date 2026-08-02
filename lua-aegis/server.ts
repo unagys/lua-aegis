@@ -10,6 +10,7 @@
 import '@/lib/als_polyfill'
 
 import { createServer }              from 'node:http'
+import type { Duplex }               from 'node:stream'
 import { parse }                     from 'node:url'
 import { timingSafeEqual, createHash, randomUUID } from 'node:crypto'
 import { WebSocketServer, type WebSocket as WS } from 'ws'
@@ -25,6 +26,7 @@ import {
   notify_ready,
   update_last_pong,
   is_app_alive,
+  is_authenticated_duplicate,
   ws_count,
 }                                    from '@core/realtime/ws_registry'
 import {
@@ -67,6 +69,14 @@ import * as jose                     from 'jose'
 function __wsip_hash(ip: string): string {
 
   try { return createHash('sha256').update(ip).digest('hex').slice(0, 16) } catch { return '' }
+
+}
+
+function __end_duplicate_upgrade(socket: Duplex): void {
+
+  try {
+    socket.end('HTTP/1.1 409 Conflict\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
+  } catch { try { socket.destroy() } catch { /* drop */ } }
 
 }
 
@@ -473,6 +483,15 @@ async function __boot() {
       return
     }
 
+    const __session_id = __m[1]
+    const __token      = __url.searchParams.get('token') ?? ''
+
+    if (__token.length === 0 || __token.length > 256) {
+      console.log(`[ - SERVER - ] WS upgrade rejected: bad token length=${__token.length}`)
+      socket.destroy()
+      return
+    }
+
     // - rate-limit WS upgrade attempts per-IP — a LOOSE anti-flood guard only. the real ws_token       - \\
     // - brute-force gate is the per-session counter below (10 fails/5min → force-expire) + the          - \\
     // - unguessable UUID session_id. the old 5/min cap punished shared carrier NAT: many legit mobile   - \\
@@ -483,15 +502,22 @@ async function __boot() {
     const __ip  = typeof __xff === 'string' && __xff.length > 0
                     ? (__xff.split(',')[0]?.trim() ?? req.socket.remoteAddress ?? 'unknown')
                     : (req.socket.remoteAddress ?? 'unknown')
+
+    // - a healthy session owner makes every new candidate redundant. reject these before the main - \\
+    // - shared-NAT bucket so a legacy duplicate supervisor cannot starve unrelated reconnects.    - \\
+    if (is_authenticated_duplicate(__session_id, __token)) {
+      const __duplicate_rl = rate_limit.check_rate_limit(`ws_duplicate:${__ip}`, 60_000, 600)
+      if (__duplicate_rl.allowed) __end_duplicate_upgrade(socket)
+      else socket.destroy()
+      return
+    }
+
     const __rl  = rate_limit.check_rate_limit(`ws_upgrade:${__ip}`, 60_000, 120)
     if (!__rl.allowed) {
       console.log(`[ - SERVER - ] WS upgrade rate-limited ip=${__ip}`)
       socket.destroy()
       return
     }
-
-    const __session_id = __m[1]
-    const __token      = __url.searchParams.get('token') ?? ''
 
     // - M-8 fix: per-session brute-force gate. if this (session_id, ip_bucket) has burned more than - \\
     // - the threshold of failed validations, refuse + force-expire the session row. requires a fresh - \\
@@ -509,14 +535,6 @@ async function __boot() {
           }
         } catch { /* best-effort */ }
       })()
-      socket.destroy()
-      return
-    }
-
-    console.log(`[ - SERVER - ] WS upgrade attempt session=${__session_id}`)
-
-    if (__token.length === 0 || __token.length > 256) {
-      console.log(`[ - SERVER - ] WS upgrade rejected: bad token length=${__token.length}`)
       socket.destroy()
       return
     }
@@ -553,7 +571,7 @@ async function __boot() {
         const __tok_buf = Buffer.from(__token,    'utf8')
         if (__exp_buf.length !== __tok_buf.length || !timingSafeEqual(__exp_buf, __tok_buf)) {
           const __fails = __ws_record_fail(__session_id, __ip)
-          console.log(`[ - SERVER - ] WS upgrade rejected: token mismatch for session ${__session_id} (expected_prefix=${__expected.slice(0,6)}… got_prefix=${__token.slice(0,6)}…) fails=${__fails}`)
+          console.log(`[ - SERVER - ] WS upgrade rejected: token mismatch for session ${__session_id} fails=${__fails}`)
           record_ws_event({ event: 'reject', reason: 'ws_token_mismatch', session_id: __session_id, ip_hash: __wsip_hash(__ip), detail: `attempt ${__fails}` })
           socket.destroy(); return
         }
@@ -582,13 +600,10 @@ async function __boot() {
           socket.destroy(); return
         }
 
-        // - keep a healthy authenticated owner stable. duplicate loader supervisors must not close - \
-        // - each other and amplify into a reconnect storm; stale or absent owners remain replaceable. - \
+        // - keep a healthy authenticated owner stable. duplicate loader supervisors must not close - \\
+        // - each other and amplify into a reconnect storm; stale or absent owners remain replaceable. - \\
         if (!ws_admission.claim_ws_upgrade(__session_id, is_app_alive(__session_id))) {
-          console.log(`[ - SERVER - ] WS duplicate suppressed session=${__session_id.slice(0, 8)}...`)
-          try {
-            socket.end('HTTP/1.1 409 Conflict\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
-          } catch { try { socket.destroy() } catch { /* drop */ } }
+          __end_duplicate_upgrade(socket)
           return
         }
 
@@ -601,7 +616,7 @@ async function __boot() {
 
         try { __wss.handleUpgrade(req, socket, head, (ws) => {
 
-          register_socket(__session_id, ws, __key)
+          register_socket(__session_id, ws, __key, __token)
           const __claim_fault = __fault_matches
             && !__e2e_ws_fault_consumed
             && __e2e_ws_fault_claimed_session === null

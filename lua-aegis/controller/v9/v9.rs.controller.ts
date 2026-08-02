@@ -14,6 +14,7 @@ import { _derive_cdn_marker }         from '@core/loader/wrap_script'
 import { rekey_core, weave_field, is_cache_enabled, loader_delivery_block } from './_v9_rekey'
 import { consume_resume_token }       from '@core/security/resume_token'
 import { ws_upgrade_enabled }        from '@core/realtime/ws_capability'
+import * as ws_registry               from '@core/realtime/ws_registry'
 import { check_rate_limit, rl_key_ip, rl_key_credential } from '@core/security/rateLimit'
 import { __auth_active_session_ttl_s } from '@/lib/constants'
 import * as env                       from '@/lib/env'
@@ -186,10 +187,20 @@ export async function handle_v9_rs(req: NextRequest): Promise<NextResponse> {
   // - secret beyond the session) — delivered inside the AK1+envelope sealed body, never on the queue.    - \\
   const __ek = derive_envelope_key(__bs_secret, session_id, 'session')
 
-  // - refresh the token when this runtime owns WebSocket upgrades; otherwise clear or omit it. - \\
-  try {
-    await session_store.session_set_metadata(session_id, updated.project_id, { ws_token: __ws_token })
-  } catch { /* non-fatal — loader falls back to HTTP heartbeat */ }
+  // - expose a rotated token only after persistence succeeds, then synchronize the live-owner digest. - \\
+  let __delivered_ws_token: string | null = null
+  if (__ws_token) {
+    try {
+      await session_store.session_set_metadata(session_id, updated.project_id, { ws_token: __ws_token })
+      ws_registry.rotate_authenticated_token(session_id, __ws_token)
+      __delivered_ws_token = __ws_token
+    } catch { /* non-fatal — loader falls back to HTTP heartbeat */ }
+  } else {
+    try {
+      await sessions_dal.session_clear_ws_token(session_id)
+      ws_registry.revoke_authenticated_token(session_id)
+    } catch { /* non-fatal — no WebSocket token is delivered */ }
+  }
 
   audit.audit_log({
     event    : 'auth.whitelist_start',
@@ -207,7 +218,7 @@ export async function handle_v9_rs(req: NextRequest): Promise<NextResponse> {
     __lease_until   : updated.expires_at,
     __lease_sequence: updated.expires_at,
   }
-  if (__ws_token) __body.w = __ws_token
+  if (__delivered_ws_token) __body.w = __delivered_ws_token
   const __use_trailer = Boolean(__reblob && body.tr === true && process.env.LUA_AEGIS_BODY_TRAILER === '1')
   if (__reblob && !__use_trailer) __body.s = __reblob
   if (__weave_g) {
