@@ -79,6 +79,32 @@ const __bind_host = process.env.BIND_HOST ?? '127.0.0.1'
 const __ws_path_re = /^\/ws\/session\/([0-9a-fA-F-]{36})\/?$/
 const __max_ws_debug_payload = 8 * 1024
 
+// - isolated customer-E2E fault seam. every gate must match before a live authenticated session - \\
+// - can claim it; production traffic cannot activate it accidentally from the mode flag alone.   - \\
+const __e2e_ws_fault_uuid_re       = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const __e2e_ws_fault_mode          = process.env.E2E_WS_FAULT_MODE ?? ''
+const __e2e_ws_fault_script_id     = process.env.E2E_WS_FAULT_SCRIPT_ID ?? ''
+const __e2e_ws_fault_user_id       = process.env.E2E_WS_FAULT_USER_ID ?? ''
+const __e2e_ws_fault_job_id        = process.env.E2E_WS_FAULT_JOB_ID ?? ''
+const __e2e_ws_fault_not_before_ms = Number.parseInt(process.env.E2E_WS_FAULT_NOT_BEFORE_MS ?? '', 10)
+const __e2e_ws_fault_block_raw     = Number.parseInt(process.env.E2E_WS_FAULT_BLOCK_MS ?? '', 10)
+const __e2e_ws_fault_block_ms      = Math.min(
+  35_000,
+  Math.max(25_000, Number.isFinite(__e2e_ws_fault_block_raw) ? __e2e_ws_fault_block_raw : 30_000),
+)
+const __e2e_ws_fault_drop_delay_ms = 150
+const __e2e_ws_fault_enabled       = process.env.LOADER_CUSTOMER_E2E_RUNTIME === '1'
+  && __e2e_ws_fault_mode === 'ready-drop-recover'
+  && __e2e_ws_fault_uuid_re.test(__e2e_ws_fault_script_id)
+  && __e2e_ws_fault_uuid_re.test(__e2e_ws_fault_user_id)
+  && __e2e_ws_fault_uuid_re.test(__e2e_ws_fault_job_id)
+  && Number.isSafeInteger(__e2e_ws_fault_not_before_ms)
+  && __e2e_ws_fault_not_before_ms > 0
+
+let __e2e_ws_fault_claimed_session: string | null = null
+let __e2e_ws_fault_block_until     = 0
+let __e2e_ws_fault_consumed        = false
+
 // !!! M-8 fix: per-session brute-force counter — keyed by (session_id, ip_prefix) for griefing-resistance !!! \\
 // - per-IP rate limit alone leaks: attacker rotating IPs (cheap on residential botnets) can grind the - \\
 // - 32-base64url-char ws_token. tracking failed attempts per session_id closes that gap — after        - \\
@@ -538,6 +564,23 @@ async function __boot() {
           socket.destroy(); return
         }
 
+        // - apply the deterministic drop only to the exact disposable fixture. this check stays - \\
+        // - after every authentication gate so unauthenticated probes cannot claim or consume it. - \\
+        const __fault_matches = __e2e_ws_fault_enabled
+          && __row.script_id === __e2e_ws_fault_script_id
+          && __row.user_id === __e2e_ws_fault_user_id
+          && __meta.job_id === __e2e_ws_fault_job_id
+          && Date.parse(__row.created_at) >= __e2e_ws_fault_not_before_ms
+
+        if (
+          __fault_matches
+          && __e2e_ws_fault_claimed_session === __session_id
+          && __e2e_ws_fault_block_until > Date.now()
+        ) {
+          console.log(`[ - SERVER - ] E2E WS recovery window blocked an authenticated reconnect session=${__session_id.slice(0, 8)}...`)
+          socket.destroy(); return
+        }
+
         console.log(`[ - SERVER - ] WS upgrade accepted session=${__session_id}`)
         record_ws_event({ event: 'connect', reason: 'ws_open', session_id: __session_id, ip_hash: __wsip_hash(__ip) })
 
@@ -548,12 +591,41 @@ async function __boot() {
         __wss.handleUpgrade(req, socket, head, (ws) => {
 
           register_socket(__session_id, ws, __key)
+          const __claim_fault = __fault_matches
+            && !__e2e_ws_fault_consumed
+            && __e2e_ws_fault_claimed_session === null
+          if (__claim_fault) __e2e_ws_fault_claimed_session = __session_id
+          let __fault_drop_timer: NodeJS.Timeout | null = null
           const __ready_timer = setTimeout(() => {
-            notify_ready(__session_id, __row.expires_at, ws)
+            const __ready_sent = notify_ready(__session_id, __row.expires_at, ws)
+            if (!__claim_fault) return
+            if (!__ready_sent) {
+              if (!__e2e_ws_fault_consumed && __e2e_ws_fault_claimed_session === __session_id) {
+                __e2e_ws_fault_claimed_session = null
+              }
+              return
+            }
+            __fault_drop_timer = setTimeout(() => {
+              if (
+                __e2e_ws_fault_consumed
+                || __e2e_ws_fault_claimed_session !== __session_id
+                || ws.readyState !== ws.OPEN
+              ) return
+              __e2e_ws_fault_consumed    = true
+              __e2e_ws_fault_block_until = Date.now() + __e2e_ws_fault_block_ms
+              console.log(`[ - SERVER - ] E2E WS recovery window started session=${__session_id.slice(0, 8)}... duration_ms=${__e2e_ws_fault_block_ms}`)
+              try { ws.close(1012, 'e2e_ready_drop_recover') } catch { /* best-effort */ }
+            }, __e2e_ws_fault_drop_delay_ms)
           }, 100)
 
           ws.on('close', (__code) => {
             clearTimeout(__ready_timer)
+            if (__fault_drop_timer) clearTimeout(__fault_drop_timer)
+            if (
+              __claim_fault
+              && !__e2e_ws_fault_consumed
+              && __e2e_ws_fault_claimed_session === __session_id
+            ) __e2e_ws_fault_claimed_session = null
             // - log genuine client disconnects; skip our own deliberate kick(4001)/replace(4000) so a - \\
             // - kick isn't double-logged (notify_shutdown already records the kick).                    - \\
             if (__code !== 4000 && __code !== 4001) {
