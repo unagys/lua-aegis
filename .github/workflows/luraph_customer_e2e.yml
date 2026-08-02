@@ -216,7 +216,7 @@ jobs:
             echo "Invalid live deployment tree"
             exit 1
           fi
-          git restore --source="$live_snapshot" --staged --worktree -- .
+          git restore --source="$live_head" --staged --worktree -- .
 
           overlay_paths=(
             lua-aegis/app/scripts/v4/req/luaegisdev.luau/route.ts
@@ -232,7 +232,7 @@ jobs:
           git restore --source="$GITHUB_SHA" --staged --worktree -- "${overlay_paths[@]}"
 
           expected="$(printf '%s\n' "${overlay_paths[@]}" | sort)"
-          actual="$(git diff --name-only "$live_snapshot" -- | sort)"
+          actual="$(git diff --name-only "$live_head" -- | sort)"
           if [ "$actual" != "$expected" ]; then
             echo "The staged server canary overlay is not minimal"
             diff -u <(printf '%s\n' "$expected") <(printf '%s\n' "$actual") || true
