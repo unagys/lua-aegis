@@ -1,4 +1,5 @@
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { randomBytes }                                  from 'node:crypto'
 import { join }                                         from 'node:path'
 import { pathToFileURL }                                from 'node:url'
 import { get_supabase }                                from '@core/database/supabase'
@@ -16,6 +17,12 @@ interface fixture_state {
 function same_config(left: loader_dev.loader_dev_config, right: loader_dev.loader_dev_config): boolean {
 
   return JSON.stringify(left) === JSON.stringify(right)
+
+}
+
+async function wait_for_config_cache_expiry(): Promise<void> {
+
+  await new Promise(resolve => setTimeout(resolve, loader_dev.DEV_CONFIG_CACHE_TTL_MS + 100))
 
 }
 
@@ -70,20 +77,24 @@ async function stage_loader(
   const __previous = await loader_dev.get_dev_config()
   const __next: loader_dev.loader_dev_config = {
     ...__previous,
-    enabled    : true,
-    dev_version: __pending.version,
-    script_ids : [__fixture.script_id],
-    key_ids    : [__fixture.user_id],
-    roblox_ids : [],
+    enabled       : true,
+    dev_version   : __pending.version,
+    dev_stage_id  : randomBytes(16).toString('hex'),
+    dev_sha256    : __pending.sha256,
+    dev_size_bytes: __pending.size_bytes,
+    script_ids    : [__fixture.script_id],
+    key_ids       : [__fixture.user_id],
+    roblox_ids    : [],
   }
   await mkdir(join(target_app_dir, 'artifacts', 'e2e_audit', 'runtime'), { recursive: true, mode: 0o700 })
   const __snapshot_temp = `${previous_path}.${process.pid}.tmp`
   await writeFile(__snapshot_temp, JSON.stringify(__previous), { flag: 'wx', mode: 0o600 })
   await rename(__snapshot_temp, previous_path)
-  await loader_dev.set_dev_config(__next)
-  if (!same_config(await persisted_config(), __next)) {
+  const __persisted_next = await loader_dev.set_dev_config(__next)
+  if (!same_config(await persisted_config(), __persisted_next)) {
     throw new Error('production loader development config verification failed')
   }
+  await wait_for_config_cache_expiry()
   console.log(`[ - PENDING_LOADER_DEV - ] ${JSON.stringify({
     enabled          : true,
     version          : __pending.version,
@@ -99,11 +110,18 @@ async function stage_loader(
 
 async function restore_loader(previous_path: string): Promise<void> {
 
-  const __previous = JSON.parse(await readFile(previous_path, 'utf8')) as loader_dev.loader_dev_config
-  await loader_dev.set_dev_config(__previous)
-  if (!same_config(await persisted_config(), __previous)) {
+  const __raw_previous = JSON.parse(await readFile(previous_path, 'utf8')) as Partial<loader_dev.loader_dev_config>
+  const __previous = {
+    ...__raw_previous,
+    dev_stage_id  : typeof __raw_previous.dev_stage_id === 'string' ? __raw_previous.dev_stage_id : null,
+    dev_sha256    : typeof __raw_previous.dev_sha256 === 'string' ? __raw_previous.dev_sha256 : null,
+    dev_size_bytes: typeof __raw_previous.dev_size_bytes === 'number' ? __raw_previous.dev_size_bytes : null,
+  } as loader_dev.loader_dev_config
+  const __restored = await loader_dev.set_dev_config(__previous)
+  if (!same_config(await persisted_config(), __restored)) {
     throw new Error('production loader development restore verification failed')
   }
+  await wait_for_config_cache_expiry()
   await rm(previous_path)
   console.log('[ - PENDING_LOADER_DEV - ] restored=true snapshot_removed=true')
 

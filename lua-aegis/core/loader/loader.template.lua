@@ -4931,6 +4931,19 @@ lua_aegis.bootstrapper.steps = {
             lua_aegis.dev.log('bsdata', 'bsdata HMAC skipped (legacy loader / no key)')
         end
 
+        -- - A development bootstrap carries an AK1-encrypted bearer token in a named trailer field. - \\
+        -- - Capture it only after bsdata validation, then remove the globally readable copy. v9      - \\
+        -- - verifies the token and exact staged loader version before creating a session.             - \\
+        local __dev_token_ct = stdlib.rawget(bsdata, '__dt')
+        stdlib.pcall(stdlib.rawset, bsdata, '__dt', nil)
+        if stdlib.type(__dev_token_ct) == 'string' and #__dev_token_ct <= 4096
+            and stdlib.type(lua_aegis._bs_decrypt) == 'function' then
+            local __dev_token = lua_aegis._bs_decrypt(__dev_token_ct)
+            if stdlib.type(__dev_token) == 'string' and #__dev_token <= 4096 then
+                ctx.dev_token = __dev_token
+            end
+        end
+
         -- - pre-flight silent state from bsdata feature flags (bit 1 = dev_consoles). without this   - \\
         -- - the first debug.add/edit call below fires BEFORE /init returns, so silent mode would     - \\
         -- - always leak the "Initializing bootstrapper... 20%" line before the server response could - \\
@@ -5312,6 +5325,7 @@ lua_aegis.bootstrapper.steps = {
             j  = stdlib.tostring(game.JobId or ''),
             lv = config.loader_version,
             lh = ctx.loader_handoff,
+            dt = ctx.dev_token,
         }
 
         -- - v9: wrap body in envelope (HMAC + nonce + ts) using the sealed bsdata_hmac_key as the   - \
@@ -5355,6 +5369,8 @@ lua_aegis.bootstrapper.steps = {
             if __try_error:sub(1, 2) == '! ' then break end
             if __try < 3 then task.wait(0.4 * __try) end
         end
+        __init_body.dt = nil
+        ctx.dev_token  = nil
         if not init_response then
             local __error_message = stdlib.tostring(init_error or '')
             lua_aegis.dev.log('init', 'FATAL: ' .. __error_message)

@@ -410,6 +410,12 @@ export function build_bootstrap(params: {
   // - Keep slot 21 byte-compatible for deployed loaders; new loaders prefer this named v2 proof. - \\
   __trailer += `,__h2="${__bsdata_hmac_v2}"`
 
+  // - The development token is already present in the gated fetch URL. Carry an AK1-encrypted copy - \\
+  // - into the full loader so v9 can bind this exact staged version to the server-side allowlist.   - \\
+  if (__is_dev_bs) {
+    __trailer += `,__dt="${_lua_escape(ak1_encrypt(params.dev_token as string, __cipher_key))}"`
+  }
+
   // - Auth nodes use named trailer fields so slots 1..24 remain stable for deployed loaders. The     - \\
   // - dedicated signature binds the exact live, unavailable, and compatibility values without       - \\
   // - changing the legacy slot-21 HMAC. New loaders require this signature before applying a seed;   - \\

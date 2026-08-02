@@ -9,7 +9,8 @@ import { is_cache_enabled,
          is_fmt1_rekey_enabled }          from '../v9/_v9_rekey'
 import { env }                            from '@/lib/env'
 import { select_geo_nodes }               from '@/lib/geo_nodes'
-import { is_dev_enabled }                 from '@core/cache/loader_dev'
+import { get_dev_config,
+         is_pinned_dev_config }           from '@core/cache/loader_dev'
 import { verify_dev_token }               from '@core/auth/dev_loader_token'
 import { customer_e2e_runtime_origin }    from '@core/loader/customer_e2e_build'
 import { bootstrap_cache_get,
@@ -86,7 +87,7 @@ export async function handle_loader_serve(
 
   // - resolve routing and cache keys only after the authoritative status gate. a cached bootstrap    - \\
   // - must stop working immediately after an operator disables its script.                            - \\
-  const __want_dev  = req.nextUrl.searchParams.get('dev') === '1' && !!req.nextUrl.searchParams.get('t')
+  const __want_dev  = req.nextUrl.searchParams.get('dev') === '1'
   const __country   = (req.headers.get('cf-ipcountry') ?? 'XX').toUpperCase()
   // - Keep isolated customer-path bootstraps on their local contract origin. Production auth nodes - \\
   // - carry another secret and cannot validate this build's signed bootstrap or SDK handoff.          - \\
@@ -157,23 +158,34 @@ export async function handle_loader_serve(
     auth_nodes_contract: __nodes.contract_id,
   }
 
-  // - DEV path: dev mode ON + valid operator token → serve a bootstrap whose init-fetch points at the  - \\
-  // - custom-obf dev artifact (luaegisdev.luau). NOT cached. invalid/expired token falls through to the - \\
-  // - normal loader below (no signal, no leak).                                                          - \\
+  // - DEV path: require one exact staged scope and fail closed. Never substitute the normal loader, - \\
+  // - because a silent fallback would make customer-path acceptance evidence ambiguous.             - \\
   if (__want_dev) {
-    const __dev_t  = req.nextUrl.searchParams.get('t') as string
-    const __dev_ok = (await is_dev_enabled().catch(() => false)) && verify_dev_token(__dev_t).ok
-    if (__dev_ok) {
-      try {
-        const __dev_src = build_bootstrap({ ...__bs_params, dev_token: __dev_t })
-        return new NextResponse(__dev_src, {
-          status : 200,
-          headers: { ...hdrs, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
-        })
-      } catch (e) {
-        console.log('[ - V4 LOADER SERVE - ] dev build_bootstrap failed:', (e as Error).message)
-        return new NextResponse('-- build_failed\n', { status: 500, headers: hdrs })
-      }
+    const __dev_t   = req.nextUrl.searchParams.get('t')
+    const __dev_cfg = await get_dev_config().catch(() => null)
+    if (
+      !__dev_cfg
+      || !is_pinned_dev_config(__dev_cfg)
+      || !verify_dev_token(__dev_t, {
+        loader_version: __dev_cfg.dev_version as number,
+        stage_id      : __dev_cfg.dev_stage_id as string,
+        sha256        : __dev_cfg.dev_sha256 as string,
+      }).ok
+    ) {
+      return new NextResponse('-- not_found\n', {
+        status : 404,
+        headers: { ...hdrs, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+      })
+    }
+    try {
+      const __dev_src = build_bootstrap({ ...__bs_params, dev_token: __dev_t as string })
+      return new NextResponse(__dev_src, {
+        status : 200,
+        headers: { ...hdrs, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' },
+      })
+    } catch (e) {
+      console.log('[ - V4 LOADER SERVE - ] dev build_bootstrap failed:', (e as Error).message)
+      return new NextResponse('-- build_failed\n', { status: 500, headers: hdrs })
     }
   }
 

@@ -8,14 +8,11 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import { createHmac }                from 'node:crypto'
-import { readFileSync }              from 'node:fs'
-import { join }                      from 'node:path'
 import { env, req_secret }           from '@/lib/env'
-import { get_dev_config }            from '@core/cache/loader_dev'
+import { get_dev_config,
+         is_pinned_dev_config }      from '@core/cache/loader_dev'
 import { verify_dev_token }          from '@core/auth/dev_loader_token'
-import { read_build, read_manifest } from '@core/loader/loader_builds'
-
-const __template_path = join(process.cwd(), 'core', 'loader', 'loader.template.lua')
+import { read_verified_pending_build } from '@core/loader/loader_builds'
 
 /**
  * @description a 404 that matches the loader's text-404 convention (`-- not_found`), `no-store` so it
@@ -80,25 +77,24 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 
   // - gate 1: dev mode ON. - \\
   const cfg = await get_dev_config().catch(() => null)
-  if (!cfg || !cfg.enabled) return __not_found()
+  if (!cfg || !is_pinned_dev_config(cfg)) return __not_found()
 
   // - gate 2: signed operator token. - \\
-  if (!verify_dev_token(req.nextUrl.searchParams.get('t')).ok) return __not_found()
+  if (!verify_dev_token(req.nextUrl.searchParams.get('t'), {
+    loader_version: cfg.dev_version as number,
+    stage_id      : cfg.dev_stage_id as string,
+    sha256        : cfg.dev_sha256 as string,
+  }).ok) return __not_found()
 
-  // - serve the build artifact: the explicitly STAGED version if set, else the newest build — so        - \\
-  // - "enable dev + run" works without staging first (staging just PINS a specific build for the        - \\
-  // - test-then-publish flow).                                                                           - \\
-  const __ver = cfg.dev_version ?? (read_manifest()[0]?.version ?? null)
-  let __raw   = __ver != null ? read_build(__ver) : null
-
-  // - LOCAL fallback: no Luraph locally → no build exists at all. serve the plain template so the dev   - \\
-  // - flow is testable end-to-end. PROD never serves plain source: a real build is required (else 404). - \\
-  if (__raw == null) {
-    if (process.env.NODE_ENV === 'production') return __not_found()
-    try { __raw = readFileSync(__template_path, 'utf-8') } catch { return __not_found() }
-  }
-
-  const __src = substitute_dev_loader_placeholders(__raw)
+  // - Serve only the explicitly staged version. Never substitute the newest manifest row: a stale - \\
+  // - operator token must not select an artifact that was not pinned by the staging action.        - \\
+  const __pending = read_verified_pending_build(cfg.dev_version as number)
+  if (
+    !__pending
+    || __pending.build.sha256 !== cfg.dev_sha256
+    || __pending.build.size_bytes !== cfg.dev_size_bytes
+  ) return __not_found()
+  const __src = substitute_dev_loader_placeholders(__pending.content)
 
   return new NextResponse(__src, {
     status : 200,

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { spawn }                     from 'node:child_process'
+import { randomBytes }               from 'node:crypto'
 import { accept_either_auth }        from '@core/security/accept_either_auth'
 import { account_by_id }             from '@core/database/dal/accounts'
 import * as loader_builds            from '@core/loader/loader_builds'
@@ -73,6 +74,12 @@ interface loader_action_body {
   luraph_options   ?: Record<string, string | boolean>
 }
 
+async function __wait_dev_config_cache_expiry(): Promise<void> {
+
+  await new Promise(resolve => setTimeout(resolve, loader_dev.DEV_CONFIG_CACHE_TTL_MS + 100))
+
+}
+
 /**
  * @description POST /api/v3/sync/loader — operator-only. dispatches on `action`:
  *   promote | revert (both promote a build to live) · rebuild (spawn build_loader.ts) ·
@@ -95,12 +102,23 @@ export async function handle_loader_action(req: NextRequest): Promise<NextRespon
 
       case 'promote':
       case 'revert': {
-        if (typeof body.version !== 'number' || !Number.isFinite(body.version)) {
+        if (typeof body.version !== 'number' || !Number.isSafeInteger(body.version) || body.version <= 0) {
           return NextResponse.json(models.err_response('Invalid version', 'BAD_REQUEST'), { status: 400, headers: gate.hdrs })
         }
+        if (!loader_builds.read_verified_build(body.version)) {
+          return NextResponse.json(models.err_response('Build not found or failed verification', 'NOT_FOUND'), { status: 404, headers: gate.hdrs })
+        }
+        // - Revoke the stage durably before exposing a version as live. The bounded wait lets every - \\
+        // - auth node discard an earlier enabled in-memory snapshot before promotion starts.        - \\
+        await loader_dev.set_dev_config({
+          enabled       : false,
+          dev_version   : null,
+          dev_stage_id  : null,
+          dev_sha256    : null,
+          dev_size_bytes: null,
+        })
+        await __wait_dev_config_cache_expiry()
         const build = loader_builds.promote(body.version)
-        // - publishing turns development mode OFF (back to normal): the staged build is now live for all. - \\
-        await loader_dev.set_dev_config({ enabled: false, dev_version: null }).catch(() => {})
         return NextResponse.json(models.ok_response({ promoted: build }), { status: 200, headers: gate.hdrs })
       }
 
@@ -159,7 +177,20 @@ export async function handle_loader_action(req: NextRequest): Promise<NextRespon
         if (Array.isArray(body.script_ids))                                 patch.script_ids     = body.script_ids
         if (Array.isArray(body.key_ids))                                    patch.key_ids        = body.key_ids
         if (body.luraph_options && typeof body.luraph_options === 'object') patch.luraph_options = body.luraph_options
+        const __current       = await loader_dev.get_dev_config()
+        const __scope_changed = Array.isArray(body.roblox_ids)
+          || Array.isArray(body.script_ids)
+          || Array.isArray(body.key_ids)
+        if (body.enabled === false) {
+          patch.dev_version    = null
+          patch.dev_stage_id   = null
+          patch.dev_sha256     = null
+          patch.dev_size_bytes = null
+        } else if (__scope_changed && loader_dev.is_pinned_dev_config(__current)) {
+          patch.dev_stage_id = randomBytes(16).toString('hex')
+        }
         const next = await loader_dev.set_dev_config(patch)
+        if (body.enabled === false || __scope_changed) await __wait_dev_config_cache_expiry()
         return NextResponse.json(models.ok_response({ dev: next }), { status: 200, headers: gate.hdrs })
       }
 
@@ -167,20 +198,35 @@ export async function handle_loader_action(req: NextRequest): Promise<NextRespon
         // - mint a short-lived operator token for the dev loader snippet. the gate already proved the - \\
         // - caller is the operator, so mint for __OPERATOR_DISCORD_ID. dev mode must be ON.            - \\
         const cfg = await loader_dev.get_dev_config().catch(() => null)
-        if (!cfg || !cfg.enabled) {
+        if (!cfg || !loader_dev.is_pinned_dev_config(cfg)) {
           return NextResponse.json(models.err_response('Development mode is off', 'DEV_OFF'), { status: 409, headers: gate.hdrs })
         }
-        const token = mint_dev_token(__OPERATOR_DISCORD_ID)
+        const token = mint_dev_token(__OPERATOR_DISCORD_ID, {
+          loader_version: cfg.dev_version as number,
+          stage_id      : cfg.dev_stage_id as string,
+          sha256        : cfg.dev_sha256 as string,
+        })
         return NextResponse.json(models.ok_response({ token, expires_in_ms: DEV_TOKEN_TTL_MS }), { status: 200, headers: gate.hdrs })
       }
 
       case 'dev-stage': {
         // - stage a pending build as the un-released dev loader: enable dev mode + point dev_version at  - \\
         // - it. served via luaegisdev to admins (token) until published (promote → dev off).             - \\
-        if (typeof body.version !== 'number' || !Number.isFinite(body.version)) {
+        if (typeof body.version !== 'number' || !Number.isSafeInteger(body.version) || body.version <= 0) {
           return NextResponse.json(models.err_response('Invalid version', 'BAD_REQUEST'), { status: 400, headers: gate.hdrs })
         }
-        const next = await loader_dev.set_dev_config({ enabled: true, dev_version: body.version })
+        const __pending = loader_builds.read_verified_pending_build(body.version)
+        if (!__pending) {
+          return NextResponse.json(models.err_response('Pending build not found or failed verification', 'NOT_FOUND'), { status: 404, headers: gate.hdrs })
+        }
+        const next = await loader_dev.set_dev_config({
+          enabled       : true,
+          dev_version   : __pending.build.version,
+          dev_stage_id  : randomBytes(16).toString('hex'),
+          dev_sha256    : __pending.build.sha256,
+          dev_size_bytes: __pending.build.size_bytes,
+        })
+        await __wait_dev_config_cache_expiry()
         return NextResponse.json(models.ok_response({ dev: next }), { status: 200, headers: gate.hdrs })
       }
 

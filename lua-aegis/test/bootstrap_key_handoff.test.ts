@@ -1,13 +1,15 @@
 import assert                               from 'node:assert/strict'
 import test                                 from 'node:test'
 import { execFile }                         from 'node:child_process'
+import { createHmac }                       from 'node:crypto'
 import { access, mkdtemp, rm, writeFile }   from 'node:fs/promises'
 import { tmpdir }                           from 'node:os'
 import { join }                             from 'node:path'
 import { promisify }                        from 'node:util'
 import * as luaparse                        from 'luaparse'
 import { build_bootstrap }                  from '@core/loader/build_bootstrap'
-import { env }                              from '@/lib/env'
+import { ak1_decrypt }                      from '@core/crypto/ak1'
+import { env, req_secret }                  from '@/lib/env'
 
 const __exec_file       = promisify(execFile)
 const __luau_candidates = [process.env.LUAU_BIN, '/opt/homebrew/bin/luau', '/usr/local/bin/luau']
@@ -72,6 +74,67 @@ test('bootstrap forwards a private key through wrapper, cache, fetch, and develo
   assert.match(dev_source, new RegExp(`end\\)\\(${dev_keys.outer}\\)$`))
   assert.equal(normal_handoffs.length, 2, 'normal bootstrap must cover cache and fresh fetch')
   assert.equal(dev_handoffs.length, 1, 'development bootstrap must cover its fresh fetch')
+
+})
+
+test('development bootstrap carries only an encrypted staged token trailer', () => {
+
+  const __token      = 'stage-bound-token-fixture'
+  const __normal     = bootstrap_source()
+  const __development = bootstrap_source(__token)
+  const __match      = __development.match(/,__dt="([^"]+)"/)
+
+  assert.ok(__match, 'development bootstrap must carry the encrypted token trailer')
+  assert.doesNotMatch(__development, new RegExp(__token))
+  assert.doesNotMatch(__normal, /,__dt=/)
+
+  const __secret     = req_secret('BOOTSTRAP_SECRET', 'lua-aegis-dev-bootstrap')
+  const __cipher_key = createHmac('sha256', __secret).update('bsdata-cipher-v1').digest('hex')
+  assert.equal(ak1_decrypt(__match[1], __cipher_key), __token)
+
+})
+
+test('development bootstrap fetches the token-bound development route at runtime', async (context) => {
+
+  const __luau = await find_luau()
+  if (!__luau) {
+    context.skip('Luau CLI is not installed')
+    return
+  }
+
+  const __token  = 'stage.bound.token.fixture'
+  const __source = bootstrap_source(__token)
+  const __script = `
+local __bootstrap_source = [====[${__source}]====]
+local __payload = "local value = select(1, ...); return value\\n" .. string.rep("-- filler\\n", 260)
+local __shared_env = {}
+
+getgenv = function() return __shared_env end
+game = {}
+function game:GetService(name)
+    assert(name == "HttpService")
+    return { GenerateGUID = function() return "11111111-2222-4333-8444-555555555555" end }
+end
+function game:HttpGet(url)
+    __fetched_url = url
+    return __payload
+end
+
+local __key = string.rep("A", 32)
+assert(assert(loadstring(__bootstrap_source))(__key) == __key)
+assert(__fetched_url == "${env.loader_url}/scripts/v4/req/luaegisdev.luau?t=${__token}")
+print("bootstrap-development-route-ok")
+`
+
+  const __temp_dir = await mkdtemp(join(tmpdir(), 'lua-aegis-bootstrap-dev-'))
+  const __path     = join(__temp_dir, 'bootstrap_development_route.luau')
+  try {
+    await writeFile(__path, __script, 'utf8')
+    const { stdout } = await __exec_file(__luau, [__path], { timeout: 30_000 })
+    assert.match(stdout, /bootstrap-development-route-ok/)
+  } finally {
+    await rm(__temp_dir, { recursive: true, force: true })
+  }
 
 })
 

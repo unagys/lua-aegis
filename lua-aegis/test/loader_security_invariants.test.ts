@@ -36,6 +36,31 @@ test('v9 init checks active state before creating any session', async () => {
   assert.doesNotMatch(controller, /typeof body\.h/)
 })
 
+test('staged loader authorization is fail-closed before session creation and live promotion', async () => {
+
+  const controller = await source('controller/v9/v9.auth_init.controller.ts')
+  const actions    = await source('controller/v3/sync/v3.loader.controller.ts')
+  const route      = await source('app/scripts/v4/req/luaegisdev.luau/route.ts')
+  const loader     = await source('core/loader/loader.template.lua')
+
+  const __ffa_auth   = controller.indexOf('const __dev_auth_ffa')
+  const __ffa_create = controller.indexOf('session_store.session_create', __ffa_auth)
+  const __wl_auth    = controller.indexOf('const __dev_auth_wl', __ffa_create)
+  const __fresh_auth = controller.indexOf('const __fresh_dev_auth', __wl_auth)
+  const __wl_create  = controller.indexOf('session_store.session_create', __wl_auth)
+
+  assert.ok(__ffa_auth >= 0 && __ffa_create > __ffa_auth)
+  assert.ok(__wl_auth > __ffa_create && __fresh_auth > __wl_auth && __wl_create > __fresh_auth)
+  assert_before(actions, 'await loader_dev.set_dev_config({', 'loader_builds.promote(body.version)')
+  assert.match(actions, /read_verified_pending_build\(body\.version\)/)
+  assert.match(route, /read_verified_pending_build/)
+  assert.doesNotMatch(route, /read_manifest/)
+  assert.match(loader, /dt = ctx\.dev_token/)
+  assert.match(loader, /__init_body\.dt = nil/)
+  assert.match(loader, /ctx\.dev_token\s+= nil/)
+
+})
+
 test('v9 start is rate-limited, one-shot, and independent of client identity claims', async () => {
   const controller = await source('controller/v9/v9.auth_start.controller.ts')
   const dal        = await source('core/database/dal/sessions.ts')

@@ -67,6 +67,7 @@ interface v9_init_body {
   ru    ?: string | number    // - DATA-ONLY: Roblox UserId (LocalPlayer.UserId). used only for the      - \\
                               // - development-mode roblox-id allowlist (soft-filter). absent on old loaders. - \\
   lh    ?: string             // - optional short-lived SDK loader handoff, verified against p + k. - \\
+  dt    ?: string             // - encrypted-body development token for the exact staged loader version. - \\
 }
 
 // - sanitize the loader-supplied username before storing/displaying. roblox usernames are 3-20 - \\
@@ -218,6 +219,7 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
       'Script Disabled',
       { script_uuid, reason: 'script_inactive' })
   }
+  const __dev_cfg = await loader_dev.get_dev_config()
 
   // !!! LOADER-REPORTED KICK (kr) — telemetry only, never bans !!! \\
   // - the loader fires a fire-and-forget report for EVERY kick it raises locally (invalid_key,         - \\
@@ -298,6 +300,19 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
 
     // - FFA fallback: only when key truly doesn't exist AND script allows ffa_mode - \\
     if (script_row?.ffa_mode) {
+      const __dev_auth_ffa = loader_dev.authorize_staged_loader_session(__dev_cfg, {
+        loader_version: __loader_ver,
+        dev_token     : body.dt,
+        script_id     : script_uuid,
+        key_id        : null,
+        roblox_id     : __roblox_userid,
+      })
+      if (__dev_auth_ffa.kind === 'denied' || __dev_auth_ffa.kind === 'staged') {
+        return v9.v9_unauthorized('schema', opts, ip_hash, {
+          reason: 'dev_loader_access',
+          code  : __dev_auth_ffa.kind === 'denied' ? __dev_auth_ffa.reason : 'ffa_forbidden',
+        })
+      }
       // - header was already required earlier in this function (kick on no fp), so by here we   - \\
       // - always have a real hashed hwid. legacy 'ffa' literal removed alongside body.h fallback. - \\
       const hwid_ffa   = hwid
@@ -503,6 +518,21 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
     })
   }
 
+  const __dev_auth_wl = loader_dev.authorize_staged_loader_session(__dev_cfg, {
+    loader_version: __loader_ver,
+    dev_token     : body.dt,
+    script_id     : script_uuid,
+    key_id        : key_row.id,
+    roblox_id     : __roblox_userid,
+  })
+  if (__dev_auth_wl.kind === 'denied') {
+    return v9.v9_unauthorized('schema', opts, ip_hash, {
+      reason: 'dev_loader_access',
+      code  : __dev_auth_wl.reason,
+    })
+  }
+  const __dev_wl = __dev_auth_wl.kind === 'staged'
+
   // - per-key concurrency gates. both checks require resolved.user_id (whitelist path); FFA already - \\
   // - returned earlier without a user_id so this block is a no-op for FFA.                          - \\
   // - __ffa_keyed also skips: keyless users have no per-key cap, so capping keyed ones is absurd.   - \\
@@ -560,6 +590,30 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
   const __meta_patch_wl: Record<string, unknown> = { loader_version: __loader_ver }
   if (__roblox_uname) __meta_patch_wl.roblox_username = __roblox_uname
   if (__job_id_wl)    __meta_patch_wl.job_id          = __job_id_wl
+  if (__dev_wl) {
+    __meta_patch_wl.verified_staged_loader = true
+    __meta_patch_wl.dev_loader_version     = __loader_ver
+    __meta_patch_wl.dev_loader_sha256      = __dev_cfg.dev_sha256
+  }
+
+  // - Re-read the stage boundary immediately before persistence so a concurrent disable, scope edit, - \\
+  // - or promotion cannot authorize a session from an earlier cached generation.                      - \\
+  if (__dev_wl) {
+    const __fresh_dev_cfg = await loader_dev.get_dev_config_fresh()
+    const __fresh_dev_auth = loader_dev.authorize_staged_loader_session(__fresh_dev_cfg, {
+      loader_version: __loader_ver,
+      dev_token     : body.dt,
+      script_id     : script_uuid,
+      key_id        : key_row.id,
+      roblox_id     : __roblox_userid,
+    })
+    if (__fresh_dev_auth.kind !== 'staged') {
+      return v9.v9_unauthorized('schema', opts, ip_hash, {
+        reason: 'dev_loader_access',
+        code  : 'stage_changed',
+      })
+    }
+  }
 
   // - create 30s pre-auth session + bind ip/hwid/executor on top-level columns (migration 034). - \\
   // - the binding is enforced on every subsequent v9 heartbeat — leaked session_id is portable    - \\
@@ -668,11 +722,11 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
   // - operator testing-mode: stream verbose flow when it's the operator's own session OR a marked script/key. - \\
   // - both reads are independent + cached (3s TTL); resolve together to save a serialized RTT on the   - \\
   // - cache-miss tick (matches the GET handler's Promise.all pattern).                                  - \\
-  const [__testing_wl, __dev_cfg] = await Promise.all([
-    loader_testing.should_emit_testing({ discord_id: __discord_id || null, script_id: script_uuid, key_id: key_row.id }),
-    loader_dev.get_dev_config(),
-  ])
-  const __dev_wl = loader_dev.is_dev_session_allowed(__dev_cfg, { discord_id: __discord_id || null, script_id: script_uuid, key_id: key_row.id, roblox_id: __roblox_userid })
+  const __testing_wl = await loader_testing.should_emit_testing({
+    discord_id: __discord_id || null,
+    script_id : script_uuid,
+    key_id    : key_row.id,
+  })
 
   const [__effective_user_executions, __effective_script_executions] = await Promise.all([
     resolved.user_id ? execution_resets_dal.execution_effective_user_count(resolved.user_id).catch(() => key_row.total_exec) : Promise.resolve(0),

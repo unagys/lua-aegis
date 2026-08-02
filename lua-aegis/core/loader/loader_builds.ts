@@ -107,6 +107,9 @@ export function record_build(
 ): loader_build {
 
   const __artifact = __build_artifact(version)
+  if (existsSync(__artifact) || read_manifest().some(build => build.version === version)) {
+    throw new Error(`loader build ${version} already exists — generate a new version before rebuilding`)
+  }
   mkdirSync(dirname(__artifact), { recursive: true })
   writeFileSync(__artifact, content, 'utf-8')
 
@@ -120,8 +123,7 @@ export function record_build(
     note,
   }
 
-  // - drop any prior entry for the same version (re-build), then prepend the new pending one. - \\
-  const __manifest_rows = read_manifest().filter(b => b.version !== version)
+  const __manifest_rows = read_manifest()
   __write_manifest([__entry, ...__manifest_rows])
 
   return __entry
@@ -197,6 +199,73 @@ export function read_build(version: number): string | null {
   } catch {
     return null
   }
+
+}
+
+export interface verified_loader_build {
+  build  : loader_build
+  content: string
+}
+
+/**
+ * @description Validate one attested manifest row against exact archived artifact bytes.
+ * @param {loader_build | null | undefined} build
+ * @param {string | null} content
+ * @returns {boolean}
+ */
+export function is_verified_build_identity(
+  build  : loader_build | null | undefined,
+  content: string | null,
+): build is loader_build {
+
+  if (!build || content == null) return false
+  if (!Number.isSafeInteger(build.version) || build.version <= 0) return false
+  if (build.safety_profile !== 'balanced-v1') return false
+  return Buffer.byteLength(content, 'utf-8') === build.size_bytes
+    && createHash('sha256').update(content).digest('hex') === build.sha256
+
+}
+
+/**
+ * @description Validate one pending manifest row against exact archived artifact bytes.
+ * @param {loader_build | null | undefined} build
+ * @param {string | null} content
+ * @returns {boolean}
+ */
+export function is_verified_pending_build_identity(
+  build  : loader_build | null | undefined,
+  content: string | null,
+): build is loader_build {
+
+  return build?.status === 'pending' && is_verified_build_identity(build, content)
+
+}
+
+/**
+ * @description Read one exact attested archived artifact after manifest size and digest verification.
+ * @param {number} version
+ * @returns {verified_loader_build | null}
+ */
+export function read_verified_build(version: number): verified_loader_build | null {
+
+  if (!Number.isSafeInteger(version) || version <= 0) return null
+  const __build   = read_manifest().find(row => row.version === version)
+  const __content = read_build(version)
+  if (__content == null || !is_verified_build_identity(__build, __content)) return null
+  return { build: __build, content: __content }
+
+}
+
+/**
+ * @description Read one exact pending artifact only when its status, safety profile, size, and digest
+ *   match the manifest. Returns null for every incomplete, stale, or mutable identity.
+ * @param {number} version
+ * @returns {verified_loader_build | null}
+ */
+export function read_verified_pending_build(version: number): verified_loader_build | null {
+
+  const __verified = read_verified_build(version)
+  return __verified?.build.status === 'pending' ? __verified : null
 
 }
 
