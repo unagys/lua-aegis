@@ -16,6 +16,8 @@ on:
           - migrate-active-session-policy
           - stage-loader
           - mint-loader-dev-token
+          - deploy-staged-server-canary
+          - restore-staged-server-canary
           - restore-loader-dev
           - refresh
 
@@ -34,6 +36,9 @@ jobs:
     env:
       MAINTENANCE_WORKTREE: /srv/lua-aegis/worktrees/fixture-${{ github.run_id }}-${{ github.run_attempt }}
       PRODUCTION_MCP_FIXTURE_VPS_APP_DIR: /srv/lua-aegis/lua-aegis
+      STAGED_SERVER_CANARY_APP_DIR: /srv/lua-aegis/lua-aegis
+      STAGED_SERVER_CANARY_BACKUP_DIR: /srv/lua-aegis/lua-aegis/.next.staged-loader-backup
+      STAGED_SERVER_CANARY_STATE_FILE: /srv/lua-aegis/.staged-loader-canary-loader-sha
 
     steps:
       - name: Prepare isolated maintenance worktree
@@ -190,6 +195,258 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           path: ${{ env.MAINTENANCE_WORKTREE }}/lua-aegis/artifacts/e2e_audit/runtime/pending_loader_dev_token.json
+
+      - name: Build minimal staged server canary
+        if: inputs.action == 'deploy-staged-server-canary'
+        shell: bash
+        working-directory: ${{ env.MAINTENANCE_WORKTREE }}
+        run: |
+          set -euo pipefail
+          git -C /srv/lua-aegis fetch origin main:refs/remotes/origin/main
+          git restore --source=origin/main --staged --worktree -- .
+
+          overlay_paths=(
+            lua-aegis/app/scripts/v4/req/luaegisdev.luau/route.ts
+            lua-aegis/controller/v4/v4.loader_serve.controller.ts
+            lua-aegis/controller/v9/v9.auth_init.controller.ts
+            lua-aegis/controller/v9/v9.tlog.controller.ts
+            lua-aegis/core/auth/dev_loader_token.ts
+            lua-aegis/core/cache/loader_dev.ts
+            lua-aegis/core/loader/build_bootstrap.ts
+            lua-aegis/core/loader/loader_builds.ts
+            lua-aegis/scripts/__mint_production_pending_loader_dev_token.ts
+          )
+          git restore --source="$GITHUB_SHA" --staged --worktree -- "${overlay_paths[@]}"
+
+          expected="$(printf '%s\n' "${overlay_paths[@]}" | sort)"
+          actual="$(git diff --name-only origin/main -- | sort)"
+          if [ "$actual" != "$expected" ]; then
+            echo "The staged server canary overlay is not minimal"
+            diff -u <(printf '%s\n' "$expected") <(printf '%s\n' "$actual") || true
+            exit 1
+          fi
+          git diff --check
+
+          cd lua-aegis
+          NEXT_DIST_DIR=.next.staged-loader-canary \
+            NEXT_DEPLOYMENT_ID="staged-loader-${GITHUB_RUN_ID}" \
+            NODE_ENV=production \
+            npm run build
+          test -f .next.staged-loader-canary/BUILD_ID
+
+      - name: Activate staged server canary
+        if: inputs.action == 'deploy-staged-server-canary'
+        shell: bash
+        working-directory: ${{ env.MAINTENANCE_WORKTREE }}/lua-aegis
+        run: |
+          set -Eeuo pipefail
+          app_dir="$STAGED_SERVER_CANARY_APP_DIR"
+          backup_dir="$STAGED_SERVER_CANARY_BACKUP_DIR"
+          state_file="$STAGED_SERVER_CANARY_STATE_FILE"
+          candidate_dir="$PWD/.next.staged-loader-canary"
+          loader_file="$app_dir/core/loader/loader.obfuscated.luau"
+          token_file="$PWD/artifacts/e2e_audit/runtime/pending_loader_dev_token.json"
+
+          [ "$app_dir" = "/srv/lua-aegis/lua-aegis" ]
+          [ "$backup_dir" = "/srv/lua-aegis/lua-aegis/.next.staged-loader-backup" ]
+          [ "$state_file" = "/srv/lua-aegis/.staged-loader-canary-loader-sha" ]
+          case "$candidate_dir" in
+            /srv/lua-aegis/worktrees/fixture-*/lua-aegis/.next.staged-loader-canary) ;;
+            *) echo "Unsafe staged server canary candidate path"; exit 1 ;;
+          esac
+          [ -d "$candidate_dir" ]
+          [ -f "$candidate_dir/BUILD_ID" ]
+          [ -d "$app_dir/.next" ]
+          [ -f "$app_dir/.next/BUILD_ID" ]
+          [ -f "$loader_file" ]
+          if [ -e "$backup_dir" ] || [ -e "$state_file" ]; then
+            echo "A staged server canary backup already exists; restore it first"
+            exit 1
+          fi
+
+          health_check() {
+            local body
+            body="$(curl -fsS --max-time 10 http://127.0.0.1:3001/system/health)" || return 1
+            HEALTH_BODY="$body" node -e '
+              const value = JSON.parse(process.env.HEALTH_BODY || "null")
+              if (!value || value.healthy !== true || value.isdown !== false || value.secrets !== true) process.exit(1)
+            '
+          }
+
+          wait_for_health() {
+            local attempt
+            for attempt in $(seq 1 20); do
+              if health_check; then
+                echo "Production health gate passed after ${attempt} attempt(s)"
+                return 0
+              fi
+              sleep 3
+            done
+            return 1
+          }
+
+          verify_staged_route() {
+            STAGED_TOKEN_FILE="$token_file" node - <<'NODE'
+          const { createHash } = require('node:crypto')
+          const { readFileSync } = require('node:fs')
+          const bundle = JSON.parse(readFileSync(process.env.STAGED_TOKEN_FILE, 'utf8'))
+          if (typeof bundle.token !== 'string' || !/^[A-Za-z0-9_-]+\.[0-9a-f]{64}$/.test(bundle.token)) process.exit(1)
+          const url = `http://127.0.0.1:3001/scripts/v4/req/luaegisdev.luau?t=${encodeURIComponent(bundle.token)}`
+          fetch(url, { headers: { accept: 'text/plain' }, signal: AbortSignal.timeout(20_000) })
+            .then(async response => {
+              if (!response.ok) process.exit(1)
+              const body = await response.text()
+              const digest = createHash('sha256').update(body).digest('hex')
+              if (digest !== bundle.sha256 || Buffer.byteLength(body, 'utf8') !== bundle.size_bytes) process.exit(1)
+            })
+            .catch(() => process.exit(1))
+          NODE
+          }
+
+          PRODUCTION_PENDING_LOADER_DEV_TOKEN=1 \
+            PRODUCTION_PENDING_LOADER_TARGET_APP_DIR="$app_dir" \
+            npx tsx --env-file=.env.local scripts/__mint_production_pending_loader_dev_token.ts
+          [ -f "$token_file" ]
+          [ "$(stat -c '%a' "$token_file")" = '600' ]
+
+          before_loader_sha="$(sha256sum "$loader_file" | awk '{print $1}')"
+          case "$before_loader_sha" in
+            [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
+            *) echo "Invalid live loader digest"; exit 1 ;;
+          esac
+          umask 077
+          printf '%s\n' "$before_loader_sha" > "$state_file"
+
+          swapped=0
+          rollback_canary() {
+            local status=$?
+            trap - ERR
+            if [ "$swapped" = '1' ] && [ -d "$backup_dir" ]; then
+              if [ -d "$app_dir/.next" ]; then
+                mv "$app_dir/.next" "$PWD/.next.staged-loader-canary.failed"
+              fi
+              mv "$backup_dir" "$app_dir/.next"
+              unset RUNNER_TRACKING_ID
+              pm2 reload lua-aegis-web --update-env >/dev/null || true
+              wait_for_health || true
+            fi
+            rm -f "$token_file"
+            rm -f "$state_file"
+            exit "$status"
+          }
+          trap rollback_canary ERR
+
+          mv "$app_dir/.next" "$backup_dir"
+          swapped=1
+          mv "$candidate_dir" "$app_dir/.next"
+          unset RUNNER_TRACKING_ID
+          pm2 reload lua-aegis-web --update-env >/dev/null
+          wait_for_health
+          verify_staged_route
+
+          after_loader_sha="$(sha256sum "$loader_file" | awk '{print $1}')"
+          if [ "$after_loader_sha" != "$before_loader_sha" ]; then
+            echo "Live loader changed during staged server canary activation"
+            false
+          fi
+
+          rm -f "$token_file"
+          trap - ERR
+          echo "Staged server canary is active; exact pending loader route and live loader digest are verified"
+
+      - name: Restore staged server canary
+        if: inputs.action == 'restore-staged-server-canary'
+        shell: bash
+        working-directory: ${{ env.MAINTENANCE_WORKTREE }}/lua-aegis
+        run: |
+          set -Eeuo pipefail
+          app_dir="$STAGED_SERVER_CANARY_APP_DIR"
+          backup_dir="$STAGED_SERVER_CANARY_BACKUP_DIR"
+          state_file="$STAGED_SERVER_CANARY_STATE_FILE"
+          retired_dir="$PWD/.next.staged-loader-canary.retired"
+          loader_file="$app_dir/core/loader/loader.obfuscated.luau"
+
+          [ "$app_dir" = "/srv/lua-aegis/lua-aegis" ]
+          [ "$backup_dir" = "/srv/lua-aegis/lua-aegis/.next.staged-loader-backup" ]
+          [ "$state_file" = "/srv/lua-aegis/.staged-loader-canary-loader-sha" ]
+          case "$retired_dir" in
+            /srv/lua-aegis/worktrees/fixture-*/lua-aegis/.next.staged-loader-canary.retired) ;;
+            *) echo "Unsafe staged server canary retirement path"; exit 1 ;;
+          esac
+          [ -d "$app_dir/.next" ]
+          [ -d "$backup_dir" ]
+          [ -f "$backup_dir/BUILD_ID" ]
+          [ -f "$state_file" ]
+          [ -f "$loader_file" ]
+          [ ! -e "$retired_dir" ]
+
+          expected_loader_sha="$(tr -d '\n' < "$state_file")"
+          if ! printf '%s' "$expected_loader_sha" | grep -Eq '^[0-9a-f]{64}$'; then
+            echo "Invalid staged server canary state"
+            exit 1
+          fi
+          before_restore_loader_sha="$(sha256sum "$loader_file" | awk '{print $1}')"
+          if [ "$before_restore_loader_sha" != "$expected_loader_sha" ]; then
+            echo "Live loader changed while the staged server canary was active"
+            exit 1
+          fi
+
+          health_check() {
+            local body
+            body="$(curl -fsS --max-time 10 http://127.0.0.1:3001/system/health)" || return 1
+            HEALTH_BODY="$body" node -e '
+              const value = JSON.parse(process.env.HEALTH_BODY || "null")
+              if (!value || value.healthy !== true || value.isdown !== false || value.secrets !== true) process.exit(1)
+            '
+          }
+
+          wait_for_health() {
+            local attempt
+            for attempt in $(seq 1 20); do
+              if health_check; then
+                echo "Production health gate passed after ${attempt} attempt(s)"
+                return 0
+              fi
+              sleep 3
+            done
+            return 1
+          }
+
+          moved_canary=0
+          restored=0
+          rollback_restore() {
+            local status=$?
+            trap - ERR
+            if [ "$moved_canary" = '1' ] && [ -d "$retired_dir" ]; then
+              if [ "$restored" = '1' ] && [ -d "$app_dir/.next" ]; then
+                mv "$app_dir/.next" "$backup_dir"
+              fi
+              mv "$retired_dir" "$app_dir/.next"
+              unset RUNNER_TRACKING_ID
+              pm2 reload lua-aegis-web --update-env >/dev/null || true
+              wait_for_health || true
+            fi
+            exit "$status"
+          }
+          trap rollback_restore ERR
+
+          mv "$app_dir/.next" "$retired_dir"
+          moved_canary=1
+          mv "$backup_dir" "$app_dir/.next"
+          restored=1
+          unset RUNNER_TRACKING_ID
+          pm2 reload lua-aegis-web --update-env >/dev/null
+          wait_for_health
+
+          after_restore_loader_sha="$(sha256sum "$loader_file" | awk '{print $1}')"
+          if [ "$after_restore_loader_sha" != "$expected_loader_sha" ]; then
+            echo "Live loader changed during staged server canary restoration"
+            false
+          fi
+
+          rm -f "$state_file"
+          trap - ERR
+          echo "Staged server canary restored; live loader digest is unchanged"
 
       - name: Create persistent database backup
         if: inputs.action == 'refresh' || inputs.action == 'migrate-active-session-policy'

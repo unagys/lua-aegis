@@ -27,3 +27,45 @@ test('production staged token transfer is scoped, private, short-lived, and clea
   assert.match(workflow, /rm -f[\s\S]*pending_loader_dev_token\.json/)
 
 })
+
+test('staged server canary is minimal, health-gated, loader-preserving, and reversible', async () => {
+
+  const workflow = await readFile(
+    resolve(__root, '../.github/workflows/luraph_customer_e2e.yml'),
+    'utf8',
+  )
+  const build_start   = workflow.indexOf('      - name: Build minimal staged server canary')
+  const restore_start = workflow.indexOf('      - name: Restore staged server canary')
+  const next_step     = workflow.indexOf('      - name: Create persistent database backup')
+
+  assert.notEqual(build_start, -1)
+  assert.notEqual(restore_start, -1)
+  assert.notEqual(next_step, -1)
+
+  const deploy_section  = workflow.slice(build_start, restore_start)
+  const restore_section = workflow.slice(restore_start, next_step)
+
+  assert.match(workflow, /- deploy-staged-server-canary/)
+  assert.match(workflow, /- restore-staged-server-canary/)
+  assert.match(deploy_section, /git restore --source=origin\/main --staged --worktree -- \./)
+  assert.match(deploy_section, /NEXT_DIST_DIR=\.next\.staged-loader-canary/)
+  assert.match(deploy_section, /actual="\$\(git diff --name-only origin\/main -- \| sort\)"/)
+  assert.match(deploy_section, /value\.healthy !== true/)
+  assert.match(deploy_section, /value\.isdown !== false/)
+  assert.match(deploy_section, /value\.secrets !== true/)
+  assert.match(deploy_section, /sha256sum "\$loader_file"/)
+  assert.match(deploy_section, /verify_staged_route/)
+  assert.match(deploy_section, /digest !== bundle\.sha256/)
+  assert.match(deploy_section, /Buffer\.byteLength\(body, 'utf8'\) !== bundle\.size_bytes/)
+  assert.match(deploy_section, /mv "\$app_dir\/\.next" "\$backup_dir"/)
+  assert.match(deploy_section, /mv "\$backup_dir" "\$app_dir\/\.next"/)
+  assert.doesNotMatch(deploy_section, /deploy\.sh|build-loader|build_loader/)
+
+  assert.match(restore_section, /before_restore_loader_sha/)
+  assert.match(restore_section, /mv "\$app_dir\/\.next" "\$retired_dir"/)
+  assert.match(restore_section, /mv "\$backup_dir" "\$app_dir\/\.next"/)
+  assert.match(restore_section, /mv "\$app_dir\/\.next" "\$backup_dir"/)
+  assert.match(restore_section, /after_restore_loader_sha/)
+  assert.doesNotMatch(restore_section, /deploy\.sh|build-loader|build_loader/)
+
+})
