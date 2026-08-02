@@ -529,6 +529,7 @@ lua_aegis.stdlib = {
     pcall        = pcall,
     rawequal     = rawequal,
     rawget       = rawget,
+    rawset       = rawset,
     setmetatable = setmetatable,
     getmetatable = getmetatable,
     pairs        = pairs,
@@ -4561,8 +4562,10 @@ lua_aegis.bootstrapper.init_macros = function(ctx)
         local __ce_key  = ctx.user_key
         local __ce_envk = ctx.session_envelope_key
         local __ce_pin  = (__ce_type(ctx.local_hwid) == 'string' and ctx.local_hwid:match('^[0-9a-f]+$') and #ctx.local_hwid == 64) and ctx.local_hwid or nil
+        local __ce_armed = false
 
         __m.LGS_ExecOnRejoin = __ncl_wrap(function()
+            if __ce_armed then return true end
             local __qot = queue_on_teleport
             if __ce_type(__qot) ~= 'function' then __qot = queueonteleport end
             if __ce_type(__qot) ~= 'function'
@@ -4584,12 +4587,18 @@ lua_aegis.bootstrapper.init_macros = function(ctx)
             -- - queued stub: set the bare global __lgs_tsk (no getgenv), then re-run the canonical    - \\
             -- - bootstrap. loader URL + rt + key are %q-escaped literals; base is OUR sealed host.     - \\
             local __loader_url = __ce_canon .. '/scripts/v4/loaders/' .. stdlib.tostring(__ce_uuid) .. '.lua'
-            local __stub = '__lgs_tsk={rt=' .. string.format('%q', __resp.rt)
+            local __stub = 'local __e=(type(getgenv)=="function" and getgenv()) or _G '
+                .. 'local __c=' .. string.format('%q', __resp.rt) .. ' '
+                .. 'if rawget(__e,"__lgs_rejoin_claim")==__c then return end '
+                .. 'rawset(__e,"__lgs_rejoin_claim",__c) '
+                .. '__lgs_tsk={rt=' .. string.format('%q', __resp.rt)
                 .. ',k=' .. string.format('%q', __ce_key)
                 .. ',f2=' .. ((ctx.reblob ~= nil) and 'true' or 'false') .. '} '
                 .. 'loadstring(game:HttpGet(' .. string.format('%q', __loader_url) .. '))()'
 
-            return stdlib.pcall(__qot, __stub) == true
+            local __queued = stdlib.pcall(__qot, __stub) == true
+            if __queued then __ce_armed = true end
+            return __queued
         end)
     end
 
@@ -6454,6 +6463,50 @@ lua_aegis.bootstrapper.steps = {
         -- - WS-setup block.                                                                       - \
         local __ws                    = nil
         local __session_terminated    = false
+        local __ws_generation         = 0
+
+        -- - one transport owner per session in this executor VM. a resumed or duplicate loader - \
+        -- - stops the prior local supervisor without terminating the authenticated server session. - \
+        local __transport_registry = nil
+        local __transport_owner    = {}
+        stdlib.pcall(function()
+            local __env = (stdlib.type(getgenv) == 'function' and getgenv()) or _G
+            local __registry = stdlib.rawget(__env, '__lua_aegis_transport_owners')
+            if stdlib.type(__registry) ~= 'table' then
+                __registry = {}
+                stdlib.rawset(__env, '__lua_aegis_transport_owners', __registry)
+            end
+            __transport_registry = __registry
+        end)
+
+        local function __release_transport_owner()
+            if __transport_registry and __transport_registry[session_id] == __transport_owner then
+                __transport_registry[session_id] = nil
+            end
+        end
+
+        local function __stop_transport()
+            if __session_terminated then return end
+            __session_terminated = true
+            __ws_active          = false
+            __ws_generation      = __ws_generation + 1
+            local __candidate    = __ws
+            __ws                 = nil
+            if __candidate then
+                local __close_fn = __candidate.Close or __candidate.close
+                if stdlib.type(__close_fn) == 'function' then pcall(__close_fn, __candidate) end
+            end
+            __release_transport_owner()
+        end
+
+        if __transport_registry then
+            local __prior_owner = __transport_registry[session_id]
+            if stdlib.type(__prior_owner) == 'table' and stdlib.type(__prior_owner.stop) == 'function' then
+                stdlib.pcall(__prior_owner.stop)
+            end
+            __transport_owner.stop = __ncl_wrap(__stop_transport)
+            __transport_registry[session_id] = __transport_owner
+        end
 
         -- - shutdown helper — invoked when the LocalPlayer is removed from the game by something - \
         -- - other than our own security.kick (anti-cheat, server-side Player:Kick, AFK boot, etc).  - \
@@ -6490,8 +6543,22 @@ lua_aegis.bootstrapper.steps = {
                     pcall(__close_fn, __ws)
                 end
             end
+            __release_transport_owner()
 
         end
+
+        -- - stop local transports when Roblox tears this player out of the current VM. do not send - \
+        -- - sessionkill here: a teleport resume intentionally preserves the same server session.    - \
+        stdlib.pcall(function()
+            lua_aegis.services.players.PlayerRemoving:Connect(__ncl_wrap(function(player)
+                if player == lua_aegis.services.player then __stop_transport() end
+            end))
+        end)
+        stdlib.pcall(function()
+            lua_aegis.services.player.AncestryChanged:Connect(__ncl_wrap(function(_, parent)
+                if parent == nil then __stop_transport() end
+            end))
+        end)
 
         -- - WS is the primary transport whenever the executor exposes a WebSocket lib AND the server  - \
         -- - issued a ws_token (set by /auth/start). HTTP heartbeat is the fallback when either piece   - \
@@ -6505,7 +6572,6 @@ lua_aegis.bootstrapper.steps = {
             -- - __ws_max_reconnect times (2s/4s/8s backoff) before handing off to HTTP. HTTP fills the  - \
             -- - gap while __ws_active is false, so a reconnect window never lapses TTL. a generation     - \
             -- - counter ignores late close/watchdog events from a socket we already replaced.          - \
-            local __ws_generation    = 0
             local __ws_max_reconnect = 3
             local __ws_reprobe_cooldown_s = 30
 

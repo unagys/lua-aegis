@@ -109,6 +109,42 @@ test('rejoin continuation resolves executor aliases in compatibility order', () 
 
 })
 
+test('rejoin continuation is idempotent and suppresses duplicate queued stubs', () => {
+
+  const __macro       = __source.indexOf('local __ce_armed = false')
+  const __armed_gate  = __source.indexOf('if __ce_armed then return true end', __macro)
+  const __queue       = __source.indexOf('stdlib.pcall(__qot, __stub)', __armed_gate)
+  const __commit      = __source.indexOf('if __queued then __ce_armed = true end', __queue)
+  const __stub_guard  = __source.indexOf('rawget(__e,"__lgs_rejoin_claim")==__c', __macro)
+
+  assert.ok(__macro >= 0)
+  assert.ok(__armed_gate > __macro)
+  assert.ok(__queue > __armed_gate)
+  assert.ok(__commit > __queue)
+  assert.ok(__stub_guard > __armed_gate)
+  assert.match(__source, /rawset\(__e,"__lgs_rejoin_claim",__c\)/)
+  assert.doesNotMatch(__source, /__lgs_rejoin_running/)
+
+})
+
+test('loader keeps one local transport owner per authenticated session', () => {
+
+  const __registry = __source.indexOf("stdlib.rawget(__env, '__lua_aegis_transport_owners')")
+  const __prior    = __source.indexOf('local __prior_owner = __transport_registry[session_id]', __registry)
+  const __stop     = __source.indexOf('stdlib.pcall(__prior_owner.stop)', __prior)
+  const __publish  = __source.indexOf('__transport_registry[session_id] = __transport_owner', __stop)
+  const __spawn    = __source.indexOf('task.spawn(__ncl_wrap(function()', __publish)
+
+  assert.ok(__registry >= 0)
+  assert.ok(__prior > __registry)
+  assert.ok(__stop > __prior)
+  assert.ok(__publish > __stop)
+  assert.ok(__spawn > __publish)
+  assert.match(__source, /PlayerRemoving:Connect\(__ncl_wrap/)
+  assert.match(__source, /AncestryChanged:Connect\(__ncl_wrap/)
+
+})
+
 test('loader snapshots numeric parsing before accepting authenticated leases', () => {
 
   assert.match(__source, /tonumber\s+= tonumber,/)

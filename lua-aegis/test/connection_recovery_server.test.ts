@@ -110,6 +110,28 @@ test('customer E2E WebSocket fault drops only after authenticated ready and reco
 
 })
 
+test('authenticated duplicate upgrades preserve a healthy session owner', () => {
+
+  const __server       = source('server.ts')
+  const __token_gate   = __server.indexOf('!timingSafeEqual(__exp_buf, __tok_buf)')
+  const __key_gate     = __server.indexOf('if (!__key)', __token_gate)
+  const __duplicate    = __server.indexOf('!ws_admission.claim_ws_upgrade(__session_id, is_app_alive(__session_id))', __key_gate)
+  const __claim        = __duplicate
+  const __upgrade      = __server.indexOf('__wss.handleUpgrade(req, socket, head', __claim)
+  const __release      = __server.indexOf('ws_admission.release_ws_upgrade(__session_id)', __upgrade)
+
+  assert.ok(__token_gate >= 0)
+  assert.ok(__key_gate > __token_gate)
+  assert.ok(__duplicate > __key_gate)
+  assert.equal(__claim, __duplicate)
+  assert.ok(__upgrade > __claim)
+  assert.ok(__release > __upgrade)
+  assert.match(__server, /HTTP\/1\.1 409 Conflict/)
+  assert.match(__server, /socket\.end\('HTTP\/1\.1 409 Conflict/)
+  assert.doesNotMatch(__server, /token_prefix=/)
+
+})
+
 test('Redis heartbeat refresh advances the embedded expiry and key TTL atomically', () => {
 
   const __cache = source('core/cache/session_cache.ts')

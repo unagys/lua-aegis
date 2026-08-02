@@ -57,6 +57,7 @@ import { __EXEC_LOG_CHANNEL,
          record_ws_event,
          record_ws_msg }             from '@core/cache/exec_log'
 import { start_regional_invalidation_subscriber } from '@core/cache/regional_invalidation'
+import * as ws_admission             from '@core/realtime/ws_upgrade_admission'
 import { account_by_id }             from '@core/database/dal/accounts'
 import { __OPERATOR_DISCORD_ID,
          __hb_extend_s }             from '@/lib/constants'
@@ -512,7 +513,7 @@ async function __boot() {
       return
     }
 
-    console.log(`[ - SERVER - ] WS upgrade attempt session=${__session_id} token_prefix=${__token.slice(0, 6)}…`)
+    console.log(`[ - SERVER - ] WS upgrade attempt session=${__session_id}`)
 
     if (__token.length === 0 || __token.length > 256) {
       console.log(`[ - SERVER - ] WS upgrade rejected: bad token length=${__token.length}`)
@@ -581,6 +582,16 @@ async function __boot() {
           socket.destroy(); return
         }
 
+        // - keep a healthy authenticated owner stable. duplicate loader supervisors must not close - \
+        // - each other and amplify into a reconnect storm; stale or absent owners remain replaceable. - \
+        if (!ws_admission.claim_ws_upgrade(__session_id, is_app_alive(__session_id))) {
+          console.log(`[ - SERVER - ] WS duplicate suppressed session=${__session_id.slice(0, 8)}...`)
+          try {
+            socket.end('HTTP/1.1 409 Conflict\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
+          } catch { try { socket.destroy() } catch { /* drop */ } }
+          return
+        }
+
         console.log(`[ - SERVER - ] WS upgrade accepted session=${__session_id}`)
         record_ws_event({ event: 'connect', reason: 'ws_open', session_id: __session_id, ip_hash: __wsip_hash(__ip) })
 
@@ -588,7 +599,7 @@ async function __boot() {
         const __connect_project_id = __row.project_id ?? null
         const __connect_user_id    = __row.user_id    ?? null
 
-        __wss.handleUpgrade(req, socket, head, (ws) => {
+        try { __wss.handleUpgrade(req, socket, head, (ws) => {
 
           register_socket(__session_id, ws, __key)
           const __claim_fault = __fault_matches
@@ -801,9 +812,12 @@ async function __boot() {
           }, 25_000)
           ws.on('close', () => clearInterval(__ping_iv))
 
-        })
+        }) } finally {
+          ws_admission.release_ws_upgrade(__session_id)
+        }
 
       } catch (e) {
+        ws_admission.release_ws_upgrade(__session_id)
         console.log(`[ - SERVER - ] WS upgrade threw for session=${__session_id}:`, (e as Error).message)
         try { socket.destroy() } catch { /* drop */ }
       }
