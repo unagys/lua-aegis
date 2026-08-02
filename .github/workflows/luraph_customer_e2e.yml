@@ -47,8 +47,8 @@ jobs:
 
           env_target="$LURAPH_E2E_WORKTREE/lua-aegis/.env.local"
           umask 077
-          grep -E '^(LURAPH_API_KEY|LURAPH_ENABLED|LURAPH_NODE_ID|BOOTSTRAP_SECRET)=' "$env_source" > "$env_target"
-          for required_name in LURAPH_API_KEY LURAPH_ENABLED BOOTSTRAP_SECRET; do
+          grep -E '^(LURAPH_API_KEY|LURAPH_ENABLED|LURAPH_NODE_ID)=' "$env_source" > "$env_target"
+          for required_name in LURAPH_API_KEY LURAPH_ENABLED; do
             if ! grep -q "^${required_name}=" "$env_target"; then
               echo "Required VPS environment value is missing: ${required_name}"
               exit 1
@@ -62,6 +62,7 @@ jobs:
         env:
           LOADER_CUSTOMER_E2E_BUILD: '1'
           E2E_LOADER_ORIGIN: ${{ inputs.origin }}
+          BOOTSTRAP_SECRET: lua-aegis-customer-e2e-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           set -euo pipefail
           npx tsx scripts/__build_loader_customer_e2e.ts
