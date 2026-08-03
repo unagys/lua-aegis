@@ -1,4 +1,15 @@
 /**
+ * @description Check whether a value matches the loader's accepted customer-key shape.
+ * @param {string} value - Candidate key.
+ * @returns {boolean} Whether the key is valid.
+ */
+export function is_loader_download_key(value: string): boolean {
+
+  return /^[A-Za-z0-9]{32}$/.test(value)
+
+}
+
+/**
  * @description Build the customer-facing loader entry point with the canonical loader origin.
  * @param {string} loader_origin - Public loader origin.
  * @param {string} script_id - Script UUID.
@@ -12,7 +23,7 @@ export function build_loader_download_source(
 ): string {
 
   const loader_url = new URL(`/scripts/v4/loaders/${script_id}.lua`, loader_origin)
-  if (user_key !== undefined && !/^[A-Za-z0-9]{32}$/.test(user_key)) {
+  if (user_key !== undefined && !is_loader_download_key(user_key)) {
     throw new Error('Invalid embedded loader key')
   }
 
