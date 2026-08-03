@@ -343,11 +343,11 @@ if (!__luraph_src.includes("const enforce_settings = profile === 'loader'") ||
   __failures.push({ rule: 'loader_luraph_settings_fail_closed', detail: 'Luraph loader jobs must reject option drift instead of silently using node defaults' })
 }
 const __loader_luraph_profile = {
-  TARGET_VERSION           : 'Roblox',
+  TARGET_VERSION           : 'Luau',
   STATIC_ENVIRONMENT       : false,
   HARDCODE_GLOBALS         : false,
   ENABLE_FFI_LIBRARY       : false,
-  ENABLE_COMPATIBILITY_MODE: true,
+  ENABLE_COMPATIBILITY_MODE: false,
   ENABLE_GC_FIXES          : false,
   INTENSE_VM_STRUCTURE     : false,
   VM_COMPRESSION           : false,

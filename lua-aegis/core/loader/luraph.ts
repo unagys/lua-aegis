@@ -147,16 +147,16 @@ const __default_options: LuraphOptionList = {
 
 }
 
-// - Loader-only profile: Roblox compatibility preserves bit32 semantics used by bootstrap HMAC.   - \\
-// - Intense is disabled to remove the measured bootstrap freeze; customer-script jobs continue     - \\
-// - using __default_options unchanged. The strict build guard attests every field below.            - \\
+// - Loader-only profile: native Luau avoids the Potassium pre-entry Roblox VM startup hang.         - \\
+// - Intense and compatibility mode stay disabled; customer-script jobs continue using               - \\
+// - __default_options unchanged. The strict build guard attests every field below.                   - \\
 const __loader_options: LuraphOptionList = {
 
-  TARGET_VERSION           : 'Roblox',
+  TARGET_VERSION           : 'Luau',
   STATIC_ENVIRONMENT       : false,
   HARDCODE_GLOBALS         : false,
   ENABLE_FFI_LIBRARY       : false,
-  ENABLE_COMPATIBILITY_MODE: true,
+  ENABLE_COMPATIBILITY_MODE: false,
   ENABLE_GC_FIXES          : false,
   INTENSE_VM_STRUCTURE     : false,
   VM_COMPRESSION           : false,
