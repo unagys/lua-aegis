@@ -1,0 +1,133 @@
+name: minimal-loader-candidate-e2e
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: minimal-loader-candidate-e2e
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.actor == 'bimoraa' && github.ref_name == 'codex/loader-stability-minimal-e2e'
+    runs-on: [self-hosted, lua-aegis-vps]
+    timeout-minutes: 10
+    env:
+      CANDIDATE_WORKTREE: /srv/lua-aegis/worktrees/minimal-${{ github.run_id }}-${{ github.run_attempt }}
+      EXPECTED_TEMPLATE_SHA256: 5a7052fe491f7b3d68d10768221d22f63d3b7d51352c4493a5fff2fa6d60bd7e
+
+    steps:
+      - name: Prepare isolated candidate worktree
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$CANDIDATE_WORKTREE" in
+            /srv/lua-aegis/worktrees/minimal-*) ;;
+            *) echo "Unsafe candidate worktree path"; exit 1 ;;
+          esac
+          git check-ref-format --branch "$GITHUB_REF_NAME" >/dev/null
+          git -C /srv/lua-aegis fetch origin "${GITHUB_REF_NAME}:refs/remotes/origin/${GITHUB_REF_NAME}"
+          mkdir -p /srv/lua-aegis/worktrees
+          git -C /srv/lua-aegis worktree add --detach "$CANDIDATE_WORKTREE" "origin/${GITHUB_REF_NAME}"
+
+          env_source=""
+          for candidate in .env.production.local .env.production .env.local .env; do
+            if [ -f "/srv/lua-aegis/lua-aegis/${candidate}" ]; then
+              env_source="/srv/lua-aegis/lua-aegis/${candidate}"
+              break
+            fi
+          done
+          if [ -z "$env_source" ]; then
+            echo "No VPS environment file is available"
+            exit 1
+          fi
+
+          umask 077
+          cp "$env_source" "$CANDIDATE_WORKTREE/lua-aegis/.env.local"
+          ln -s /srv/lua-aegis/lua-aegis/node_modules "$CANDIDATE_WORKTREE/lua-aegis/node_modules"
+          for required_name in LURAPH_API_KEY LURAPH_ENABLED BOOTSTRAP_SECRET; do
+            if ! grep -q "^${required_name}=" "$CANDIDATE_WORKTREE/lua-aegis/.env.local"; then
+              echo "Required VPS environment value is missing: ${required_name}"
+              exit 1
+            fi
+          done
+
+      - name: Build exact production loader candidate
+        shell: bash
+        working-directory: ${{ env.CANDIDATE_WORKTREE }}/lua-aegis
+        env:
+          NODE_ENV: production
+        run: |
+          set -euo pipefail
+          actual_template_sha256="$(shasum -a 256 core/loader/loader.template.lua | awk '{print $1}')"
+          if [ "$actual_template_sha256" != "$EXPECTED_TEMPLATE_SHA256" ]; then
+            echo "Candidate template identity mismatch"
+            exit 1
+          fi
+          npm run loader-safe
+          npx tsx --env-file=.env.local scripts/build_loader.ts
+
+      - name: Create sanitized artifact attestation
+        shell: bash
+        working-directory: ${{ env.CANDIDATE_WORKTREE }}/lua-aegis
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const { createHash } = require('node:crypto')
+          const { mkdirSync, readFileSync, writeFileSync } = require('node:fs')
+          const manifest = JSON.parse(readFileSync('core/loader/loader_builds/manifest.json', 'utf8'))
+          const pending = manifest
+            .filter(row => row.status === 'pending')
+            .sort((left, right) => right.version - left.version)[0]
+          if (!pending || pending.safety_profile !== 'balanced-v1') {
+            throw new Error('Candidate has no balanced pending build')
+          }
+          const artifactPath = `core/loader/loader_builds/${pending.version}/loader.obfuscated.luau`
+          const artifact = readFileSync(artifactPath)
+          const sha256 = createHash('sha256').update(artifact).digest('hex')
+          if (sha256 !== pending.sha256 || artifact.length !== pending.size_bytes) {
+            throw new Error('Candidate artifact identity mismatch')
+          }
+          const template = readFileSync('core/loader/loader.template.lua')
+          const summary = {
+            source_commit: process.env.GITHUB_SHA,
+            template_sha256: createHash('sha256').update(template).digest('hex'),
+            artifact_sha256: sha256,
+            artifact_bytes: artifact.length,
+            loader_version: pending.version,
+            safety_profile: pending.safety_profile,
+          }
+          mkdirSync('artifacts/e2e_audit/runtime', { recursive: true })
+          writeFileSync(
+            'artifacts/e2e_audit/runtime/minimal_loader_candidate.json',
+            JSON.stringify(summary, null, 2) + '\n',
+          )
+          console.log('[ - MINIMAL_LOADER_CANDIDATE - ] ' + JSON.stringify(summary))
+          NODE
+
+      - name: Upload exact candidate artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: minimal-loader-candidate-${{ github.run_id }}
+          if-no-files-found: error
+          retention-days: 1
+          path: |
+            ${{ env.CANDIDATE_WORKTREE }}/lua-aegis/core/loader/loader.obfuscated.luau
+            ${{ env.CANDIDATE_WORKTREE }}/lua-aegis/artifacts/e2e_audit/runtime/minimal_loader_candidate.json
+
+      - name: Remove isolated candidate worktree
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${CANDIDATE_WORKTREE:-}" in
+            /srv/lua-aegis/worktrees/minimal-*) ;;
+            *) echo "Unsafe candidate worktree path"; exit 1 ;;
+          esac
+          if [ -d "$CANDIDATE_WORKTREE" ]; then
+            unlink "$CANDIDATE_WORKTREE/lua-aegis/.env.local" 2>/dev/null || true
+            git -C /srv/lua-aegis worktree remove --force "$CANDIDATE_WORKTREE"
+          fi
