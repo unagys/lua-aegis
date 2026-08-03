@@ -52,6 +52,13 @@ function __is_uncached(status: string | null): boolean {
 
 }
 
+function __etag_matches(etag: string | null, body_sha: string): boolean {
+
+  if (etag === null) return true
+  return etag === `"${body_sha}"` || etag === `W/"${body_sha}"`
+
+}
+
 async function __purge_exact_url(
   options   : staged_sdk_cache_gate_options,
   public_url: URL,
@@ -101,7 +108,7 @@ async function __verify_once(
     }
 
     const __body_sha = createHash('sha256').update(__body).digest('hex')
-    return __response.headers.get('etag') === `"${__body_sha}"`
+    return __etag_matches(__response.headers.get('etag'), __body_sha)
       && __response.headers.get('x-lua-aegis-sdk-body-sha256') === __body_sha
       && __response.headers.get('x-lua-aegis-sdk-source-sha256') === options.expected_source_sha
       && __response.headers.get('x-lua-aegis-build-identity') === options.expected_identity

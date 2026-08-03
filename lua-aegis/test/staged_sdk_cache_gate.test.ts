@@ -14,17 +14,22 @@ const __body_sha      = createHash('sha256').update(__body).digest('hex')
 
 type __fetch_item = Response | Error
 
-function __candidate_response(cache_status: string, identity = __canary_marker): Response {
+function __candidate_response(
+  cache_status: string,
+  identity    = __canary_marker,
+  etag        : string | null = `"${__body_sha}"`,
+): Response {
 
+  const __headers = new Headers({
+    'cf-cache-status'                : cache_status,
+    'x-lua-aegis-sdk-body-sha256'    : __body_sha,
+    'x-lua-aegis-sdk-source-sha256'  : __source_sha,
+    'x-lua-aegis-build-identity'     : identity,
+  })
+  if (etag !== null) __headers.set('etag', etag)
   return new Response(__body, {
     status : 200,
-    headers: {
-      'cf-cache-status'                : cache_status,
-      etag                             : `"${__body_sha}"`,
-      'x-lua-aegis-sdk-body-sha256'    : __body_sha,
-      'x-lua-aegis-sdk-source-sha256'  : __source_sha,
-      'x-lua-aegis-build-identity'     : identity,
-    },
+    headers: __headers,
   })
 
 }
@@ -116,6 +121,84 @@ test('purge failures accept only two uncached exact customer responses', async (
       fetch_impl,
     })
     assert.equal(__result.purge_succeeded, false)
+  }
+
+})
+
+test('Cloudflare ETag transformations preserve the immutable public identity gate', async () => {
+
+  for (const __etag of [`W/"${__body_sha}"`, null]) {
+    const { fetch_impl } = __fetch_queue([
+      __purge_response(false, 401),
+      __candidate_response('DYNAMIC', __canary_marker, __etag),
+      __candidate_response('DYNAMIC', __canary_marker, __etag),
+    ])
+    const __result = await verify_public_staged_sdk({
+      mode                : 'candidate',
+      public_url          : __public_url,
+      cloudflare_token    : 'test-token',
+      cloudflare_zone     : 'test-zone',
+      expected_identity   : __canary_marker,
+      expected_source_sha : __source_sha,
+      attempts            : 1,
+      retry_delay_ms      : 0,
+      fetch_impl,
+    })
+    assert.equal(__result.purge_succeeded, false)
+  }
+
+})
+
+test('Cloudflare cannot substitute an unrelated ETag for the attested SDK body', async () => {
+
+  const { fetch_impl } = __fetch_queue([
+    __purge_response(false, 401),
+    __candidate_response('DYNAMIC', __canary_marker, `"${'f'.repeat(64)}"`),
+  ])
+  await assert.rejects(
+    verify_public_staged_sdk({
+      mode                : 'candidate',
+      public_url          : __public_url,
+      cloudflare_token    : 'test-token',
+      cloudflare_zone     : 'test-zone',
+      expected_identity   : __canary_marker,
+      expected_source_sha : __source_sha,
+      attempts            : 1,
+      retry_delay_ms      : 0,
+      fetch_impl,
+    }),
+    /Public SDK cache and identity gate failed/,
+  )
+
+})
+
+test('an uncached response still fails when any immutable SDK attestation is missing', async () => {
+
+  for (const __header of [
+    'x-lua-aegis-sdk-body-sha256',
+    'x-lua-aegis-sdk-source-sha256',
+    'x-lua-aegis-build-identity',
+  ]) {
+    const __response = __candidate_response('DYNAMIC', __canary_marker, null)
+    __response.headers.delete(__header)
+    const { fetch_impl } = __fetch_queue([
+      __purge_response(false, 401),
+      __response,
+    ])
+    await assert.rejects(
+      verify_public_staged_sdk({
+        mode                : 'candidate',
+        public_url          : __public_url,
+        cloudflare_token    : 'test-token',
+        cloudflare_zone     : 'test-zone',
+        expected_identity   : __canary_marker,
+        expected_source_sha : __source_sha,
+        attempts            : 1,
+        retry_delay_ms      : 0,
+        fetch_impl,
+      }),
+      /Public SDK cache and identity gate failed/,
+    )
   }
 
 })
