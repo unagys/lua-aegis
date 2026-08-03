@@ -51,8 +51,13 @@ export async function handle_download_loader(
   }
 
   // - build the entry point against the canonical loader origin - \\
-  const user_key  = req.nextUrl.searchParams.get('key') ?? undefined
-  const one_liner = build_loader_download_source(env.loader_url, script_row.id, user_key)
+  const user_key = req.nextUrl.searchParams.get('key') ?? undefined
+  let one_liner: string
+  try {
+    one_liner = build_loader_download_source(env.loader_url, script_row.id, user_key)
+  } catch {
+    return NextResponse.json(models.err_response('Invalid user key', 'INVALID_KEY'), { status: 400, headers: hdrs })
+  }
 
   const filename  = script_row.id + '.lua'
 

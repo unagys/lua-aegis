@@ -19,16 +19,33 @@ test('downloaded loader targets the canonical loader origin without a redirect',
 
 })
 
-test('embedded keys are URL encoded and cannot escape the Lua string', () => {
+test('embedded keys stay out of request URLs and enter through the loader argument', () => {
 
+  const __key    = 'AbCdEfGhIjKlMnOpQrStUvWxYz012345'
   const __source = build_loader_download_source(
     'https://loader.luaegis.net',
     'f3c422c0-a7da-4a8b-9b03-f560cbc4ca98',
-    'key"));error("injected',
+    __key,
   )
 
-  assert.match(__source, /key=key%22%29%29%3Berror%28%22injected/)
-  assert.equal(__source.includes('error("injected'), false)
+  assert.equal(__source.includes('?key='), false)
+  assert.equal(__source.includes(`)(${JSON.stringify(__key)})`), true)
+
+})
+
+test('embedded keys reject malformed and injectable values', () => {
+
+  for (const __key of [
+    'short',
+    'key"));error("injected',
+    'AbCdEfGhIjKlMnOpQrStUvWxYz01234-',
+  ]) {
+    assert.throws(() => build_loader_download_source(
+      'https://loader.luaegis.net',
+      'f3c422c0-a7da-4a8b-9b03-f560cbc4ca98',
+      __key,
+    ))
+  }
 
 })
 

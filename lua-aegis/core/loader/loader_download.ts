@@ -12,8 +12,11 @@ export function build_loader_download_source(
 ): string {
 
   const loader_url = new URL(`/scripts/v4/loaders/${script_id}.lua`, loader_origin)
-  if (user_key) loader_url.searchParams.set('key', user_key)
+  if (user_key !== undefined && !/^[A-Za-z0-9]{32}$/.test(user_key)) {
+    throw new Error('Invalid embedded loader key')
+  }
 
-  return `loadstring(game:HttpGet(${JSON.stringify(loader_url.toString())}))()\n`
+  const loader_argument = user_key === undefined ? '' : JSON.stringify(user_key)
+  return `loadstring(game:HttpGet(${JSON.stringify(loader_url.toString())}))(${loader_argument})\n`
 
 }
