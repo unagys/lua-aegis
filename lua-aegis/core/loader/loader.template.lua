@@ -198,13 +198,14 @@ end
 local lua_aegis_bsdata_snapshot = (type(_7sync) == 'table' and _7sync)
     or (type(_bsdata0) == 'table' and _bsdata0)
     or {}
+local __baked_loader_version = __AEGIS_LOADER_VERSION__
 
 lua_aegis.config = {
 
     -- - baked at render — NEVER from _bsdata0 (else attacker points us at their server = MITM) - \\
     base_url           = '__AEGIS_BASE_URL__',
     -- - unix-seconds stamp baked pre-Luraph; server kicks OUTDATED_LOADER if < .min_loader_version - \\
-    loader_version     = __AEGIS_LOADER_VERSION__,
+    loader_version     = type(__baked_loader_version) == 'number' and __baked_loader_version or 0,
     -- - v9 unlocks envelope HMAC + bsdata HMAC verify - \\
     protocol_version   = 9,
     script_uuid        = __bs_dec(lua_aegis_bsdata_snapshot[13]) or '',
@@ -4436,6 +4437,7 @@ lua_aegis.bootstrapper.__send_tamper_report = function(tamper_type, user_key_ove
             d      = __exec,
             r      = 'XX',
             v      = stdlib.tostring(config.version or '0'):gsub('%.', ''),
+            lv     = config.loader_version,
             u      = __player_name,
             tamper = tamper_type,
         }
@@ -4528,6 +4530,7 @@ lua_aegis.bootstrapper.__send_kick_report = function(reason_code, message, user_
             d  = __exec,
             r  = 'XX',
             v  = stdlib.tostring(config.version or '0'):gsub('%.', ''),
+            lv = config.loader_version,
             u  = __player_name,
             kr = { c = __code, m = __msg },
         }

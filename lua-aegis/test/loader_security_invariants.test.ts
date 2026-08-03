@@ -58,6 +58,40 @@ test('v9 init checks active state before creating any session', async () => {
   assert.doesNotMatch(controller, /typeof body\.h/)
 })
 
+test('every loader v9 init producer sends the baked numeric loader version', async () => {
+
+  const loader = await source('core/loader/loader.template.lua')
+  assert.match(loader, /local __baked_loader_version = __AEGIS_LOADER_VERSION__/)
+  assert.match(
+    loader,
+    /loader_version\s*= type\(__baked_loader_version\) == 'number' and __baked_loader_version or 0,/,
+  )
+  const __tamper_start = loader.indexOf('lua_aegis.bootstrapper.__send_tamper_report = function')
+  const __tamper_end   = loader.indexOf('-- !!! newcclosure wrap __send_tamper_report', __tamper_start)
+  const __kick_start   = loader.indexOf('lua_aegis.bootstrapper.__send_kick_report = function')
+  const __kick_end     = loader.indexOf("if type(__sealed_newcclosure) == 'function'", __kick_start)
+  const __auth_start   = loader.indexOf('__auth_init = function(ctx)')
+  const __auth_end     = loader.indexOf('__build_session_info = function(ctx)', __auth_start)
+
+  assert.ok(__tamper_start >= 0 && __tamper_end > __tamper_start)
+  assert.ok(__kick_start >= 0 && __kick_end > __kick_start)
+  assert.ok(__auth_start >= 0 && __auth_end > __auth_start)
+
+  for (const __producer of [
+    loader.slice(__tamper_start, __tamper_end),
+    loader.slice(__kick_start, __kick_end),
+    loader.slice(__auth_start, __auth_end),
+  ]) {
+    assert.match(__producer, /lv\s*= config\.loader_version,/)
+    const __version_at = __producer.search(/lv\s*= config\.loader_version,/)
+    const __seal_at    = __producer.indexOf('lua_aegis._bs_seal')
+    assert.ok(__version_at >= 0 && __seal_at > __version_at)
+  }
+
+  assert.equal(loader.match(/lv\s*= config\.loader_version,/g)?.length, 3)
+
+})
+
 test('staged loader authorization is fail-closed before session creation and live promotion', async () => {
 
   const controller = await source('controller/v9/v9.auth_init.controller.ts')
