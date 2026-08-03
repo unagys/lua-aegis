@@ -235,3 +235,62 @@ print("bootstrap-key-handoff-ok")
   }
 
 })
+
+test('Potassium public bootstrap bypasses executor cache and native hashing', async (context) => {
+
+  const __luau = await find_luau()
+  if (!__luau) {
+    context.skip('Luau CLI is not installed')
+    return
+  }
+
+  const __source = bootstrap_source()
+  const __script = `
+local __bootstrap_source = [====[${__source}]====]
+local __bridge_payload = "local bs = _7sync or _bsdata0; local n = bs and bs.__lhn; __bridge_name = n; __received_key = n and (rawget(_G, n) or rawget(getgenv(), n)) or '__nil__'; return __received_key\\n" .. string.rep("-- filler\\n", 260)
+local __handoff = "LH2." .. string.rep("T", 60)
+local __shared_env = {}
+local __fetch_count = 0
+local __cache_call_count = 0
+local __hash_call_count = 0
+
+getgenv = function() return __shared_env end
+identifyexecutor = function() return "Potassium" end
+readfile = function() __cache_call_count += 1; error("readfile must not run") end
+writefile = function() __cache_call_count += 1; error("writefile must not run") end
+makefolder = function() __cache_call_count += 1; error("makefolder must not run") end
+isfolder = function() __cache_call_count += 1; error("isfolder must not run") end
+crypt = { hash = function() __hash_call_count += 1; error("hash must not run") end }
+game = {}
+function game:GetService(name)
+    assert(name == "HttpService")
+    return { GenerateGUID = function() return "11111111-2222-4333-8444-555555555555" end }
+end
+function game:HttpGet(url)
+    __fetch_count += 1
+    return __bridge_payload
+end
+
+assert(assert(loadstring(__bootstrap_source))(__handoff) == __handoff)
+assert(__received_key == __handoff)
+assert(__fetch_count == 1)
+assert(__cache_call_count == 0)
+assert(__hash_call_count == 0)
+assert(type(__bridge_name) == "string")
+assert(rawget(_G, __bridge_name) == nil)
+assert(rawget(__shared_env, __bridge_name) == nil)
+assert((_7sync or _bsdata0).__lhn == nil)
+print("bootstrap-potassium-network-only-ok")
+`
+
+  const __temp_dir = await mkdtemp(join(tmpdir(), 'lua-aegis-bootstrap-potassium-'))
+  const __path     = join(__temp_dir, 'bootstrap_potassium_network_only.luau')
+  try {
+    await writeFile(__path, __script, 'utf8')
+    const { stdout } = await __exec_file(__luau, [__path], { timeout: 5_000 })
+    assert.match(stdout, /bootstrap-potassium-network-only-ok/)
+  } finally {
+    await rm(__temp_dir, { recursive: true, force: true })
+  }
+
+})

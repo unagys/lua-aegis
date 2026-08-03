@@ -478,6 +478,7 @@ export function build_bootstrap(params: {
   const _vcr = _rv(), _vcd = _rv(), _vcf = _rv()
   const _vck = _rv(), _vco = _rv(), _vsh = _rv()
   const _venv = _rv(), _vR = _rv(), _vn = _rv(), _vv = _rv()
+  const _vix = _rv(), _vel = _rv(), _vip = _rv()
   const _vlgs = _rv(), _vfn = _rv(), _vfn2 = _rv(), _vr = _rv(), _vgm = _rv(), _vhg = _rv()
   const _vfnt = _rv(), _vstt = _rv()
   const _vmk = _rv(), _veu = _rv(), _vdu = _rv(), _vi = _rv()
@@ -536,10 +537,11 @@ export function build_bootstrap(params: {
     // getfenv so executors that inject these through __index (MacSploit, etc.) still resolve them.
     `local ${_venv}=(${_vty}(getfenv)==${_vfnt} and getfenv(1)) or _G`,
     `local ${_vR}=function(${_vn}) local ${_vv}=rawget(_G,${_vn});if ${_vty}(${_vv})~=${_vfnt} then ${_vpc}(function() ${_vv}=${_venv}[${_vn}] end) end;return ${_vv} end`,
-    `local ${_vrf}=${_vR}(${_vsc}(${_cc('readfile')}))`,
-    `local ${_vwf}=${_vR}(${_vsc}(${_cc('writefile')}))`,
-    `local ${_vmf}=${_vR}(${_vsc}(${_cc('makefolder')}))`,
-    `local ${_vif}=${_vR}(${_vsc}(${_cc('isfolder')}))`,
+    // Potassium uses the authoritative HTTPS artifact without touching its synchronous cache/hash APIs.
+    `local ${_vix}=${_vR}(${_vsc}(${_cc('identifyexecutor')})) or ${_vR}(${_vsc}(${_cc('getexecutorname')}))`,
+    `local ${_vel}="";if ${_vty}(${_vix})==${_vfnt} then ${_vpc}(function()local v=${_vix}();if ${_vty}(v)==${_vstt} then ${_vel}=v end end) end`,
+    `local ${_vip}=string.find(string.lower(${_vel}),"potassium",1,true)~=nil`,
+    `local ${_vrf},${_vwf},${_vmf},${_vif};if not ${_vip} then ${_vrf}=${_vR}(${_vsc}(${_cc('readfile')}));${_vwf}=${_vR}(${_vsc}(${_cc('writefile')}));${_vmf}=${_vR}(${_vsc}(${_cc('makefolder')}));${_vif}=${_vR}(${_vsc}(${_cc('isfolder')})) end`,
     // Native SHA-256 is required for disk-cache trust. Without it, fetch over authoritative HTTPS
     // and execute in memory; never persist bytes that cannot be verified on the next launch.
     `local ${_vsh}="${__artifact.sha256}"`,
@@ -558,11 +560,11 @@ export function build_bootstrap(params: {
     `local ${_jv[5]}=math.floor(0x0)`,
     // cache hit
     `local ${_vlgs}`,
-    `if ${_vty}(${_vrf})==${_vfnt} then ${_vpc}(function()${_vlgs}=${_vrf}(${_vcf})end) end`,
+    `if not ${_vip} and ${_vty}(${_vrf})==${_vfnt} then ${_vpc}(function()${_vlgs}=${_vrf}(${_vcf})end) end`,
     `if ${_vlgs} and #${_vlgs}>0x7D0 and #${_vlgs}<0x200000 and ${_vck}(${_vlgs})==true then local ${_vfn};${_vpc}(function()${_vfn}=${_vls}(${_vlgs})end);if ${_vty}(${_vfn})==${_vfnt} then return ${_vhi}(${_vfn},${_vpk}) end end`,
     // folder creation: make __lgcache7 then __lgcache7/bsloader (parent first). if isfolder is absent
     // just makefolder unconditionally — pcall swallows "already exists".
-    `if ${_vty}(${_vmf})==${_vfnt} then if ${_vty}(${_vif})==${_vfnt} then if not ${_vif}(${_vcr}) then ${_vpc}(${_vmf},${_vcr}) end;if not ${_vif}(${_vcd}) then ${_vpc}(${_vmf},${_vcd}) end else ${_vpc}(${_vmf},${_vcr});${_vpc}(${_vmf},${_vcd}) end end`,
+    `if not ${_vip} and ${_vty}(${_vmf})==${_vfnt} then if ${_vty}(${_vif})==${_vfnt} then if not ${_vif}(${_vcr}) then ${_vpc}(${_vmf},${_vcr}) end;if not ${_vif}(${_vcd}) then ${_vpc}(${_vmf},${_vcd}) end else ${_vpc}(${_vmf},${_vcr});${_vpc}(${_vmf},${_vcd}) end end`,
     // fetch + run (writefile into __lgcache7/bsloader/)
     `local ${_jv[7]}=math.floor(0x0)`,
     `local ${_vgm}=game`,
@@ -571,7 +573,7 @@ export function build_bootstrap(params: {
     `${_vpc}(function()${_vr}=${_vhg}(${_vgm},${_vsc}(table.unpack(${_vdu})))end)`,
     `local ${_jv[8]}=${_vty}(${_vr})`,
     // Compile before promotion so a truncated fetch never replaces a usable workspace generation.
-    `if ${_vty}(${_vr})==${_vstt} and #${_vr}>0x7D0 and #${_vr}<0x200000 then local ${_vco}=${_vck}(${_vr});if ${_vco}==false then error(${_vsc}(${_cc('[ae] init integrity failed')})) end;local ${_vfn2};${_vpc}(function()${_vfn2}=${_vls}(${_vr})end);if ${_vty}(${_vfn2})==${_vfnt} then if ${_vco}==true and ${_vty}(${_vwf})==${_vfnt} then ${_vpc}(${_vwf},${_vcf},${_vr}) end;return ${_vhi}(${_vfn2},${_vpk}) end end`,
+    `if ${_vty}(${_vr})==${_vstt} and #${_vr}>0x7D0 and #${_vr}<0x200000 then local ${_vco};if not ${_vip} then ${_vco}=${_vck}(${_vr}) end;if ${_vco}==false then error(${_vsc}(${_cc('[ae] init integrity failed')})) end;local ${_vfn2};${_vpc}(function()${_vfn2}=${_vls}(${_vr})end);if ${_vty}(${_vfn2})==${_vfnt} then if ${_vco}==true and ${_vty}(${_vwf})==${_vfnt} then ${_vpc}(${_vwf},${_vcf},${_vr}) end;return ${_vhi}(${_vfn2},${_vpk}) end end`,
     // error
     `error(${_vsc}(${_cc('[ae] init load failed')}))`,
   ]
