@@ -1,4 +1,4 @@
-import { createHash, randomBytes }                 from 'node:crypto'
+import { createHash, randomUUID }                  from 'node:crypto'
 import { readFile }                                from 'node:fs/promises'
 import { join }                                    from 'node:path'
 import { customer_e2e_origin,
@@ -10,7 +10,7 @@ const __maximum_deadline_ms  = 7 * 60 * 1000
 const __default_deadline_ms  = 6 * 60 * 1000
 const __default_poll_ms      = 1_000
 const __proof_prefix         = '[LUA_AEGIS_AUTONOMOUS_REJOIN]'
-const __default_payload_marker = 'hello_world'
+const __default_payload_marker = 'protected payload executed run='
 const __fixture_path         = process.env.LUA_AEGIS_E2E_FIXTURE ?? join(
   process.cwd(),
   'artifacts/e2e_audit/runtime/real_roblox_mcp_fixture_current.json',
@@ -150,11 +150,35 @@ local function __clear_queue()
 end
 
 local function __run_customer_path()
-    local __api = assert(loadstring(game:HttpGet(${lua_string(`${origin}/sdk/library.lua`)})))()
-    __api.script_id = ${lua_string(script_id)}
-    local __status = __api.check_key(${lua_string(user_key)})
-    assert(type(__status) == "table" and __status.code == "KEY_VALID", "SDK key check failed")
-    __api.load_script()
+    local __env = type(getgenv) == "function" and getgenv() or nil
+    local __prior_run_id = type(__env) == "table"
+        and rawget(__env, "__lua_aegis_production_mcp_run_id") or nil
+    assert(
+        __prior_run_id == nil or __prior_run_id == __run_id,
+        "another production MCP run context is active"
+    )
+    if type(__env) == "table" then
+        rawset(__env, "__lua_aegis_production_mcp_run_id", __run_id)
+        task.delay(90, function()
+            if rawget(__env, "__lua_aegis_production_mcp_run_id") == __run_id then
+                rawset(__env, "__lua_aegis_production_mcp_run_id", __prior_run_id)
+            end
+        end)
+    end
+
+    local __load_ok, __load_error = pcall(function()
+        local __api = assert(loadstring(game:HttpGet(${lua_string(`${origin}/sdk/library.lua`)})))()
+        __api.script_id = ${lua_string(script_id)}
+        local __status = __api.check_key(${lua_string(user_key)})
+        assert(type(__status) == "table" and __status.code == "KEY_VALID", "SDK key check failed")
+        __api.load_script()
+    end)
+
+    if type(__env) == "table"
+        and rawget(__env, "__lua_aegis_production_mcp_run_id") == __run_id then
+        rawset(__env, "__lua_aegis_production_mcp_run_id", __prior_run_id)
+    end
+    assert(__load_ok, __load_error)
 end
 
 local __continuation_armed = false
@@ -411,7 +435,9 @@ async function latest_payload_time(
     return 0
   }
   if (__body.error || typeof __body.result !== 'string') return 0
-  const __times = [...__body.result.matchAll(/time=\{([0-9.]+)\}/g)]
+  const __times = __body.result.split(/\r?\n/)
+    .filter(line => line.includes(marker))
+    .flatMap(line => [...line.matchAll(/time=\{([0-9.]+)\}/g)])
     .map(match => Number(match[1]))
     .filter(Number.isFinite)
   return __times.length > 0 ? Math.max(...__times) : 0
@@ -560,11 +586,12 @@ async function main(): Promise<void> {
 
   const __origin     = customer_e2e_origin(process.env.LUA_AEGIS_E2E_ORIGIN ?? __default_origin)
   const __mcp_origin = local_mcp_origin(process.env.ROBLOX_MCP_ORIGIN ?? __default_mcp_origin)
-  const __payload_marker = process.env.AUTONOMOUS_REJOIN_E2E_PAYLOAD_MARKER ?? __default_payload_marker
-  if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(__payload_marker)) {
+  const __run_id = `production-${randomUUID()}`
+  const __payload_marker = process.env.AUTONOMOUS_REJOIN_E2E_PAYLOAD_MARKER
+    ?? `${__default_payload_marker}${__run_id}`
+  if (!/^[A-Za-z0-9_.: =-]{1,128}$/.test(__payload_marker)) {
     throw new Error('autonomous rejoin payload marker has an invalid shape')
   }
-  const __run_id     = `rejoin-${randomBytes(10).toString('hex')}`
   const __initial    = await select_initial_client(__mcp_origin, __deadline_at)
   assert_job_id(__initial.jobId)
   const __initial_payload_time = await latest_payload_time(

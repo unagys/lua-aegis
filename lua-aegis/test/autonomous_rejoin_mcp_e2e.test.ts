@@ -27,6 +27,11 @@ interface mock_result {
   execute_code: string
 }
 
+interface mock_options {
+  leak_secret           ?: boolean
+  payload_filter_mismatch?: boolean
+}
+
 function read_body(request: IncomingMessage): Promise<string> {
 
   return new Promise((resolve_body, reject_body) => {
@@ -63,7 +68,17 @@ function proof(run_id: string, checkpoint: number, leak_secret: boolean): string
 
 }
 
-async function run_mock_campaign(leak_secret = false): Promise<mock_result> {
+function decode_next_hop(code: string): string | null {
+
+  const __match = code.match(/local __armed_ok = pcall\(__qot, ("(?:\\.|[^"\\])*")\)/)
+  return __match ? JSON.parse(__match[1]) as string : null
+
+}
+
+async function run_mock_campaign(options: mock_options = {}): Promise<mock_result> {
+
+  const __leak_secret            = options.leak_secret ?? false
+  const __payload_filter_mismatch = options.payload_filter_mismatch ?? false
 
   const __temp_dir      = mkdtempSync(join(tmpdir(), 'lua-aegis-autonomous-rejoin-'))
   const __fixture_path  = join(__temp_dir, 'fixture.json')
@@ -125,14 +140,19 @@ async function run_mock_campaign(leak_secret = false): Promise<mock_result> {
       if (__body.type === 'get-console-output') {
         const __match      = __body.clientId?.match(/^client-(\d)-/) ?? null
         const __checkpoint = Number(__match?.[1] ?? 0)
-        if (__body.filter === 'hello_world') {
+        if (__body.filter?.startsWith('protected payload executed run=') === true) {
+          const __payload_marker = __payload_filter_mismatch
+            ? 'protected payload executed run=production-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+            : __body.filter
           send_json(response, {
-            result: __dispatched ? `time={${__checkpoint}} message={hello_world}` : '',
+            result: __dispatched
+              ? `time={${__checkpoint}} message={${__payload_marker}}`
+              : '',
           })
           return
         }
         send_json(response, {
-          result: proof(__run_id, __checkpoint, leak_secret && __checkpoint === 2),
+          result: proof(__run_id, __checkpoint, __leak_secret && __checkpoint === 2),
         })
         return
       }
@@ -161,7 +181,7 @@ async function run_mock_campaign(leak_secret = false): Promise<mock_result> {
           LUA_AEGIS_E2E_EXPECTED_CONTRACT_ID: __contract_id,
           LUA_AEGIS_E2E_ORIGIN              : 'http://127.0.0.1:3000',
           ROBLOX_MCP_ORIGIN                  : `http://127.0.0.1:${__address.port}`,
-          AUTONOMOUS_REJOIN_E2E_DEADLINE_MS : '5000',
+          AUTONOMOUS_REJOIN_E2E_DEADLINE_MS : __payload_filter_mismatch ? '250' : '5000',
           AUTONOMOUS_REJOIN_E2E_POLL_MS     : '10',
         },
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -207,7 +227,27 @@ test('autonomous customer-path campaign uses one mutation and two nested telepor
   assert.ok(__legacy >= 0 && __unc > __legacy && __syn > __unc)
   assert.equal((__result.execute_code.match(/:Teleport\(game\.PlaceId\)/g) ?? []).length, 2)
   assert.equal((__result.execute_code.match(/\/sdk\/library\.lua/g) ?? []).length, 3)
+  assert.equal((__result.execute_code.match(/__lua_aegis_production_mcp_run_id/g) ?? []).length, 18)
+  const __run_context = __result.execute_code.indexOf('rawset(__env, "__lua_aegis_production_mcp_run_id", __run_id)')
+  const __sdk_load    = __result.execute_code.indexOf('/sdk/library.lua', __run_context)
+  const __run_cleanup = __result.execute_code.indexOf('rawset(__env, "__lua_aegis_production_mcp_run_id", __prior_run_id)', __sdk_load)
+  assert.ok(__run_context >= 0 && __sdk_load > __run_context && __run_cleanup > __sdk_load)
+  assert.match(__result.execute_code, /another production MCP run context is active/)
+  assert.equal((__result.execute_code.match(/task\.delay\(90/g) ?? []).length, 3)
   assert.match(__result.execute_code, /clearteleportqueue/)
+  assert.match(__result.execute_code, /local __run_id = "production-[0-9a-f-]{36}"/)
+  const __second_hop = decode_next_hop(__result.execute_code)
+  assert.ok(__second_hop)
+  const __third_hop = decode_next_hop(__second_hop)
+  assert.ok(__third_hop)
+  assert.equal(decode_next_hop(__third_hop), null)
+  for (const __hop of [__result.execute_code, __second_hop, __third_hop]) {
+    assert.match(__hop, /\/sdk\/library\.lua/)
+    assert.match(__hop, /another production MCP run context is active/)
+    assert.match(__hop, /rawset\(__env, "__lua_aegis_production_mcp_run_id", __prior_run_id\)/)
+  }
+  assert.match(__second_hop, /:Teleport\(game\.PlaceId\)/)
+  assert.doesNotMatch(__third_hop, /:Teleport\(game\.PlaceId\)/)
   assert.equal((__result.execute_code.match(/task\.delay\(15/g) ?? []).length, 2)
   const __first_clear = __result.execute_code.indexOf('assert(__clear_queue(), "stale teleport queue cleanup failed")')
   const __first_arm   = __result.execute_code.indexOf('local __armed_ok = pcall(__qot,', __first_clear)
@@ -230,12 +270,22 @@ test('autonomous customer-path campaign uses one mutation and two nested telepor
 
 test('autonomous customer-path campaign fails closed when captured proof leaks a secret', async () => {
 
-  const __result = await run_mock_campaign(true)
+  const __result = await run_mock_campaign({ leak_secret: true })
 
   assert.notEqual(__result.status, 0)
   assert.match(__result.stderr, /captured console proof contained the disposable fixture secret/)
   assert.doesNotMatch(__result.stdout, new RegExp(__fixture_key))
   assert.doesNotMatch(__result.stderr, new RegExp(__fixture_key))
+
+})
+
+test('autonomous customer-path campaign rejects payload output from another run', async () => {
+
+  const __result = await run_mock_campaign({ payload_filter_mismatch: true })
+
+  assert.notEqual(__result.status, 0)
+  assert.match(__result.stderr, /autonomous rejoin campaign exceeded its bounded deadline/)
+  assert.doesNotMatch(__result.stdout, /"passed":true/)
 
 })
 
