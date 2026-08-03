@@ -11,6 +11,7 @@ on:
         options:
           - probe
           - diagnose
+          - repair-edge-sync-key
           - build-loader
           - build-customer-e2e
           - migrate-active-session-policy
@@ -42,6 +43,7 @@ jobs:
 
     steps:
       - name: Prepare isolated maintenance worktree
+        if: inputs.action != 'repair-edge-sync-key'
         shell: bash
         env:
           FIXTURE_STATE_B64: ${{ secrets.PRODUCTION_MCP_FIXTURE_STATE_B64 }}
@@ -92,6 +94,34 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Repair edge sync SSH key permissions
+        if: inputs.action == 'repair-edge-sync-key'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh_dir='/root/.ssh'
+          key_file='/root/.ssh/loader_sync_ed25519'
+
+          if [ "$(id -u)" -ne 0 ]; then
+            echo "This maintenance action must run as root"
+            exit 1
+          fi
+          if [ ! -d "$ssh_dir" ] || [ ! -f "$key_file" ] || [ -L "$key_file" ]; then
+            echo "The edge sync SSH key is unavailable or unsafe"
+            exit 1
+          fi
+
+          chown root:root "$ssh_dir" "$key_file"
+          chmod 700 "$ssh_dir"
+          chmod 600 "$key_file"
+          ssh-keygen -y -f "$key_file" >/dev/null
+
+          if [ "$(stat -c '%U:%G:%a' "$key_file")" != 'root:root:600' ]; then
+            echo "The edge sync SSH key permissions were not normalized"
+            exit 1
+          fi
+          echo "Edge sync SSH key permissions and private-key parsing verified"
 
       - name: Verify production cache subscriber
         if: inputs.action == 'probe' || inputs.action == 'refresh'
