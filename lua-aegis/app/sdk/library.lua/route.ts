@@ -6,14 +6,16 @@
 // - middleware matcher → public.                                                                      - \\
 
 import { NextRequest, NextResponse } from 'next/server'
-import { readFileSync }              from 'fs'
+import { createHash }                 from 'node:crypto'
 import { join }                      from 'path'
 import sharp                         from 'sharp'
 import { env }                       from '@/lib/env'
 import { tokenize_lua, split_strings, shape_image } from '@/lib/lua_shape'
 import { customer_e2e_runtime_origin } from '@core/loader/customer_e2e_build'
+import { __sdk_library_build_identity,
+         __sdk_library_sha256,
+         __sdk_library_source }      from '@core/loader/sdk_library_source.generated'
 
-const __library_path = join(process.cwd(), 'core', 'loader', 'sdk_library.lua')
 const __image_path   = join(process.cwd(), 'public', 'musixerexi', 'image.png')
 
 type __parse_fn = (s: string, o?: unknown) => unknown
@@ -100,13 +102,7 @@ async function image_runs(code_len: number): Promise<[number, number][][]> {
  */
 export async function GET(_req: NextRequest): Promise<NextResponse> {
 
-  let __src: string
-  try {
-    __src = readFileSync(__library_path, 'utf-8')
-  } catch (e) {
-    console.log(`[ - SDK_LIBRARY - ] FATAL: cannot read ${__library_path}: ${(e as Error).message}`)
-    return new NextResponse('-- internal\n', { status: 500, headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
-  }
+  let __src = __sdk_library_source
 
   let __runtime_base_url: string
   try {
@@ -138,11 +134,17 @@ export async function GET(_req: NextRequest): Promise<NextResponse> {
     console.log(`[ - SDK_LIBRARY - ] shaping error, serving plain: ${(e as Error).message}`)
   }
 
+  const __body_sha256 = createHash('sha256').update(__out).digest('hex')
+
   return new NextResponse(__out, {
     status : 200,
     headers: {
       'Content-Type' : 'text/plain; charset=utf-8',
       'Cache-Control': 'public, max-age=600, s-maxage=3600',
+      'X-Lua-Aegis-SDK-Source-SHA256': __sdk_library_sha256,
+      'X-Lua-Aegis-SDK-Body-SHA256'  : __body_sha256,
+      'X-Lua-Aegis-Build-Identity'   : __sdk_library_build_identity,
+      ETag                            : `"${__body_sha256}"`,
     },
   })
 

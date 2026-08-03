@@ -1,15 +1,22 @@
 import assert                               from 'node:assert/strict'
 import test                                 from 'node:test'
 import { execFile }                         from 'node:child_process'
-import { access, mkdtemp, readFile, rm,
+import { access, mkdir, mkdtemp, readFile, rm,
          writeFile }                        from 'node:fs/promises'
 import { tmpdir }                           from 'node:os'
 import { join, resolve }                    from 'node:path'
 import { promisify }                        from 'node:util'
 import * as luaparse                        from 'luaparse'
+import { createHash }                       from 'node:crypto'
+import { NextRequest }                      from 'next/server'
+import { GET as get_sdk_library }           from '@/app/sdk/library.lua/route'
+import { __sdk_library_build_identity,
+         __sdk_library_sha256,
+         __sdk_library_source }             from '@core/loader/sdk_library_source.generated'
 
 const __exec_file       = promisify(execFile)
 const __sdk_source_path = resolve(process.cwd(), 'core/loader/sdk_library.lua')
+const __sdk_route_path  = resolve(process.cwd(), 'app/sdk/library.lua/route.ts')
 const __luau_candidates = [process.env.LUAU_BIN, '/opt/homebrew/bin/luau', '/usr/local/bin/luau']
   .filter((value): value is string => typeof value === 'string' && value.length > 0)
 
@@ -26,6 +33,50 @@ async function find_luau(): Promise<string | null> {
   return null
 
 }
+
+test('bundled SDK source matches the readable source byte for byte', async () => {
+
+  const __source = await readFile(__sdk_source_path, 'utf8')
+  const __sha256 = createHash('sha256').update(__source).digest('hex')
+  assert.equal(__sdk_library_source, __source)
+  assert.equal(__sdk_library_sha256, __sha256)
+  assert.equal(__sdk_library_build_identity, `source-${__sha256.slice(0, 16)}`)
+
+})
+
+test('SDK route serves valid transformed Lua with exact source and body identities', async () => {
+
+  const __response = await get_sdk_library(new NextRequest('http://localhost/sdk/library.lua?contract=identity'))
+  const __body     = await __response.text()
+  const __body_sha = createHash('sha256').update(__body).digest('hex')
+
+  assert.equal(__response.status, 200)
+  assert.equal(__response.headers.get('x-lua-aegis-sdk-source-sha256'), __sdk_library_sha256)
+  assert.equal(__response.headers.get('x-lua-aegis-sdk-body-sha256'), __body_sha)
+  assert.equal(__response.headers.get('x-lua-aegis-build-identity'), __sdk_library_build_identity)
+  assert.equal(__response.headers.get('etag'), `"${__body_sha}"`)
+  assert.equal(__body.includes('__AEGIS_BASE_URL__'), false)
+  assert.doesNotThrow(() => luaparse.parse(__body, { luaVersion: '5.1' }))
+
+  const __route = await readFile(__sdk_route_path, 'utf8')
+  assert.match(__route, /from '@core\/loader\/sdk_library_source\.generated'/)
+  assert.doesNotMatch(__route, /sdk_library\.lua['"]\)|__library_path|BUILD_ID|staged-loader-canary/)
+
+  const __original_cwd = process.cwd()
+  const __foreign_root = await mkdtemp(join(tmpdir(), 'lua-aegis-sdk-identity-'))
+  try {
+    await mkdir(join(__foreign_root, '.next'))
+    await writeFile(join(__foreign_root, '.next', 'BUILD_ID'), 'forged-build\n', 'utf8')
+    await writeFile(join(__foreign_root, '.next', '.staged-loader-canary'), 'forged-marker\n', 'utf8')
+    process.chdir(__foreign_root)
+    const __second = await get_sdk_library(new NextRequest('http://localhost/sdk/library.lua?contract=immutable'))
+    assert.equal(__second.headers.get('x-lua-aegis-build-identity'), __sdk_library_build_identity)
+  } finally {
+    process.chdir(__original_cwd)
+    await rm(__foreign_root, { recursive: true, force: true })
+  }
+
+})
 
 test('SDK retains only a valid script-bound capsule and consumes it before loader fetch', async () => {
 

@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "next dev --turbopack",
     "dev:ws": "tsx server.boot.ts",
-    "prebuild": "tsx scripts/assert_loader_safe.ts && node scripts/build_docs_search_index.mjs && tsx scripts/build_dotted_map.ts",
+    "prebuild": "tsx scripts/assert_loader_safe.ts && tsx scripts/build_sdk_library_source.ts --check && node scripts/build_docs_search_index.mjs && tsx scripts/build_dotted_map.ts",
     "build-search-index": "node scripts/build_docs_search_index.mjs",
     "build-dotted-map": "tsx scripts/build_dotted_map.ts",
     "rewards-selftest": "tsx --env-file=.env.local scripts/__rewards_deep_selftest.ts",
@@ -18,7 +18,8 @@
     "lint": "eslint .",
     "type-check": "tsc --noEmit",
     "test": "tsx --env-file-if-exists=.env.local --env-file-if-exists=.env --test test/**/*.test.ts",
-    "loader-safe": "tsx scripts/assert_loader_safe.ts",
+    "loader-safe": "tsx scripts/assert_loader_safe.ts && tsx scripts/build_sdk_library_source.ts --check",
+    "build-sdk-library": "tsx scripts/build_sdk_library_source.ts",
     "build-loader": "tsx scripts/build_loader.ts",
     "audit:edge": "tsx scripts/cf_edge_audit.ts",
     "db:backup": "node scripts/db_backup.mjs",

@@ -220,7 +220,10 @@ jobs:
           git restore --source="$live_head" --staged --worktree -- .
 
           overlay_paths=(
+            lua-aegis/app/sdk/library.lua/route.ts
             lua-aegis/app/scripts/v4/req/luaegisdev.luau/route.ts
+            lua-aegis/app/scripts/v4/req/luaegisinit.luau/route.ts
+            lua-aegis/controller/v3/keys/v3.keys_check.controller.ts
             lua-aegis/controller/v3/sync/v3.loader.controller.ts
             lua-aegis/controller/v4/v4.loader_serve.controller.ts
             lua-aegis/controller/v9/v9.auth_init.controller.ts
@@ -229,9 +232,14 @@ jobs:
             lua-aegis/core/auth/sdk_loader_handoff.ts
             lua-aegis/core/cache/bootstrap_cache.ts
             lua-aegis/core/cache/loader_dev.ts
+            lua-aegis/core/cache/loader_src_cache.ts
             lua-aegis/core/loader/build_bootstrap.ts
             lua-aegis/core/loader/customer_e2e_build.ts
             lua-aegis/core/loader/loader_builds.ts
+            lua-aegis/core/loader/sdk_library.lua
+            lua-aegis/core/loader/sdk_library_source.generated.ts
+            lua-aegis/scripts/build_sdk_library_source.ts
+            lua-aegis/scripts/staged_server_canary_recovery.ts
             lua-aegis/scripts/__mint_production_pending_loader_dev_token.ts
           )
           git restore --source="$GITHUB_SHA" --staged --worktree -- "${overlay_paths[@]}"
@@ -255,16 +263,24 @@ jobs:
           test -L node_modules
           rm node_modules
           cp -al /srv/lua-aegis/lua-aegis/node_modules node_modules
+          canary_marker="${GITHUB_RUN_ID}-${GITHUB_SHA}"
           export NEXT_DIST_DIR=.next.staged-loader-canary
           export NEXT_DEPLOYMENT_ID="staged-loader-${GITHUB_RUN_ID}"
           export NODE_ENV=production
+          npx tsx scripts/build_sdk_library_source.ts --check
+          npx tsx scripts/build_sdk_library_source.ts --stamp "$canary_marker"
           npm run build
           test -f .next.staged-loader-canary/BUILD_ID
-          canary_marker="${GITHUB_RUN_ID}-${GITHUB_SHA}"
+          candidate_sdk_sha="$(sha256sum core/loader/sdk_library.lua | awk '{print $1}')"
+          if ! printf '%s' "$candidate_sdk_sha" | grep -Eq '^[0-9a-f]{64}$'; then
+            echo "Invalid staged SDK digest"
+            exit 1
+          fi
           printf '%s\n' "$canary_marker" > .next.staged-loader-canary/.staged-loader-canary
           echo "STAGED_SERVER_CANARY_BASE_HEAD=$live_head" >> "$GITHUB_ENV"
           echo "STAGED_SERVER_CANARY_BASE_TREE=$live_tree" >> "$GITHUB_ENV"
           echo "STAGED_SERVER_CANARY_MARKER=$canary_marker" >> "$GITHUB_ENV"
+          echo "STAGED_SERVER_CANARY_SDK_SHA=$candidate_sdk_sha" >> "$GITHUB_ENV"
 
       - name: Activate staged server canary
         if: inputs.action == 'deploy-staged-server-canary'
@@ -276,6 +292,7 @@ jobs:
           backup_dir="$STAGED_SERVER_CANARY_BACKUP_DIR"
           state_file="$STAGED_SERVER_CANARY_STATE_FILE"
           candidate_dir="$PWD/.next.staged-loader-canary"
+          failed_dir="$PWD/.next.staged-loader-canary.failed"
           loader_file="$app_dir/core/loader/loader.obfuscated.luau"
           token_file="$PWD/artifacts/e2e_audit/runtime/pending_loader_dev_token.json"
 
@@ -286,16 +303,34 @@ jobs:
             /srv/lua-aegis/worktrees/fixture-*/lua-aegis/.next.staged-loader-canary) ;;
             *) echo "Unsafe staged server canary candidate path"; exit 1 ;;
           esac
+          case "$failed_dir" in
+            /srv/lua-aegis/worktrees/fixture-*/lua-aegis/.next.staged-loader-canary.failed) ;;
+            *) echo "Unsafe staged server canary failure path"; exit 1 ;;
+          esac
           [ -d "$candidate_dir" ]
+          [ ! -L "$candidate_dir" ]
           [ -f "$candidate_dir/BUILD_ID" ]
           [ "$(tr -d '\n' < "$candidate_dir/.staged-loader-canary")" = "$STAGED_SERVER_CANARY_MARKER" ]
           [ -d "$app_dir/.next" ]
+          [ ! -L "$app_dir/.next" ]
           [ -f "$app_dir/.next/BUILD_ID" ]
           [ ! -e "$app_dir/.next/.staged-loader-canary" ]
           [ -f "$loader_file" ]
           [ "$(git -C /srv/lua-aegis rev-parse HEAD)" = "$STAGED_SERVER_CANARY_BASE_HEAD" ]
           if [ -e "$backup_dir" ] || [ -e "$state_file" ]; then
             echo "A staged server canary backup already exists; restore it first"
+            exit 1
+          fi
+          if [ -L "$backup_dir" ] || [ -L "$state_file" ]; then
+            echo "Unsafe staged server canary recovery path"
+            exit 1
+          fi
+          if [ -e "$failed_dir" ] || [ -L "$failed_dir" ]; then
+            echo "Staged server canary failure path already exists"
+            exit 1
+          fi
+          if [ "$(stat -c '%d' "$candidate_dir")" != "$(stat -c '%d' "$app_dir")" ]; then
+            echo "Staged server canary must be on the production filesystem"
             exit 1
           fi
 
@@ -347,6 +382,107 @@ jobs:
           NODE
           }
 
+          verify_staged_sdk_route() {
+            CANARY_SDK_SHA="$STAGED_SERVER_CANARY_SDK_SHA" \
+              CANARY_MARKER="$STAGED_SERVER_CANARY_MARKER" node - <<'NODE'
+          const { createHash } = require('node:crypto')
+          const expected_source = process.env.CANARY_SDK_SHA
+          const marker = process.env.CANARY_MARKER
+          if (!/^[0-9a-f]{64}$/.test(expected_source || '')) process.exit(1)
+          const url = `http://127.0.0.1:3001/sdk/library.lua?canary=${encodeURIComponent(marker || '')}`
+          fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(20_000) })
+            .then(async response => {
+              if (!response.ok) process.exit(1)
+              const body = await response.text()
+              const body_sha = createHash('sha256').update(body).digest('hex')
+              if (Buffer.byteLength(body, 'utf8') < 1_000) process.exit(1)
+              if (response.headers.get('etag') !== `"${body_sha}"`) process.exit(1)
+              if (response.headers.get('x-lua-aegis-sdk-body-sha256') !== body_sha) process.exit(1)
+              if (response.headers.get('x-lua-aegis-sdk-source-sha256') !== expected_source) process.exit(1)
+              if (response.headers.get('x-lua-aegis-build-identity') !== marker) process.exit(1)
+            })
+            .catch(() => process.exit(1))
+          NODE
+          }
+
+          purge_and_verify_public_sdk() {
+            CANARY_SDK_SHA="$STAGED_SERVER_CANARY_SDK_SHA" \
+              CANARY_MARKER="$STAGED_SERVER_CANARY_MARKER" \
+              node --env-file=.env.local - <<'NODE'
+          const { createHash } = require('node:crypto')
+          const token = process.env.CLOUDFLARE_API_TOKEN
+          const zone = process.env.CLOUDFLARE_ZONE_ID
+          const expected_source = process.env.CANARY_SDK_SHA
+          const expected_marker = process.env.CANARY_MARKER
+          const base = new URL(process.env.NEXT_PUBLIC_SDK_URL || '')
+          const public_url = new URL('/sdk/library.lua', base)
+          if (base.protocol !== 'https:' || public_url.origin !== base.origin || !token || !zone) process.exit(1)
+
+          const verify = async () => {
+            const response = await fetch(public_url, {
+              headers: { accept: 'text/plain' },
+              signal: AbortSignal.timeout(20_000),
+            })
+            if (!response.ok) return false
+            const body = await response.text()
+            const body_sha = createHash('sha256').update(body).digest('hex')
+            return Buffer.byteLength(body, 'utf8') >= 1_000
+              && response.headers.get('etag') === `"${body_sha}"`
+              && response.headers.get('x-lua-aegis-sdk-body-sha256') === body_sha
+              && response.headers.get('x-lua-aegis-sdk-source-sha256') === expected_source
+              && response.headers.get('x-lua-aegis-build-identity') === expected_marker
+          }
+
+          fetch(`https://api.cloudflare.com/client/v4/zones/${encodeURIComponent(zone)}/purge_cache`, {
+            method: 'POST',
+            headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+            body: JSON.stringify({ files: [public_url.toString()] }),
+            signal: AbortSignal.timeout(20_000),
+          }).then(async response => {
+            const result = await response.json().catch(() => null)
+            if (!response.ok || !result || result.success !== true) process.exit(1)
+            for (let attempt = 0; attempt < 10; attempt += 1) {
+              if (await verify() && await verify()) return
+              await new Promise(resolve => setTimeout(resolve, 2_000))
+            }
+            process.exit(1)
+          }).catch(() => process.exit(1))
+          NODE
+          }
+
+          purge_and_warm_public_base_sdk() {
+            PREVIOUS_CANARY_IDENTITY="$STAGED_SERVER_CANARY_MARKER" \
+              node --env-file=.env.local - <<'NODE'
+          const token = process.env.CLOUDFLARE_API_TOKEN
+          const zone = process.env.CLOUDFLARE_ZONE_ID
+          const old_identity = process.env.PREVIOUS_CANARY_IDENTITY
+          const base = new URL(process.env.NEXT_PUBLIC_SDK_URL || '')
+          const public_url = new URL('/sdk/library.lua', base)
+          if (base.protocol !== 'https:' || public_url.origin !== base.origin || !token || !zone) process.exit(1)
+
+          fetch(`https://api.cloudflare.com/client/v4/zones/${encodeURIComponent(zone)}/purge_cache`, {
+            method: 'POST',
+            headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+            body: JSON.stringify({ files: [public_url.toString()] }),
+            signal: AbortSignal.timeout(20_000),
+          }).then(async response => {
+            const result = await response.json().catch(() => null)
+            if (!response.ok || !result || result.success !== true) process.exit(1)
+            for (let attempt = 0; attempt < 10; attempt += 1) {
+              const public_response = await fetch(public_url, {
+                headers: { accept: 'text/plain' },
+                signal: AbortSignal.timeout(20_000),
+              })
+              const body = public_response.ok ? await public_response.text() : ''
+              if (Buffer.byteLength(body, 'utf8') >= 1_000
+                && public_response.headers.get('x-lua-aegis-build-identity') !== old_identity) return
+              await new Promise(resolve => setTimeout(resolve, 2_000))
+            }
+            process.exit(1)
+          }).catch(() => process.exit(1))
+          NODE
+          }
+
           PRODUCTION_PENDING_LOADER_DEV_TOKEN=1 \
             PRODUCTION_PENDING_LOADER_TARGET_APP_DIR="$app_dir" \
             npx tsx --env-file=.env.local scripts/__mint_production_pending_loader_dev_token.ts
@@ -373,51 +509,50 @@ jobs:
             echo "Invalid candidate build identity"
             exit 1
           fi
-          umask 077
-            CANARY_STATE_FILE="$state_file" \
-            CANARY_BASE_HEAD="$STAGED_SERVER_CANARY_BASE_HEAD" \
-            CANARY_BASE_TREE="$STAGED_SERVER_CANARY_BASE_TREE" \
-            CANARY_BASE_BUILD_ID="$base_build_id" \
-            CANARY_BUILD_ID="$candidate_build_id" \
-            CANARY_MARKER="$STAGED_SERVER_CANARY_MARKER" \
-            CANARY_LOADER_SHA="$before_loader_sha" \
-            node -e '
-              const { writeFileSync } = require("node:fs")
-              writeFileSync(process.env.CANARY_STATE_FILE, JSON.stringify({
-                base_head    : process.env.CANARY_BASE_HEAD,
-                base_tree    : process.env.CANARY_BASE_TREE,
-                base_build_id: process.env.CANARY_BASE_BUILD_ID,
-                canary_build_id: process.env.CANARY_BUILD_ID,
-                canary_marker  : process.env.CANARY_MARKER,
-                loader_sha256: process.env.CANARY_LOADER_SHA,
-              }), { flag: "wx", mode: 0o600 })
-            '
 
-          swapped=0
+          export STAGED_SERVER_CANARY_ACTIVE_DIR="$app_dir/.next"
+          export STAGED_SERVER_CANARY_CANDIDATE_DIR="$candidate_dir"
+          export STAGED_SERVER_CANARY_RETIRED_DIR="$failed_dir"
+          export STAGED_SERVER_CANARY_BASE_BUILD_ID="$base_build_id"
+          export STAGED_SERVER_CANARY_BUILD_ID="$candidate_build_id"
+          export STAGED_SERVER_CANARY_LOADER_SHA="$before_loader_sha"
+
+          canary_fs() {
+            npx tsx scripts/staged_server_canary_recovery.ts "$1"
+          }
+
           rollback_canary() {
             local status=$?
+            local recovered=0
             trap - ERR
-            if [ "$swapped" = '1' ] && [ -d "$backup_dir" ]; then
-              if [ -d "$app_dir/.next" ]; then
-                mv "$app_dir/.next" "$PWD/.next.staged-loader-canary.failed"
-              fi
-              mv "$backup_dir" "$app_dir/.next"
-              unset RUNNER_TRACKING_ID
-              pm2 reload lua-aegis-web --update-env >/dev/null || true
-              wait_for_health || true
-            fi
             rm -f "$token_file"
-            rm -f "$state_file"
+            if [ -f "$state_file" ] && canary_fs restore; then
+              unset RUNNER_TRACKING_ID
+              if pm2 reload lua-aegis-web --update-env >/dev/null \
+                && wait_for_health \
+                && [ "$(tr -d '\n' < "$app_dir/.next/BUILD_ID")" = "$base_build_id" ] \
+                && [ ! -e "$app_dir/.next/.staged-loader-canary" ] \
+                && [ "$(sha256sum "$loader_file" | awk '{print $1}')" = "$before_loader_sha" ] \
+                && purge_and_warm_public_base_sdk; then
+                if canary_fs finalize; then recovered=1; fi
+              fi
+            elif [ ! -e "$state_file" ] && [ ! -L "$state_file" ]; then
+              recovered=1
+            fi
+            if [ "$recovered" != '1' ]; then
+              echo "Base recovery is not proven; recovery state is preserved"
+            fi
             exit "$status"
           }
           trap rollback_canary ERR
 
-          mv "$app_dir/.next" "$backup_dir"
-          swapped=1
-          mv "$candidate_dir" "$app_dir/.next"
+          canary_fs prepare
+          canary_fs activate
           unset RUNNER_TRACKING_ID
           pm2 reload lua-aegis-web --update-env >/dev/null
           wait_for_health
+          verify_staged_sdk_route
+          purge_and_verify_public_sdk
           verify_staged_route
 
           after_loader_sha="$(sha256sum "$loader_file" | awk '{print $1}')"
@@ -427,6 +562,7 @@ jobs:
           fi
           [ "$(tr -d '\n' < "$app_dir/.next/BUILD_ID")" = "$candidate_build_id" ]
           [ "$(tr -d '\n' < "$app_dir/.next/.staged-loader-canary")" = "$STAGED_SERVER_CANARY_MARKER" ]
+          [ "$STAGED_SERVER_CANARY_SDK_SHA" = "$(sha256sum core/loader/sdk_library.lua | awk '{print $1}')" ]
           [ "$(git -C /srv/lua-aegis rev-parse HEAD)" = "$STAGED_SERVER_CANARY_BASE_HEAD" ]
           [ "$(live_tree)" = "$STAGED_SERVER_CANARY_BASE_TREE" ]
 
@@ -453,28 +589,34 @@ jobs:
             /srv/lua-aegis/worktrees/fixture-*/lua-aegis/.next.staged-loader-canary.retired) ;;
             *) echo "Unsafe staged server canary retirement path"; exit 1 ;;
           esac
-          [ -d "$app_dir/.next" ]
-          [ -d "$backup_dir" ]
-          [ -f "$backup_dir/BUILD_ID" ]
           [ -f "$state_file" ]
+          [ ! -L "$state_file" ]
           [ -f "$loader_file" ]
-          [ ! -e "$retired_dir" ]
+          if [ -L "$retired_dir" ]; then
+            echo "Unsafe staged server canary retirement path"
+            exit 1
+          fi
+          if [ -L "$app_dir/.next" ] || [ -L "$backup_dir" ]; then
+            echo "Unsafe staged server canary build path"
+            exit 1
+          fi
 
           readarray -t state_values < <(CANARY_STATE_FILE="$state_file" node -e '
             const { readFileSync } = require("node:fs")
             const value = JSON.parse(readFileSync(process.env.CANARY_STATE_FILE, "utf8"))
-            for (const key of ["base_head", "base_tree", "base_build_id", "canary_build_id", "canary_marker", "loader_sha256"]) {
+            for (const key of ["base_head", "base_tree", "base_build_id", "canary_build_id", "canary_marker", "loader_sha256", "sdk_library_sha256"]) {
               if (typeof value[key] !== "string" || value[key].includes("\n")) process.exit(1)
               console.log(value[key])
             }
           ')
-          [ "${#state_values[@]}" = '6' ]
+          [ "${#state_values[@]}" = '7' ]
           expected_base_head="${state_values[0]}"
           expected_base_tree="${state_values[1]}"
           expected_base_build_id="${state_values[2]}"
           expected_canary_build_id="${state_values[3]}"
           expected_canary_marker="${state_values[4]}"
           expected_loader_sha="${state_values[5]}"
+          expected_sdk_sha="${state_values[6]}"
           if ! printf '%s' "$expected_base_head" | grep -Eq '^[0-9a-f]{40}$'; then
             echo "Invalid staged server canary revision state"
             exit 1
@@ -485,6 +627,10 @@ jobs:
           fi
           if ! printf '%s' "$expected_loader_sha" | grep -Eq '^[0-9a-f]{64}$'; then
             echo "Invalid staged server canary state"
+            exit 1
+          fi
+          if ! printf '%s' "$expected_sdk_sha" | grep -Eq '^[0-9a-f]{64}$'; then
+            echo "Invalid staged SDK state"
             exit 1
           fi
           if ! printf '%s' "$expected_base_build_id" | grep -Eq '^[A-Za-z0-9_-]{1,128}$'; then
@@ -511,22 +657,45 @@ jobs:
             echo "Production source tree changed while the staged server canary was active"
             exit 1
           fi
-          if [ "$(tr -d '\n' < "$app_dir/.next/BUILD_ID")" != "$expected_canary_build_id" ]; then
-            echo "Production build changed while the staged server canary was active"
+          if [ "$(stat -c '%d' "$PWD")" != "$(stat -c '%d' "$app_dir")" ]; then
+            echo "Staged server canary retirement must stay on the production filesystem"
             exit 1
           fi
-          if [ ! -f "$app_dir/.next/.staged-loader-canary" ] \
-            || [ "$(tr -d '\n' < "$app_dir/.next/.staged-loader-canary")" != "$expected_canary_marker" ]; then
-            echo "Production canary marker changed while the staged server canary was active"
-            exit 1
+
+          active_kind=missing
+          if [ -e "$app_dir/.next" ]; then
+            if [ ! -d "$app_dir/.next" ] || [ ! -f "$app_dir/.next/BUILD_ID" ]; then
+              echo "Active production build is not a valid directory"
+              exit 1
+            fi
+            active_build_id="$(tr -d '\n' < "$app_dir/.next/BUILD_ID")"
+            active_marker=""
+            if [ -f "$app_dir/.next/.staged-loader-canary" ]; then
+              active_marker="$(tr -d '\n' < "$app_dir/.next/.staged-loader-canary")"
+            fi
+            if [ "$active_build_id" = "$expected_base_build_id" ] && [ -z "$active_marker" ]; then
+              active_kind=base
+            elif [ "$active_build_id" = "$expected_canary_build_id" ] \
+              && [ "$active_marker" = "$expected_canary_marker" ]; then
+              active_kind=canary
+            else
+              echo "Active production build does not match the recovery ledger"
+              exit 1
+            fi
           fi
-          if [ -e "$backup_dir/.staged-loader-canary" ]; then
-            echo "Staged server canary backup unexpectedly contains a canary marker"
-            exit 1
-          fi
-          if [ "$(tr -d '\n' < "$backup_dir/BUILD_ID")" != "$expected_base_build_id" ]; then
-            echo "Staged server canary backup identity changed"
-            exit 1
+
+          backup_kind=missing
+          if [ -e "$backup_dir" ]; then
+            if [ ! -d "$backup_dir" ] || [ ! -f "$backup_dir/BUILD_ID" ]; then
+              echo "Staged server canary backup is invalid"
+              exit 1
+            fi
+            if [ -e "$backup_dir/.staged-loader-canary" ] \
+              || [ "$(tr -d '\n' < "$backup_dir/BUILD_ID")" != "$expected_base_build_id" ]; then
+              echo "Staged server canary backup identity changed"
+              exit 1
+            fi
+            backup_kind=base
           fi
           before_restore_loader_sha="$(sha256sum "$loader_file" | awk '{print $1}')"
           if [ "$before_restore_loader_sha" != "$expected_loader_sha" ]; then
@@ -555,31 +724,103 @@ jobs:
             return 1
           }
 
-          moved_canary=0
-          restored=0
+          purge_and_warm_public_base_sdk() {
+            PREVIOUS_CANARY_IDENTITY="$expected_canary_marker" \
+              node --env-file=.env.local - <<'NODE'
+          const token = process.env.CLOUDFLARE_API_TOKEN
+          const zone = process.env.CLOUDFLARE_ZONE_ID
+          const old_identity = process.env.PREVIOUS_CANARY_IDENTITY
+          const base = new URL(process.env.NEXT_PUBLIC_SDK_URL || '')
+          const public_url = new URL('/sdk/library.lua', base)
+          if (base.protocol !== 'https:' || public_url.origin !== base.origin || !token || !zone) process.exit(1)
+
+          fetch(`https://api.cloudflare.com/client/v4/zones/${encodeURIComponent(zone)}/purge_cache`, {
+            method: 'POST',
+            headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+            body: JSON.stringify({ files: [public_url.toString()] }),
+            signal: AbortSignal.timeout(20_000),
+          }).then(async response => {
+            const result = await response.json().catch(() => null)
+            if (!response.ok || !result || result.success !== true) process.exit(1)
+            for (let attempt = 0; attempt < 10; attempt += 1) {
+              const public_response = await fetch(public_url, {
+                headers: { accept: 'text/plain' },
+                signal: AbortSignal.timeout(20_000),
+              })
+              const body = public_response.ok ? await public_response.text() : ''
+              if (Buffer.byteLength(body, 'utf8') >= 1_000
+                && public_response.headers.get('x-lua-aegis-build-identity') !== old_identity) return
+              await new Promise(resolve => setTimeout(resolve, 2_000))
+            }
+            process.exit(1)
+          }).catch(() => process.exit(1))
+          NODE
+          }
+
+          verify_base_runtime() {
+            [ -d "$app_dir/.next" ] \
+              && [ -f "$app_dir/.next/BUILD_ID" ] \
+              && [ "$(tr -d '\n' < "$app_dir/.next/BUILD_ID")" = "$expected_base_build_id" ] \
+              && [ ! -e "$app_dir/.next/.staged-loader-canary" ] \
+              && [ "$(sha256sum "$loader_file" | awk '{print $1}')" = "$expected_loader_sha" ] \
+              && [ "$(git -C /srv/lua-aegis rev-parse HEAD)" = "$expected_base_head" ]
+          }
+
+          canary_sdk_identity_ok=1
+          if [ "$active_kind" = 'canary' ]; then
+            if ! EXPECTED_SDK_SHA="$expected_sdk_sha" \
+              EXPECTED_MARKER="$expected_canary_marker" node - <<'NODE'
+          const { createHash } = require('node:crypto')
+          const expected_sha = process.env.EXPECTED_SDK_SHA
+          const expected_marker = process.env.EXPECTED_MARKER
+          fetch('http://127.0.0.1:3001/sdk/library.lua?restore-check=1', {
+            cache: 'no-store',
+            signal: AbortSignal.timeout(20_000),
+          }).then(async response => {
+            if (!response.ok) process.exit(1)
+            const body = await response.text()
+            const body_sha = createHash('sha256').update(body).digest('hex')
+            if (response.headers.get('etag') !== `"${body_sha}"`) process.exit(1)
+            if (response.headers.get('x-lua-aegis-sdk-body-sha256') !== body_sha) process.exit(1)
+            if (response.headers.get('x-lua-aegis-sdk-source-sha256') !== expected_sha) process.exit(1)
+            if (response.headers.get('x-lua-aegis-build-identity') !== expected_marker) process.exit(1)
+          }).catch(() => process.exit(1))
+          NODE
+            then
+              canary_sdk_identity_ok=0
+              echo "The active canary SDK identity could not be proven; base recovery will continue"
+            fi
+          fi
+
+          export STAGED_SERVER_CANARY_ACTIVE_DIR="$app_dir/.next"
+          export STAGED_SERVER_CANARY_CANDIDATE_DIR="$PWD/.next.staged-loader-canary"
+          export STAGED_SERVER_CANARY_RETIRED_DIR="$retired_dir"
+
+          canary_fs() {
+            npx tsx scripts/staged_server_canary_recovery.ts "$1"
+          }
+
           rollback_restore() {
             local status=$?
             trap - ERR
-            if [ "$moved_canary" = '1' ] && [ -d "$retired_dir" ]; then
-              if [ "$restored" = '1' ] && [ -d "$app_dir/.next" ]; then
-                mv "$app_dir/.next" "$backup_dir"
-              fi
-              mv "$retired_dir" "$app_dir/.next"
+            if canary_fs restore; then
               unset RUNNER_TRACKING_ID
-              pm2 reload lua-aegis-web --update-env >/dev/null || true
-              wait_for_health || true
+              if pm2 reload lua-aegis-web --update-env >/dev/null \
+                && wait_for_health \
+                && verify_base_runtime \
+                && purge_and_warm_public_base_sdk; then
+                canary_fs finalize || true
+              fi
             fi
             exit "$status"
           }
           trap rollback_restore ERR
 
-          mv "$app_dir/.next" "$retired_dir"
-          moved_canary=1
-          mv "$backup_dir" "$app_dir/.next"
-          restored=1
+          canary_fs restore
           unset RUNNER_TRACKING_ID
           pm2 reload lua-aegis-web --update-env >/dev/null
           wait_for_health
+          purge_and_warm_public_base_sdk
 
           after_restore_loader_sha="$(sha256sum "$loader_file" | awk '{print $1}')"
           if [ "$after_restore_loader_sha" != "$expected_loader_sha" ]; then
@@ -589,9 +830,14 @@ jobs:
           [ "$(tr -d '\n' < "$app_dir/.next/BUILD_ID")" = "$expected_base_build_id" ]
           [ ! -e "$app_dir/.next/.staged-loader-canary" ]
           [ "$(git -C /srv/lua-aegis rev-parse HEAD)" = "$expected_base_head" ]
+          verify_base_runtime
 
-          rm -f "$state_file"
+          canary_fs finalize
           trap - ERR
+          if [ "$canary_sdk_identity_ok" != '1' ]; then
+            echo "Base runtime was restored, but the prior canary SDK identity check failed"
+            exit 1
+          fi
           echo "Staged server canary restored; live loader digest is unchanged"
 
       - name: Create persistent database backup
