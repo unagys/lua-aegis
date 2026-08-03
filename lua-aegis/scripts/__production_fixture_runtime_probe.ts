@@ -3,7 +3,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { join }           from 'node:path'
 import { pathToFileURL }  from 'node:url'
 import * as exec_log      from '@core/cache/exec_log'
-import { close_redis }    from '@core/cache/redis'
+import { close_redis, get_redis } from '@core/cache/redis'
 import { get_supabase }   from '@core/database/supabase'
 
 const __state_path = join(
@@ -465,10 +465,14 @@ async function main(): Promise<void> {
 
   const __failure_since_ms = __now_ms - __window_minutes * 60_000
   const __key_prefix       = __state.user_key.slice(0, 12)
+  const __redis            = get_redis()
+  if (!__redis || await __redis.ping().catch(() => null) !== 'PONG') {
+    throw new Error('production fixture Redis error log is unavailable')
+  }
   const __newest_auth_failure = (await exec_log.read_loader_errors()).find(__entry =>
     __entry.endpoint === 'v9.init'
     && __entry.key_prefix === __key_prefix
-    && (__entry.script_uuid === undefined || __entry.script_uuid === __state.script_id)
+    && __entry.script_uuid === __state.script_id
     && Number.isFinite(__entry.ts)
     && __entry.ts >= __failure_since_ms
     && __entry.ts <= __now_ms + 60_000,
