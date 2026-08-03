@@ -8,6 +8,7 @@ import { __rl_api_public }          from '@/lib/constants'
 import { env }                       from '@/lib/env'
 import { require_project_permission } from '@core/security/workspace_access'
 import { workspace_error_response }   from '@/controller/v3/workspaces/v3.workspace_helpers'
+import { build_loader_download_source } from '@core/loader/loader_download'
 
 /**
  * @description GET /api/v3/projects/:project_uuid/scripts/:script_uuid/loader
@@ -49,13 +50,9 @@ export async function handle_download_loader(
     return NextResponse.json(models.err_response('Script not found', 'NOT_FOUND'), { status: 404, headers: hdrs })
   }
 
-  // - build loader URL: {app_url}/scripts/v4/loaders/{script_id}.lua - \\
-  const user_key   = req.nextUrl.searchParams.get('key') ?? undefined
-  const key_suffix = user_key ? '?key=' + user_key : ''
-  const loader_url = env.app_url + '/scripts/v4/loaders/' + script_row.id + '.lua' + key_suffix
-
-  // - one-liner: loadstring only - \\
-  const one_liner = `loadstring(game:HttpGet("${loader_url}"))()\n`
+  // - build the entry point against the canonical loader origin - \\
+  const user_key  = req.nextUrl.searchParams.get('key') ?? undefined
+  const one_liner = build_loader_download_source(env.loader_url, script_row.id, user_key)
 
   const filename  = script_row.id + '.lua'
 

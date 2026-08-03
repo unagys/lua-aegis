@@ -383,8 +383,10 @@ export default function ScriptsPage() {
       const a    = document.createElement('a')
       a.href     = url
       a.download = `${script.name}.lua`
+      document.body.appendChild(a)
       a.click()
-      URL.revokeObjectURL(url)
+      a.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1_000)
       await new Promise<void>(r => setTimeout(r, 400))
       toast.success('Loader downloaded')
     } catch {

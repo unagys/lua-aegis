@@ -1,0 +1,19 @@
+/**
+ * @description Build the customer-facing loader entry point with the canonical loader origin.
+ * @param {string} loader_origin - Public loader origin.
+ * @param {string} script_id - Script UUID.
+ * @param {string | undefined} user_key - Optional embedded customer key.
+ * @returns {string} Executable Lua entry point.
+ */
+export function build_loader_download_source(
+  loader_origin: string,
+  script_id    : string,
+  user_key?    : string,
+): string {
+
+  const loader_url = new URL(`/scripts/v4/loaders/${script_id}.lua`, loader_origin)
+  if (user_key) loader_url.searchParams.set('key', user_key)
+
+  return `loadstring(game:HttpGet(${JSON.stringify(loader_url.toString())}))()\n`
+
+}

@@ -258,8 +258,10 @@ export function ScriptDetailModal({ script, project_uuid, state }: script_detail
       const a    = document.createElement('a')
       a.href     = url
       a.download = `${script.name}.lua`
+      document.body.appendChild(a)
       a.click()
-      URL.revokeObjectURL(url)
+      a.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1_000)
 
       toast.success('Loader downloaded')
     } catch {
