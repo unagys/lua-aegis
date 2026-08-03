@@ -98,28 +98,36 @@ jobs:
       - name: Repair edge sync SSH key permissions
         if: inputs.action == 'repair-edge-sync-key'
         shell: bash
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_USER: ${{ secrets.VPS_USER }}
         run: |
           set -euo pipefail
-          ssh_dir='/root/.ssh'
-          key_file='/root/.ssh/loader_sync_ed25519'
+          root_ssh_dir='/root/.ssh'
+          edge_key_file='/root/.ssh/loader_sync_ed25519'
+          loopback_key="$RUNNER_TEMP/lua-aegis-loopback-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'rm -f "$loopback_key"' EXIT
 
-          if ! sudo -n true; then
-            echo "This maintenance action requires non-interactive sudo"
-            exit 1
-          fi
-          if ! sudo -n test -d "$ssh_dir" \
-            || ! sudo -n test -f "$key_file" \
-            || sudo -n test -L "$key_file"; then
-            echo "The edge sync SSH key is unavailable or unsafe"
+          if [ "$VPS_USER" != 'root' ] || [ -z "$VPS_SSH_KEY" ]; then
+            echo "The root loopback SSH credential is unavailable"
             exit 1
           fi
 
-          sudo -n chown root:root "$ssh_dir" "$key_file"
-          sudo -n chmod 700 "$ssh_dir"
-          sudo -n chmod 600 "$key_file"
-          sudo -n ssh-keygen -y -f "$key_file" >/dev/null
+          umask 077
+          printf '%s' "$VPS_SSH_KEY" > "$loopback_key"
+          chmod 600 "$loopback_key"
+          ssh-keygen -y -f "$loopback_key" >/dev/null
 
-          if [ "$(sudo -n stat -c '%U:%G:%a' "$key_file")" != 'root:root:600' ]; then
+          normalized="$(ssh \
+            -i "$loopback_key" \
+            -o BatchMode=yes \
+            -o ConnectTimeout=10 \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=accept-new \
+            root@127.0.0.1 \
+            "set -euo pipefail; test -d '$root_ssh_dir'; test -f '$edge_key_file'; test ! -L '$edge_key_file'; chown root:root '$root_ssh_dir' '$edge_key_file'; chmod 700 '$root_ssh_dir'; chmod 600 '$edge_key_file'; ssh-keygen -y -f '$edge_key_file' >/dev/null; stat -c '%U:%G:%a' '$edge_key_file'")"
+
+          if [ "$normalized" != 'root:root:600' ]; then
             echo "The edge sync SSH key permissions were not normalized"
             exit 1
           fi
