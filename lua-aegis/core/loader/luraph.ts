@@ -163,7 +163,7 @@ const __loader_options: LuraphOptionList = {
   DISABLE_LINE_INFORMATION : true,
   USE_DEBUG_LIBRARY        : true,
   SMALL_INTEGERS           : false,
-  OPTIMIZATION_LEVEL       : 'Level 1',
+  OPTIMIZATION_LEVEL       : 'Level 3',
 
 }
 
