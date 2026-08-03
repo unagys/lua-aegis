@@ -6,7 +6,7 @@
 // - serves the STAGED pending build (loader_builds/<dev_version>/) — the SAME bytes that get published.    - \\
 // - until a build is staged ("Development mode first") this route 404s even with a valid token.            - \\
 
-import { NextRequest, NextResponse } from 'next/server'
+import { connection, NextRequest, NextResponse } from 'next/server'
 import { get_dev_config,
          is_pinned_dev_config }      from '@core/cache/loader_dev'
 import { verify_dev_token }          from '@core/auth/dev_loader_token'
@@ -34,6 +34,9 @@ function __not_found(): NextResponse {
  * @returns {Promise<NextResponse>} 200 lua source | 404
  */
 export async function GET(req: NextRequest): Promise<NextResponse> {
+
+  // - Token verification depends on the incoming query string, so this route cannot be prerendered. - \\
+  await connection()
 
   // - gate 1: dev mode ON. - \\
   const cfg = await get_dev_config().catch(() => null)
