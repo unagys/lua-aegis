@@ -29,6 +29,28 @@ test('loader bootstrap checks active state before returning a cached payload', a
   assert_before(controller, "script_row.status !== 'active'", 'const __cached')
 })
 
+test('production loader canonicalizes transport after deriving the node trust suffix', async () => {
+
+  const loader  = await source('core/loader/loader.template.lua')
+  const builder = await source('scripts/build_loader.ts')
+  const router  = await source('middleware.ts')
+  const __loader_paths = router.slice(
+    router.indexOf('const __is_loader_path'),
+    router.indexOf('const __is_ads_path'),
+  )
+
+  assert.match(builder, /const __app_url = 'https:\/\/luaegis\.net'/)
+  assert_before(loader, 'local __sealed_base_host', "if __sealed_base_url == 'https://luaegis.net' then")
+  assert_before(loader, '__sealed_base_host = __h', "if __sealed_base_url == 'https://luaegis.net' then")
+  assert_before(loader, "__sealed_base_url = 'https://loader.luaegis.net'", 'local __resolved_base_url = __sealed_base_url')
+  assert.match(loader, /__nh == __sealed_base_host[\s\S]+?'\.' \.\. __sealed_base_host/)
+  assert.match(loader, /__resolved_base_url\s+= __live\[1\]/)
+  assert.match(loader, /__resolved_base_url = __winner or __cands\[1\]/)
+  assert.match(__loader_paths, /p\.startsWith\('\/ws\/session\/'\)/)
+  assert.match(__loader_paths, /p === '\/server\/sync'/)
+
+})
+
 test('v9 init checks active state before creating any session', async () => {
   const controller = await source('controller/v9/v9.auth_init.controller.ts')
 

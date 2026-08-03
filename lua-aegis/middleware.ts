@@ -60,7 +60,9 @@ const __is_loader_path = (p: string): boolean =>
   p.startsWith('/scripts/v4/') ||
   p.startsWith('/api/v4/')      ||
   p.startsWith('/api/v8/')      ||
-  p.startsWith('/api/v9/')
+  p.startsWith('/api/v9/')      ||
+  p.startsWith('/ws/session/')  ||
+  p === '/server/sync'
 
 const __is_ads_path = (p: string): boolean =>
   p.startsWith('/ad-reward/')   ||

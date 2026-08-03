@@ -312,9 +312,6 @@ local __sealed_reverify_guardian = (lua_aegis.config.runtime_reverify_guardian ~
 local __sealed_base_url = lua_aegis.config.base_url
 lua_aegis.config.base_url = nil
 
--- - session base url; starts at __sealed_base_url, __sync_nodes may swap to a regional node. upvalue. - \\
-local __resolved_base_url = __sealed_base_url
-
 -- - host of __sealed_base_url (lowercased, no port). gates node swaps to sealed_host / *.sealed_host. - \\
 local __sealed_base_host
 do
@@ -325,6 +322,15 @@ do
         if #__h > 0 then __sealed_base_host = __h end
     end
 end
+
+-- - Keep the root domain as the node trust suffix, then use the canonical loader transport directly. - \\
+-- - Executor redirects may discard the native fingerprint header required by every v9 auth request. - \\
+if __sealed_base_url == 'https://luaegis.net' then
+    __sealed_base_url = 'https://loader.luaegis.net'
+end
+
+-- - session base url starts on canonical transport; __sync_nodes may swap to a trusted regional node. - \\
+local __resolved_base_url = __sealed_base_url
 
 -- - server_time − os.time() offset, filled by __sync_nodes from the `st` payload. 0 = local clock. - \\
 local __clock_offset = 0
