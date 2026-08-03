@@ -239,6 +239,7 @@ jobs:
             lua-aegis/core/loader/sdk_library.lua
             lua-aegis/core/loader/sdk_library_source.generated.ts
             lua-aegis/scripts/build_sdk_library_source.ts
+            lua-aegis/scripts/staged_sdk_cache_gate.ts
             lua-aegis/scripts/staged_server_canary_recovery.ts
             lua-aegis/scripts/__mint_production_pending_loader_dev_token.ts
           )
@@ -408,79 +409,12 @@ jobs:
           purge_and_verify_public_sdk() {
             CANARY_SDK_SHA="$STAGED_SERVER_CANARY_SDK_SHA" \
               CANARY_MARKER="$STAGED_SERVER_CANARY_MARKER" \
-              node --env-file=.env.local - <<'NODE'
-          const { createHash } = require('node:crypto')
-          const token = process.env.CLOUDFLARE_API_TOKEN
-          const zone = process.env.CLOUDFLARE_ZONE_ID
-          const expected_source = process.env.CANARY_SDK_SHA
-          const expected_marker = process.env.CANARY_MARKER
-          const base = new URL(process.env.NEXT_PUBLIC_SDK_URL || '')
-          const public_url = new URL('/sdk/library.lua', base)
-          if (base.protocol !== 'https:' || public_url.origin !== base.origin || !token || !zone) process.exit(1)
-
-          const verify = async () => {
-            const response = await fetch(public_url, {
-              headers: { accept: 'text/plain' },
-              signal: AbortSignal.timeout(20_000),
-            })
-            if (!response.ok) return false
-            const body = await response.text()
-            const body_sha = createHash('sha256').update(body).digest('hex')
-            return Buffer.byteLength(body, 'utf8') >= 1_000
-              && response.headers.get('etag') === `"${body_sha}"`
-              && response.headers.get('x-lua-aegis-sdk-body-sha256') === body_sha
-              && response.headers.get('x-lua-aegis-sdk-source-sha256') === expected_source
-              && response.headers.get('x-lua-aegis-build-identity') === expected_marker
-          }
-
-          fetch(`https://api.cloudflare.com/client/v4/zones/${encodeURIComponent(zone)}/purge_cache`, {
-            method: 'POST',
-            headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-            body: JSON.stringify({ files: [public_url.toString()] }),
-            signal: AbortSignal.timeout(20_000),
-          }).then(async response => {
-            const result = await response.json().catch(() => null)
-            if (!response.ok || !result || result.success !== true) process.exit(1)
-            for (let attempt = 0; attempt < 10; attempt += 1) {
-              if (await verify() && await verify()) return
-              await new Promise(resolve => setTimeout(resolve, 2_000))
-            }
-            process.exit(1)
-          }).catch(() => process.exit(1))
-          NODE
+              npx tsx --env-file=.env.local scripts/staged_sdk_cache_gate.ts candidate
           }
 
           purge_and_warm_public_base_sdk() {
             PREVIOUS_CANARY_IDENTITY="$STAGED_SERVER_CANARY_MARKER" \
-              node --env-file=.env.local - <<'NODE'
-          const token = process.env.CLOUDFLARE_API_TOKEN
-          const zone = process.env.CLOUDFLARE_ZONE_ID
-          const old_identity = process.env.PREVIOUS_CANARY_IDENTITY
-          const base = new URL(process.env.NEXT_PUBLIC_SDK_URL || '')
-          const public_url = new URL('/sdk/library.lua', base)
-          if (base.protocol !== 'https:' || public_url.origin !== base.origin || !token || !zone) process.exit(1)
-
-          fetch(`https://api.cloudflare.com/client/v4/zones/${encodeURIComponent(zone)}/purge_cache`, {
-            method: 'POST',
-            headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-            body: JSON.stringify({ files: [public_url.toString()] }),
-            signal: AbortSignal.timeout(20_000),
-          }).then(async response => {
-            const result = await response.json().catch(() => null)
-            if (!response.ok || !result || result.success !== true) process.exit(1)
-            for (let attempt = 0; attempt < 10; attempt += 1) {
-              const public_response = await fetch(public_url, {
-                headers: { accept: 'text/plain' },
-                signal: AbortSignal.timeout(20_000),
-              })
-              const body = public_response.ok ? await public_response.text() : ''
-              if (Buffer.byteLength(body, 'utf8') >= 1_000
-                && public_response.headers.get('x-lua-aegis-build-identity') !== old_identity) return
-              await new Promise(resolve => setTimeout(resolve, 2_000))
-            }
-            process.exit(1)
-          }).catch(() => process.exit(1))
-          NODE
+              npx tsx --env-file=.env.local scripts/staged_sdk_cache_gate.ts base
           }
 
           PRODUCTION_PENDING_LOADER_DEV_TOKEN=1 \
@@ -726,35 +660,7 @@ jobs:
 
           purge_and_warm_public_base_sdk() {
             PREVIOUS_CANARY_IDENTITY="$expected_canary_marker" \
-              node --env-file=.env.local - <<'NODE'
-          const token = process.env.CLOUDFLARE_API_TOKEN
-          const zone = process.env.CLOUDFLARE_ZONE_ID
-          const old_identity = process.env.PREVIOUS_CANARY_IDENTITY
-          const base = new URL(process.env.NEXT_PUBLIC_SDK_URL || '')
-          const public_url = new URL('/sdk/library.lua', base)
-          if (base.protocol !== 'https:' || public_url.origin !== base.origin || !token || !zone) process.exit(1)
-
-          fetch(`https://api.cloudflare.com/client/v4/zones/${encodeURIComponent(zone)}/purge_cache`, {
-            method: 'POST',
-            headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-            body: JSON.stringify({ files: [public_url.toString()] }),
-            signal: AbortSignal.timeout(20_000),
-          }).then(async response => {
-            const result = await response.json().catch(() => null)
-            if (!response.ok || !result || result.success !== true) process.exit(1)
-            for (let attempt = 0; attempt < 10; attempt += 1) {
-              const public_response = await fetch(public_url, {
-                headers: { accept: 'text/plain' },
-                signal: AbortSignal.timeout(20_000),
-              })
-              const body = public_response.ok ? await public_response.text() : ''
-              if (Buffer.byteLength(body, 'utf8') >= 1_000
-                && public_response.headers.get('x-lua-aegis-build-identity') !== old_identity) return
-              await new Promise(resolve => setTimeout(resolve, 2_000))
-            }
-            process.exit(1)
-          }).catch(() => process.exit(1))
-          NODE
+              npx tsx --env-file=.env.local scripts/staged_sdk_cache_gate.ts base
           }
 
           verify_base_runtime() {

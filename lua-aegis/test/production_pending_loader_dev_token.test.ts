@@ -30,9 +30,10 @@ test('production staged token transfer is scoped, private, short-lived, and clea
 
 test('staged server canary is minimal, health-gated, loader-preserving, and reversible', async () => {
 
-  const [workflow, recovery] = await Promise.all([
+  const [workflow, recovery, cache_gate] = await Promise.all([
     readFile(resolve(__root, '../.github/workflows/luraph_customer_e2e.yml'), 'utf8'),
     readFile(resolve(__root, 'scripts/staged_server_canary_recovery.ts'), 'utf8'),
+    readFile(resolve(__root, 'scripts/staged_sdk_cache_gate.ts'), 'utf8'),
   ])
   const build_start   = workflow.indexOf('      - name: Build minimal staged server canary')
   const restore_start = workflow.indexOf('      - name: Restore staged server canary')
@@ -63,6 +64,7 @@ test('staged server canary is minimal, health-gated, loader-preserving, and reve
   assert.match(deploy_section, /lua-aegis\/core\/loader\/sdk_library\.lua/)
   assert.match(deploy_section, /lua-aegis\/core\/loader\/sdk_library_source\.generated\.ts/)
   assert.match(deploy_section, /lua-aegis\/scripts\/build_sdk_library_source\.ts/)
+  assert.match(deploy_section, /lua-aegis\/scripts\/staged_sdk_cache_gate\.ts/)
   assert.match(deploy_section, /lua-aegis\/scripts\/staged_server_canary_recovery\.ts/)
   assert.match(deploy_section, /cp -a \/srv\/lua-aegis\/lua-aegis\/core\/loader\/loader\.obfuscated\.luau/)
   assert.match(deploy_section, /cp -a \/srv\/lua-aegis\/lua-aegis\/core\/loader\/loader_builds/)
@@ -77,14 +79,23 @@ test('staged server canary is minimal, health-gated, loader-preserving, and reve
   assert.match(deploy_section, /x-lua-aegis-sdk-body-sha256/)
   assert.match(deploy_section, /x-lua-aegis-sdk-source-sha256/)
   assert.match(deploy_section, /x-lua-aegis-build-identity/)
-  assert.match(deploy_section, /new URL\('\/sdk\/library\.lua', base\)/)
-  assert.match(deploy_section, /process\.env\.NEXT_PUBLIC_SDK_URL/)
-  assert.match(deploy_section, /zones\/\$\{encodeURIComponent\(zone\)\}\/purge_cache/)
-  assert.match(deploy_section, /JSON\.stringify\(\{ files: \[public_url\.toString\(\)\] \}\)/)
-  assert.match(deploy_section, /if \(await verify\(\) && await verify\(\)\) return/)
   assert.match(deploy_section, /purge_and_verify_public_sdk/)
   assert.match(deploy_section, /purge_and_warm_public_base_sdk/)
+  assert.equal([...deploy_section.matchAll(/purge_and_verify_public_sdk/g)].length, 2)
+  assert.equal([...deploy_section.matchAll(/purge_and_warm_public_base_sdk/g)].length, 2)
+  assert.equal(
+    deploy_section.indexOf('purge_and_verify_public_sdk', deploy_section.indexOf('canary_fs activate'))
+      > deploy_section.indexOf('wait_for_health', deploy_section.indexOf('canary_fs activate')),
+    true,
+  )
+  assert.equal(
+    deploy_section.indexOf('purge_and_warm_public_base_sdk', deploy_section.indexOf('rollback_canary()'))
+      > deploy_section.indexOf('canary_fs restore', deploy_section.indexOf('rollback_canary()')),
+    true,
+  )
   assert.match(deploy_section, /CANARY_SDK_SHA="\$STAGED_SERVER_CANARY_SDK_SHA"/)
+  assert.match(deploy_section, /scripts\/staged_sdk_cache_gate\.ts candidate/)
+  assert.equal([...deploy_section.matchAll(/scripts\/staged_sdk_cache_gate\.ts base/g)].length, 1)
   assert.match(deploy_section, /stat -c '%d'/)
   assert.match(deploy_section, /canary_fs prepare/)
   assert.match(deploy_section, /canary_fs activate/)
@@ -112,9 +123,18 @@ test('staged server canary is minimal, health-gated, loader-preserving, and reve
   assert.match(restore_section, /canary_fs restore/)
   assert.match(restore_section, /canary_fs finalize/)
   assert.match(restore_section, /purge_and_warm_public_base_sdk/)
-  assert.match(restore_section, /new URL\('\/sdk\/library\.lua', base\)/)
-  assert.match(restore_section, /process\.env\.NEXT_PUBLIC_SDK_URL/)
-  assert.match(restore_section, /JSON\.stringify\(\{ files: \[public_url\.toString\(\)\] \}\)/)
+  assert.equal([...restore_section.matchAll(/purge_and_warm_public_base_sdk/g)].length, 3)
+  assert.equal(
+    restore_section.indexOf('purge_and_warm_public_base_sdk', restore_section.indexOf('rollback_restore()'))
+      > restore_section.indexOf('canary_fs restore', restore_section.indexOf('rollback_restore()')),
+    true,
+  )
+  assert.equal(
+    restore_section.indexOf('purge_and_warm_public_base_sdk', restore_section.indexOf('trap rollback_restore ERR'))
+      > restore_section.indexOf('canary_fs restore', restore_section.indexOf('trap rollback_restore ERR')),
+    true,
+  )
+  assert.equal([...restore_section.matchAll(/scripts\/staged_sdk_cache_gate\.ts base/g)].length, 1)
   assert.match(restore_section, /after_restore_loader_sha/)
   assert.doesNotMatch(restore_section, /deploy\.sh|build-loader|build_loader/)
 
@@ -125,5 +145,12 @@ test('staged server canary is minimal, health-gated, loader-preserving, and reve
   assert.match(recovery, /after_base_to_backup/)
   assert.match(recovery, /after_canary_to_retired/)
   assert.match(recovery, /after_backup_to_active/)
+
+  assert.match(cache_gate, /__url\.pathname !== '\/sdk\/library\.lua'/)
+  assert.match(cache_gate, /JSON\.stringify\(\{ files: \[public_url\.toString\(\)\] \}\)/)
+  assert.match(cache_gate, /__status === 'dynamic' \|\| __status === 'bypass'/)
+  assert.match(cache_gate, /__first && __second/)
+  assert.doesNotMatch(cache_gate, /purge_everything/)
+  assert.doesNotMatch(workflow, /purge_cache/)
 
 })
