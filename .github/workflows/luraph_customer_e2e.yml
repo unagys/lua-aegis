@@ -102,6 +102,10 @@ jobs:
           }
           mkdirSync('artifacts/e2e_audit/runtime', { recursive: true })
           writeFileSync(
+            'artifacts/e2e_audit/runtime/minimal_loader_candidate.luau',
+            artifact,
+          )
+          writeFileSync(
             'artifacts/e2e_audit/runtime/minimal_loader_candidate.json',
             JSON.stringify(summary, null, 2) + '\n',
           )
@@ -115,7 +119,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           path: |
-            ${{ env.CANDIDATE_WORKTREE }}/lua-aegis/core/loader/loader.obfuscated.luau
+            ${{ env.CANDIDATE_WORKTREE }}/lua-aegis/artifacts/e2e_audit/runtime/minimal_loader_candidate.luau
             ${{ env.CANDIDATE_WORKTREE }}/lua-aegis/artifacts/e2e_audit/runtime/minimal_loader_candidate.json
 
       - name: Remove isolated candidate worktree
