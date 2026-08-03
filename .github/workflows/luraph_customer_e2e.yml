@@ -103,21 +103,23 @@ jobs:
           ssh_dir='/root/.ssh'
           key_file='/root/.ssh/loader_sync_ed25519'
 
-          if [ "$(id -u)" -ne 0 ]; then
-            echo "This maintenance action must run as root"
+          if ! sudo -n true; then
+            echo "This maintenance action requires non-interactive sudo"
             exit 1
           fi
-          if [ ! -d "$ssh_dir" ] || [ ! -f "$key_file" ] || [ -L "$key_file" ]; then
+          if ! sudo -n test -d "$ssh_dir" \
+            || ! sudo -n test -f "$key_file" \
+            || sudo -n test -L "$key_file"; then
             echo "The edge sync SSH key is unavailable or unsafe"
             exit 1
           fi
 
-          chown root:root "$ssh_dir" "$key_file"
-          chmod 700 "$ssh_dir"
-          chmod 600 "$key_file"
-          ssh-keygen -y -f "$key_file" >/dev/null
+          sudo -n chown root:root "$ssh_dir" "$key_file"
+          sudo -n chmod 700 "$ssh_dir"
+          sudo -n chmod 600 "$key_file"
+          sudo -n ssh-keygen -y -f "$key_file" >/dev/null
 
-          if [ "$(stat -c '%U:%G:%a' "$key_file")" != 'root:root:600' ]; then
+          if [ "$(sudo -n stat -c '%U:%G:%a' "$key_file")" != 'root:root:600' ]; then
             echo "The edge sync SSH key permissions were not normalized"
             exit 1
           fi
