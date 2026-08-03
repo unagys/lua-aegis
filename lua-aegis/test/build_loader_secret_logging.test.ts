@@ -13,3 +13,10 @@ test('loader build logs never include derived bootstrap secret material', () => 
   assert.match(__source, /__AEGIS_BSDATA_CIPHER_KEY__.*replacement\(s\)/)
 
 })
+
+test('production loader build uses the canonical non-redirecting origin', () => {
+
+  assert.match(__source, /const __app_url = 'https:\/\/loader\.luaegis\.net'/)
+  assert.doesNotMatch(__source, /const __app_url = 'https:\/\/luaegis\.net'/)
+
+})

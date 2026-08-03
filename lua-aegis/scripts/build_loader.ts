@@ -74,11 +74,10 @@ async function main() {
   // - `npm run build-loader` run on that machine bakes the LAN URL into loader.obfuscated.luau    - \\
   // - and ships it to customers, who then can't reach the server. ignoring env entirely makes the - \\
   // - baked URL impossible to poison from a developer's local config — regardless of NODE_ENV,    - \\
-  // - .env files, or who runs the build. middleware 301-redirects /scripts/v4/* and /api/v[489]/* - \\
-  // - from luaegis.net → loader.luaegis.net so the loader still reaches loader subdomain via one  - \\
-  // - extra hop (cached by the executor after first call). /server/sync lives on luaegis.net      - \\
-  // - directly so node-discovery works without any redirect.                                       - \\
-  const __app_url = 'https://luaegis.net'
+  // - .env files, or who runs the build. use the canonical loader origin directly because executor - \\
+  // - redirects may discard the native fingerprint header required by every v9 authentication hop. - \\
+  // - the loader origin also serves /server/sync, health, and signed bootstrap modules directly.     - \\
+  const __app_url = 'https://loader.luaegis.net'
 
   const __bs_secret = process.env.BOOTSTRAP_SECRET ?? (!__is_prod ? 'lua-aegis-dev-bootstrap' : null)
   if (!__bs_secret) {
