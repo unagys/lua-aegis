@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server'
-import * as jose                     from 'jose'
 import * as models                   from '@/models'
 import type { referral_overview,
               referral_leaderboard,
@@ -8,39 +7,29 @@ import * as rate_limit               from '@core/security/rateLimit'
 import { __rl_api_public }           from '@/lib/constants'
 import * as env                      from '@/lib/env'
 import * as referrals                from '@core/database/dal/referrals'
+import * as referral_affiliates      from '@core/database/dal/referral_affiliates'
 import * as account_registry         from '@core/database/dal/account_registry'
+import * as request_guard            from '@core/security/requestGuard'
 import { referral_link,
          __referral_per_referral_credit_cents,
          __referral_per_referral_obf,
          __referral_new_user_bonus_obf,
-         __referral_new_user_discount_pct } from '@/lib/referral/config'
+         __referral_new_user_discount_pct,
+         __referral_affiliate_required_customers,
+         __referral_affiliate_commission_bps,
+         __referral_affiliate_payment_limit,
+         __referral_affiliate_maturation_days,
+         __referral_affiliate_min_payout_cents,
+         __referral_affiliate_reapply_days } from '@/lib/referral/config'
 import { shape_milestones,
          shape_leaderboard_entries } from './_shape'
+import { referral_account_from_session } from './_auth'
 
 // - referral dashboard endpoints (GET only). session-authed via the __atmc__sess__ cookie — the       - \\
 // - referral surface is always the caller's own. no CSRF: reads only.                                  - \\
 
 const __leaderboard_size = 10
 const __week_ms          = 7 * 24 * 60 * 60 * 1000
-
-/**
- * @description resolve the caller's account uuid from the session cookie. null when unauthenticated.
- * @param {NextRequest} req
- * @returns {Promise<string | null>}
- */
-async function __account_from_session(req: NextRequest): Promise<string | null> {
-
-  const token = req.cookies.get('__atmc__sess__')?.value
-  if (!token) return null
-  try {
-    const secret      = new TextEncoder().encode(env.req_secret('JWT_SECRET', 'dev-secret-change-me'))
-    const { payload } = await jose.jwtVerify(token, secret, { algorithms: ['HS256'] })
-    return typeof payload.sub === 'string' && payload.sub.length > 0 ? payload.sub : null
-  } catch {
-    return null
-  }
-
-}
 
 /**
  * @description absolute origin for building share links — canonical app_url in prod, request origin in dev.
@@ -61,23 +50,25 @@ function __origin(req: NextRequest): string {
  */
 export async function handle_referral_overview(req: NextRequest): Promise<NextResponse> {
 
-  const ip   = req.headers.get('x-forwarded-for') ?? 'unknown'
+  const ip   = request_guard.get_client_ip(req)
   const rl   = rate_limit.check_rate_limit(`referral_overview:${ip}`, __rl_api_public.window_ms, __rl_api_public.max)
   const hdrs = rate_limit.rate_limit_headers(__rl_api_public.max, rl.remaining, rl.reset_ms)
+  hdrs['Cache-Control'] = 'private, no-store'
   if (!rl.allowed) {
     return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })
   }
 
-  const account_id = await __account_from_session(req)
+  const account_id = await referral_account_from_session(req)
   if (!account_id) {
     return NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
   }
 
   try {
-    const [code, counts, account] = await Promise.all([
+    const [code, counts, account, affiliate] = await Promise.all([
       referrals.referral_ensure_code(account_id),
       referrals.referral_counts_for(account_id),
       account_registry.registry_by_uuid(account_id),
+      referral_affiliates.referral_affiliate_snapshot_for(account_id),
     ])
 
     if (!code) {
@@ -97,6 +88,39 @@ export async function handle_referral_overview(req: NextRequest): Promise<NextRe
       new_user_bonus_obf       : __referral_new_user_bonus_obf,
       new_user_discount_pct    : __referral_new_user_discount_pct,
       milestones               : shape_milestones(counts.qualified_count),
+      affiliate                : {
+        status               : affiliate.affiliate?.status ?? 'standard',
+        cleared_customers    : affiliate.cleared_customers,
+        required_customers   : __referral_affiliate_required_customers,
+        progress_pct         : Math.min(100, Math.round(affiliate.cleared_customers / __referral_affiliate_required_customers * 100)),
+        eligible             : affiliate.cleared_customers >= __referral_affiliate_required_customers,
+        can_apply            : affiliate.cleared_customers >= __referral_affiliate_required_customers
+          && (!affiliate.affiliate || affiliate.affiliate.status === 'standard'
+            || (affiliate.affiliate.status === 'rejected'
+              && !!affiliate.affiliate.rejected_at
+              && Date.now() >= new Date(affiliate.affiliate.rejected_at).getTime() + __referral_affiliate_reapply_days * 86_400_000)),
+        applied_at           : affiliate.affiliate?.applied_at ?? null,
+        reviewed_at          : affiliate.affiliate?.reviewed_at ?? null,
+        rejected_at          : affiliate.affiliate?.rejected_at ?? null,
+        reapply_at           : affiliate.affiliate?.rejected_at
+          ? new Date(new Date(affiliate.affiliate.rejected_at).getTime() + __referral_affiliate_reapply_days * 86_400_000).toISOString()
+          : null,
+        commission_bps       : __referral_affiliate_commission_bps,
+        payment_limit        : __referral_affiliate_payment_limit,
+        maturation_days      : __referral_affiliate_maturation_days,
+        minimum_payout_cents : __referral_affiliate_min_payout_cents,
+      },
+      cash                     : {
+        pending_cents         : affiliate.pending_cents,
+        matured_cents         : affiliate.matured_cents,
+        quarantined_cents     : affiliate.quarantined_cents,
+        reserved_cents        : affiliate.reserved_cents,
+        paid_cents            : affiliate.paid_cents,
+        balance_cents         : affiliate.balance_cents,
+        lifetime_earned_cents : affiliate.lifetime_earned_cents,
+        payout_email_masked   : affiliate.affiliate?.payout_email_masked ?? null,
+      },
+      credit_adjustment_cents  : Math.max(-(account?.referral_credit_cents ?? 0), 0),
     }
 
     return NextResponse.json(models.ok_response(overview), { headers: hdrs })
@@ -115,14 +139,14 @@ export async function handle_referral_overview(req: NextRequest): Promise<NextRe
  */
 export async function handle_referral_leaderboard(req: NextRequest): Promise<NextResponse> {
 
-  const ip   = req.headers.get('x-forwarded-for') ?? 'unknown'
+  const ip   = request_guard.get_client_ip(req)
   const rl   = rate_limit.check_rate_limit(`referral_lb:${ip}`, __rl_api_public.window_ms, __rl_api_public.max)
   const hdrs = rate_limit.rate_limit_headers(__rl_api_public.max, rl.remaining, rl.reset_ms)
   if (!rl.allowed) {
     return NextResponse.json(models.err_response('Rate limit exceeded', 'RATE_LIMIT'), { status: 429, headers: hdrs })
   }
 
-  const account_id = await __account_from_session(req)
+  const account_id = await referral_account_from_session(req)
   if (!account_id) {
     return NextResponse.json(models.err_response('Unauthorized', 'UNAUTHORIZED'), { status: 401, headers: hdrs })
   }

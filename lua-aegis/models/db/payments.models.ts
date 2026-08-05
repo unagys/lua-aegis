@@ -21,11 +21,15 @@ export interface payment_row {
   months         : number | null   // - term length for one-time; null for a subscription cycle - \\
   duration_days  : number          // - days of plan time this payment grants - \\
   amount_cents   : number          // - charged amount in integer cents (USD), AFTER referral discount + credit - \\
+  recurring_amount_cents?: number | null // - undiscounted renewal amount for subscription reconciliation - \\
   currency       : string
   // - referral adjustments applied to this order (migration 120). credit_applied_cents = store credit - \\
-  // - debited at grant; discount_pct = one-time referred-user discount used. both 0 when no referral.   - \\
+  // - debited at grant; discount_pct = referred-user discount used. both 0 when no referral.            - \\
   credit_applied_cents?: number
   discount_pct        ?: number
+  payer_identity_hash      : string | null
+  payer_email_hash         : string | null
+  checkout_ip_prefix_hash  : string | null
   status         : payment_status
   created_at     : string          // - timestamptz iso - \\
   updated_at     : string

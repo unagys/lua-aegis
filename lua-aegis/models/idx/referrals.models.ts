@@ -2,6 +2,7 @@
 // - rows + reward config in controller/v3/referrals/_shape.ts.                                          - \\
 
 export type referral_range = 'weekly' | 'all_time'
+export type affiliate_status = 'standard' | 'under_review' | 'verified' | 'suspended' | 'rejected'
 
 // - a single milestone target and whether the referrer has already crossed it. - \\
 export interface referral_milestone {
@@ -26,6 +27,50 @@ export interface referral_overview {
   new_user_bonus_obf       : number
   new_user_discount_pct    : number
   milestones               : referral_milestone[]
+  affiliate                : referral_affiliate_summary
+  cash                     : referral_cash_summary
+  credit_adjustment_cents  : number
+}
+
+export interface referral_affiliate_summary {
+  status             : affiliate_status
+  cleared_customers  : number
+  required_customers : number
+  progress_pct       : number
+  eligible           : boolean
+  can_apply          : boolean
+  applied_at         : string | null
+  reviewed_at        : string | null
+  rejected_at        : string | null
+  reapply_at         : string | null
+  commission_bps     : number
+  payment_limit      : number
+  maturation_days    : number
+  minimum_payout_cents: number
+}
+
+export interface referral_cash_summary {
+  pending_cents         : number
+  matured_cents         : number
+  quarantined_cents     : number
+  reserved_cents        : number
+  paid_cents            : number
+  balance_cents         : number
+  lifetime_earned_cents : number
+  payout_email_masked   : string | null
+}
+
+export interface referral_cash_ledger_entry {
+  id           : string
+  kind         : 'earn' | 'payout' | 'clawback' | 'adjust'
+  amount_cents : number
+  reference    : string | null
+  created_at   : string
+}
+
+export interface referral_cash_ledger_page {
+  entries    : referral_cash_ledger_entry[]
+  next_before: string | null
 }
 
 // - one leaderboard row. is_you marks the caller's own entry so the UI can highlight it. - \\

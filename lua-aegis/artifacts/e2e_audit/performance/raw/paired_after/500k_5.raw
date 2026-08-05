@@ -1,0 +1,21 @@
+#EMIT flow/bsdata validated
+#EMIT timing/bootstrap +1ms
+#EMIT flow/user key resolved
+#EMIT tamper/anti-tamper passed
+#EMIT timing/anti_tamper_gate +0ms
+#EMIT timing/read_pin +0ms
+#EMIT flow/node ready · base=https://bench.luaegis.local (synced)
+#EMIT timing/node_ready +0ms
+#EMIT flow/cdn preload fetched
+#EMIT init/auth complete · Bench Hub · region=ID
+#EMIT flow//start ok · session active
+#EMIT timing/auth +4ms
+#EMIT timing/cdn_join +0ms
+#EMIT timing/anti_tamper_full +0ms
+#EMIT timing/decrypt_loadstring +219ms
+#EMIT execute/script compiled (500011 bytes) · executing
+#HANDOFF fenv=table: 0x0000000b753e45e0
+#USERHEAD k=d90dbaa3ad9be6b90dc7c05590db6554
+#USEREXEC set genv=table: 0x0000000b75378af0
+#EMIT flow/heartbeat started · run complete
+{"driver_fps_min":60,"scenario":"clean","driver_fps_avg":60,"handoff_frame":1,"load_s":0.2349,"ok":true,"fps_series":[60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60,60],"frames_total":300,"frames_below_60":0,"heartbeats":0,"beacon_load_s":0.223,"executed":true,"beacon_sent":true,"events":[{"t":0.0121,"kind":"http","detail":"GET /server/sync"},{"t":0.0127,"kind":"http","detail":"GET /api/v9/pl"},{"t":0.0135,"kind":"http","detail":"GET /api/v9/auth/init"},{"t":0.0156,"kind":"http","detail":"GET /api/v9/auth/start/0b3102b8-1e5a-b5d5-455b-2b42adcc6457"},{"t":0.2518,"kind":"handoff","detail":"user script executed / beacon fired"},{"t":5.2194,"kind":"http","detail":"POST /api/v9/dbg"},{"t":5.2194,"kind":"beacon","detail":"daily-debug beacon sent"}],"key_len_seen":32,"script_bytes":500000}

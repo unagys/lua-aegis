@@ -4,6 +4,7 @@ import { readFileSync }               from 'node:fs'
 import { resolve }                    from 'node:path'
 import test                           from 'node:test'
 import {
+  assert_expected_public_identity,
   build_sdk_executor_code,
   classify_executor_output,
   latest_exact_marker_time,
@@ -78,6 +79,42 @@ test('production preflight fails closed on live artifact or bootstrap provenance
       return text_response(`LPH__AEGIS_BASE_URL__${'x'.repeat(100_000)}`)
     }),
     /unresolved loader placeholder/,
+  )
+
+})
+
+test('production execution pins the approved public SDK and loader identities', () => {
+
+  const __report = {
+    public_origin       : 'https://loader.luaegis.net',
+    sdk_origin          : 'https://sdk.luaegis.net',
+    script_fingerprint  : 'a'.repeat(16),
+    sdk                 : { bytes: 100, sha256: 'a'.repeat(64) },
+    bootstrap           : { bytes: 100, sha256: 'b'.repeat(64) },
+    live_luraph_artifact: { bytes: 100_000, sha256: 'c'.repeat(64) },
+    scoped_cache        : { root: '__lgcache9' as const, hash: 'd'.repeat(40) },
+    checks              : {
+      sdk_no_placeholders          : true,
+      bootstrap_no_placeholders    : true,
+      artifact_has_lph             : true,
+      artifact_no_placeholders     : true,
+      artifact_is_not_readable     : true,
+      bootstrap_binds_artifact_hash: true,
+    },
+  }
+
+  assert.doesNotThrow(() => assert_expected_public_identity(__report, 'a'.repeat(64), 'c'.repeat(64)))
+  assert.throws(
+    () => assert_expected_public_identity(__report, 'e'.repeat(64), 'c'.repeat(64)),
+    /public SDK identity drifted/,
+  )
+  assert.throws(
+    () => assert_expected_public_identity(__report, 'a'.repeat(64), 'f'.repeat(64)),
+    /public loader identity drifted/,
+  )
+  assert.throws(
+    () => assert_expected_public_identity(__report, 'A'.repeat(64), 'c'.repeat(64)),
+    /lowercase SHA-256/,
   )
 
 })
@@ -173,6 +210,17 @@ test('executor output is redacted and separates HWID mismatch from connection lo
   ], true)
   assert.equal(__success.classification, 'payload_marker_observed')
 
+  const __potassium_https_success = classify_executor_output([
+    '[LUA_AEGIS_PRODUCTION_MCP_E2E] run=x stage=sdk_attestation supported=true matched=true',
+    '[LUA_AEGIS_PRODUCTION_MCP_E2E] run=x stage=queue_capability queue_on_teleport_available=true',
+    '[LUA_AEGIS_PRODUCTION_MCP_E2E] run=x stage=key_check code=KEY_VALID',
+    '[LUA_AEGIS_PRODUCTION_MCP_E2E] run=x stage=load_script_started sdk_handoff=true',
+    '[LUA_AEGIS_PRODUCTION_MCP_E2E] run=x stage=load_script_returned ok=true',
+    '[LUA_AEGIS_PRODUCTION_MCP_E2E] run=x stage=legacy_key cleared=true',
+    '[LUA_AEGIS_PRODUCTION_MCP_E2E] run=x stage=cache_evidence supported=true present=false hash_bound=nil',
+  ], true)
+  assert.equal(__potassium_https_success.classification, 'payload_marker_observed')
+
   const __incomplete = classify_executor_output([
     '[LUA_AEGIS_PRODUCTION_MCP_E2E] run=x stage=queue_capability queue_on_teleport_available=true',
     '[LUA_AEGIS_PRODUCTION_MCP_E2E] run=x stage=sdk_attestation supported=true matched=true',
@@ -250,5 +298,7 @@ test('production runner contains no storage, database, deployment, or fixture li
   assert.match(__source, /process\.env\.PRODUCTION_MCP_E2E === '1'/)
   assert.match(__source, /process\.env\.PRODUCTION_MCP_E2E_DRY_RUN !== '1'/)
   assert.match(__source, /process\.env\.PRODUCTION_MCP_E2E_DISPOSABLE_FIXTURE === '1'/)
+  assert.match(__source, /PRODUCTION_MCP_E2E_EXPECTED_SDK_SHA256/)
+  assert.match(__source, /PRODUCTION_MCP_E2E_EXPECTED_LOADER_SHA256/)
 
 })

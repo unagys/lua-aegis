@@ -379,7 +379,8 @@
   font-family: var(--font-display), var(--font-sans), ui-sans-serif, system-ui, sans-serif;
 }
 
-.font-rounded {
+.font-rounded,
+.font-rounded * {
   font-family: var(--font-rounded), var(--font-sans), ui-sans-serif, system-ui, sans-serif;
 }
 

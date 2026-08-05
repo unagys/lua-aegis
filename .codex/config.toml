@@ -1,11 +1,351 @@
-personality = "friendly"
+notify = [
+    "/Users/hillaryabigail/.codex/computer-use/Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient",
+    "turn-ended",
+]
+model_reasoning_effort = "high"
+model = "gpt-5.6-sol"
+service_tier = "default"
 
-[mcp_servers]
+[plugins."computer-use@openai-bundled"]
+enabled = true
 
-[mcp_servers.supabase]
-url = "https://mcp.supabase.com/mcp?project_ref=qyqymudmsayyjsgnrjhy&features=development%2Cfunctions%2Cbranching%2Cstorage%2Cdebugging%2Caccount%2Cdatabase%2Cdocs"
+[plugins."visualize@openai-bundled"]
+enabled = true
 
-model = "gpt-5.6"
+[plugins."claude-smart@personal"]
+enabled = false
 
-model_context_window = 1050000
-model_auto_compact_token_limit = 900000
+[plugins."chrome@openai-bundled"]
+enabled = true
+
+[plugins."browser@openai-bundled"]
+enabled = true
+
+[plugins."codex-browser@codex-bridge"]
+enabled = true
+
+[plugins."codex-chrome@codex-bridge"]
+enabled = true
+
+[plugins."codex-computer-use@codex-bridge"]
+enabled = true
+
+[plugins."codex-data-analytics@codex-bridge"]
+enabled = true
+
+[plugins."codex-documents@codex-bridge"]
+enabled = true
+
+[plugins."codex-figma@codex-bridge"]
+enabled = true
+
+[plugins."codex-github@codex-bridge"]
+enabled = true
+
+[plugins."codex-pdf@codex-bridge"]
+enabled = true
+
+[plugins."codex-presentations@codex-bridge"]
+enabled = true
+
+[plugins."codex-runtime@codex-bridge"]
+enabled = true
+
+[plugins."codex-sales@codex-bridge"]
+enabled = true
+
+[plugins."codex-spreadsheets@codex-bridge"]
+enabled = true
+
+[plugins."codex-supabase@codex-bridge"]
+enabled = true
+
+[plugins."codex-superdesign@codex-bridge"]
+enabled = true
+
+[plugins."codex-superpowers@codex-bridge"]
+enabled = true
+
+[plugins."codex-template-creator@codex-bridge"]
+enabled = true
+
+[plugins."codex-visualize@codex-bridge"]
+enabled = true
+
+[plugins."sites@openai-bundled"]
+enabled = true
+
+[plugins."documents@openai-primary-runtime"]
+enabled = true
+
+[plugins."pdf@openai-primary-runtime"]
+enabled = true
+
+[plugins."spreadsheets@openai-primary-runtime"]
+enabled = true
+
+[plugins."presentations@openai-primary-runtime"]
+enabled = true
+
+[plugins."template-creator@openai-primary-runtime"]
+enabled = true
+
+[plugins."sol-advisor@sol-advisor"]
+enabled = true
+
+[features]
+js_repl = false
+fast_mode = true
+multi_agent = true
+
+[features.multi_agent_v2]
+enabled = true
+max_concurrent_threads_per_session = 10
+
+[mcp_servers.node_repl]
+args = []
+command = "/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl"
+startup_timeout_sec = 120
+
+[mcp_servers.node_repl.env]
+NODE_REPL_NATIVE_PIPE_CONNECT_TIMEOUT_MS = "1000"
+NODE_REPL_NODE_MODULE_DIRS = "/Applications/ChatGPT.app/Contents/Resources/cua_node/lib/node_modules"
+NODE_REPL_NODE_PATH = "/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node"
+NODE_REPL_TRUSTED_CODE_PATHS = "/Users/hillaryabigail/.codex"
+CODEX_HOME = "/Users/hillaryabigail/.codex"
+NODE_REPL_TRUSTED_BROWSER_CLIENT_SHA256S = "028a14b6eaa6d98dac2aae00764345ab9f244801ed8493d42b9af3be5575006e,f204d340535055781952b10ed396de20b842f00a19e430852f7e121ad1ce91f6"
+BROWSER_USE_AVAILABLE_BACKENDS = "chrome,iab"
+NODE_REPL_INSTRUCTIONS_USE_CASE_BROWSER = "Control the in-app browser in conjunction with the Browser Plugin."
+NODE_REPL_INSTRUCTIONS_USE_CASE_CHROME = "Control the Chrome browser in conjunction with the Chrome Plugin. Prefer this method of controlling Chrome over alternatives (such as Computer Use) unless the user explicitly mentions an alternative."
+NODE_REPL_INSTRUCTIONS_USE_CASE_COMPUTER_USE = "Control desktop apps on macOS through Computer Use."
+BROWSER_USE_CODEX_APP_BUILD_FLAVOR = "prod"
+BROWSER_USE_CODEX_APP_VERSION = "26.727.51351"
+SKY_CUA_SERVICE_PATH = "/Users/hillaryabigail/.codex/computer-use/Codex Computer Use.app"
+CODEX_CLI_PATH = "/Applications/ChatGPT.app/Contents/Resources/codex"
+
+[mcp_servers.computer-use]
+command = "./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient"
+args = ["mcp"]
+cwd = "."
+enabled = false
+
+[mcp_servers.roblox-mcp-difz]
+url = "http://localhost:28429/mcp"
+
+[mcp_servers.agentation]
+command = "bunx"
+args = [
+    "agentation-mcp",
+    "server",
+]
+
+[mcp_servers.claude-peers]
+command = "bun"
+args = ["/Users/hillaryabigail/claude-peers-mcp/server.ts"]
+
+[mcp_servers.cloudflare-api]
+url = "https://mcp.cloudflare.com/mcp"
+
+[mcp_servers.codebase-memory-mcp]
+command = "/Users/hillaryabigail/.local/bin/codebase-memory-mcp"
+
+[mcp_servers.figma]
+url = "https://mcp.figma.com/mcp"
+
+[mcp_servers.kling]
+url = "https://kling.ai/mcp"
+
+[mcp_servers.mt5]
+command = "/Users/hillaryabigail/.local/bin/mt5-mcp-server"
+
+[mcp_servers.mt5-quant]
+command = "/Users/hillaryabigail/.local/bin/mt5-quant"
+args = ["--stdio"]
+
+[mcp_servers.mt5-quant.env]
+MT5_MCP_HOME = "/Users/hillaryabigail/.config/mt5-quant"
+
+[mcp_servers.tradingview]
+command = "node"
+args = ["/Users/hillaryabigail/tradingview-mcp/src/server.js"]
+
+[mcp_servers.tv-screener]
+command = "tradingview-mcp"
+args = ["stdio"]
+
+[shell_environment_policy]
+inherit = "core"
+
+[shell_environment_policy.set]
+BROWSER_USE_AVAILABLE_BACKENDS = "chrome,iab"
+NODE_REPL_TRUSTED_BROWSER_CLIENT_SHA256S = "028a14b6eaa6d98dac2aae00764345ab9f244801ed8493d42b9af3be5575006e,f204d340535055781952b10ed396de20b842f00a19e430852f7e121ad1ce91f6"
+NODE_REPL_TRUSTED_CODE_PATHS = "/Users/hillaryabigail/.codex"
+CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY = "1"
+
+[marketplaces.openai-bundled]
+last_updated = "2026-08-02T11:49:53Z"
+source_type = "local"
+source = "/Users/hillaryabigail/.codex/.tmp/bundled-marketplaces/openai-bundled"
+
+[marketplaces.codex-bridge]
+last_updated = "2026-07-30T19:24:12Z"
+source_type = "local"
+source = "/Users/hillaryabigail/.codex/bridge/generated/claude-marketplace"
+
+[marketplaces.openai-primary-runtime]
+last_updated = "2026-08-01T21:58:23Z"
+source_type = "local"
+source = "/Users/hillaryabigail/.cache/codex-runtimes/codex-primary-runtime/plugins/openai-primary-runtime"
+
+[marketplaces.sol-advisor]
+last_updated = "2026-08-02T12:00:23Z"
+last_revision = "92f0fb105854e0fa606bdc98bfe688411e1db989"
+source_type = "git"
+source = "https://github.com/DannyMac180/sol-advisor.git"
+ref = "main"
+
+[desktop]
+followUpQueueMode = "queue"
+keepRemoteControlAwakeWhilePluggedIn = true
+selected-avatar-id = "fireball"
+preventSleepWhileRunning = true
+show-context-window-usage = true
+appearanceTheme = "dark"
+conversationDetailMode = "STEPS_COMMANDS"
+dock-icon-preference = "codex-system"
+usePointerCursors = false
+realtimeVoiceScreenContextEnabled = true
+microphoneInputDeviceId = "8cbcf05f0d641ba6ea90f14c48874c92ef2f918535e66df5e6b6ae190b0146ac"
+enabled-reasoning-efforts = ["low", "medium", "high", "xhigh", "ultra", "max"]
+
+[desktop.appearanceLightChromeTheme]
+accent = "#339cff"
+contrast = 45
+ink = "#1a1c1f"
+opaqueWindows = false
+surface = "#ffffff"
+
+[desktop.appearanceLightChromeTheme.fonts]
+ui = "SF-Pro-Rounded"
+
+[desktop.appearanceLightChromeTheme.semanticColors]
+diffAdded = "#00a240"
+diffRemoved = "#ba2623"
+skill = "#924ff7"
+
+[desktop.appearanceDarkChromeTheme]
+accent = "#339cff"
+contrast = 60
+ink = "#ffffff"
+opaqueWindows = false
+surface = "#181818"
+
+[desktop.appearanceDarkChromeTheme.fonts]
+ui = "SF-Pro-Rounded"
+
+[desktop.appearanceDarkChromeTheme.semanticColors]
+diffAdded = "#40c977"
+diffRemoved = "#fa423e"
+skill = "#ad7bf9"
+
+[projects."/Users/hillaryabigail/Downloads/lua-aegis-stack"]
+trust_level = "trusted"
+
+[projects."/Users/hillaryabigail/Documents/Codex/2026-07-29/c"]
+trust_level = "trusted"
+
+[projects."/Users/hillaryabigail/Documents/Codex/2026-07-29/new-realtime-voice-chat"]
+trust_level = "trusted"
+
+[projects."/Users/hillaryabigail/Documents/OPENCODEX"]
+trust_level = "trusted"
+
+[projects."/Users/hillaryabigail/Documents/Codex/2026-07-30/tol"]
+trust_level = "trusted"
+
+[projects."/Users/hillaryabigail/Documents/Codex/2026-07-30/tol-2"]
+trust_level = "trusted"
+
+[projects."/Users/hillaryabigail/Downloads/yeluzi-store"]
+trust_level = "trusted"
+
+[projects."/Users/hillaryabigail/Documents/Codex/2026-07-31/realtime-voice-chat"]
+trust_level = "trusted"
+
+[projects."/Users/hillaryabigail/Documents/Codex/2026-07-31/realtime-voice-chat-2"]
+trust_level = "trusted"
+
+[projects."/Users/hillaryabigail/Documents/Codex/2026-07-31/realtime-voice-chat-3"]
+trust_level = "trusted"
+
+[projects."/Users/hillaryabigail/Documents/Codex/2026-07-31/geme"]
+trust_level = "trusted"
+
+[projects."/Users/hillaryabigail/Documents/Codex/2026-07-31/realtime-voice-chat-4"]
+trust_level = "trusted"
+
+[projects."/Users/hillaryabigail/Documents/Codex/2026-07-31/realtime-voice-chat-5"]
+trust_level = "trusted"
+
+[projects."/Users/hillaryabigail/Documents/Codex/2026-07-31/bsn"]
+trust_level = "trusted"
+
+[projects."/Users/hillaryabigail/Documents/Codex/2026-07-31/realtime-voice-chat-6"]
+trust_level = "trusted"
+
+[projects."/Users/hillaryabigail/Documents/drama_app_swift"]
+trust_level = "trusted"
+
+[projects."/Users/hillaryabigail/Documents/Codex/2026-08-01/sww"]
+trust_level = "trusted"
+
+[projects."/Users/hillaryabigail/Documents/Codex/2026-08-01/realtime-voice-chat"]
+trust_level = "trusted"
+
+[projects."/Users/hillaryabigail/Documents/Codex/2026-08-01/realtime-voice-chat-2"]
+trust_level = "trusted"
+
+[projects."/Users/hillaryabigail/Documents/Codex/2026-08-01/hatch-pet-users-hillaryabigail-codex-skills"]
+trust_level = "trusted"
+
+[projects."/Users/hillaryabigail/Documents/Codex/2026-08-02/sa"]
+trust_level = "trusted"
+
+[projects."/Users/hillaryabigail/Documents/Codex/2026-08-02/realtime-voice-chat"]
+trust_level = "trusted"
+
+[projects."/Users/hillaryabigail/.npm/_npx/68d7f54fc196e482/node_modules/claude-smart/plugin"]
+trust_level = "trusted"
+
+[hooks.state."claude-smart@personal:hooks/hooks.json:pre_tool_use:0:0"]
+trusted_hash = "sha256:6887f3dd447192eb21389d5a369d458c77be2f4ff3141fb699b556994e2ea889"
+
+[hooks.state."claude-smart@personal:hooks/hooks.json:post_tool_use:0:0"]
+trusted_hash = "sha256:cff3b960903f01b3b3d460afb090e62955da754ea124b06c6fb2aa87667f926b"
+
+[hooks.state."claude-smart@personal:hooks/hooks.json:session_start:0:0"]
+trusted_hash = "sha256:bbbb4eb22f3ba5df5f676f3294a1c70c4101954178ac24be6e4ca888f518c9e4"
+
+[hooks.state."claude-smart@personal:hooks/hooks.json:session_start:0:1"]
+trusted_hash = "sha256:58e8794b8b2c05025f35b201b2fc38f13b55397488380a9216a36c841cffa4d6"
+
+[hooks.state."claude-smart@personal:hooks/hooks.json:session_start:0:2"]
+trusted_hash = "sha256:b934c8f7ed8c6b0e15c861a675af18ee249dd6019179adc674d73b894a6aa059"
+
+[hooks.state."claude-smart@personal:hooks/hooks.json:session_start:0:3"]
+trusted_hash = "sha256:1d11f86e01ae5c46aa9781a4f3602336c0e2e83c1b90485dc443f4478874d397"
+
+[hooks.state."claude-smart@personal:hooks/hooks.json:session_end:0:0"]
+trusted_hash = "sha256:8ae8310828eb9f375512087c24ab5cc4d00fdf503990e1bfb2df079a3eb7d9b5"
+
+[hooks.state."claude-smart@personal:hooks/hooks.json:session_end:0:1"]
+trusted_hash = "sha256:8a780f86ef9d36724f58f2476359516a4b5a201208fd0df068a240b1aad87405"
+
+[hooks.state."claude-smart@personal:hooks/hooks.json:session_end:0:2"]
+trusted_hash = "sha256:e1e5355bf278eeddf5a441dd1df1dc4095b7462a0945a4b60b4d964df6c80ecb"
+
+[hooks.state."claude-smart@personal:hooks/hooks.json:user_prompt_submit:0:0"]
+trusted_hash = "sha256:6d4e4d15740a2568e342f95398980a49857cba2ff1c22beb82505288ef08c423"
+
+[hooks.state."claude-smart@personal:hooks/hooks.json:stop:0:0"]
+trusted_hash = "sha256:3ce8e65d20faf45b50fa4d91b8ebb49feba8eb6ffcf775fa2cf9e8997dbdb937"

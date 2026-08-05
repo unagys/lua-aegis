@@ -361,17 +361,7 @@ export const MARKETING_FAQ = {
   ] satisfies MarketingFAQItem[],
 }
 
-// !!! FOOTER !!! \\
-
-// - combined closing-CTA + footer card. one big gradient-mesh card closes the page: oversized CTA      - \\
-// -  headline + button up top, then the footer row (newsletter, link columns, socials) below, with     - \\
-// -  copyright + legal links centered at the very bottom.                                                - \\
-// -                                                                                                      - \\
-// - link routing notes:                                                                                  - \\
-// -   - #pricing / #faq are anchors and require id="pricing" / id="faq" on those section components.    - \\
-// -   - /api, /about, /discord, /contact are confirmed routes in app/.                                    - \\
-// -   - /privacy-policy, /terms, /cookies are the marketing legal pages (app/(marketing)/*), rendered    - \\
-// -     by MarketingLegalShell from data in lib/legal_content.ts.                                          - \\
+// - landing footer content shared by the full and compact marketing footers. - \\
 
 export interface MarketingFooterLink {
   label: string
@@ -397,14 +387,16 @@ export interface MarketingFooterSocial {
 const __discord_redirect = 'https://redirect.luaegis.net/discord'
 
 export const MARKETING_FOOTER = {
-  brand      : 'Lua Aegis',
-  copyright  : `© ${new Date().getFullYear()} by.Synced Code Corp. All rights reserved.`,
+  brand            : 'Lua Aegis',
+  brand_description: 'The control room for Roblox creators. Protect your code, manage your users, and ship with confidence.',
+  copyright        : `© ${new Date().getFullYear()} by.Synced Code Corp. All rights reserved.`,
 
-  // - closing CTA that sits at the top of the footer card. two stacked display lines + one button. - \\
+  // - closing CTA that sits over the generated dark artwork. - \\
   cta: {
-    line1 : 'Ready to lock down',
-    line2 : 'your scripts?',
-    button: { label: 'Get started', href: '/login?tab=signup' },
+    line1  : 'Protect your scripts.',
+    line2  : 'Ship with confidence.',
+    subhead: 'Everything you need to keep your Roblox product secure, managed, and moving.',
+    button : { label: 'Get started', href: '/login?tab=signup' },
   },
 
   // - Discord link routes through redirect.luaegis.net so the invite URL can be rotated server-side - \\
@@ -415,29 +407,33 @@ export const MARKETING_FOOTER = {
 
   columns: [
     {
-      heading: 'Product',
+      heading: 'Company',
       links  : [
-        { label: 'Pricing',        href: '/#pricing'         },
-        { label: 'Store',          href: '/#store'           },
-        { label: 'Invite Rewards', href: '/#invite-rewards'  },
-        { label: 'FAQ',            href: '/#faq'             },
-        { label: 'Get started',    href: '/login?tab=signup' },
+        { label: 'Pricing',     href: '/#pricing'         },
+        { label: 'FAQ',         href: '/#faq'             },
+        { label: 'Contact',     href: __discord_redirect },
+        { label: 'Get started', href: '/login?tab=signup' },
       ],
     },
     {
       heading: 'Resources',
       links  : [
+        { label: 'Documentation',  href: '/docs'              },
         { label: 'API References', href: '/docs/api-reference' },
         { label: 'User Manual',    href: '/docs/user-manual'   },
-      ],
-    },
-    {
-      heading: 'Company',
-      links  : [
-        { label: 'Contact', href: __discord_redirect },
+        { label: 'Store',          href: '/#store'             },
+        { label: 'Invite Rewards', href: '/#invite-rewards'    },
       ],
     },
   ] satisfies MarketingFooterColumn[],
+
+  newsletter: {
+    heading      : 'Stay in the loop',
+    description  : 'Get product updates, security tips, and stories from the team.',
+    placeholder  : 'Email address',
+    button_label : 'Subscribe',
+    success_label: 'Subscribed',
+  },
 
   legal_links: [
     { label: 'Privacy Policy',   href: '/privacy-policy' },

@@ -2,11 +2,11 @@
 
 ## Status
 
-Approved for implementation on 2026-08-02.
+Approved for reference-aligned implementation on 2026-08-02.
 
 ## Problem
 
-The Lua Aegis dashboard needs a visual direction that is closer to the supplied reference: a calm workspace shell with a compact sidebar, an in-frame topbar, asymmetric cards, and lightweight operational metrics. Changing the production dashboard before the direction is stable would mix visual exploration with live data, routing, authentication, and existing dashboard behavior.
+The Lua Aegis dashboard needs a visual direction that follows the supplied reference at the composition level: a saturated outer canvas, centered rounded app frame, compact sidebar, short in-frame topbar, photo-led hero, pale metric cards, and a restrained status/activity row. Changing the production dashboard before the direction is stable would mix visual exploration with live data, routing, authentication, and existing dashboard behavior.
 
 The first deliverable is therefore an isolated component playground at the repository root. It must look and behave like Lua Aegis, while remaining safe to iterate on without changing production routes or API contracts.
 
@@ -49,25 +49,26 @@ This is the selected approach because it gives the playground an independent sta
 
 ## Visual direction
 
-The visual direction is **quiet workspace utility**: restrained, bright, and operational rather than decorative. The memorable element is the framed workspace composition floating on a soft ambient canvas. The dashboard itself remains mostly neutral so the active state, primary action, and metric accents carry the hierarchy.
+The visual direction is **reference-locked workspace utility**: bright, compact, and operational rather than decorative. The preview is judged as one composition, not as a collection of individually styled cards. The frame, whitespace, card geometry, image crop, and outer gradient must remain visually close to the supplied video before production integration is considered.
 
 ### Composition
 
-1. The browser canvas uses a near-white base with blurred blue, pink, and green ambient shapes behind the workspace frame.
-2. The workspace frame is a large near-white surface with a 30–32px outer radius, subtle border, and low elevation.
-3. The sidebar is approximately 224px on desktop, separated from the main content with a quiet divider.
-4. The topbar lives inside the frame rather than floating above it. It is approximately 68px tall and contains the menu control, workspace context, notification action, and one blue `+ New` CTA.
-5. The main content uses a 12-column mental grid with asymmetric first and third rows.
-6. The first row contains a wide hero card and a narrower integration card.
-7. The second row contains three equal metric cards with compact sparkline visualizations.
-8. The third row contains a wide system status card and a narrower activity heatmap card.
+1. The browser canvas uses the reference's saturated red/orange, violet/blue, and green field with crisp oversized elliptical bands behind the frame. It is visible around all four frame edges.
+2. The workspace frame is centered with approximately 49px desktop side margins at a 1234px viewport, a 25px radius, a white surface, and a dark soft shadow.
+3. The sidebar is approximately 15% of the frame width, separated from the main content with a quiet divider, and uses compact navigation rows.
+4. The topbar lives inside the frame, is approximately 56px tall, and contains the menu control, workspace context, notification action, and one compact blue `+ New` CTA.
+5. The main content uses a 12-column grid with 10px gaps, a 14–24px gutter, and no introductory title block above the hero row.
+6. The first row contains a wide photo hero card and a narrower Discord Bot integration card.
+7. The second row contains three equal pale cards with small icon tiles, `Open` pills, period labels, and filled area charts.
+8. The third row contains a wide loader-status card and a GitHub-style protected-execution activity heatmap card.
 9. Mobile collapses the sidebar into a drawer and stacks all cards without horizontal scrolling.
+10. Playground controls sit below the preview frame so they do not alter the reference composition shown in the initial viewport.
 
 ### Token baseline
 
 Tokens are semantic and theme-ready even though the first validated view is light mode.
 
-- `--canvas`: `#f4f7fb`
+- `--canvas`: `#f4f7fb` for the semantic fallback; the validated preview overrides the outer canvas with the reference gradient.
 - `--surface`: `#ffffff`
 - `--surface-subtle`: `#f8fafc`
 - `--surface-raised`: `#ffffff`
@@ -83,7 +84,7 @@ Tokens are semantic and theme-ready even though the first validated view is ligh
 - `--info`: `#27a6ca`
 - `--radius-card`: `18px`
 - `--radius-control`: `10px`
-- `--shadow-frame`: `0 24px 70px rgba(25, 43, 72, 0.12)`
+- `--shadow-frame`: `0 26px 62px rgba(22, 26, 53, 0.35), 0 4px 12px rgba(22, 26, 53, 0.14)`
 - `--shadow-card`: `0 8px 24px rgba(25, 43, 72, 0.06)`
 
 The implementation may tune values during visual validation, but component files must consume semantic tokens rather than scattering raw colors.
@@ -94,7 +95,7 @@ Use the existing Lua Aegis direction: `SF Pro Display`, `SF Pro Text`, `-apple-s
 
 ### Iconography
 
-Use Solar icons with one consistent visual weight. Icon-only controls must have an accessible name and a minimum 44px interaction area. Do not use emoji or inline SVG markup.
+Use Solar icons with one consistent visual weight. Icon-only controls must have an accessible name and a minimum 44px interaction area. Do not use emoji or inline SVG markup for icons.
 
 ## Component architecture
 
@@ -102,10 +103,18 @@ The package is organized by responsibility so that fixture changes do not requir
 
 ```text
 lua-aegis-uiplg/
+├── e2e/
+│   ├── __snapshots__/
+│   │   ├── desktop-reference.png
+│   │   └── mobile-reference.png
+│   └── ui_playground.e2e.ts
 ├── index.html
 ├── package.json
+├── playwright.config.ts
 ├── tsconfig.json
 ├── vite.config.ts
+├── public/
+│   └── hero-reference.jpg
 └── src/
     ├── main.tsx
     ├── app.tsx
@@ -137,7 +146,7 @@ Defines the narrow contracts used by the visual components: viewport mode, fixtu
 
 ### `playground.fixtures.ts`
 
-Contains stable snapshots for default, loading, empty, and degraded states. The default snapshot uses Lua Aegis vocabulary: executions, active users, blocked crackers, scripts, integrations, loader health, and activity. Data is intentionally fictional and clearly separated from production data.
+Contains stable snapshots for default, loading, empty, and degraded states. The default snapshot follows the regular-user product map in `lua-aegis/lib/nav_items.tsx`: Overview, Projects, Users, Rewards, Marketplace, Discord Bot, Collaboration, and Settings. Dashboard content uses the production overview vocabulary: total executions, total users, crackers banned, loader health, and protected execution activity. Data is intentionally fictional and clearly separated from production data.
 
 ### `dashboard_shell.tsx`
 
@@ -153,7 +162,7 @@ Each card receives typed fixture data and a small set of callbacks. Cards own th
 
 ### `sparkline.tsx`
 
-Uses accessible HTML/CSS geometry rather than a chart library for this small fixed dataset. The exact value summary is rendered as text and the visual trend is supplemental. The component supports a non-animated first render and respects `prefers-reduced-motion`.
+Uses a small inline SVG for the fixed area-chart geometry rather than a chart library. The exact value summary is rendered as text and the visual trend is supplemental. The component supports a non-animated first render and respects `prefers-reduced-motion`.
 
 ### `activity_card.tsx`
 
@@ -188,16 +197,16 @@ Interactions are intentionally small and demonstrable:
 
 ## Responsive behavior
 
-- `≥ 1180px`: full sidebar, two-column/asymmetric dashboard grid, generous frame gutters.
-- `760px–1179px`: collapsible sidebar, reduced gutters, hero and integration cards may stack when required by available width.
-- `< 760px`: mobile drawer, single-column cards, 16px page padding, 44px controls, no fixed-height content that hides data.
+- `≥ 1121px`: full sidebar, reference-sized framed dashboard grid, and the validated desktop composition.
+- `781px–1120px`: compact navigation rail, reduced gutters, and stacked card rows where the available width requires it.
+- `≤ 780px`: mobile drawer, single-column cards, compact page padding, and no horizontal overflow.
 
 The playground controls can force each viewport mode so all layout branches are testable without resizing the browser.
 
 ## Accessibility and quality constraints
 
 - Use semantic landmarks and a single `h1`.
-- Keep body text at or above 14px on desktop and 16px for mobile reading content.
+- Keep primary reading copy legible; compact reference metadata may use smaller type when it is paired with semantic text and accessible summaries.
 - Maintain at least 4.5:1 contrast for normal text and at least 3:1 for large text and essential non-text indicators.
 - Provide visible `:focus-visible` rings for every keyboard control.
 - Keep interactive targets at least 44×44px with 8px separation where practical.
@@ -214,28 +223,30 @@ Static verification:
 - `npm run typecheck` catches component and fixture contract drift.
 - `npm run lint` catches React and accessibility-adjacent code issues.
 - `npm run build` proves the package can compile independently.
+- `npm run test:e2e` runs the Playwright interaction and visual regression suite against an isolated Vite server.
+- `npm run check` runs typecheck, lint, build, and E2E in one repeatable gate.
 
 Runtime verification:
 
-- Start the playground with `npm run dev`.
-- Verify the default state at desktop, tablet, and mobile control modes.
-- Verify loading, empty, and degraded states render without exceptions or blank cards.
-- Verify sidebar collapse, mobile drawer open/close, Escape dismissal, CTA feedback, and focus rings.
-- Verify no network request is required for the page to render.
-- Verify no horizontal scroll at 375px, 768px, and desktop widths.
-- Verify reduced motion using the browser preference and confirm the content remains immediately readable.
+- Playwright verifies the default state at desktop, tablet, and mobile control modes.
+- Playwright verifies loading, empty, and degraded states render without exceptions or blank cards.
+- Playwright verifies sidebar collapse, mobile focus trapping and restoration, Escape dismissal, CTA feedback, and accessible names.
+- Playwright fails on page errors, unexpected console errors, or any `fetch`/XHR data request.
+- Playwright verifies no horizontal overflow at mobile, tablet, and desktop widths.
+- Playwright emulates reduced motion and confirms the content remains immediately readable.
 
 Visual verification:
 
-- Compare the framed composition, sidebar density, topbar placement, card proportions, border rhythm, and accent use against the supplied reference.
+- Compare the framed composition, saturated canvas, sidebar density, topbar height, photo hero crop, card proportions, area-chart treatment, border rhythm, and accent use against the supplied reference.
 - Confirm the result still reads as Lua Aegis through labels, icon language, and operational metrics.
 - Record any visual changes in the Notion task before changing production components.
+- Keep reviewed desktop and mobile screenshots under `e2e/__snapshots__`; update them only through `npm run test:e2e:update` after visual inspection.
 
 ## Definition of done
 
 - `lua-aegis-uiplg` exists as a standalone package with a documented start command.
 - The reference-matched shell and all scoped card variants are implemented.
 - All fixture states and viewport modes are reachable from the playground controls.
-- The package passes typecheck, lint, build, and the runtime smoke checklist.
+- The package passes typecheck, lint, build, Playwright E2E, visual regression, dependency audit, security review, and code review.
 - Production files under `lua-aegis/` remain unchanged by this playground phase.
 - The Notion task records the implementation decision, scaffold milestone, verification results, and any follow-up work.

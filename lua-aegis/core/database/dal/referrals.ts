@@ -3,7 +3,15 @@ import { get_supabase }  from '@core/database/supabase'
 import type { account_record } from '@/models/db'
 import { __referral_per_referral_credit_cents,
          __referral_per_referral_obf,
-         __referral_milestones }                 from '@/lib/referral/config'
+         __referral_milestones,
+         __referral_program_version,
+         __referral_affiliate_commission_bps,
+         __referral_affiliate_payment_limit,
+         __referral_affiliate_maturation_days,
+         __referral_risk_max_signups_per_ip,
+         __referral_risk_payments_per_hour,
+         __referral_risk_refund_min_payments,
+         __referral_risk_refund_rate_pct }       from '@/lib/referral/config'
 
 // - referrals DAL — share codes, attribution events, and the atomic reward RPCs (migration 120). all  - \\
 // - functions throw on a real DB error; callers treat a null/false as a non-fatal miss.                - \\
@@ -84,7 +92,7 @@ export async function referral_by_code(code: string): Promise<account_record | n
  * @description attach a brand-new referred account to its referrer: sets referred_by (set-once, only
  *   when currently null), grants the new-user bonus obfuscations + first-purchase discount, and opens
  *   a pending referral event. safe to call once at signup — no-ops if already attached.
- * @param {{ referred_id: string; referrer_id: string; bonus_obf: number; discount_pct: number }} input
+ * @param {{ referred_id: string; referrer_id: string; bonus_obf: number; discount_pct: number; attribution_ip_prefix_hash: string | null }} input
  * @returns {Promise<boolean>} true when the account was freshly attached
  */
 export async function referral_link_new_user(input: {
@@ -92,54 +100,64 @@ export async function referral_link_new_user(input: {
   referrer_id : string
   bonus_obf   : number
   discount_pct: number
+  attribution_ip_prefix_hash: string | null
 }): Promise<boolean> {
 
-  const sb = get_supabase()
-
-  // - set-once: only attach when referred_by is still null (guards double-attribution + tampering). - \\
-  const { data, error } = await sb
-    .from('accounts')
-    .update({
-      referred_by                : input.referrer_id,
-      obf_bonus                  : input.bonus_obf,
-      first_purchase_discount_pct: input.discount_pct,
-      updated_at                 : new Date().toISOString(),
-    })
-    .eq('id', input.referred_id)
-    .is('referred_by', null)
-    .select('id')
-    .maybeSingle()
-
+  const { data, error } = await get_supabase().rpc('referral_link_new_user', {
+    p_referred_id                : input.referred_id,
+    p_referrer_id                : input.referrer_id,
+    p_bonus_obf                  : input.bonus_obf,
+    p_discount_pct               : input.discount_pct,
+    p_program_version            : __referral_program_version,
+    p_attribution_ip_prefix_hash : input.attribution_ip_prefix_hash,
+  })
   if (error) throw error
-  if (!data) return false   // - already attached - \\
-
-  const { error: ev_err } = await sb
-    .from('referral_events')
-    .insert({ referrer_id: input.referrer_id, referred_id: input.referred_id, status: 'pending' })
-
-  // - unique(referred_id) collision → event already exists, treat as attached. - \\
-  if (ev_err && (ev_err as { code?: string }).code !== '23505') throw ev_err
-  return true
+  return (data as { linked?: boolean } | null)?.linked === true
 
 }
 
 /**
- * @description atomically qualify a referred account's pending event (if any) and pay the referrer.
- *   idempotent — a no-op once qualified. safe to call on every real action (obfuscate / key-gen /
- *   purchase); it cheaply no-ops when there's no pending event.
+ * @description atomically qualify a referred account from a completed payment and create the proper
+ *   standard reward or affiliate commission. the payment ID is the idempotency boundary.
  * @param {string} referred_id
- * @returns {Promise<boolean>} true when this call qualified the referral
+ * @param {string} payment_id
+ * @returns {Promise<boolean>} true when the payment was processed
  */
-export async function referral_attribute(referred_id: string): Promise<boolean> {
+export async function referral_process_payment(referred_id: string, payment_id: string): Promise<boolean> {
 
-  const { data, error } = await get_supabase().rpc('referral_attribute', {
+  const { data, error } = await get_supabase().rpc('referral_process_payment', {
     p_referred_id      : referred_id,
+    p_payment_id       : payment_id,
     p_base_credit_cents: __referral_per_referral_credit_cents,
     p_base_obf         : __referral_per_referral_obf,
     p_milestones       : __referral_milestones,
+    p_commission_bps   : __referral_affiliate_commission_bps,
+    p_payment_limit    : __referral_affiliate_payment_limit,
+    p_maturation_days  : __referral_affiliate_maturation_days,
+    p_ip_signup_limit  : __referral_risk_max_signups_per_ip,
+    p_velocity_limit   : __referral_risk_payments_per_hour,
+    p_refund_min_payments: __referral_risk_refund_min_payments,
+    p_refund_rate_pct  : __referral_risk_refund_rate_pct,
   })
   if (error) throw error
-  return (data as { qualified?: boolean } | null)?.qualified === true
+  return (data as { processed?: boolean } | null)?.processed === true
+
+}
+
+/**
+ * @description reverse referral rewards and cash commission for a refunded payment.
+ * @param {string} payment_id
+ * @param {string} reason
+ * @returns {Promise<boolean>} true when any referral state was reversed
+ */
+export async function referral_reverse_payment(payment_id: string, reason: string): Promise<boolean> {
+
+  const { data, error } = await get_supabase().rpc('referral_reverse_payment', {
+    p_payment_id: payment_id,
+    p_reason    : reason,
+  })
+  if (error) throw error
+  return (data as { reversed?: boolean } | null)?.reversed === true
 
 }
 
@@ -160,6 +178,23 @@ export async function referral_consume_credit(account_id: string, cents: number)
 export interface referral_reservation {
   discount_pct   : number
   credit_reserved: number
+}
+
+/**
+ * @description atomically cancel one pending PayPal checkout and restore its reserved referral perks.
+ * @param {string} account_id
+ * @param {string} reference
+ * @returns {Promise<boolean>}
+ */
+export async function referral_cancel_checkout(account_id: string, reference: string): Promise<boolean> {
+
+  const { data, error } = await get_supabase().rpc('referral_cancel_checkout', {
+    p_account_id: account_id,
+    p_reference : reference,
+  })
+  if (error) throw error
+  return (data as { ok?: boolean } | null)?.ok === true
+
 }
 
 /**

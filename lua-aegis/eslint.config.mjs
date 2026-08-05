@@ -7,8 +7,7 @@ import next_typescript      from 'eslint-config-next/typescript'
 // - build output, vendored assets and non-js tooling. keeping these out is what makes the gate - \\
 // - report on first-party source only.                                                          - \\
 const __ignored = [
-  '.next/**',
-  '.next-*/**',
+  '.next*/**',
   'output/**',
   'dist/**',
   'build/**',

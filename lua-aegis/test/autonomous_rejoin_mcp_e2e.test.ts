@@ -69,7 +69,9 @@ async function run_mock_campaign(leak_secret = false): Promise<mock_result> {
   const __fixture_path  = join(__temp_dir, 'fixture.json')
   const __manifest_path = join(__temp_dir, 'manifest.json')
   writeFileSync(__fixture_path, JSON.stringify({
+    project_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
     script_id: __script_id,
+    user_id  : 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
     user_key : __fixture_key,
   }))
   writeFileSync(__manifest_path, JSON.stringify({
@@ -208,6 +210,9 @@ test('autonomous customer-path campaign uses one mutation and two nested telepor
   assert.equal((__result.execute_code.match(/:Teleport\(game\.PlaceId\)/g) ?? []).length, 2)
   assert.equal((__result.execute_code.match(/\/sdk\/library\.lua/g) ?? []).length, 3)
   assert.match(__result.execute_code, /clearteleportqueue/)
+  assert.match(__result.execute_code, /__lua_aegis_production_mcp_run_id/)
+  assert.match(__result.execute_code, /__set_run_context\(\)[\s\S]*\/sdk\/library\.lua/)
+  assert.match(__result.execute_code, /__emit\("loader_returned"[\s\S]*__clear_run_context\(\)/)
   assert.equal((__result.execute_code.match(/task\.delay\(15/g) ?? []).length, 2)
   const __first_clear = __result.execute_code.indexOf('assert(__clear_queue(), "stale teleport queue cleanup failed")')
   const __first_arm   = __result.execute_code.indexOf('local __armed_ok = pcall(__qot,', __first_clear)
@@ -218,6 +223,7 @@ test('autonomous customer-path campaign uses one mutation and two nested telepor
   assert.match(__result.execute_code, /if __continuation_armed then[\s\S]*__clear_queue\(\)[\s\S]*__emit\("failed"/)
 
   assert.match(__result.stdout, /"mutating_requests":1/)
+  assert.match(__result.stdout, /"mode":"isolated"/)
   assert.match(__result.stdout, /"teleport_count":2/)
   assert.match(__result.stdout, /"customer_path_loads":3/)
   assert.match(__result.stdout, /"protected_payload_executions":3/)
@@ -242,14 +248,24 @@ test('autonomous customer-path campaign fails closed when captured proof leaks a
 test('autonomous customer-path source gates provenance before the first MCP read', () => {
 
   const __manifest_gate = __source.indexOf('require_customer_e2e_manifest_contract(')
+  const __production_gate = __source.indexOf('await preflight_public_artifacts(')
   const __fixture_gate  = __source.indexOf('assert_fixture(__state)')
   const __mcp_read      = __source.indexOf('await select_initial_client(')
 
   assert.ok(__manifest_gate >= 0)
-  assert.ok(__fixture_gate > __manifest_gate)
+  assert.ok(__production_gate >= 0)
+  assert.ok(__fixture_gate >= 0)
   assert.ok(__mcp_read > __fixture_gate)
+  assert.ok(__mcp_read > __manifest_gate)
+  assert.ok(__mcp_read > __production_gate)
   assert.match(__source, /const __maximum_deadline_ms\s+= 7 \* 60 \* 1000/)
   assert.match(__source, /\['127\.0\.0\.1', 'localhost', '\[::1\]'\]/)
+  assert.match(__source, /production autonomous rejoin must use the canonical public SDK origin/)
+  assert.match(__source, /production autonomous rejoin detected public SDK identity drift/)
+  assert.match(__source, /production autonomous rejoin detected public loader identity drift/)
+  assert.match(__source, /production autonomous rejoin requires one fully mapped executor client/)
+  assert.match(__source, /production fixture lacks.*campaign slots/)
+  assert.match(__source, /__active_sessions \+ __required_slots > __settings\.instance_limit/)
   assert.match(__source, /executor MCP reported a non-canonical Roblox job identifier/)
 
 })

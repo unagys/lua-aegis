@@ -25,7 +25,7 @@ export function MarketingFooterMini() {
         <div className="flex flex-col gap-10 sm:flex-row sm:items-start sm:justify-between">
 
           <div className="flex items-center gap-2.5">
-            <AegisLogo className="size-6 text-white" />
+            <AegisLogo className="size-5 text-white" />
             <span
               className ="font-medium text-[15px] text-white"
               style     ={{ letterSpacing: '-0.3px' }}
@@ -34,7 +34,7 @@ export function MarketingFooterMini() {
             </span>
           </div>
 
-          <div className="grid grid-cols-3 gap-8 sm:gap-12">
+          <div className="grid grid-cols-2 gap-8 sm:gap-12">
             {columns.map(col => (
               <div key={col.heading}>
                 <div

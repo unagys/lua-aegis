@@ -85,6 +85,25 @@ test('Linkvertise consumes its short-lived proof before signal work and completi
   assert.match(callback, /cp\.provider === 'Linkvertise'/)
 })
 
+test('provider callbacks serialize one-time proof consumption before verification', async () => {
+  const controller  = await source('controller/v3/rewards/v3.rewards_public.controller.ts')
+  const callback_at = controller.indexOf('export async function handle_callback_opaque')
+  const postback_at = controller.indexOf('export async function handle_postback', callback_at)
+  const callback    = controller.slice(callback_at, postback_at)
+
+  const first_idempotency_at  = callback.indexOf('reward_completions.completion_exists')
+  const gate_at               = callback.indexOf('callback_gate_acquire')
+  const wait_at               = callback.indexOf('callback_gate_wait')
+  const second_idempotency_at = callback.indexOf('reward_completions.completion_exists', gate_at)
+  const verify_at             = callback.indexOf('const __early_verify')
+
+  assert.ok(gate_at > first_idempotency_at)
+  assert.ok(wait_at > gate_at)
+  assert.ok(second_idempotency_at > gate_at)
+  assert.ok(verify_at > second_idempotency_at)
+  assert.match(callback, /callback_gate_release/)
+})
+
 test('Linkvertise checkpoint copy requires a Target-Link for Anti-Bypass', async () => {
   const modal = await source('app/(dashboard)/rewards/elements/edit_checkpoint_modal.tsx')
   const panel = modal.slice(modal.indexOf('Linkvertise: {'), modal.indexOf("'Work.ink': {"))

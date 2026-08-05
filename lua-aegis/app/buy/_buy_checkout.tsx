@@ -104,6 +104,17 @@ export function BuyCheckout() {
     if (flow === 'cancel') {
       set_result('cancelled')
       set_result_msg('Checkout was cancelled. You haven’t been charged.')
+      const reference = search.get('token')
+      if (reference) {
+        void (async () => {
+          await fetch('/api/v3/auth/me', { credentials: 'include' }).catch(() => null)
+          await csrf_fetch('/api/v3/billing/checkout/cancel', {
+            method : 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body   : JSON.stringify({ reference }),
+          }).catch(() => null)
+        })()
+      }
       return
     }
 

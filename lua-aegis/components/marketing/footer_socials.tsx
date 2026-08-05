@@ -41,7 +41,7 @@ export function FooterSocials({ socials, className = '' }: { socials: readonly M
             key        ={social.label}
             href       ={social.href}
             aria-label ={social.label}
-            className  ="inline-flex size-9 items-center justify-center rounded-lg border border-white/[0.1] bg-white/[0.05] text-white/70 transition-colors hover:bg-white/[0.1] hover:text-white"
+            className  ="inline-flex size-10 items-center justify-center rounded-full bg-transparent text-white/65 transition-[transform,background-color,color] hover:-translate-y-0.5 hover:bg-white/[0.06] hover:text-white"
           >
             <Icon />
           </Link>

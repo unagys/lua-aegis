@@ -1,0 +1,49 @@
+--- artifacts/e2e_audit/performance/before_loader.template.lua	2026-08-01 06:03:57
++++ artifacts/e2e_audit/performance/after_loader.template.lua	2026-08-01 06:03:57
+@@ -4839,8 +4839,8 @@
+         -- - CONSUME-ONCE: prefer the private vararg key, else snapshot script_key and rawset-nil it out - \
+         -- - (rawset bypasses attacker _G metatables). siblings reading `script_key` after this see nil.   - \
+         -- - MULTI-ENV SCAN: sandboxed executors don't inherit the user's globals, so probe _G first, then - \
+-        -- - getfenv(0)/getfenv(1), then getrenv()/getsenv(). on total miss → Loader Error (not "Invalid   - \
+-        -- - Key"), so an executor-compat issue isn't blamed on the user.                                  - \
++        -- - getgenv(), getfenv(0)/getfenv(1), and getrenv()/getsenv(). on total miss → Loader Error      - \
++        -- - (not "Invalid Key"), so an executor-compat issue isn't blamed on the user.                      - \
+         local __consumed_script_key
+         local function __try_env(__env_tbl)
+             if stdlib.type(__env_tbl) ~= 'table' then return nil end
+@@ -4848,13 +4848,17 @@
+             if __ok and stdlib.type(__v) == 'string' and #__v > 0 then return __v end
+             return nil
+         end
+-        -- - probe priority order: _G first (covers ~99% of executors), then chunk-local env, then exec-     - \
++        -- - probe priority order: _G first, then the executor-shared getgenv table, chunk-local env, and    - \
+         -- - exposed real/script envs. stop at the first non-empty string hit.                                - \
+         if stdlib.type(__entry_user_key) == 'string' and #__entry_user_key > 0 then
+             __consumed_script_key = __entry_user_key
+             __entry_user_key      = nil
+         end
+         if not __consumed_script_key then __consumed_script_key = __try_env(_G) end
++        if not __consumed_script_key and stdlib.type(getgenv) == 'function' then
++            local __genv_ok, __genv = stdlib.pcall(getgenv)
++            if __genv_ok then __consumed_script_key = __try_env(__genv) end
++        end
+         if not __consumed_script_key and stdlib.type(getfenv) == 'function' then
+             __consumed_script_key = __try_env(stdlib.pcall(getfenv, 0) and getfenv(0))
+             if not __consumed_script_key then __consumed_script_key = __try_env(stdlib.pcall(getfenv, 1) and getfenv(1)) end
+@@ -4880,6 +4884,7 @@
+             local env = (stdlib.type(getfenv) == 'function') and getfenv(0) or _G
+             rawset(env, 'script_key', nil)
+             if env ~= _G then pcall(function() rawset(_G, 'script_key', nil) end) end
++            if stdlib.type(getgenv) == 'function' then pcall(function() local g = getgenv(); if stdlib.type(g) == 'table' then rawset(g, 'script_key', nil) end end) end
+             if stdlib.type(getrenv) == 'function' then pcall(function() local r = getrenv(); if stdlib.type(r) == 'table' then rawset(r, 'script_key', nil) end end) end
+             if stdlib.type(getsenv) == 'function' then pcall(function() local s = getsenv(); if stdlib.type(s) == 'table' then rawset(s, 'script_key', nil) end end) end
+         end)
+@@ -4936,7 +4941,7 @@
+                 -- - nil / no string at all → the loader couldn't find script_key in any env. NOT necessarily - \
+                 -- - the user's fault — could be an executor that sandboxes globals. show the loader-error    - \
+                 -- - wording ("Loader Error — couldn't read your script_key") instead of blaming the key.      - \
+-                lua_aegis.dev.log('key', 'FATAL: script_key missing across all probed envs (_G, getfenv, getrenv, getsenv)')
++                lua_aegis.dev.log('key', 'FATAL: script_key missing across all probed envs (_G, getgenv, getfenv, getrenv, getsenv)')
+                 __sealed_kick_by_key('invalid_key')
+                 return false
+             elseif #user_key ~= config.key_length then

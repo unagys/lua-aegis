@@ -5,6 +5,7 @@ import { payment_by_order_id,
          payment_mark_status }           from '@core/database/dal/payments'
 import { grant_payment }                 from '@/controller/v3/billing/_grant'
 import type { account_plan }             from '@/models'
+import * as referral_identity            from '@core/security/referral_identity'
 
 // - shared one-time capture+grant. used by BOTH the capture endpoint (fast UX path) and the webhook's - \\
 // - CHECKOUT.ORDER.APPROVED handler (server-side backstop). captures the approved order, verifies the  - \\
@@ -29,6 +30,7 @@ export async function capture_and_grant(order_id: string): Promise<capture_outco
   const payment = await payment_by_order_id(order_id)
   if (!payment)                        return { status: 'not_found' }
   if (payment.status === 'completed')  return { status: 'already', plan: payment.plan }
+  if (payment.status !== 'created')    return { status: 'capture_failed' }
 
   // - PayPal-Request-Id makes the capture idempotent: when the endpoint and the webhook backstop     - \\
   // - race, the loser replays the SAME capture instead of getting ORDER_ALREADY_CAPTURED.            - \\
@@ -66,7 +68,15 @@ export async function capture_and_grant(order_id: string): Promise<capture_outco
   }
 
   // - race-safe: only the first caller (endpoint OR webhook) transitions the row and grants. - \\
-  const completed = await payment_complete_by_order(order_id, capture.id)
+  const __payer_identity = referral_identity.paypal_payer_identity(cap.json)
+  const __payer_email    = referral_identity.paypal_payer_email(cap.json)
+  const __payer_hash     = __payer_identity
+    ? await referral_identity.referral_identity_hash(__payer_identity)
+    : null
+  const __payer_email_hash = __payer_email
+    ? await referral_identity.referral_identity_hash(__payer_email)
+    : null
+  const completed = await payment_complete_by_order(order_id, capture.id, __payer_hash, __payer_email_hash)
   if (!completed) return { status: 'already', plan: payment.plan }
 
   const granted = await grant_payment(completed)

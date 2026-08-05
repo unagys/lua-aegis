@@ -9,6 +9,10 @@ const __migration_files = [
   '130_store_banner.sql',
   '131_invite_reversal.sql',
   '132_loader_debug_perf_split.sql',
+  '133_affiliate_program.sql',
+  '134_affiliate_fk_indexes.sql',
+  '135_atomic_payment_refund.sql',
+  '136_affiliate_absolute_payment_limit.sql',
 ]
 
 async function main() {
@@ -52,6 +56,26 @@ async function main() {
       "select count(*)::int as n from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname='invite_reverse_attribution' and p.pronargs=3",
     )
     if (reverse_function.rows[0].n !== 1) throw new Error('invite reversal function verification failed')
+
+    const affiliate_tables = await client.query(
+      "select count(*)::int as n from information_schema.tables where table_schema='public' and table_name in ('referral_affiliates','referral_affiliate_audit','referral_milestone_awards','referral_commissions','referral_cash_wallets','referral_cash_ledger','referral_payouts')",
+    )
+    if (affiliate_tables.rows[0].n !== 7) throw new Error('affiliate table verification failed')
+
+    const affiliate_columns = await client.query(
+      "select count(*)::int as n from information_schema.columns where table_schema='public' and ((table_name='payments' and column_name in ('payer_identity_hash','payer_email_hash','checkout_ip_prefix_hash','recurring_amount_cents')) or (table_name='referral_events' and column_name in ('reward_mode','program_version','qualifying_payment_id','attribution_ip_prefix_hash','base_credit_awarded_cents','milestone_credit_cents','reversed_at','reverse_reason'))) ",
+    )
+    if (affiliate_columns.rows[0].n !== 12) throw new Error('affiliate column verification failed')
+
+    const affiliate_functions = await client.query(
+      "select count(*)::int as n from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public' and p.proname in ('referral_link_new_user','referral_process_payment','referral_reverse_payment','referral_affiliate_apply','referral_affiliate_review','referral_commission_release','referral_payout_request','referral_payout_settle','referral_cancel_checkout','referral_cash_ledger_append_only','billing_finalize_refund')",
+    )
+    if (affiliate_functions.rows[0].n !== 11) throw new Error('affiliate function verification failed')
+
+    const affiliate_indexes = await client.query(
+      "select count(*)::int as n from pg_indexes where schemaname='public' and indexname in ('referral_affiliate_audit_actor_idx','referral_commissions_event_idx','referral_commissions_referred_idx','referral_events_qualifying_payment_idx','referral_milestone_awards_event_idx')",
+    )
+    if (affiliate_indexes.rows[0].n !== 5) throw new Error('affiliate index verification failed')
 
     console.log('[ - MIGRATE - ] release schema verified')
   } finally {

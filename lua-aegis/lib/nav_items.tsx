@@ -123,6 +123,13 @@ export const __nav_items: nav_item[] = [
     icon         : () => <CodeSquare    size={16} color="currentColor" weight="Bold" />,
   },
   {
+    href         : '/sync/affiliate',
+    label        : 'Affiliates',
+    exact        : false,
+    operator_only: true,
+    icon         : () => <Gift          size={16} color="currentColor" weight="Bold" />,
+  },
+  {
     href         : '/sync/redis',
     label        : 'Redis',
     exact        : false,

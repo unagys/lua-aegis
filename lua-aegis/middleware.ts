@@ -206,8 +206,8 @@ function __ct_equal(a: string, b: string): boolean {
 // - paths already short-circuit earlier, and bot (Bearer) writes are gated in api_key_gate instead. - \\
 const __readonly_exempt_patterns: RegExp[] = [
   /^\/api\/v3\/accounts\/[^/]+\/redeem$/,
-  // - buying / renewing a plan must work even while expired (same recovery logic as redeem). - \\
-  /^\/api\/v3\/billing\/(checkout\/(create|capture)|subscription\/create)$/,
+  // - buying, cancelling, or renewing a plan must work while expired (same recovery logic as redeem). - \\
+  /^\/api\/v3\/billing\/(checkout\/(create|capture|cancel)|subscription\/create)$/,
 ]
 const __plan_expired_msg = 'Your plan has expired — the account is read-only. Renew to make changes.'
 
@@ -866,6 +866,16 @@ export async function middleware(req: NextRequest) {
       const next      = __next_with_nonce()
       const refreshed = await try_silent_refresh(refresh_token, next)
       if (refreshed) {
+        // - a refreshed session must pass the same csrf gate as a valid access-token session. - \\
+        if (pathname.startsWith('/api/') && __mutating_methods.has(req.method)) {
+          const __refreshed_sub = typeof refreshed.sub === 'string' ? refreshed.sub : ''
+          const __csrf_ok       = __refreshed_sub
+            ? await verify_csrf(req.headers.get('x-csrf-token'), __refreshed_sub)
+            : false
+          if (!__csrf_ok) {
+            return __finalize(NextResponse.json({ success: false, error: 'Invalid CSRF token', code: '403', requestid: crypto.randomUUID() }, { status: 403 }))
+          }
+        }
         // - same read-only gate on the just-refreshed session (exp_unix carried in the token). - \\
         if (read_only_blocked(pathname, req.method, refreshed.exp_unix)) {
           return __finalize(plan_expired_json())

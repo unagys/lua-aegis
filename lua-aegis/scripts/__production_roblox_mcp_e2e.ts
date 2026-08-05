@@ -14,6 +14,7 @@ const __execution_timeout_ms          = 90_000
 const __poll_interval_ms              = 1_000
 const __uuid_pattern                  = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const __key_pattern                   = /^[A-Za-z0-9]{32}$/
+const __sha256_pattern                = /^[0-9a-f]{64}$/
 const __marker_pattern                = /^[A-Za-z0-9 ._:[\]-]{1,96}$/
 const __placeholder_markers           = [
   '__AEGIS_BASE_URL__',
@@ -141,6 +142,34 @@ function assert_expected_marker(marker: string): void {
 
   if (!__marker_pattern.test(marker)) {
     throw new Error('PRODUCTION_MCP_E2E_EXPECTED_MARKER must contain 1-96 safe marker characters')
+  }
+
+}
+
+/**
+ * @description Reject a production execution when the public SDK or loader bytes differ from the approved release.
+ * @param {public_preflight_report} report - Fresh public artifact fingerprints.
+ * @param {string} expected_sdk_sha256 - Approved public SDK SHA-256.
+ * @param {string} expected_loader_sha256 - Approved public loader SHA-256.
+ * @returns {void}
+ */
+export function assert_expected_public_identity(
+  report                : public_preflight_report,
+  expected_sdk_sha256   : string,
+  expected_loader_sha256: string,
+): void {
+
+  if (!__sha256_pattern.test(expected_sdk_sha256)) {
+    throw new Error('PRODUCTION_MCP_E2E_EXPECTED_SDK_SHA256 must be a lowercase SHA-256')
+  }
+  if (!__sha256_pattern.test(expected_loader_sha256)) {
+    throw new Error('PRODUCTION_MCP_E2E_EXPECTED_LOADER_SHA256 must be a lowercase SHA-256')
+  }
+  if (report.sdk.sha256 !== expected_sdk_sha256) {
+    throw new Error('public SDK identity drifted from the approved production release')
+  }
+  if (report.live_luraph_artifact.sha256 !== expected_loader_sha256) {
+    throw new Error('public loader identity drifted from the approved production release')
   }
 
 }
@@ -673,6 +702,9 @@ export function classify_executor_output(lines: string[], payload_marker_seen = 
     : __cache_match?.[3] === 'false'
       ? false
       : null
+  const __cache_evidence_valid = __cache_supported === true
+    && ((__cache_present === false && __cache_hash_bound === null)
+      || (__cache_present === true && __cache_hash_bound === true))
   const __execution_proven = __sdk_attested === true
     && __queue_available === true
     && __key_status === 'KEY_VALID'
@@ -681,9 +713,7 @@ export function classify_executor_output(lines: string[], payload_marker_seen = 
     && __load_succeeded === true
     && payload_marker_seen
     && __legacy_key_cleared === true
-    && __cache_supported === true
-    && __cache_present === true
-    && __cache_hash_bound === true
+    && __cache_evidence_valid
   const __classification = __hwid_mismatch
     ? 'hwid_mismatch'
     : __connection_lost
@@ -692,7 +722,7 @@ export function classify_executor_output(lines: string[], payload_marker_seen = 
         ? 'key_rejected'
         : __execution_proven
           ? 'payload_marker_observed'
-          : __load_returned && (payload_marker_seen || __legacy_key_cleared !== true || __cache_hash_bound !== true)
+          : __load_returned && (payload_marker_seen || __legacy_key_cleared !== true || !__cache_evidence_valid)
             ? 'incomplete'
             : __key_status === 'KEY_VALID' || __load_started
               ? 'timeout'
@@ -955,6 +985,13 @@ async function main(): Promise<void> {
     && process.env.PRODUCTION_MCP_E2E_DRY_RUN !== '1'
   if (__execution_requested && process.env.PRODUCTION_MCP_E2E_DISPOSABLE_FIXTURE !== '1') {
     throw new Error('production execution requires explicit disposable-fixture acknowledgement')
+  }
+  if (__execution_requested) {
+    assert_expected_public_identity(
+      __preflight,
+      process.env.PRODUCTION_MCP_E2E_EXPECTED_SDK_SHA256 ?? '',
+      process.env.PRODUCTION_MCP_E2E_EXPECTED_LOADER_SHA256 ?? '',
+    )
   }
   const __execution_authorized = __execution_requested
     && process.env.PRODUCTION_MCP_E2E_DISPOSABLE_FIXTURE === '1'

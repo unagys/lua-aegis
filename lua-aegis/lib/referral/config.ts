@@ -6,9 +6,22 @@
 export const __referral_per_referral_credit_cents = 100   // - $1.00 store credit - \\
 export const __referral_per_referral_obf          = 10    // - +10 monthly obfuscation slots - \\
 
-// - the referred new user gets, at signup: - \\
+// - the referred new user gets, at signup and on their first successful purchase: - \\
 export const __referral_new_user_bonus_obf    = 20        // - +20 obfuscations (free plan cap is 20/mo → doubles it) - \\
-export const __referral_new_user_discount_pct = 15        // - 15% off their first purchase (one-time) - \\
+export const __referral_new_user_discount_pct = 20        // - 20% off their first purchase - \\
+
+// - verified affiliate rules. basis points keep commission calculations integer-safe. - \\
+export const __referral_affiliate_required_customers = 5
+export const __referral_affiliate_commission_bps     = 1000
+export const __referral_affiliate_payment_limit      = 3
+export const __referral_affiliate_maturation_days    = 30
+export const __referral_affiliate_min_payout_cents   = 2000
+export const __referral_affiliate_reapply_days       = 30
+export const __referral_program_version              = 2
+export const __referral_risk_max_signups_per_ip      = 3
+export const __referral_risk_payments_per_hour       = 10
+export const __referral_risk_refund_min_payments     = 5
+export const __referral_risk_refund_rate_pct         = 20
 
 // - store credit can cover at most this fraction of any single order, so every sale still nets cash. - \\
 export const __referral_max_credit_ratio = 0.5

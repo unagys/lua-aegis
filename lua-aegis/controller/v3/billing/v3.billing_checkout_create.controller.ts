@@ -18,6 +18,7 @@ import { compute_checkout_amount }    from '@/lib/billing/referral_pricing'
 import { __referral_max_credit_ratio,
          __referral_min_charge_usd }  from '@/lib/referral/config'
 import type { account_plan }          from '@/models'
+import * as referral_identity         from '@core/security/referral_identity'
 
 // - POST /api/v3/billing/checkout/create — start a one-time PayPal purchase for the current account. - \\
 // - the charge amount is derived SERVER-SIDE from lib/pricing.ts; the client only names (plan, months). - \\
@@ -31,6 +32,7 @@ import type { account_plan }          from '@/models'
 export async function handle_billing_checkout_create(req: NextRequest): Promise<NextResponse> {
 
   const ip   = middleware.get_client_ip(req)
+  const checkout_ip_prefix_hash = await referral_identity.referral_ip_prefix_hash(ip)
   const rl   = rate_limit.check_rate_limit(`billing_create:${ip}`, __rl_api_public.window_ms, __rl_api_public.max)
   const hdrs = rate_limit.rate_limit_headers(__rl_api_public.max, rl.remaining, rl.reset_ms)
 
@@ -185,6 +187,7 @@ export async function handle_billing_checkout_create(req: NextRequest): Promise<
       order_id,
       credit_applied_cents: __reserved_ok.credit_reserved,
       discount_pct        : __pct,
+      checkout_ip_prefix_hash,
     })
   } catch (err) {
     await __release()

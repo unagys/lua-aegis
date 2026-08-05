@@ -7,17 +7,36 @@ import { paypal_fetch }               from '@/lib/paypal/client'
 import { subscription_cycle_days,
          amount_string }              from '@/lib/pricing'
 import { payment_by_order_id,
+         payment_by_provider_txn_id,
          payment_complete_by_order,
          payment_latest_by_subscription,
          payment_insert_cycle,
-         payment_refund_by_txn_id,
+         payment_finalize_refund,
          payment_mark_status }        from '@core/database/dal/payments'
-import * as account_registry          from '@core/database/dal/account_registry'
-import { referral_add_credit }        from '@core/database/dal/referrals'
+import { referral_process_payment,
+         referral_reverse_payment }   from '@core/database/dal/referrals'
 import { grant_payment }              from '@/controller/v3/billing/_grant'
 import { capture_and_grant }          from '@/controller/v3/billing/_capture'
+import * as referral_identity         from '@core/security/referral_identity'
 
-const __SECONDS_PER_DAY = 86_400
+async function __payer_hashes(payload: unknown, order_id?: string): Promise<{ identity_hash: string | null; email_hash: string | null }> {
+
+  let identity = referral_identity.paypal_payer_identity(payload)
+  let email    = referral_identity.paypal_payer_email(payload)
+  if ((!identity || !email) && order_id) {
+    const order = await paypal_fetch(`/v2/checkout/orders/${encodeURIComponent(order_id)}`).catch(() => null)
+    if (order?.ok) {
+      identity ||= referral_identity.paypal_payer_identity(order.json)
+      email    ||= referral_identity.paypal_payer_email(order.json)
+    }
+  }
+  const [identity_hash, email_hash] = await Promise.all([
+    identity ? referral_identity.referral_identity_hash(identity) : null,
+    email ? referral_identity.referral_identity_hash(email) : null,
+  ])
+  return { identity_hash, email_hash }
+
+}
 
 // - POST /api/v3/billing/paypal/webhook — PayPal's server-to-server notification. this is the         - \\
 // - AUTHORITATIVE confirmation of money: it verifies the PayPal transmission signature, then drives    - \\
@@ -79,7 +98,12 @@ async function __handle_capture_completed(resource: any): Promise<void> {
   if (!order_id || !capture_id) return
 
   const payment = await payment_by_order_id(order_id)
-  if (!payment || payment.status === 'completed') return
+  if (!payment) return
+  if (payment.status === 'completed') {
+    await referral_process_payment(payment.account_id, payment.id)
+    return
+  }
+  if (payment.status !== 'created') return
 
   // - defense in depth: the captured amount must match the server-recorded price before any grant. - \\
   const __amount   = resource?.amount as { value?: string; currency_code?: string } | undefined
@@ -90,8 +114,12 @@ async function __handle_capture_completed(resource: any): Promise<void> {
     return
   }
 
-  const completed = await payment_complete_by_order(order_id, capture_id)
-  if (completed) await grant_payment(completed)
+  const payer_hashes = await __payer_hashes(resource, order_id)
+  const completed = await payment_complete_by_order(order_id, capture_id, payer_hashes.identity_hash, payer_hashes.email_hash)
+  if (completed) {
+    await grant_payment(completed)
+    await referral_process_payment(completed.account_id, completed.id)
+  }
 
 }
 
@@ -104,23 +132,14 @@ async function __handle_capture_completed(resource: any): Promise<void> {
  */
 async function __handle_refund(txn_id: string): Promise<void> {
 
-  const payment = await payment_refund_by_txn_id(txn_id)
-  if (!payment) return
+  const recorded = await payment_by_provider_txn_id(txn_id)
+  if (!recorded || !['completed', 'refunded'].includes(recorded.status)) return
 
-  const account = await account_registry.registry_by_uuid(payment.account_id).catch(() => null)
-  if (!account) return
-
-  const __new_expiry = account.expiry_date_unix - (payment.duration_days * __SECONDS_PER_DAY)
-  await account_registry.registry_update_plan(payment.account_id, account.plan, __new_expiry)
-  console.log(`[ - PAYPAL WEBHOOK - ] refund ${txn_id}: revoked ${payment.duration_days}d from ${payment.account_id}`)
-
-  // - restore any referral store credit that was spent on the refunded order (migration 120). the      - \\
-  // - one-time discount is deliberately NOT restored — refunding a discounted purchase shouldn't hand   - \\
-  // - back a fresh discount to re-spend.                                                                - \\
-  const __credit = payment.credit_applied_cents ?? 0
-  if (__credit > 0) {
-    await referral_add_credit(payment.account_id, __credit).catch(() => {})
-    console.log(`[ - PAYPAL WEBHOOK - ] refund ${txn_id}: restored ${__credit}¢ referral credit to ${payment.account_id}`)
+  await referral_reverse_payment(recorded.id, 'paypal_refund')
+  const refund = await payment_finalize_refund(recorded.id)
+  if (!refund.ok) throw new Error(`refund finalization rejected: ${refund.reason ?? 'unknown'}`)
+  if (!refund.already) {
+    console.log(`[ - PAYPAL WEBHOOK - ] refund ${txn_id}: atomically revoked ${refund.duration_days ?? 0}d and restored ${refund.credit_restored_cents ?? 0}¢ credit`)
   }
 
 }
@@ -138,6 +157,8 @@ async function __handle_order_approved(resource: any): Promise<void> {
   const order_id = resource?.id as string | undefined
   if (!order_id) return
   await capture_and_grant(order_id)
+  const payment = await payment_by_order_id(order_id)
+  if (payment?.status === 'completed') await referral_process_payment(payment.account_id, payment.id)
 
 }
 
@@ -161,13 +182,17 @@ async function __handle_subscription_sale(resource: any): Promise<void> {
   // - never grant a full cycle of plan time.                                                          - \\
   const __total    = resource?.amount?.total as string | undefined
   const __currency = resource?.amount?.currency as string | undefined
-  const __expected = amount_string(base.amount_cents / 100)
+  const __expected_cents = base.status === 'created'
+    ? base.amount_cents
+    : base.recurring_amount_cents ?? base.amount_cents
+  const __expected = amount_string(__expected_cents / 100)
   if (__total !== __expected || (__currency && __currency !== base.currency)) {
     console.log(`[ - PAYPAL WEBHOOK - ] sub sale amount mismatch on ${subscription_id}: got ${__total} ${__currency}, want ${__expected}`)
     return
   }
 
-  const amount_cents = base.amount_cents
+  const amount_cents = __expected_cents
+  const payer_hashes = await __payer_hashes(resource)
   const cycle = await payment_insert_cycle({
     account_id     : base.account_id,
     subscription_id,
@@ -175,10 +200,21 @@ async function __handle_subscription_sale(resource: any): Promise<void> {
     plan           : base.plan,
     duration_days  : subscription_cycle_days(),
     amount_cents,
+    recurring_amount_cents: base.recurring_amount_cents ?? base.amount_cents,
     currency       : base.currency,
+    payer_identity_hash: payer_hashes.identity_hash,
+    payer_email_hash   : payer_hashes.email_hash,
+    checkout_ip_prefix_hash: base.checkout_ip_prefix_hash,
   })
 
-  if (cycle) await grant_payment(cycle)
+  if (cycle) {
+    await grant_payment(cycle)
+    await referral_process_payment(cycle.account_id, cycle.id)
+    return
+  }
+
+  const recorded = await payment_by_provider_txn_id(sale_id)
+  if (recorded?.status === 'completed') await referral_process_payment(recorded.account_id, recorded.id)
 
 }
 
@@ -248,8 +284,7 @@ export async function handle_billing_paypal_webhook(req: NextRequest): Promise<N
     }
   } catch (err) {
     console.log(`[ - PAYPAL WEBHOOK - ] handler error (${event_type}): ${(err as Error).message}`)
-    // - 200 anyway: a transient handler error shouldn't trigger endless PayPal retries; the capture   - \\
-    // - endpoint + next cycle event provide recovery. - \\
+    return NextResponse.json(models.err_response('Webhook processing failed', 'INTERNAL'), { status: 500 })
   }
 
   return NextResponse.json(models.msg_response('ok'))

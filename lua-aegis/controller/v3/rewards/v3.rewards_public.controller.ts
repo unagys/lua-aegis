@@ -35,6 +35,7 @@ import * as users                           from '@core/database/dal/users'
 import * as plan_enforcement                from '@core/security/plan_enforcement'
 import * as reward_session_store            from '@core/security/reward_session_store'
 import * as reward_step_nonce               from '@core/security/reward_step_nonce'
+import * as reward_callback_gate            from '@core/security/reward_callback_gate'
 import * as reward_prefix_ledger            from '@core/security/reward_prefix_ledger'
 import { hash_ip }                          from '@core/crypto/hash'
 import { get_provider_adapter,
@@ -1196,6 +1197,31 @@ export async function handle_step(req: NextRequest, params: { slug: string; idx:
 // !!! /ads/callback/<start_token>/<finish_token> !!! \\
 
 /**
+ * @description reproduce the redirect for a checkpoint whose durable completion row already exists.
+ * @param {NextRequest}           req
+ * @param {reward_row}            reward
+ * @param {reward_checkpoint_row} checkpoint
+ * @param {reward_click_row}      click
+ * @returns {Promise<NextResponse>}
+ */
+async function __completed_checkpoint_redirect(
+  req       : NextRequest,
+  reward    : reward_row,
+  checkpoint: reward_checkpoint_row,
+  click     : reward_click_row,
+): Promise<NextResponse> {
+
+  const total = await reward_checkpoints.checkpoint_count(reward.id)
+  if (checkpoint.position < total) {
+    const next_cp = await reward_checkpoints.checkpoint_at_position(reward.id, checkpoint.position + 1).catch(() => null)
+    const next_qs = next_cp?.provider ? `&np=${encodeURIComponent(next_cp.provider)}` : ''
+    return redirect(req, `/ad-reward/${reward.slug}?cp=${checkpoint.position}&total=${total}${next_qs}`)
+  }
+  return redirect(req, `/ad-reward/${reward.slug}?ct=${encodeURIComponent(click.click_token)}`)
+
+}
+
+/**
  * @description GET /ads/callback/<start_token>/<finish_token>?hash=<...> — opaque callback.
  *   the two path segments encode (reward, checkpoint) identity without leaking slug or
  *   position. click_token is recovered from the per-slug cookie set at /start so the URL
@@ -1311,13 +1337,38 @@ export async function handle_callback_opaque(
   // - nothing new.                                                                                  - \\
   const __already_done = await reward_completions.completion_exists(click.id, cp.id).catch(() => false)
   if (__already_done) {
-    const __total = await reward_checkpoints.checkpoint_count(r.id)
-    if (cp.position < __total) {
-      const __next_done = await reward_checkpoints.checkpoint_at_position(r.id, cp.position + 1).catch(() => null)
-      const __next_qs   = __next_done?.provider ? `&np=${encodeURIComponent(__next_done.provider)}` : ''
-      return redirect(req, `/ad-reward/${r.slug}?cp=${cp.position}&total=${__total}${__next_qs}`)
+    return __completed_checkpoint_redirect(req, r, cp, click)
+  }
+
+  // - provider redirects can double-fire before the first request inserts reward_completions. both - \\
+  // - requests used to pass the fast idempotency check above; the first consumed the nonce/provider  - \\
+  // - token, then the second treated that consumption as a bypass and blocked the valid click.       - \\
+  // - serialize the one-time proof work, and let the duplicate replay the durable completion result. - \\
+  const __callback_gate = await reward_callback_gate.callback_gate_acquire(click.click_token, cp.id)
+  if (__callback_gate.status === 'busy') {
+    await reward_callback_gate.callback_gate_wait(click.click_token, cp.id)
+    const __completed_by_owner = await reward_completions.completion_exists(click.id, cp.id).catch(() => false)
+    if (__completed_by_owner) return __completed_checkpoint_redirect(req, r, cp, click)
+    return redirect(req, `/ad-reward/${r.slug}?err=provider_unavailable`)
+  }
+
+  const __callback_gate_owner = __callback_gate.status === 'acquired'
+    ? __callback_gate.owner_token
+    : null
+  const __callback_return = async (response: NextResponse): Promise<NextResponse> => {
+
+    if (__callback_gate_owner) {
+      await reward_callback_gate.callback_gate_release(click.click_token, cp.id, __callback_gate_owner)
     }
-    return redirect(req, `/ad-reward/${r.slug}?ct=${encodeURIComponent(click.click_token)}`)
+    return response
+
+  }
+
+  // - a completion may have landed between the fast-path read and lock acquisition. re-check under - \\
+  // - the gate before touching any one-time provider proof.                                         - \\
+  const __done_after_gate = await reward_completions.completion_exists(click.id, cp.id).catch(() => false)
+  if (__done_after_gate) {
+    return __callback_return(await __completed_checkpoint_redirect(req, r, cp, click))
   }
 
   const cred = cp.credential_id
@@ -1342,7 +1393,7 @@ export async function handle_callback_opaque(
     !(typeof __cfg_token === 'string' && __cfg_token.trim().length > 0)
   if (__missing_provider_token) {
     console.error(`[ - REWARDS - ] linkvertise: checkpoint ${cp.id} (reward=${r.slug} cp=${cp.position}) has anti_bypass ON with no Anti-Bypass token — every callback fails until the owner pastes it`)
-    return redirect(req, `/ad-reward/${r.slug}?err=provider_setup`)
+    return __callback_return(redirect(req, `/ad-reward/${r.slug}?err=provider_setup`))
   }
 
   // - Linkvertise stores a completion hash for only 10 seconds. consume that one-shot proof as soon - \\
@@ -1356,12 +1407,12 @@ export async function handle_callback_opaque(
   if (__early_verify?.status === 'unavailable') {
     console.error(`[ - REWARDS - ] provider UNAVAILABLE provider=${cp.provider} detail=${__early_verify.detail ?? '-'} (click_token=${click.click_token}) — no key issued, click left retryable`)
     const __setup_error = __early_verify.detail === 'missing_hash' || __early_verify.detail === 'invalid_token'
-    return redirect(req, `/ad-reward/${r.slug}?err=${__setup_error ? 'provider_setup' : 'provider_unavailable'}`)
+    return __callback_return(redirect(req, `/ad-reward/${r.slug}?err=${__setup_error ? 'provider_setup' : 'provider_unavailable'}`))
   }
   if (__early_verify?.status === 'rejected') {
     await reward_clicks.click_update(click.id, { status: 'blocked', abandoned_at: new Date().toISOString() })
     console.error(`[ - REWARDS - ] provider REJECTED provider=${cp.provider} detail=${__early_verify.detail ?? '-'} (click_token=${click.click_token})`)
-    return redirect(req, `/ad-reward/${r.slug}?err=verify_failed`)
+    return __callback_return(redirect(req, `/ad-reward/${r.slug}?err=verify_failed`))
   }
 
   // - P1.5: userscript-bypass defense (server-side probes). evaluate_signals runs all 8       - \\
@@ -1389,7 +1440,7 @@ export async function handle_callback_opaque(
     console.error(`[ - REWARDS - ] CRITICAL: REWARDS_USERSCRIPT_DEFENSE=off on trust-only checkpoint (cp=${cp.position} provider=${cp.provider}) — refusing the callback instead of minting a key with no ad evidence`)
     await reward_clicks.click_update(click.id, { status: 'blocked', abandoned_at: new Date().toISOString() })
     // - owner misconfiguration, not visitor behaviour: retrying cannot help, so don't accuse them. - \\
-    return redirect(req, `/ad-reward/${r.slug}?err=provider_setup`)
+    return __callback_return(redirect(req, `/ad-reward/${r.slug}?err=provider_setup`))
   }
   // - default ENFORCE for every checkpoint. the old default left VERIFIED checkpoints in shadow, so  - \\
   // - a probe that fired there logged and passed; now only an explicit 'shadow'/'off' does that.      - \\
@@ -1495,7 +1546,7 @@ export async function handle_callback_opaque(
     // - bounce to the landing page instead of dumping raw JSON on this top-level nav. only the probes that - \\
     // - actually describe tampering land on the "Bypassing Detected!" panel; the rest get copy that says   - \\
     // - what went wrong and whether retrying helps. the block is identical either way.                      - \\
-    return redirect(req, `/ad-reward/${r.slug}?err=${visitor_err_code(verdict)}`)
+    return __callback_return(redirect(req, `/ad-reward/${r.slug}?err=${visitor_err_code(verdict)}`))
   }
 
   // - Lootlabs has two independent anti-bypass mechanisms:                                       - \\
@@ -1527,14 +1578,14 @@ export async function handle_callback_opaque(
     __dbg_callback_block('adreward.provider_unavailable', 'PROVIDER_UNAVAILABLE', 'Provider verification could not run', { provider: cp.provider, detail: verify.detail ?? null })
     const __setup_error = cp.provider === 'Linkvertise'
       && (verify.detail === 'missing_hash' || verify.detail === 'invalid_token')
-    return redirect(req, `/ad-reward/${r.slug}?err=${__setup_error ? 'provider_setup' : 'provider_unavailable'}`)
+    return __callback_return(redirect(req, `/ad-reward/${r.slug}?err=${__setup_error ? 'provider_setup' : 'provider_unavailable'}`))
   }
   if (verify.status === 'rejected') {
     await reward_clicks.click_update(click.id, { status: 'blocked', abandoned_at: new Date().toISOString() })
     __dbg_callback_block('adreward.provider_verify_fail', 'BLOCKED', 'Provider completion verification failed', { provider: cp.provider, should_verify, detail: verify.detail ?? null })
     // - top-level navigation (the provider redirected the browser here), so bounce to the landing  - \\
     // - page like every other failure branch instead of dumping raw JSON in the visitor's tab.     - \\
-    return redirect(req, `/ad-reward/${r.slug}?err=verify_failed`)
+    return __callback_return(redirect(req, `/ad-reward/${r.slug}?err=verify_failed`))
   }
 
   // - persist the pass. duplicate (click_id, checkpoint_id) is unique-indexed; swallow as     - \\
@@ -1575,14 +1626,14 @@ export async function handle_callback_opaque(
     // - "Redirecting to next checkpoint ( <provider> )" line without an extra round-trip.          - \\
     const __next_cp     = await reward_checkpoints.checkpoint_at_position(r.id, cp.position + 1).catch(() => null)
     const __next_qs     = __next_cp?.provider ? `&np=${encodeURIComponent(__next_cp.provider)}` : ''
-    return redirect(req, `/ad-reward/${r.slug}?cp=${cp.position}&total=${total}${__next_qs}`)
+    return __callback_return(redirect(req, `/ad-reward/${r.slug}?cp=${cp.position}&total=${total}${__next_qs}`))
   }
 
   // - chain complete: send the visitor back to /r/<slug>?ct=<click_token>. the landing page    - \\
   // - detects ?ct= on mount, POSTs /finish, then renders a "Reward complete" modal with the     - \\
   // - issued key — no dedicated /done route. ct in the URL is consumed once + cleared via       - \\
   // - history.replaceState so a refresh doesn't re-trigger the modal.                            - \\
-  return redirect(req, `/ad-reward/${r.slug}?ct=${encodeURIComponent(click.click_token)}`)
+  return __callback_return(redirect(req, `/ad-reward/${r.slug}?ct=${encodeURIComponent(click.click_token)}`))
 
 }
 

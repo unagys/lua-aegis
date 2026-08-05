@@ -1,6 +1,6 @@
 # - deps / build output - \\
 node_modules
-.next
+.next*
 dist
 out
 build
@@ -17,6 +17,9 @@ build
 npm-debug.log*
 .vercel
 coverage
+playwright-report
+test-results
+blob-report
 .idea/
 .claude/settings.local.json
 backups/
@@ -24,8 +27,8 @@ backups/
 # brainstorming visual companion
 .superpowers/
 
-# - ai agent skills — keep local, jangan di-ship ke github (kebanyakan bundled JS) - \\
-# - file tetap ada di disk → claude/cursor/dll masih baca lokal, cuma gak ke-upload - \\
+# - ai agent skills — keep local and out of GitHub because most contain bundled JavaScript - \\
+# - files remain on disk so local agents can continue to load them - \\
 .github/skills/
 .claude/skills/
 .agents/skills/

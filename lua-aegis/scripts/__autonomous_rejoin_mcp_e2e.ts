@@ -1,11 +1,16 @@
 import { createHash, randomBytes }                 from 'node:crypto'
 import { readFile }                                from 'node:fs/promises'
 import { join }                                    from 'node:path'
+import { loadEnvConfig }                           from '@next/env'
 import { customer_e2e_origin,
   require_customer_e2e_manifest_contract }        from '@core/loader/customer_e2e_build'
+import { close_redis }                             from '@core/cache/redis'
+import { preflight_public_artifacts,
+  type public_preflight_report }                  from '@/scripts/__production_roblox_mcp_e2e'
 
 const __default_origin       = 'http://192.168.1.9:3000'
 const __default_mcp_origin   = 'http://127.0.0.1:16384'
+const __production_sdk_origin = 'https://sdk.luaegis.net'
 const __maximum_deadline_ms  = 7 * 60 * 1000
 const __default_deadline_ms  = 6 * 60 * 1000
 const __default_poll_ms      = 1_000
@@ -21,7 +26,9 @@ const __manifest_path        = process.env.LUA_AEGIS_E2E_ARTIFACT_MANIFEST ?? jo
 )
 
 interface fixture_state {
+  project_id: string
   script_id: string
+  user_id  : string
   user_key : string
 }
 
@@ -31,6 +38,12 @@ interface mcp_client {
   userId   : number
   jobId    : string
   transport: string
+  scriptSync?: {
+    hasFinishedMapping?: boolean
+    mappedSources      ?: number
+    processedSources   ?: number
+    skippedSources     ?: number
+  }
 }
 
 interface mcp_status {
@@ -53,11 +66,84 @@ interface proof_line {
 
 function assert_fixture(state: fixture_state): void {
 
-  if (!/^[0-9a-f-]{36}$/i.test(state.script_id)) {
+  const __uuid_pattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+  if (
+    !__uuid_pattern.test(state.project_id)
+    || !__uuid_pattern.test(state.script_id)
+    || !__uuid_pattern.test(state.user_id)
+  ) {
     throw new Error('the disposable E2E fixture has an invalid script identifier')
   }
   if (!/^[A-Za-z0-9]{32}$/.test(state.user_key)) {
     throw new Error('the disposable E2E fixture has an invalid key shape')
+  }
+
+}
+
+function campaign_origin(production_mode: boolean, raw: string): string {
+
+  if (!production_mode) return customer_e2e_origin(raw)
+  if (raw !== __production_sdk_origin) {
+    throw new Error('production autonomous rejoin must use the canonical public SDK origin')
+  }
+  return __production_sdk_origin
+
+}
+
+function expected_sha256(name: string, raw: string | undefined): string {
+
+  if (typeof raw !== 'string' || !/^[0-9a-f]{64}$/.test(raw)) {
+    throw new Error(`${name} must be an explicit lowercase SHA-256 identity`)
+  }
+  return raw
+
+}
+
+function assert_public_identity(preflight: public_preflight_report): void {
+
+  const __expected_sdk = expected_sha256(
+    'AUTONOMOUS_REJOIN_E2E_EXPECTED_SDK_SHA256',
+    process.env.AUTONOMOUS_REJOIN_E2E_EXPECTED_SDK_SHA256,
+  )
+  const __expected_loader = expected_sha256(
+    'AUTONOMOUS_REJOIN_E2E_EXPECTED_LOADER_SHA256',
+    process.env.AUTONOMOUS_REJOIN_E2E_EXPECTED_LOADER_SHA256,
+  )
+  if (preflight.sdk.sha256 !== __expected_sdk) {
+    throw new Error('production autonomous rejoin detected public SDK identity drift')
+  }
+  if (preflight.live_luraph_artifact.sha256 !== __expected_loader) {
+    throw new Error('production autonomous rejoin detected public loader identity drift')
+  }
+
+}
+
+async function assert_production_fixture_capacity(
+  state: fixture_state,
+): Promise<{ active_sessions: number; instance_limit: number; required_slots: number }> {
+
+  const __required_slots = 3
+  loadEnvConfig(process.cwd(), true)
+  const [__sessions, __projects] = await Promise.all([
+    import('@core/database/dal/sessions'),
+    import('@core/database/dal/projects'),
+  ])
+  const [__active_sessions, __settings] = await Promise.all([
+    __sessions.sessions_active_count_by_user_project(state.user_id, state.project_id),
+    __projects.project_settings_by_id(state.project_id),
+  ])
+  if (
+    __settings.instance_limit > 0
+    && __active_sessions + __required_slots > __settings.instance_limit
+  ) {
+    throw new Error(
+      `production fixture lacks ${__required_slots} campaign slots (${__active_sessions} / ${__settings.instance_limit} active)`,
+    )
+  }
+  return {
+    active_sessions: __active_sessions,
+    instance_limit : __settings.instance_limit,
+    required_slots : __required_slots,
   }
 
 }
@@ -149,7 +235,25 @@ local function __clear_queue()
     return pcall(clearteleportqueue) == true
 end
 
+local function __set_run_context()
+    if type(getgenv) ~= "function" then return end
+    local __env = getgenv()
+    if type(__env) == "table" then
+        rawset(__env, "__lua_aegis_production_mcp_run_id", __run_id)
+    end
+end
+
+local function __clear_run_context()
+    if type(getgenv) ~= "function" then return end
+    local __env = getgenv()
+    if type(__env) == "table"
+        and rawget(__env, "__lua_aegis_production_mcp_run_id") == __run_id then
+        rawset(__env, "__lua_aegis_production_mcp_run_id", nil)
+    end
+end
+
 local function __run_customer_path()
+    __set_run_context()
     local __api = assert(loadstring(game:HttpGet(${lua_string(`${origin}/sdk/library.lua`)})))()
     __api.script_id = ${lua_string(script_id)}
     local __status = __api.check_key(${lua_string(user_key)})
@@ -162,6 +266,7 @@ local __ok = pcall(function()
 ${next_code === null ? `
     __run_customer_path()
     __emit("loader_returned", ${__payload_sequence}, "status=KEY_VALID")
+    __clear_run_context()
 
     assert(__clear_queue(), "teleport queue cleanup failed")
     __emit("cleanup_complete", ${__terminal_sequence}, "queue_cleared=true")
@@ -183,6 +288,7 @@ ${next_code === null ? `
 
     __run_customer_path()
     __emit("loader_returned", ${__payload_sequence}, "status=KEY_VALID")
+    __clear_run_context()
     __emit("teleporting", ${__terminal_sequence}, "continuation=armed")
     task.wait(2)
     game:GetService("TeleportService"):Teleport(game.PlaceId)
@@ -190,6 +296,7 @@ ${next_code === null ? `
 end)
 
 if not __ok then
+    __clear_run_context()
     if __continuation_armed then
         __clear_queue()
         __continuation_armed = false
@@ -549,24 +656,59 @@ async function main(): Promise<void> {
   )
   const __deadline_at = Date.now() + __deadline_ms
 
-  const __expected_contract_id = process.env.LUA_AEGIS_E2E_EXPECTED_CONTRACT_ID ?? ''
-  const __manifest             = JSON.parse(await readFile(__manifest_path, 'utf8')) as unknown
-  const __contract_id          = require_customer_e2e_manifest_contract(
-    __manifest,
-    __expected_contract_id,
-  )
+  const __production_mode = process.env.AUTONOMOUS_REJOIN_E2E_PRODUCTION === '1'
+  if (
+    __production_mode
+    && process.env.PRODUCTION_MCP_E2E_DISPOSABLE_FIXTURE !== '1'
+  ) {
+    throw new Error('production autonomous rejoin requires disposable-fixture acknowledgement')
+  }
+
   const __state = JSON.parse(await readFile(__fixture_path, 'utf8')) as fixture_state
   assert_fixture(__state)
 
-  const __origin     = customer_e2e_origin(process.env.LUA_AEGIS_E2E_ORIGIN ?? __default_origin)
+  let __contract_id     : string | null = null
+  let __public_preflight: public_preflight_report | null = null
+  let __fixture_capacity: {
+    active_sessions: number
+    instance_limit : number
+    required_slots : number
+  } | null = null
+  if (__production_mode) {
+    __public_preflight = await preflight_public_artifacts(__state.script_id)
+    assert_public_identity(__public_preflight)
+    __fixture_capacity = await assert_production_fixture_capacity(__state)
+  } else {
+    const __expected_contract_id = process.env.LUA_AEGIS_E2E_EXPECTED_CONTRACT_ID ?? ''
+    const __manifest             = JSON.parse(await readFile(__manifest_path, 'utf8')) as unknown
+    __contract_id = require_customer_e2e_manifest_contract(
+      __manifest,
+      __expected_contract_id,
+    )
+  }
+
+  const __origin     = campaign_origin(
+    __production_mode,
+    process.env.LUA_AEGIS_E2E_ORIGIN ?? (__production_mode ? __production_sdk_origin : __default_origin),
+  )
   const __mcp_origin = local_mcp_origin(process.env.ROBLOX_MCP_ORIGIN ?? __default_mcp_origin)
   const __payload_marker = process.env.AUTONOMOUS_REJOIN_E2E_PAYLOAD_MARKER ?? __default_payload_marker
-  if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(__payload_marker)) {
+  if (!/^[A-Za-z0-9 ._:[\]-]{1,96}$/.test(__payload_marker)) {
     throw new Error('autonomous rejoin payload marker has an invalid shape')
   }
-  const __run_id     = `rejoin-${randomBytes(10).toString('hex')}`
+  const __run_id = __production_mode
+    ? `production-${randomBytes(4).toString('hex')}-${randomBytes(6).toString('hex')}`
+    : `rejoin-${randomBytes(10).toString('hex')}`
   const __initial    = await select_initial_client(__mcp_origin, __deadline_at)
   assert_job_id(__initial.jobId)
+  if (__production_mode && (
+    __initial.scriptSync?.hasFinishedMapping !== true
+    || !Number.isSafeInteger(__initial.scriptSync.mappedSources)
+    || __initial.scriptSync.mappedSources !== __initial.scriptSync.processedSources
+    || __initial.scriptSync.skippedSources !== 0
+  )) {
+    throw new Error('production autonomous rejoin requires one fully mapped executor client')
+  }
   const __initial_payload_time = await latest_payload_time(
     __mcp_origin,
     __initial.clientId,
@@ -601,7 +743,13 @@ async function main(): Promise<void> {
 
   const __evidence = {
     passed             : true,
+    mode               : __production_mode ? 'production' : 'isolated',
     contract_id        : __contract_id,
+    public_identity    : __public_preflight ? {
+      sdk_sha256   : __public_preflight.sdk.sha256,
+      loader_sha256: __public_preflight.live_luraph_artifact.sha256,
+    } : null,
+    fixture_capacity   : __fixture_capacity,
     run_id             : __run_id,
     mutating_requests  : 1,
     teleport_count     : 2,
@@ -625,10 +773,12 @@ async function main(): Promise<void> {
 
 }
 
-main().catch((error: unknown) => {
-  const __message = error instanceof Error
-    ? error.message
-    : 'unknown autonomous rejoin MCP E2E failure'
-  console.error(`[ - AUTONOMOUS_REJOIN_MCP_E2E - ] ${__message}`)
-  process.exitCode = 1
-})
+main()
+  .catch((error: unknown) => {
+    const __message = error instanceof Error
+      ? error.message
+      : 'unknown autonomous rejoin MCP E2E failure'
+    console.error(`[ - AUTONOMOUS_REJOIN_MCP_E2E - ] ${__message}`)
+    process.exitCode = 1
+  })
+  .finally(() => close_redis())

@@ -14,6 +14,7 @@ import { is_account_banned }           from '@core/security/account_access'
 import { mint_api_key_for }            from '@/controller/v3/developers/v3.developers_apikey.controller'
 import { attribute_signup_referral }   from '@core/integrations/referrals/attribution'
 import * as env                        from '@/lib/env'
+import * as request_guard              from '@core/security/requestGuard'
 
 // - shape of the signed pending-signup cookie set by the by-discord OAuth callback for a NEW user. - \\
 interface pending_signup {
@@ -120,6 +121,7 @@ export async function handle_auth_by_discord_complete(req: NextRequest): Promise
       ref_code              : req.cookies.get('__atmc__ref')?.value ?? null,
       new_account_id        : account.uuid,
       new_account_discord_id: claims.discord_id,
+      trusted_ip            : request_guard.get_client_ip(req),
     })
   }
 

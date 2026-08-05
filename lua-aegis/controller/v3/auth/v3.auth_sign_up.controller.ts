@@ -157,6 +157,7 @@ export async function handle_auth_sign_up(req: NextRequest): Promise<NextRespons
     ref_code              : referral_code || req.cookies.get('__atmc__ref')?.value || null,
     new_account_id        : account_uuid,
     new_account_discord_id: discord?.discord_id ?? null,
+    trusted_ip            : ip,
   })
 
   // - mint a single-use verification token + email it. send failure is non-fatal — the account exists - \\

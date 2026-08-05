@@ -1,7 +1,5 @@
 import type { provider_adapter, selftest_result, verify_result } from '@core/integrations/rewards/types'
 import { verdict }               from '@core/integrations/rewards/types'
-import { hash_ip }               from '@core/crypto/hash'
-import { session_secret }        from '@/lib/env'
 import { probe_provider_host }   from '@core/integrations/rewards/providers/_trust_redirect'
 
 // - Work.ink substitutes its verification token into the literal {TOKEN} placeholder the       - \\
@@ -32,20 +30,8 @@ function __endpoint(): string {
 
 }
 
-// - a work.ink token older than this was not minted by the hop we just dispatched. the provider's own - \\
-// - expiry is publisher-configurable and can be generous, so we hold our own ceiling on top of it.    - \\
-const __token_max_age_ms = 15 * 60 * 1000
-
 interface workink_verify_body {
-  valid   : boolean
-  deleted?: boolean
-  info   ?: {
-    token       : string
-    createdAt   : string
-    byIp        : string
-    linkId      : string
-    expiresAfter: string
-  }
+  valid: boolean
 }
 
 export const workink: provider_adapter = {
@@ -93,30 +79,8 @@ export const workink: provider_adapter = {
       if (body === null) return verdict('unavailable', 'unparseable_body')
       if (body.valid !== true) return verdict('rejected', 'token_invalid')
 
-      // - work.ink hands back the ip it minted the token for and when it minted it. both used to be   - \\
-      // - read and thrown away, which left a captured token usable from another machine for as long as - \\
-      // - the publisher's expiry allowed. bind them now.                                               - \\
-      const cfg2 = config as { expected_ip_hash?: string | null }
-      const info = body.info
-
-      if (info?.byIp && cfg2.expected_ip_hash) {
-        // - the provider reports a raw address; ours is salted, so hash theirs the same way before - \\
-        // - comparing. a mismatch means the token was minted for a different network.              - \\
-        const their_hash = await hash_ip(info.byIp, session_secret()).catch(() => null)
-        if (their_hash && their_hash !== cfg2.expected_ip_hash) {
-          console.error(`[ - REWARDS - ] workink: token minted for a different ip (click_token=${click_token})`)
-          return verdict('rejected', 'ip_mismatch')
-        }
-      }
-
-      if (info?.createdAt) {
-        const age_ms = Date.now() - new Date(info.createdAt).getTime()
-        if (Number.isFinite(age_ms) && age_ms > __token_max_age_ms) {
-          console.error(`[ - REWARDS - ] workink: token too old (age_ms=${age_ms}, click_token=${click_token})`)
-          return verdict('rejected', 'token_stale')
-        }
-      }
-
+      // - `valid` is the provider's completion authority. callback IP/prefix, browser class, dispatch - \\
+      // - age and single-use semantics are already enforced by the surrounding callback pipeline.     - \\
       return verdict('verified')
     } catch (e) {
       console.error(`[ - REWARDS - ] workink verify fetch failed (click_token=${click_token})`, (e as Error).message)

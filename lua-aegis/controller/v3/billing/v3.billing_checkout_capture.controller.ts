@@ -73,6 +73,9 @@ export async function handle_billing_checkout_capture(req: NextRequest): Promise
       { headers: hdrs },
     )
   }
+  if (payment.status !== 'created') {
+    return NextResponse.json(models.err_response('This checkout is no longer pending', 'INVALID_PAYMENT_STATE'), { status: 409, headers: hdrs })
+  }
 
   // - capture + grant via the shared helper (same path the webhook backstop uses). - \\
   const outcome = await capture_and_grant(order_id)

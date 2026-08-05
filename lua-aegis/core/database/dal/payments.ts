@@ -19,11 +19,13 @@ export async function payment_create_pending(params: {
   months              : number | null
   duration_days       : number
   amount_cents        : number
+  recurring_amount_cents?: number | null
   currency            : string
   order_id           ?: string | null
   subscription_id    ?: string | null
   credit_applied_cents?: number
   discount_pct        ?: number
+  checkout_ip_prefix_hash?: string | null
 }): Promise<payment_row> {
 
   const { data, error } = await get_supabase()
@@ -39,9 +41,11 @@ export async function payment_create_pending(params: {
       months              : params.months,
       duration_days       : params.duration_days,
       amount_cents        : params.amount_cents,
+      recurring_amount_cents: params.recurring_amount_cents ?? null,
       currency            : params.currency,
       credit_applied_cents: params.credit_applied_cents ?? 0,
       discount_pct        : params.discount_pct ?? 0,
+      checkout_ip_prefix_hash: params.checkout_ip_prefix_hash ?? null,
       status              : 'created',
     })
     .select()
@@ -77,16 +81,18 @@ export async function payment_by_order_id(order_id: string): Promise<payment_row
  *   plan time again. returns the transitioned row, or null if already completed / not found.
  * @param {string} order_id
  * @param {string} provider_txn_id - PayPal capture id
+ * @param {string | null} payer_identity_hash
+ * @param {string | null} payer_email_hash
  * @returns {Promise<payment_row | null>}
  */
-export async function payment_complete_by_order(order_id: string, provider_txn_id: string): Promise<payment_row | null> {
+export async function payment_complete_by_order(order_id: string, provider_txn_id: string, payer_identity_hash: string | null, payer_email_hash: string | null): Promise<payment_row | null> {
 
   try {
     const { data, error } = await get_supabase()
       .from('payments')
-      .update({ status: 'completed', provider_txn_id, updated_at: new Date().toISOString() })
+      .update({ status: 'completed', provider_txn_id, payer_identity_hash, payer_email_hash, updated_at: new Date().toISOString() })
       .eq('order_id', order_id)
-      .neq('status', 'completed')
+      .eq('status', 'created')
       .select()
       .maybeSingle()
 
@@ -114,7 +120,11 @@ export async function payment_insert_cycle(params: {
   plan           : string
   duration_days  : number
   amount_cents   : number
+  recurring_amount_cents: number
   currency       : string
+  payer_identity_hash     : string | null
+  payer_email_hash        : string | null
+  checkout_ip_prefix_hash : string | null
 }): Promise<payment_row | null> {
 
   const { data, error } = await get_supabase()
@@ -130,7 +140,11 @@ export async function payment_insert_cycle(params: {
       months         : null,
       duration_days  : params.duration_days,
       amount_cents   : params.amount_cents,
+      recurring_amount_cents: params.recurring_amount_cents,
       currency       : params.currency,
+      payer_identity_hash     : params.payer_identity_hash,
+      payer_email_hash        : params.payer_email_hash,
+      checkout_ip_prefix_hash : params.checkout_ip_prefix_hash,
       status         : 'completed',
     })
     .select()
@@ -168,24 +182,45 @@ export async function payment_latest_by_subscription(subscription_id: string): P
 }
 
 /**
- * @description race-safe completed → refunded transition keyed on the money-event id. only the FIRST
- *   refund event flips the row and gets it back — the caller revokes the granted plan time exactly
- *   once. null when the txn is unknown or the row wasn't in completed state.
- * @param {string} provider_txn_id - PayPal capture id / sale id being refunded
+ * @description look up a recorded money event by its PayPal capture or sale ID.
+ * @param {string} provider_txn_id
  * @returns {Promise<payment_row | null>}
  */
-export async function payment_refund_by_txn_id(provider_txn_id: string): Promise<payment_row | null> {
+export async function payment_by_provider_txn_id(provider_txn_id: string): Promise<payment_row | null> {
 
   const { data, error } = await get_supabase()
     .from('payments')
-    .update({ status: 'refunded', updated_at: new Date().toISOString() })
+    .select('*')
     .eq('provider_txn_id', provider_txn_id)
-    .eq('status', 'completed')
-    .select()
     .maybeSingle()
 
   if (error || !data) return null
   return data as payment_row
+
+}
+
+export interface payment_refund_result {
+  ok                    : boolean
+  already              ?: boolean
+  reason               ?: string
+  payment_id           ?: string
+  account_id           ?: string
+  duration_days        ?: number
+  credit_restored_cents?: number
+  expiry_date_unix     ?: number
+}
+
+/**
+ * @description atomically mark one completed payment refunded, revoke its plan duration, and restore
+ *   any store credit used by that payment. retries return already=true without applying effects twice.
+ * @param {string} payment_id
+ * @returns {Promise<payment_refund_result>}
+ */
+export async function payment_finalize_refund(payment_id: string): Promise<payment_refund_result> {
+
+  const { data, error } = await get_supabase().rpc('billing_finalize_refund', { p_payment_id: payment_id })
+  if (error) throw error
+  return (data ?? { ok: false, reason: 'unknown' }) as payment_refund_result
 
 }
 

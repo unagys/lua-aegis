@@ -1,0 +1,179 @@
+map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+
+set_real_ip_from 173.245.48.0/20;
+set_real_ip_from 103.21.244.0/22;
+set_real_ip_from 103.22.200.0/22;
+set_real_ip_from 103.31.4.0/22;
+set_real_ip_from 141.101.64.0/18;
+set_real_ip_from 108.162.192.0/18;
+set_real_ip_from 190.93.240.0/20;
+set_real_ip_from 188.114.96.0/20;
+set_real_ip_from 197.234.240.0/22;
+set_real_ip_from 198.41.128.0/17;
+set_real_ip_from 162.158.0.0/15;
+set_real_ip_from 104.16.0.0/13;
+set_real_ip_from 104.24.0.0/14;
+set_real_ip_from 172.64.0.0/13;
+set_real_ip_from 131.0.72.0/22;
+set_real_ip_from 2400:cb00::/32;
+set_real_ip_from 2606:4700::/32;
+set_real_ip_from 2803:f800::/32;
+set_real_ip_from 2405:b500::/32;
+set_real_ip_from 2405:8100::/32;
+set_real_ip_from 2a06:98c0::/29;
+set_real_ip_from 2c0f:f248::/32;
+real_ip_header CF-Connecting-IP;
+
+server {
+  listen 80; listen [::]:80;
+  server_name luaegis.net www.luaegis.net api.luaegis.net ads.luaegis.net loader.luaegis.net sg1-auth.luaegis.net docs.luaegis.net sdk.luaegis.net redirect.luaegis.net;
+  return 301 https://$host$request_uri;
+}
+
+server {
+  listen 443 ssl http2; listen [::]:443 ssl http2;
+  server_name luaegis.net www.luaegis.net api.luaegis.net ads.luaegis.net loader.luaegis.net sg1-auth.luaegis.net docs.luaegis.net sdk.luaegis.net redirect.luaegis.net;
+  ssl_certificate     /etc/ssl/cloudflare/origin.pem;
+  ssl_certificate_key /etc/ssl/cloudflare/origin.key;
+  ssl_protocols TLSv1.2 TLSv1.3;
+  ssl_client_certificate /etc/ssl/relay/client-ca-bundle.pem;
+  ssl_verify_client on;
+  client_max_body_size 25m;
+  underscores_in_headers on;
+
+  # - atomic SDK handoff slice: SDK, key check, bootstrap, and shared loader must stay on one build. - \\
+  location = /sdk/library.lua {
+    proxy_pass http://127.0.0.1:3105;
+    proxy_http_version 1.1;
+    proxy_set_header Host              $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For   $remote_addr;
+    proxy_set_header X-Real-IP         $remote_addr;
+    proxy_buffering off;
+    proxy_hide_header X-Powered-By;
+    proxy_hide_header Cache-Control;
+    add_header Cache-Control "no-store" always;
+  }
+
+  location = /api/v3/keys/check {
+    proxy_pass http://127.0.0.1:3105;
+    proxy_http_version 1.1;
+    proxy_set_header Host              $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For   $remote_addr;
+    proxy_set_header X-Real-IP         $remote_addr;
+    proxy_buffering off;
+    proxy_hide_header X-Powered-By;
+  }
+
+  location ^~ /scripts/v4/loaders/ {
+    proxy_pass http://127.0.0.1:3105;
+    proxy_http_version 1.1;
+    proxy_set_header Host              $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For   $remote_addr;
+    proxy_set_header X-Real-IP         $remote_addr;
+    proxy_buffering off;
+    proxy_hide_header X-Powered-By;
+  }
+
+  location = /scripts/v4/req/luaegisinit.luau {
+    proxy_pass http://127.0.0.1:3105;
+    proxy_http_version 1.1;
+    proxy_set_header Host              $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For   $remote_addr;
+    proxy_set_header X-Real-IP         $remote_addr;
+    proxy_hide_header X-Powered-By;
+    proxy_hide_header Vary;
+    add_header Vary "Accept-Encoding" always;
+  }
+
+  # - stealth: /_s/* → /_next/* rewrite. postinstall patches Next.js to generate /_s/ URLs       - \\
+  # - natively. browser requests /_s/static/chunks/foo.js, nginx proxies as /_next/static/...    - \\
+  location /_s/ {
+    # - dist patch OFF (opt-in 16.3): Next serve /_next/ doang, jadi WAJIB rewrite /_s/ -> /_next/. - \\
+    rewrite ^/_s/(.*)$ /_next/$1 break;
+    add_header Access-Control-Allow-Origin  "*"            always;
+    add_header Cross-Origin-Resource-Policy "cross-origin" always;
+    proxy_pass http://127.0.0.1:3001;
+    proxy_http_version 1.1;
+    proxy_set_header Host              $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For   $remote_addr;
+    proxy_set_header X-Real-IP         $remote_addr;
+    proxy_hide_header Cache-Control;
+    add_header Cache-Control "public, max-age=3600, must-revalidate" always;
+  }
+
+  # - loader static files (luaegisinit + _ui.message): identical content for every client, so they - \\
+  # - SHOULD sit on the CF edge. Next.js injects `Vary: rsc, next-router-*` on every response, which - \\
+  # - makes Cloudflare refuse to cache (cf-cache-status DYNAMIC) despite the s-maxage=300 the route   - \\
+  # - sets. strip that Vary down to Accept-Encoding ONLY for these static loader files so CF caches    - \\
+  # - them (DYNAMIC -> HIT). scoped to /scripts/v4/req/ — NOT /loaders/ (per-exec, no-store, unique    - \\
+  # - seed) and NOT the catch-all. separate block => does NOT inherit `proxy_buffering off`.           - \\
+  location ^~ /scripts/v4/req/ {
+    proxy_pass http://127.0.0.1:3001;
+    proxy_http_version 1.1;
+    proxy_set_header Host              $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For   $remote_addr;
+    proxy_set_header X-Real-IP         $remote_addr;
+    proxy_hide_header X-Powered-By;
+    proxy_hide_header Vary;
+    add_header Vary "Accept-Encoding" always;
+  }
+
+  # - catch-all: clean proxy, no sub_filter (postinstall handles stealth at source level)        - \\
+  location / {
+    proxy_pass http://127.0.0.1:3001;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade    $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_set_header Host              $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For   $remote_addr;
+    proxy_set_header X-Real-IP         $remote_addr;
+    proxy_read_timeout 300s;
+    proxy_buffering off;
+    proxy_hide_header X-Powered-By;
+  }
+}
+
+# - relay-only ingress (no mTLS). relays cant present the CF client cert, and a client-cert TLS    - \\
+# - handshake gets DPI-dropped on long-haul US/EU->KL paths. locked to relay IPs via ufw on 8443.   - \\
+server {
+  listen 8443 ssl;
+  listen [::]:8443 ssl;
+  server_name sg1-auth.luaegis.net;
+  ssl_certificate     /etc/ssl/cloudflare/origin.pem;
+  ssl_certificate_key /etc/ssl/cloudflare/origin.key;
+  ssl_protocols TLSv1.2 TLSv1.3;
+  client_max_body_size 25m;
+  underscores_in_headers on;
+
+  location = /api/v3/keys/check {
+    proxy_pass http://127.0.0.1:3105;
+    proxy_http_version 1.1;
+    proxy_set_header Host              $host;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-For   $remote_addr;
+    proxy_set_header X-Real-IP         $remote_addr;
+    proxy_buffering off;
+    proxy_hide_header X-Powered-By;
+  }
+
+  location / {
+    proxy_pass http://127.0.0.1:3001;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade    $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_set_header Host              $host;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Forwarded-For   $remote_addr;
+    proxy_set_header X-Real-IP         $remote_addr;
+    proxy_read_timeout 300s;
+    proxy_buffering off;
+    proxy_hide_header X-Powered-By;
+  }
+}

@@ -180,26 +180,23 @@ async function main(): Promise<void> {
   check('the connection test passes a correct locker link',
         probe_provider_host('Lockr.so', 'https://lockr.so/x').status === 'pass')
 
-  console.log('\n[ - REWARDS SELFTEST - ] work.ink token binding\n')
+  console.log('\n[ - REWARDS SELFTEST - ] work.ink token verification\n')
 
-  const { workink }        = await import('../core/integrations/rewards/providers/workink')
-  const { hash_ip }        = await import('../core/crypto/hash')
-  const { session_secret } = await import('../lib/env')
-  const expected_ip_hash   = await hash_ip('203.0.113.7', session_secret())
-  const wi_token           = '00000000-0000-4000-8000-000000000000'
-  const wi_cfg             = { expected_ip_hash, single_use: false }
+  const { workink } = await import('../core/integrations/rewards/providers/workink')
+  const wi_token    = '00000000-0000-4000-8000-000000000000'
+  const wi_cfg      = { single_use: false }
 
   process.env.REWARDS_WORKINK_ENDPOINT = `${base}/wi/ok`
   const wi_ok = await workink.verify_completion('ct', wi_token, wi_cfg)
-  check('a fresh token minted for the same ip verifies', wi_ok.status === 'verified', `${wi_ok.status} (${wi_ok.detail ?? '-'})`)
+  check('a provider-valid token verifies', wi_ok.status === 'verified', `${wi_ok.status} (${wi_ok.detail ?? '-'})`)
 
   process.env.REWARDS_WORKINK_ENDPOINT = `${base}/wi/otherip`
   const wi_ip = await workink.verify_completion('ct', wi_token, wi_cfg)
-  check('a token minted for another ip is rejected', wi_ip.status === 'rejected' && wi_ip.detail === 'ip_mismatch', `${wi_ip.status} (${wi_ip.detail ?? '-'})`)
+  check('provider-valid tokens are not second-guessed by a redundant exact-ip check', wi_ip.status === 'verified', `${wi_ip.status} (${wi_ip.detail ?? '-'})`)
 
   process.env.REWARDS_WORKINK_ENDPOINT = `${base}/wi/stale`
   const wi_old = await workink.verify_completion('ct', wi_token, wi_cfg)
-  check('a token older than our ceiling is rejected', wi_old.status === 'rejected' && wi_old.detail === 'token_stale', `${wi_old.status} (${wi_old.detail ?? '-'})`)
+  check('provider-valid tokens respect the publisher-configured lifetime', wi_old.status === 'verified', `${wi_old.status} (${wi_old.detail ?? '-'})`)
 
   process.env.REWARDS_WORKINK_ENDPOINT = `${base}/wi/invalid`
   const wi_bad = await workink.verify_completion('ct', wi_token, wi_cfg)
@@ -224,11 +221,11 @@ async function main(): Promise<void> {
   const shrtfly = { provider: 'Shrtfly', is_trust_redirect: true }
 
   const o_absent = evaluate_origin({ sfs: '', referer: '', ...shrtfly })
-  check('an absent Sec-Fetch-Site does not block a trust-redirect completion', o_absent.tier1 === false, JSON.stringify(o_absent))
+  check('an absent Sec-Fetch-Site fails closed for a trust-redirect completion', o_absent.tier1 === true, JSON.stringify(o_absent))
   check('an absent Sec-Fetch-Site is still reported for review',              o_absent.sfs_absent === true)
 
   const o_absent_ref = evaluate_origin({ sfs: '', referer: 'https://ads.example-network.com/x', ...shrtfly })
-  check('an unrecognised referer on a provider with no allowlist entry passes', o_absent_ref.tier1 === false && o_absent_ref.tier2 === false, JSON.stringify(o_absent_ref))
+  check('an unrecognised referer does not bypass the absent-provenance gate', o_absent_ref.tier1 === true && o_absent_ref.tier2 === false, JSON.stringify(o_absent_ref))
 
   const o_cross = evaluate_origin({ sfs: 'cross-site', referer: 'https://shrtfly.com/abc', ...shrtfly })
   check('a normal cross-site provider redirect passes', o_cross.tier1 === false && o_cross.tier2 === false, JSON.stringify(o_cross))

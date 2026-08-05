@@ -53,7 +53,7 @@ export async function grant_payment(payment: payment_row): Promise<grant_result 
   // - would double-charge the credit. we only qualify the buyer's OWN referral: a completed PURCHASE is  - \\
   // - the sole qualifying action (free actions like keygen/obfuscate no longer pay out, killing          - \\
   // - alt-farming). best-effort so a referral hiccup never un-grants the plan.                           - \\
-  await try_qualify_referral(payment.account_id)
+  await try_qualify_referral(payment.account_id, payment.id)
 
   return { plan: next, expiry_date_unix: result.final_expiry_unix }
 
