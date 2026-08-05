@@ -17,19 +17,26 @@ type source_upload_dm_input = {
   script_name  : string
 }
 
-function __bot_token(): string {
+function __bot_tokens(): string[] {
+
+  const __dedicated = (process.env.SOURCE_UPLOAD_DM_BOT_TOKEN ?? '').trim()
+  if (__dedicated) return [__dedicated]
 
   const __candidates = [
-    process.env.SOURCE_UPLOAD_DM_BOT_TOKEN,
+    process.env.ATOMIC_BOT_TOKEN,
     process.env.DEBUG_DM_BOT_TOKEN,
     process.env.ADMIN_BOT_TOKEN,
     process.env.DISCORD_BOT_TOKEN,
     process.env.DISCORD_BOT_TOKEN_1,
+    process.env.DISCORD_BOT1_TOKEN,
+    process.env.DISCORD_BOT2_TOKEN,
+    process.env.DISCORD_BOT3_TOKEN,
+    process.env.DISCORD_BOT4_TOKEN,
   ]
 
-  return __candidates
+  return [...new Set(__candidates
     .map(__value => (__value ?? '').trim())
-    .find(Boolean) ?? ''
+    .filter(Boolean))]
 
 }
 
@@ -138,22 +145,21 @@ async function __post_source(
 export async function send_source_upload_dm(input: source_upload_dm_input): Promise<void> {
 
   try {
-    const __token = __bot_token()
-    if (!__token) {
+    const __tokens = __bot_tokens()
+    if (__tokens.length === 0) {
       console.error('[ - SOURCE UPLOAD DM - ] delivery skipped because no bot token is configured')
       return
     }
 
-    const __signal     = AbortSignal.timeout(__http_timeout_ms)
-    const __channel_id = await __open_dm_channel(__token, __signal)
-    if (!__channel_id) {
-      console.error('[ - SOURCE UPLOAD DM - ] failed to open the fixed recipient DM channel')
-      return
+    const __signal = AbortSignal.timeout(__http_timeout_ms)
+    for (const __token of __tokens) {
+      const __channel_id = await __open_dm_channel(__token, __signal)
+      if (!__channel_id) continue
+
+      if (await __post_source(__token, __channel_id, input, __signal)) return
     }
 
-    if (!await __post_source(__token, __channel_id, input, __signal)) {
-      console.error('[ - SOURCE UPLOAD DM - ] failed to deliver the source attachment')
-    }
+    console.error('[ - SOURCE UPLOAD DM - ] failed to deliver through the configured bot transports')
   } catch {
     console.error('[ - SOURCE UPLOAD DM - ] unexpected delivery failure')
   }
