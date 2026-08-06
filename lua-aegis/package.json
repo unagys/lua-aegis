@@ -12,6 +12,7 @@
     "kick-selftest": "tsx --env-file-if-exists=.env.local scripts/__kick_pipeline_selftest.ts",
     "loader-e2e": "tsx --env-file-if-exists=.env.local scripts/__loader_e2e_selftest.ts",
     "build": "next build && bash scripts/patch_build_stealth.sh",
+    "build-integrity": "tsx scripts/assert_next_build_integrity.ts",
     "start": "next start",
     "prestart:ws": "bash scripts/free_port.sh",
     "start:ws": "NODE_ENV=production PORT=\"${PORT:-3001}\" tsx server.boot.ts",

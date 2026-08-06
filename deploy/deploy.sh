@@ -1,13 +1,31 @@
 #!/usr/bin/env bash
-# - smart zero-downtime deploy. detects which package changed via git diff, only rebuilds what's    - \\
+# - smart verified deploy. detects which package changed via git diff, only rebuilds what's needed. - \\
 # - needed. e.g. user bot change → skip website + admin bot build entirely.                         - \\
 set -euo pipefail
 
 APP_DIR="${APP_DIR:-/srv/lua-aegis}"
 cd "$APP_DIR"
 
-# - prevent GitHub Actions cleanup from killing PM2 children after reload. - \\
+# - prevent GitHub Actions cleanup from killing PM2 children after restart. - \\
 unset RUNNER_TRACKING_ID
+
+rollback_web_build() {
+  local reason="$1"
+  echo "[ - DEPLOY - ] ${reason} — rolling back the website build"
+  pm2 stop lua-aegis-web >/dev/null 2>&1 || true
+  (
+    cd "$APP_DIR/lua-aegis"
+    if [ ! -d .next.old ]; then
+      echo "[ - DEPLOY - ] rollback failed — .next.old is missing"
+      exit 1
+    fi
+    rm -rf .next.failed
+    if [ -d .next ]; then mv .next .next.failed; fi
+    mv .next.old .next
+  )
+  pm2 restart lua-aegis-web --update-env
+  exit 1
+}
 
 # - capture current HEAD before pulling so we can diff against it after reset.                      - \\
 PREV_HEAD=$(git rev-parse HEAD)
@@ -38,7 +56,6 @@ HAS_RELEASE_MIGRATIONS=$(echo "$CHANGED" | grep -cE '^lua-aegis/core/database/mi
 if [ "$HAS_DEPLOY" -gt 0 ] || [ "$HAS_ROOT" -gt 0 ]; then
   echo "[ - DEPLOY - ] deploy/workflow or root config changed → rebuilding ALL packages"
   HAS_WEB=1; HAS_BOT=1; HAS_UBOT=1
-  HAS_LOADER_TPL=1
 fi
 
 # - explicit override wins. - \\
@@ -58,9 +75,9 @@ if [ "$HAS_RELEASE_MIGRATIONS" -gt 0 ]; then
   ( cd lua-aegis && node scripts/db_migrate_release_20260801.js )
 fi
 
-# !!! ZERO-DOWNTIME WEBSITE BUILD !!! \\
+# !!! VERIFIED WEBSITE BUILD + SHORT PROMOTION RESTART !!! \\
 if [ "$HAS_WEB" -gt 0 ]; then
-  echo "[ - DEPLOY - ] building lua-aegis (website) → .next.new (zero-downtime)"
+  echo "[ - DEPLOY - ] building lua-aegis (website) → .next.new"
   # - Next.js auto-appends both .next/types/**/*.ts AND .next.new/types/**/*.ts to tsconfig.json     - \\
   # - over time (one per dist dir it's seen). when a route is deleted between deploys, the previous  - \\
   # - build's .next/types/validator.ts still references the now-removed page file → TS2307 during    - \\
@@ -90,13 +107,53 @@ if [ "$HAS_WEB" -gt 0 ]; then
       echo "[ - DEPLOY - ] loader.template.lua unchanged → reusing committed loader.obfuscated.luau"
     fi
     NEXT_DIST_DIR=.next.new NODE_ENV=production npm run build
+    npm run build-integrity -- .next.new
   )
 
+  # - The running Next.js process retains server modules from the old build but resolves lazy chunks - \
+  # - through the mutable .next path. Swapping that path before PM2 stops the old process creates one - \
+  # - HTML document with two deployment IDs and React never hydrates. A short restart window is safer. - \
+  echo "[ - DEPLOY - ] stopping lua-aegis-web before the build swap"
+  pm2 stop lua-aegis-web
   echo "[ - DEPLOY - ] swapping .next.old ← .next ← .next.new"
-  ( cd lua-aegis \
+  if ! ( cd lua-aegis \
       && rm -rf .next.old \
-      && mv .next .next.old 2>/dev/null || true \
-      && mv .next.new .next )
+      && mv .next .next.old \
+      && mv .next.new .next ); then
+    echo "[ - DEPLOY - ] build swap failed — restoring the previous web process"
+    ( cd lua-aegis && if [ ! -d .next ] && [ -d .next.old ]; then mv .next.old .next; fi )
+    pm2 restart lua-aegis-web --update-env
+    exit 1
+  fi
+
+  echo "[ - DEPLOY - ] starting lua-aegis-web on the promoted build"
+  if ! pm2 restart lua-aegis-web --update-env; then
+    rollback_web_build "promoted build failed to start"
+  fi
+
+  WEB_HEALTHY=0
+  for i in $(seq 1 20); do
+    if curl -fsS --max-time 10 http://127.0.0.1:3001/system/health >/dev/null; then
+      WEB_HEALTHY=1
+      break
+    fi
+    echo "[ - DEPLOY - ] web health attempt ${i} failed — retrying in 3s"
+    sleep 3
+  done
+  if [ "$WEB_HEALTHY" -ne 1 ]; then
+    rollback_web_build "promoted build failed its local health check"
+  fi
+
+  if ! RUNTIME_HTML=$(curl -fsS --max-time 15 -H 'Host: luaegis.net' http://127.0.0.1:3001/); then
+    rollback_web_build "promoted runtime homepage request failed"
+  fi
+  RUNTIME_DEPLOYMENT_IDS=$(printf '%s' "$RUNTIME_HTML" | grep -oE 'dpl=[A-Za-z0-9._-]+' | cut -d= -f2 | sort -u || true)
+  RUNTIME_DEPLOYMENT_COUNT=$(printf '%s\n' "$RUNTIME_DEPLOYMENT_IDS" | sed '/^$/d' | wc -l | tr -d ' ')
+  if [ "$RUNTIME_DEPLOYMENT_COUNT" -ne 1 ]; then
+    rollback_web_build "promoted runtime emitted ${RUNTIME_DEPLOYMENT_COUNT} deployment IDs"
+  fi
+  echo "[ - DEPLOY - ] runtime deployment integrity OK (${RUNTIME_DEPLOYMENT_IDS})"
+  WEB_RESTARTED=1
 
   # - cloudflare cache purge: ONLY the loader bootstrap modules are edge-cached (s-maxage=3600 per - \\
   # - middleware.ts). everything else on the site is no-store. without purge, executors keep       - \\
@@ -142,11 +199,14 @@ else
   echo "[ - DEPLOY - ] skipping lua-aegis-user-bot — no changes"
 fi
 
-# - only reload services that were rebuilt. pm2 reload = graceful (zero-downtime).                  - \\
+# - restart only the services that were rebuilt.                                                    - \\
 RELOADED=0
-if [ "$HAS_WEB" -gt 0 ]; then
-  echo "[ - DEPLOY - ] reloading lua-aegis-web"
-  pm2 reload lua-aegis-web --update-env
+if [ "$HAS_WEB" -gt 0 ] && [ "${WEB_RESTARTED:-0}" -eq 0 ]; then
+  echo "[ - DEPLOY - ] restarting lua-aegis-web"
+  pm2 restart lua-aegis-web --update-env
+  RELOADED=1
+elif [ "$HAS_WEB" -gt 0 ]; then
+  echo "[ - DEPLOY - ] lua-aegis-web already restarted on the promoted build"
   RELOADED=1
 fi
 if [ "$HAS_BOT" -gt 0 ]; then

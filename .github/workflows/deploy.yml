@@ -5,8 +5,8 @@ name: deploy
 # - drop. the old appleboy/ssh-action approach failed permanently with "dial tcp ***:22: i/o timeout"  - \\
 # - because GitHub-hosted runner egress IPs are blocked at the VPS (port 22 only accepts the owner IP). - \\
 # - retrying from different GH runner IPs never helped — every one is blocked. this removes the inbound  - \\
-# - dependency entirely. the job just runs the on-box deploy script, which does its own                  - \\
-# - git reset --hard origin/main + selective build + pm2 reload in /srv/lua-aegis.                        - \\
+# - dependency entirely. the job just runs the on-box deploy script, which performs a verified build,   - \\
+# - guarded promotion, and process restart in /srv/lua-aegis.                                            - \\
 # -                                                                                                        - \\
 # - one-time VPS setup (over the owner's own working SSH): see deploy/SELF_HOSTED_RUNNER.md               - \\
 on:
@@ -84,7 +84,7 @@ jobs:
           upsert CLOUDFLARE_API_TOKEN "$CF_TOKEN"
           upsert CLOUDFLARE_ZONE_ID "$CF_ZONE"
           upsert DAILY_REPORT_WEBHOOK_URL "$CF_HOOK"
-      - name: Deploy on VPS (git pull + selective build + pm2 reload)
+      - name: Deploy on VPS (git pull + verified build promotion)
         run: |
           unset RUNNER_TRACKING_ID
           bash /srv/lua-aegis/deploy/deploy.sh
@@ -96,7 +96,7 @@ jobs:
           node scripts/db_migrate_billing.js
       - name: Verify local web health
         run: |
-          # - pm2 reload restarts tsx server.boot.ts; it needs a few seconds to boot. a single  - \\
+          # - pm2 restart boots tsx server.boot.ts; it needs a few seconds to start. a single   - \\
           # - curl races that restart and false-fails, so poll for up to ~60s before giving up. - \\
           for i in $(seq 1 20); do
             if curl -fsS --max-time 10 http://127.0.0.1:3001/system/health; then
