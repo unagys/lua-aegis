@@ -11,6 +11,7 @@ unset RUNNER_TRACKING_ID
 
 rollback_web_build() {
   local reason="$1"
+  local rollback_deployment_id=''
   echo "[ - DEPLOY - ] ${reason} — rolling back the website build"
   pm2 stop lua-aegis-web >/dev/null 2>&1 || true
   (
@@ -23,6 +24,12 @@ rollback_web_build() {
     if [ -d .next ]; then mv .next .next.failed; fi
     mv .next.old .next
   )
+  if rollback_deployment_id=$(cd "$APP_DIR/lua-aegis" && ./node_modules/.bin/tsx scripts/assert_next_build_integrity.ts .next --deployment-id-only); then
+    export NEXT_DEPLOYMENT_ID="$rollback_deployment_id"
+    echo "[ - DEPLOY - ] rollback runtime deployment pinned to ${rollback_deployment_id}"
+  else
+    echo "[ - DEPLOY - ] rollback deployment ID could not be derived — preserving the previous PM2 environment"
+  fi
   pm2 restart lua-aegis-web --update-env
   exit 1
 }
@@ -143,6 +150,8 @@ if [ "$HAS_WEB" -gt 0 ]; then
   fi
 
   echo "[ - DEPLOY - ] starting lua-aegis-web on the promoted build"
+  EXPECTED_DEPLOYMENT_ID=$(cat lua-aegis/.next/DEPLOYMENT_ID)
+  export NEXT_DEPLOYMENT_ID="$EXPECTED_DEPLOYMENT_ID"
   if ! pm2 restart lua-aegis-web --update-env; then
     rollback_web_build "promoted build failed to start"
   fi
@@ -163,7 +172,6 @@ if [ "$HAS_WEB" -gt 0 ]; then
   if ! RUNTIME_HTML=$(curl -fsS --max-time 15 -H 'Host: luaegis.net' http://127.0.0.1:3001/); then
     rollback_web_build "promoted runtime homepage request failed"
   fi
-  EXPECTED_DEPLOYMENT_ID=$(cat lua-aegis/.next/DEPLOYMENT_ID)
   RUNTIME_DEPLOYMENT_IDS=$(printf '%s' "$RUNTIME_HTML" | grep -oE 'dpl=[A-Za-z0-9._-]+' | cut -d= -f2 | sort -u || true)
   RUNTIME_HAS_EXPECTED=0
   RUNTIME_UNEXPECTED_IDS=''

@@ -87,6 +87,17 @@ test('runtime deploy guard accepts streamed prefixes but rejects another build I
   assert.match(__deploy, /RUNTIME_HAS_EXPECTED/)
 })
 
+test('PM2 receives the verified deployment ID for promotion and rollback', () => {
+  const __deploy       = readFileSync(path.resolve(process.cwd(), '..', 'deploy', 'deploy.sh'), 'utf8')
+  const __promote_pin  = __deploy.indexOf('export NEXT_DEPLOYMENT_ID="$EXPECTED_DEPLOYMENT_ID"')
+  const __promote_pm2  = __deploy.indexOf('pm2 restart lua-aegis-web --update-env', __promote_pin)
+  const __rollback_pin = __deploy.indexOf('export NEXT_DEPLOYMENT_ID="$rollback_deployment_id"')
+  const __rollback_pm2 = __deploy.indexOf('pm2 restart lua-aegis-web --update-env', __rollback_pin)
+
+  assert.ok(__promote_pin >= 0 && __promote_pin < __promote_pm2)
+  assert.ok(__rollback_pin >= 0 && __rollback_pin < __rollback_pm2)
+})
+
 test('normal deploys never rebuild the loader without an explicit override', () => {
   const __deploy = readFileSync(path.resolve(process.cwd(), '..', 'deploy', 'deploy.sh'), 'utf8')
 
