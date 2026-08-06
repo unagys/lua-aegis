@@ -46,11 +46,16 @@ HAS_UBOT=$(echo "$CHANGED" | grep -c '^lua-aegis-user-bot/' || true)
 HAS_DEPLOY=$(echo "$CHANGED" | grep -cE '^(deploy/|\.github/workflows/deploy\.yml$)' || true)
 HAS_ROOT=$(echo "$CHANGED" | grep -cE '^(package\.json|\.env|ecosystem\.config)' || true)
 
-# - granular loader-rebuild gate. luraph round-trip is slow + costs API quota — skip it when the   - \\
-# - source template hasn't moved. committed loader.obfuscated.luau is reused on skip.               - \\
-# - FORCE_LOADER_REBUILD=1 (env) bypasses the check, e.g. after rotating BOOTSTRAP_SECRET / APP_URL. - \\
-HAS_LOADER_TPL=$(echo "$CHANGED" | grep -c '^lua-aegis/core/loader/loader\.template\.lua$' || true)
+# - Luraph rebuilds are explicit-only because they affect every loader customer and use paid quota. - \\
+# - A normal deploy always reuses the reviewed committed artifact, even when the readable template   - \\
+# - changed in a broad release. FORCE_LOADER_REBUILD=1 is reserved for a separately approved run.    - \\
+LOADER_TEMPLATE_CHANGED=$(echo "$CHANGED" | grep -c '^lua-aegis/core/loader/loader\.template\.lua$' || true)
+HAS_LOADER_TPL=0
 HAS_RELEASE_MIGRATIONS=$(echo "$CHANGED" | grep -cE '^lua-aegis/core/database/migrations/(130_store_banner|131_invite_reversal|132_loader_debug_perf_split)\.sql$' || true)
+
+if [ "$LOADER_TEMPLATE_CHANGED" -gt 0 ]; then
+  echo "[ - DEPLOY - ] loader.template.lua changed → automatic Luraph rebuild remains disabled"
+fi
 
 # - deploy/workflow or root config changed → rebuild all to be safe.                               - \\
 if [ "$HAS_DEPLOY" -gt 0 ] || [ "$HAS_ROOT" -gt 0 ]; then

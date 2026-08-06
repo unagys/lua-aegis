@@ -77,3 +77,11 @@ test('deploy stops the old web process before swapping the build tree', () => {
   assert.ok(__stop < __swap, 'old workers must stop before the build tree changes')
   assert.ok(__swap < __restart, 'the promoted build must exist before the web process restarts')
 })
+
+test('normal deploys never rebuild the loader without an explicit override', () => {
+  const __deploy = readFileSync(path.resolve(process.cwd(), '..', 'deploy', 'deploy.sh'), 'utf8')
+
+  assert.match(__deploy, /HAS_LOADER_TPL=0/)
+  assert.match(__deploy, /if \[ "\$\{FORCE_LOADER_REBUILD:-0\}" = "1" \]; then/)
+  assert.doesNotMatch(__deploy, /HAS_LOADER_TPL=\$\(echo "\$CHANGED"/)
+})
