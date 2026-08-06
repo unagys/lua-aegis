@@ -94,3 +94,12 @@ test('normal deploys never rebuild the loader without an explicit override', () 
   assert.match(__deploy, /if \[ "\$\{FORCE_LOADER_REBUILD:-0\}" = "1" \]; then/)
   assert.doesNotMatch(__deploy, /HAS_LOADER_TPL=\$\(echo "\$CHANGED"/)
 })
+
+test('manual workflow dispatch explicitly rebuilds the website', () => {
+  const __root     = path.resolve(process.cwd(), '..')
+  const __deploy   = readFileSync(path.join(__root, 'deploy', 'deploy.sh'), 'utf8')
+  const __workflow = readFileSync(path.join(__root, '.github', 'workflows', 'deploy.yml'), 'utf8')
+
+  assert.match(__deploy, /if \[ "\$\{FORCE_WEB_REBUILD:-0\}" = "1" \]; then/)
+  assert.match(__workflow, /FORCE_WEB_REBUILD: \$\{\{ github\.event_name == 'workflow_dispatch' && '1' \|\| '0' \}\}/)
+})

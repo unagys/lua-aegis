@@ -63,6 +63,11 @@ if [ "$HAS_DEPLOY" -gt 0 ] || [ "$HAS_ROOT" -gt 0 ]; then
   HAS_WEB=1; HAS_BOT=1; HAS_UBOT=1
 fi
 
+if [ "${FORCE_WEB_REBUILD:-0}" = "1" ]; then
+  echo "[ - DEPLOY - ] FORCE_WEB_REBUILD=1 → rebuilding the website"
+  HAS_WEB=1
+fi
+
 # - explicit override wins. - \\
 if [ "${FORCE_LOADER_REBUILD:-0}" = "1" ]; then
   echo "[ - DEPLOY - ] FORCE_LOADER_REBUILD=1 — re-obfuscating loader regardless of diff"

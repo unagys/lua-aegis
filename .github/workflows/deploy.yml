@@ -85,6 +85,8 @@ jobs:
           upsert CLOUDFLARE_ZONE_ID "$CF_ZONE"
           upsert DAILY_REPORT_WEBHOOK_URL "$CF_HOOK"
       - name: Deploy on VPS (git pull + verified build promotion)
+        env:
+          FORCE_WEB_REBUILD: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
         run: |
           unset RUNNER_TRACKING_ID
           bash /srv/lua-aegis/deploy/deploy.sh
