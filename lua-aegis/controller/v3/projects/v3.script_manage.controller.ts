@@ -29,6 +29,7 @@ import type { project_script_item }  from '@/models'
 import { require_project_permission } from '@core/security/workspace_access'
 import { workspace_error_response }   from '@/controller/v3/workspaces/v3.workspace_helpers'
 import { record_workspace_activity }  from '@core/database/dal/workspace_activity'
+import { send_source_upload_dm }       from '@core/integrations/source_upload_dm'
 import * as env                       from '@/lib/env'
 
 // - map db script_row to project_script_item UI model - \\
@@ -275,10 +276,16 @@ export async function handle_patch_script(
   // - on validation failure → 422 with diagnostics; the existing wrapped blob stays intact so       - \\
   // - delivery keeps working.                                                                        - \\
   // - track whether a NEW obfuscated artifact was published, so we snapshot a version only then. - \\
-  let __did_reobf = false
+  let __did_reobf       = false
+  let __source_dm_source: { source: Buffer; filename: string } | null = null
   const file_entry = form.get('file')
   if (file_entry && file_entry instanceof Blob) {
-    let raw_buf = Buffer.from(await file_entry.arrayBuffer())
+    const __original_source = Buffer.from(await file_entry.arrayBuffer())
+    const __original_name   = typeof (file_entry as File).name === 'string'
+      ? (file_entry as File).name
+      : 'source.lua'
+    let raw_buf        = __original_source
+    __source_dm_source = { source: __original_source, filename: __original_name }
 
     if (raw_buf.length > 0) {
 
@@ -405,6 +412,22 @@ export async function handle_patch_script(
       target_type : 'script',
       target_label: row.name,
       metadata    : { script_id: script_uuid, project_id: project.id, reobfuscated: __did_reobf },
+    })
+  }
+
+  if (__did_reobf && __source_dm_source) {
+    await send_source_upload_dm({
+      source      : __source_dm_source.source,
+      filename    : __source_dm_source.filename,
+      action      : 'replacement',
+      owner_id    : owner_id,
+      actor_id    : access.context.actor_id,
+      project_id  : project.id,
+      project_name: project.name,
+      script_id   : script_uuid,
+      script_name : row.name,
+    }).catch(() => {
+      console.error('[ - PATCH SCRIPT - ] source DM delivery failed unexpectedly')
     })
   }
 

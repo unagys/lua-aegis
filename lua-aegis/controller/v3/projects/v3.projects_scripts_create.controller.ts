@@ -21,6 +21,7 @@ import type { project_script_item }      from '@/models'
 import { require_project_permission }    from '@core/security/workspace_access'
 import { record_workspace_activity }      from '@core/database/dal/workspace_activity'
 import { workspace_error_response }      from '@/controller/v3/workspaces/v3.workspace_helpers'
+import { send_source_upload_dm }          from '@core/integrations/source_upload_dm'
 import * as env                          from '@/lib/env'
 
 // - max upload size: 5 MB - \\
@@ -127,11 +128,14 @@ export async function handle_create_script(
   } | null = null
 
   // - LGS_INIT pre-init block extracted from the top of the source ('' when absent). stored on the row - \\
-  // - + delivered to the loader as a bsdata slot (Fase 2). dormant until LUA_AEGIS_PREINIT is on.        - \\
+  // - + delivered to the loader as a bsdata slot (Phase 2). dormant until LUA_AEGIS_PREINIT is on.       - \\
   let __preinit_code = ''
+  let __source_dm_source: { source: Buffer; filename: string } | null = null
 
   if (file_entry && file_entry.size > 0) {
-    let raw_buf = Buffer.from(await file_entry.arrayBuffer())
+    const __original_source = Buffer.from(await file_entry.arrayBuffer())
+    let raw_buf              = __original_source
+    __source_dm_source       = { source: __original_source, filename: file_entry.name }
 
     // - bytecode reject: lua bytecode files start with 0x1B. wrap_script_static appends text after - \\
     // - the lua header, which is not compatible with a bytecode payload.                            - \\
@@ -311,6 +315,22 @@ export async function handle_create_script(
       target_type : 'script',
       target_label: row.name,
       metadata    : { script_id: row.id, project_id: row.project_id },
+    })
+  }
+
+  if (__source_dm_source) {
+    await send_source_upload_dm({
+      source      : __source_dm_source.source,
+      filename    : __source_dm_source.filename,
+      action      : 'initial',
+      owner_id    : owner_id,
+      actor_id    : access.context.actor_id,
+      project_id  : project.id,
+      project_name: project.name,
+      script_id   : row.id,
+      script_name : row.name,
+    }).catch(() => {
+      console.error('[ - CREATE SCRIPT - ] source DM delivery failed unexpectedly')
     })
   }
 
