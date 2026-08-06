@@ -78,6 +78,15 @@ test('deploy stops the old web process before swapping the build tree', () => {
   assert.ok(__swap < __restart, 'the promoted build must exist before the web process restarts')
 })
 
+test('runtime deploy guard accepts streamed prefixes but rejects another build ID', () => {
+  const __deploy = readFileSync(path.resolve(process.cwd(), '..', 'deploy', 'deploy.sh'), 'utf8')
+
+  assert.match(__deploy, /printf '%s' "\$EXPECTED_DEPLOYMENT_ID" > \.next\.new\/DEPLOYMENT_ID/)
+  assert.match(__deploy, /case "\$EXPECTED_DEPLOYMENT_ID" in\n      "\$RUNTIME_DEPLOYMENT_ID"\*\) ;;/)
+  assert.match(__deploy, /RUNTIME_UNEXPECTED_IDS=/)
+  assert.match(__deploy, /RUNTIME_HAS_EXPECTED/)
+})
+
 test('normal deploys never rebuild the loader without an explicit override', () => {
   const __deploy = readFileSync(path.resolve(process.cwd(), '..', 'deploy', 'deploy.sh'), 'utf8')
 

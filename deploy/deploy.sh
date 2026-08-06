@@ -113,6 +113,12 @@ if [ "$HAS_WEB" -gt 0 ]; then
     fi
     NEXT_DIST_DIR=.next.new NODE_ENV=production npm run build
     npm run build-integrity -- .next.new
+    EXPECTED_DEPLOYMENT_ID=$(./node_modules/.bin/tsx scripts/assert_next_build_integrity.ts .next.new --deployment-id-only)
+    if [ -z "$EXPECTED_DEPLOYMENT_ID" ]; then
+      echo "[ - DEPLOY - ] candidate deployment ID is empty"
+      exit 1
+    fi
+    printf '%s' "$EXPECTED_DEPLOYMENT_ID" > .next.new/DEPLOYMENT_ID
   )
 
   # - The running Next.js process retains server modules from the old build but resolves lazy chunks - \
@@ -152,12 +158,25 @@ if [ "$HAS_WEB" -gt 0 ]; then
   if ! RUNTIME_HTML=$(curl -fsS --max-time 15 -H 'Host: luaegis.net' http://127.0.0.1:3001/); then
     rollback_web_build "promoted runtime homepage request failed"
   fi
+  EXPECTED_DEPLOYMENT_ID=$(cat lua-aegis/.next/DEPLOYMENT_ID)
   RUNTIME_DEPLOYMENT_IDS=$(printf '%s' "$RUNTIME_HTML" | grep -oE 'dpl=[A-Za-z0-9._-]+' | cut -d= -f2 | sort -u || true)
-  RUNTIME_DEPLOYMENT_COUNT=$(printf '%s\n' "$RUNTIME_DEPLOYMENT_IDS" | sed '/^$/d' | wc -l | tr -d ' ')
-  if [ "$RUNTIME_DEPLOYMENT_COUNT" -ne 1 ]; then
-    rollback_web_build "promoted runtime emitted ${RUNTIME_DEPLOYMENT_COUNT} deployment IDs"
+  RUNTIME_HAS_EXPECTED=0
+  RUNTIME_UNEXPECTED_IDS=''
+  while IFS= read -r RUNTIME_DEPLOYMENT_ID; do
+    if [ -z "$RUNTIME_DEPLOYMENT_ID" ]; then continue; fi
+    if [ "$RUNTIME_DEPLOYMENT_ID" = "$EXPECTED_DEPLOYMENT_ID" ]; then
+      RUNTIME_HAS_EXPECTED=1
+      continue
+    fi
+    case "$EXPECTED_DEPLOYMENT_ID" in
+      "$RUNTIME_DEPLOYMENT_ID"*) ;;
+      *) RUNTIME_UNEXPECTED_IDS="${RUNTIME_UNEXPECTED_IDS}${RUNTIME_UNEXPECTED_IDS:+, }${RUNTIME_DEPLOYMENT_ID}" ;;
+    esac
+  done <<< "$RUNTIME_DEPLOYMENT_IDS"
+  if [ "$RUNTIME_HAS_EXPECTED" -ne 1 ] || [ -n "$RUNTIME_UNEXPECTED_IDS" ]; then
+    rollback_web_build "promoted runtime expected ${EXPECTED_DEPLOYMENT_ID}, unexpected IDs: ${RUNTIME_UNEXPECTED_IDS:-none}"
   fi
-  echo "[ - DEPLOY - ] runtime deployment integrity OK (${RUNTIME_DEPLOYMENT_IDS})"
+  echo "[ - DEPLOY - ] runtime deployment integrity OK (${EXPECTED_DEPLOYMENT_ID})"
   WEB_RESTARTED=1
 
   # - cloudflare cache purge: ONLY the loader bootstrap modules are edge-cached (s-maxage=3600 per - \\

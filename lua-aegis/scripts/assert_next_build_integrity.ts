@@ -87,5 +87,9 @@ export function verify_next_build_integrity(build_root: string): next_build_inte
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const __result = verify_next_build_integrity(process.argv[2] ?? '.next.new')
-  console.log(`[ - NEXT BUILD INTEGRITY - ] deployment=${__result.deployment_id} rendered=${__result.rendered_files} static=${__result.static_assets}`)
+  if (process.argv.includes('--deployment-id-only')) {
+    process.stdout.write(__result.deployment_id)
+  } else {
+    console.log(`[ - NEXT BUILD INTEGRITY - ] deployment=${__result.deployment_id} rendered=${__result.rendered_files} static=${__result.static_assets}`)
+  }
 }
