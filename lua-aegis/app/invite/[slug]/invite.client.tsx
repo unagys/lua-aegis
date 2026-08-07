@@ -10,6 +10,8 @@ import { UsersGroupRounded, Copy, CheckCircle,
          Wallet, Ranking }                  from '@solar-icons/react'
 import { AuthShell, AuthHeading, AuthPill,
          AuthSoftLink }                     from '@/app/(auth)/_auth_shell'
+import { invite_currency_format_minor,
+         invite_default_cash_currency }     from '@/lib/invite/currency'
 
 interface invite_public_config {
   slug         : string
@@ -23,6 +25,7 @@ interface invite_public_config {
   milestones   : { count: number; bonus: number }[]
   rules_text   : string | null
   reward_currency     ?: 'points' | 'cash'
+  cash_currency_code  ?: string
   rate_per_invite     ?: number
   redeem_reward_type  ?: 'whitelist_days' | 'free_key' | 'discord_role'
   points_per_unit     ?: number
@@ -36,7 +39,7 @@ interface invite_me {
   authed  : boolean
   visitor?: { discord_id: string; username: string; avatar: string | null }
   progress?: { qualified: number; pending: number; reward_earned: number; reward_unit: string; cap: number }
-  wallet  ?: { balance: number; lifetime_earned: number; currency: string; matured: number } | null
+  wallet  ?: { balance: number; lifetime_earned: number; currency: string; currency_code?: string | null; matured: number } | null
   invite  ?: { code: string; url: string } | null
 }
 
@@ -53,14 +56,15 @@ interface invite_leaderboard_entry {
  * @description human phrase for a reward unit + amount.
  * @param {invite_public_config['reward_type']} type
  * @param {number} amount
+ * @param {string} cash_currency_code
  * @returns {string}
  */
-function reward_phrase(type: invite_public_config['reward_type'], amount: number): string {
+function reward_phrase(type: invite_public_config['reward_type'], amount: number, cash_currency_code: string): string {
 
   if (type === 'whitelist_days') return `+${amount} whitelist day${amount === 1 ? '' : 's'}`
   if (type === 'discord_role')   return 'a reward role'
   if (type === 'points')         return `+${amount} point${amount === 1 ? '' : 's'}`
-  if (type === 'cash')           return `+${amount} in credit`
+  if (type === 'cash')           return `+${invite_currency_format_minor(amount, cash_currency_code)} in credit`
   return 'a free key'
 
 }
@@ -212,6 +216,11 @@ export default function InviteClient({ slug, slug_token, config, not_found }: {
   const is_econ = config.reward_type === 'points' || config.reward_type === 'cash'
   const per_invite = is_econ ? (config.rate_per_invite ?? config.reward_amount) : config.reward_amount
   const wallet  = me?.wallet ?? null
+  const cash_currency_code = wallet?.currency_code && /^[A-Z]{3}$/.test(wallet.currency_code)
+    ? wallet.currency_code
+    : config.cash_currency_code && /^[A-Z]{3}$/.test(config.cash_currency_code)
+      ? config.cash_currency_code
+      : invite_default_cash_currency
   const cap_txt = config.per_inviter_cap > 0 ? `up to ${config.per_inviter_cap} ${config.reward_type === 'whitelist_days' ? 'days' : 'invites'}` : 'no cap'
 
   return (
@@ -219,7 +228,7 @@ export default function InviteClient({ slug, slug_token, config, not_found }: {
 
       <AuthHeading
         title={config.project_name ? `Invite friends to ${config.project_name}` : 'Invite friends, earn rewards'}
-        subtitle={`Earn ${reward_phrase(config.reward_type, per_invite)} for every friend you bring in — ${qualify_phrase(config.qualify_mode)}.`}
+        subtitle={`Earn ${reward_phrase(config.reward_type, per_invite, cash_currency_code)} for every friend you bring in — ${qualify_phrase(config.qualify_mode)}.`}
       />
 
       {/* - reward + requirement chips - */}
@@ -227,7 +236,7 @@ export default function InviteClient({ slug, slug_token, config, not_found }: {
         <div className="flex items-start gap-2.5 rounded-2xl bg-black/[0.04] rdark:bg-white/[0.06] px-3.5 py-3">
           <Gift size={18} weight="Linear" className="mt-0.5 shrink-0 text-[#1b1b1b] rdark:text-white/80" />
           <div className="text-[13px] leading-relaxed text-[#3a3a3a] rdark:text-white/70">
-            <span className="font-medium text-[#1b1b1b] rdark:text-white">{reward_phrase(config.reward_type, per_invite)}</span> per qualified invite — {cap_txt}.
+            <span className="font-medium text-[#1b1b1b] rdark:text-white">{reward_phrase(config.reward_type, per_invite, cash_currency_code)}</span> per qualified invite — {cap_txt}.
           </div>
         </div>
         <div className="flex items-start gap-2.5 rounded-2xl bg-black/[0.04] rdark:bg-white/[0.06] px-3.5 py-3">
@@ -303,7 +312,11 @@ export default function InviteClient({ slug, slug_token, config, not_found }: {
                   <div className="text-[11px] text-[#9a9a9a] rdark:text-white/40">Pending</div>
                 </div>
                 <div>
-                  <div className="text-[20px] font-medium text-[#1b1b1b] rdark:text-white">{me.progress.reward_earned}</div>
+                  <div className="text-[20px] font-medium text-[#1b1b1b] rdark:text-white">
+                    {config.reward_type === 'cash'
+                      ? invite_currency_format_minor(me.progress.reward_earned, cash_currency_code)
+                      : me.progress.reward_earned}
+                  </div>
                   <div className="text-[11px] text-[#9a9a9a] rdark:text-white/40">{config.reward_type === 'whitelist_days' ? 'Days earned' : 'Earned'}</div>
                 </div>
               </div>
@@ -318,15 +331,21 @@ export default function InviteClient({ slug, slug_token, config, not_found }: {
               </p>
               <div className="grid grid-cols-3 gap-2 text-center">
                 <div>
-                  <div className="text-[20px] font-medium text-[#1b1b1b] rdark:text-white">{wallet.balance}</div>
+                  <div className="text-[20px] font-medium text-[#1b1b1b] rdark:text-white">
+                    {config.reward_type === 'cash' ? invite_currency_format_minor(wallet.balance, cash_currency_code) : wallet.balance}
+                  </div>
                   <div className="text-[11px] text-[#9a9a9a] rdark:text-white/40">Balance</div>
                 </div>
                 <div>
-                  <div className="text-[20px] font-medium text-[#1b1b1b] rdark:text-white">{wallet.lifetime_earned}</div>
+                  <div className="text-[20px] font-medium text-[#1b1b1b] rdark:text-white">
+                    {config.reward_type === 'cash' ? invite_currency_format_minor(wallet.lifetime_earned, cash_currency_code) : wallet.lifetime_earned}
+                  </div>
                   <div className="text-[11px] text-[#9a9a9a] rdark:text-white/40">Lifetime</div>
                 </div>
                 <div>
-                  <div className="text-[20px] font-medium text-[#1b1b1b] rdark:text-white">{config.reward_type === 'cash' ? wallet.matured : wallet.balance}</div>
+                  <div className="text-[20px] font-medium text-[#1b1b1b] rdark:text-white">
+                    {config.reward_type === 'cash' ? invite_currency_format_minor(wallet.matured, cash_currency_code) : wallet.balance}
+                  </div>
                   <div className="text-[11px] text-[#9a9a9a] rdark:text-white/40">{config.reward_type === 'cash' ? 'Matured' : 'Spendable'}</div>
                 </div>
               </div>
@@ -344,7 +363,7 @@ export default function InviteClient({ slug, slug_token, config, not_found }: {
                   />
                 ) : config.payout_enabled ? (
                   <AuthPill
-                    label={`Request payout${(config.min_payout_threshold ?? 0) > 0 ? ` (min ${config.min_payout_threshold})` : ''}`}
+                    label={`Request payout${(config.min_payout_threshold ?? 0) > 0 ? ` (min ${invite_currency_format_minor(config.min_payout_threshold ?? 0, cash_currency_code)})` : ''}`}
                     loading={act_busy}
                     onClick={() => request_payout(Math.max(wallet.matured, config.min_payout_threshold ?? 0))}
                   />

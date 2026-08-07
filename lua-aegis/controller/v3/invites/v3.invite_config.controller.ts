@@ -9,7 +9,10 @@ import { require_account_scope_permission } from '@core/security/workspace_acces
 import { workspace_error_response }   from '@/controller/v3/workspaces/v3.workspace_helpers'
 import { invite_config_get,
          invite_config_upsert }       from '@core/database/dal/invite_configs'
+import { bot_guild_panel_target_for_project,
+         type bot_guild_panel_target } from '@core/database/dal/bot_guild_panels'
 import { invite_leaderboard,
+         invite_cash_distribution_exists,
          invite_ledger_recent,
          invite_payout_by_id,
          invite_payout_settle,
@@ -25,6 +28,8 @@ import { invite_build_slug,
          __invite_default_rate_per_invite,
          __invite_default_points_per_unit,
          __invite_default_maturation_days } from '@/lib/invite/config'
+import { invite_currency_codes,
+         invite_default_cash_currency }     from '@/lib/invite/currency'
 import type { invite_reward_config_row } from '@/models/db'
 
 // - dashboard-facing invite-rewards config (per project). GET returns the current config (or a disabled  - \\
@@ -48,13 +53,14 @@ const __config_schema = z.object({
   invitee_bonus_amount        : z.number().int().min(0).max(3650).optional(),
   reward_role_id              : z.string().regex(/^\d{17,20}$/).nullable().optional(),
   rules_text                  : z.string().max(4000).nullable().optional(),
-  invite_channel_id           : z.string().regex(/^\d{17,20}$/).nullable().optional(),
   // - economy knobs (migration 126). amounts are integers in the reward_currency unit (points, or cash  - \\
   // - minor units e.g. cents). budget_cap is owner-funded; budget_spent is server-managed, never set.   - \\
   rate_per_invite             : z.number().int().min(0).max(1000000).optional(),
   redeem_reward_type          : z.enum(['whitelist_days', 'free_key', 'discord_role']).optional(),
   points_per_unit             : z.number().int().min(1).max(1000000).optional(),
   budget_cap                  : z.number().int().min(0).max(1000000000).optional(),
+  cash_currency_code          : z.string().trim().transform(value => value.toUpperCase())
+    .refine(value => invite_currency_codes().includes(value), 'Unsupported cash currency').optional(),
   payout_enabled              : z.boolean().optional(),
   min_payout_threshold        : z.number().int().min(0).max(1000000000).optional(),
   maturation_days             : z.number().int().min(0).max(365).optional(),
@@ -76,9 +82,15 @@ const __payout_settle_schema = z.object({
  * @description shape the dashboard renders: the stored row plus the derived public page URL. a project
  *   with no row yet reports a disabled default so the form has sane starting values.
  * @param {invite_reward_config_row | null} row
+ * @param {bot_guild_panel_target | null} panel_target
+ * @param {boolean} cash_currency_locked
  * @returns {object}
  */
-function __present(row: invite_reward_config_row | null) {
+function __present(row: invite_reward_config_row | null, panel_target: bot_guild_panel_target | null, cash_currency_locked: boolean) {
+
+  const target_status = panel_target
+    ? { ready: true, guild_id: panel_target.guild_id, channel_id: panel_target.channel_id }
+    : { ready: false, guild_id: null, channel_id: null }
 
   if (!row) {
     return {
@@ -101,12 +113,15 @@ function __present(row: invite_reward_config_row | null) {
       points_per_unit             : __invite_default_points_per_unit,
       budget_cap                  : 0,
       budget_spent                : 0,
+      cash_currency_code          : invite_default_cash_currency,
+      cash_currency_locked        : false,
       payout_enabled              : false,
       min_payout_threshold        : 0,
       maturation_days             : __invite_default_maturation_days,
       max_per_ip_prefix           : 3,
       max_qualify_per_hour        : 10,
       page_url                    : null,
+      panel_target                : target_status,
     }
   }
 
@@ -130,12 +145,15 @@ function __present(row: invite_reward_config_row | null) {
     points_per_unit             : row.points_per_unit,
     budget_cap                  : row.budget_cap,
     budget_spent                : row.budget_spent,
+    cash_currency_code          : row.cash_currency_code ?? invite_default_cash_currency,
+    cash_currency_locked        : cash_currency_locked,
     payout_enabled              : row.payout_enabled,
     min_payout_threshold        : row.min_payout_threshold,
     maturation_days             : row.maturation_days,
     max_per_ip_prefix           : row.max_per_ip_prefix,
     max_qualify_per_hour        : row.max_qualify_per_hour,
     page_url                    : invite_page_url(row.slug),
+    panel_target                : target_status,
   }
 
 }
@@ -160,8 +178,12 @@ export async function handle_invite_config_get(req: NextRequest, params: { proje
   const project = await projects.project_by_id(params.project_uuid, owner_id).catch(() => null)
   if (!project) return NextResponse.json(models.err_response('Project not found', 'NOT_FOUND'), { status: 404, headers: hdrs })
 
-  const row = await invite_config_get(project.id).catch(() => null)
-  return NextResponse.json(models.ok_response({ config: __present(row) }), { headers: hdrs })
+  const [row, panel_target, cash_currency_locked] = await Promise.all([
+    invite_config_get(project.id).catch(() => null),
+    bot_guild_panel_target_for_project(project.id).catch(() => null),
+    invite_cash_distribution_exists(project.id).catch(() => false),
+  ])
+  return NextResponse.json(models.ok_response({ config: __present(row, panel_target, cash_currency_locked) }), { headers: hdrs })
 
 }
 
@@ -196,6 +218,16 @@ export async function handle_invite_config_put(req: NextRequest, params: { proje
   const parsed = __config_schema.safeParse(body)
   if (!parsed.success) return NextResponse.json(models.err_response(parsed.error.issues[0].message, 'VALIDATION'), { status: 422, headers: hdrs })
 
+  const [existing, panel_target, cash_currency_locked] = await Promise.all([
+    invite_config_get(project.id).catch(() => null),
+    bot_guild_panel_target_for_project(project.id).catch(() => null),
+    invite_cash_distribution_exists(project.id).catch(() => null),
+  ])
+
+  if (cash_currency_locked === null) {
+    return NextResponse.json(models.err_response('Could not verify cash currency history', 'CURRENCY_CHECK_FAILED'), { status: 500, headers: hdrs })
+  }
+
   // - reward_type=discord_role requires a role id, else the reward can never be delivered. - \\
   if (parsed.data.reward_type === 'discord_role' && !parsed.data.reward_role_id) {
     return NextResponse.json(models.err_response('A reward role is required for the Discord role reward', 'VALIDATION'), { status: 422, headers: hdrs })
@@ -203,19 +235,10 @@ export async function handle_invite_config_put(req: NextRequest, params: { proje
 
   // - points redeeming into a role also needs a role id. - \\
   if (parsed.data.redeem_reward_type === 'discord_role' && parsed.data.reward_role_id === undefined && parsed.data.reward_type === 'points') {
-    const prior = await invite_config_get(project.id).catch(() => null)
-    if (!prior?.reward_role_id && !parsed.data.reward_role_id) {
+    if (!existing?.reward_role_id && !parsed.data.reward_role_id) {
       return NextResponse.json(models.err_response('A reward role is required to redeem points into a Discord role', 'VALIDATION'), { status: 422, headers: hdrs })
     }
   }
-
-  // - cash is owner-funded and irreversible once paid — a positive budget cap is mandatory so an owner   - \\
-  // - can never be silently overspent, and payout needs a currency of cash.                              - \\
-  if (parsed.data.reward_type === 'cash' && (parsed.data.budget_cap ?? 0) <= 0) {
-    return NextResponse.json(models.err_response('A positive budget cap is required for cash rewards', 'VALIDATION'), { status: 422, headers: hdrs })
-  }
-
-  const existing = await invite_config_get(project.id).catch(() => null)
 
   // - PAYOUT GUARDRAILS. resolve against the post-patch state, not the request body: turning payout on   - \\
   // - while leaving an old zero budget cap or a zero maturation window in place is the same broken combo - \\
@@ -225,6 +248,32 @@ export async function handle_invite_config_put(req: NextRequest, params: { proje
   const __maturation  = parsed.data.maturation_days ?? existing?.maturation_days ?? 0
   const __mode        = parsed.data.qualify_mode    ?? existing?.qualify_mode    ?? 'redeem'
   const __type        = parsed.data.reward_type     ?? existing?.reward_type     ?? 'whitelist_days'
+  const __enabled     = parsed.data.enabled         ?? existing?.enabled         ?? false
+  const __cash_rate   = parsed.data.rate_per_invite ?? existing?.rate_per_invite ?? 0
+  const __cash_code   = parsed.data.cash_currency_code ?? existing?.cash_currency_code ?? invite_default_cash_currency
+
+  if (__type === 'cash' && __cash_rate <= 0) {
+    return NextResponse.json(models.err_response('Reward per invite must be greater than zero for cash rewards', 'INVALID_CASH_RATE'), { status: 422, headers: hdrs })
+  }
+
+  if (__type === 'cash' && __budget_cap <= 0) {
+    return NextResponse.json(models.err_response('Maximum total payout must be greater than zero for cash rewards', 'INVALID_CASH_BUDGET'), { status: 422, headers: hdrs })
+  }
+
+  if (__type === 'cash' && __budget_cap < __cash_rate) {
+    return NextResponse.json(models.err_response('Maximum total payout must cover at least one reward', 'INVALID_CASH_BUDGET'), { status: 422, headers: hdrs })
+  }
+
+  if (cash_currency_locked && existing?.cash_currency_code && __cash_code !== existing.cash_currency_code) {
+    return NextResponse.json(models.err_response('Cash currency cannot change after rewards have been distributed', 'CASH_CURRENCY_LOCKED'), { status: 409, headers: hdrs })
+  }
+
+  if (__enabled && !panel_target) {
+    return NextResponse.json(
+      models.err_response('Set up a project panel before enabling Invite Rewards', 'PROJECT_PANEL_REQUIRED'),
+      { status: 422, headers: hdrs },
+    )
+  }
 
   if (__payout_on) {
     if (__budget_cap <= 0) {
@@ -253,6 +302,7 @@ export async function handle_invite_config_put(req: NextRequest, params: { proje
   // - accrues (or ignores) points. keeps the wallet/ledger currency unambiguous.                          - \\
   const __effective_type = parsed.data.reward_type ?? existing?.reward_type ?? 'whitelist_days'
   patch.reward_currency  = __effective_type === 'cash' ? 'cash' : 'points'
+  patch.cash_currency_code = __cash_code
 
   // - mint the stable public identifiers once, on first save. - \\
   if (!existing) {
@@ -263,7 +313,7 @@ export async function handle_invite_config_put(req: NextRequest, params: { proje
   const saved = await invite_config_upsert(project.id, patch).catch(() => null)
   if (!saved) return NextResponse.json(models.err_response('Failed to save config', 'INTERNAL'), { status: 500, headers: hdrs })
 
-  return NextResponse.json(models.ok_response({ config: __present(saved) }), { headers: hdrs })
+  return NextResponse.json(models.ok_response({ config: __present(saved, panel_target, cash_currency_locked) }), { headers: hdrs })
 
 }
 
@@ -316,7 +366,7 @@ export async function handle_invite_overview(req: NextRequest, params: { project
   })
 
   return NextResponse.json(models.ok_response({
-    currency   : cfg?.reward_currency ?? 'points',
+    currency   : cfg?.reward_type === 'cash' ? (cfg.cash_currency_code ?? invite_default_cash_currency) : 'points',
     reward_type: cfg?.reward_type ?? 'whitelist_days',
     budget     : { cap: cfg?.budget_cap ?? 0, spent: cfg?.budget_spent ?? 0, exhausted: (cfg?.budget_cap ?? 0) > 0 && (cfg?.budget_spent ?? 0) >= (cfg?.budget_cap ?? 0) },
     stats      : {

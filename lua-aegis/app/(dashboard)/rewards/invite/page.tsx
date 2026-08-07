@@ -23,6 +23,8 @@ import { useSession }          from '@/components/layout/layout_components'
 import InviteRewardsConfig     from '@/app/(dashboard)/rewards/elements/invite_rewards_config'
 import InviteRewardsOverview   from '@/app/(dashboard)/rewards/elements/invite_rewards_overview'
 import type { invite_overview } from '@/app/(dashboard)/rewards/elements/invite_rewards_overview'
+import { invite_currency_format_minor,
+         invite_default_cash_currency } from '@/lib/invite/currency'
 
 interface project_opt { uuid: string; name: string }
 
@@ -32,6 +34,7 @@ interface row_cfg {
   reward_amount  : number
   rate_per_invite: number
   budget_spent   : number
+  cash_currency_code: string
 }
 
 const __reward_label: Record<string, string> = {
@@ -50,9 +53,17 @@ const __reward_label: Record<string, string> = {
 function rate_text(c: row_cfg): string {
 
   if (c.reward_type === 'points') return `${c.rate_per_invite} pts / invite`
-  if (c.reward_type === 'cash')   return `${c.rate_per_invite}¢ / invite`
+  if (c.reward_type === 'cash')   return `${invite_currency_format_minor(c.rate_per_invite, c.cash_currency_code)} / invite`
   if (c.reward_type === 'whitelist_days') return `${c.reward_amount} days / invite`
   return `${c.reward_amount} / invite`
+}
+
+function distributed_text(value: number, reward_type: string, cash_currency_code: string): string {
+
+  if (reward_type === 'cash') return invite_currency_format_minor(value, cash_currency_code)
+  if (reward_type === 'points') return `${value} pts`
+  return String(value)
+
 }
 
 /**
@@ -160,7 +171,14 @@ export default function InviteRewardsPage() {
           const j = await r.json()
           if (j?.success) {
             const c = j.data.config
-            return [p.uuid, { enabled: c.enabled, reward_type: c.reward_type, reward_amount: c.reward_amount, rate_per_invite: c.rate_per_invite, budget_spent: c.budget_spent }] as const
+            return [p.uuid, {
+              enabled           : c.enabled,
+              reward_type       : c.reward_type,
+              reward_amount     : c.reward_amount,
+              rate_per_invite   : c.rate_per_invite,
+              budget_spent      : c.budget_spent,
+              cash_currency_code: c.cash_currency_code ?? invite_default_cash_currency,
+            }] as const
           }
         } catch { /* - non-fatal, row just shows dashes - */ }
         return null
@@ -208,11 +226,18 @@ export default function InviteRewardsPage() {
   }, [config_state])
 
   const stats = ov?.stats
+  const overview_currency = ov && /^[A-Z]{3}$/.test(ov.currency) ? ov.currency : invite_default_cash_currency
+  const distributed_value = ov
+    ? distributed_text(stats?.points_distributed ?? 0, ov.reward_type, overview_currency)
+    : '0'
+  const distributed_hint = ov && ov.budget.cap > 0
+    ? `of ${distributed_text(ov.budget.cap, ov.reward_type, overview_currency)}`
+    : undefined
   const __cards = [
     { label: 'Total invites',  value: stats?.total_invites     ?? 0, icon: <UserRounded      size={14} className="text-foreground/40" color="currentColor" /> },
     { label: 'Qualified',      value: stats?.qualified_invites ?? 0, icon: <CheckCircle      size={14} className="text-emerald-500/70" color="currentColor" />, hint: stats ? `${stats.conversion_pct}% converted` : undefined },
     { label: 'Active inviters',value: stats?.active_inviters   ?? 0, icon: <UsersGroupRounded size={14} className="text-foreground/40" color="currentColor" /> },
-    { label: 'Distributed',    value: stats?.points_distributed ?? 0, icon: <Wallet          size={14} className="text-foreground/40" color="currentColor" />, hint: ov && ov.budget.cap > 0 ? `of ${ov.budget.cap}` : undefined },
+    { label: 'Distributed',    value: distributed_value, icon: <Wallet          size={14} className="text-foreground/40" color="currentColor" />, hint: distributed_hint },
   ]
 
   // - full-page skeleton until the projects + first config fetch resolves. - \\
@@ -311,7 +336,9 @@ export default function InviteRewardsPage() {
                             <span className="text-[12px] tabular-nums text-foreground/60 whitespace-nowrap">{c ? rate_text(c) : '—'}</span>
                           </Table.Cell>
                           <Table.Cell>
-                            <span className="text-[12px] tabular-nums text-foreground/60">{c ? c.budget_spent : '—'}</span>
+                            <span className="text-[12px] tabular-nums text-foreground/60">
+                              {c ? distributed_text(c.budget_spent, c.reward_type, c.cash_currency_code) : '—'}
+                            </span>
                           </Table.Cell>
                           <Table.Cell>
                             <div className="flex justify-end">

@@ -32,6 +32,7 @@ export default async function Page({ params }: { params: Promise<{ slug: string 
     milestones   : cfg.milestones,
     rules_text   : cfg.rules_text,
     reward_currency     : cfg.reward_currency,
+    cash_currency_code  : cfg.cash_currency_code,
     rate_per_invite     : cfg.rate_per_invite,
     redeem_reward_type  : cfg.redeem_reward_type,
     points_per_unit     : cfg.points_per_unit,

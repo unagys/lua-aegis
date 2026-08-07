@@ -107,6 +107,24 @@ export async function invite_payouts_list(project_id: string, limit = 25): Promi
 }
 
 /**
+ * @description whether a project has an immutable cash earn ledger entry. This remains true after
+ *   reversals reduce the current budget spend back to zero.
+ * @param {string} project_id
+ * @returns {Promise<boolean>}
+ */
+export async function invite_cash_distribution_exists(project_id: string): Promise<boolean> {
+
+  const { data, error } = await get_supabase()
+    .from(__ledger).select('id')
+    .eq('project_id', project_id).eq('currency', 'cash').eq('kind', 'earn')
+    .limit(1)
+    .maybeSingle()
+  if (error) throw error
+  return data !== null
+
+}
+
+/**
  * @description a single payout row by id. used to prove project ownership before an owner settles it —
  *   the settle RPC takes only the payout id, so the scope check has to happen here.
  * @param {string} payout_id

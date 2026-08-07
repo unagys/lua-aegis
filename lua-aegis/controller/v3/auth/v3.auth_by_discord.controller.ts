@@ -11,6 +11,10 @@ import { user_discord_token_get,
          user_discord_token_upsert }   from '@core/database/dal/user_discord_tokens'
 import { encrypt_discord_token }       from '@core/security/discord_token_cipher'
 import * as discord_oauth              from '@core/integrations/discord_oauth'
+import { invite_config_by_token }      from '@core/database/dal/invite_configs'
+import { discord_avatar_url }          from '@/lib/discord_avatar'
+import { invite_jwt_secret,
+         __invite_visitor_cookie }     from '@/controller/v3/invites/_invite_common'
 import * as env                        from '@/lib/env'
 
 // - discord oauth constants - \\
@@ -23,10 +27,12 @@ const __oauth_state_ttl_s = 300  // - 5 min - \\
 // - scope `guilds` is required for the /integrations/discord page to enumerate the user's servers - \\
 // - via GET https://discord.com/api/users/@me/guilds. existing sessions without this scope will be   - \\
 // - prompted to re-sign-in (see regrant_required flag returned from /api/v3/integrations/discord/bots). - \\
-const __discord_scope    = 'identify email guilds guilds.join'
-const __discord_auth_url = 'https://discord.com/api/oauth2/authorize'
-const __discord_token_url = 'https://discord.com/api/oauth2/token'
-const __discord_user_url  = 'https://discord.com/api/users/@me'
+const __discord_scope               = 'identify email guilds guilds.join'
+const __discord_invite_scope        = 'identify'
+const __discord_auth_url            = 'https://discord.com/api/oauth2/authorize'
+const __discord_token_url           = 'https://discord.com/api/oauth2/token'
+const __discord_user_url            = 'https://discord.com/api/users/@me'
+const __invite_visitor_cookie_ttl_s = 24 * 60 * 60
 
 // - SECURITY: redirect_uri / base_url MUST come from the config-pinned env helpers in @/lib/env, - \\
 // - never from req.headers.host. host-header poisoning → Discord redirects the auth code to a    - \\
@@ -39,10 +45,36 @@ const __discord_user_url  = 'https://discord.com/api/users/@me'
 const __redirect_uri = `${env.env.api_url.replace(/\/+$/, '')}/api/v3/auth/by-discord`
 const __base_url     = env.env.app_url.replace(/\/+$/, '')
 
+function __invite_cookie_domain(): string | undefined {
+
+  if (process.env.NODE_ENV !== 'production') return undefined
+  const override = (process.env.NEXT_PUBLIC_COOKIE_DOMAIN ?? '').trim()
+  return override || '.luaegis.net'
+
+}
+
+function __invite_token_from_state_payload(state_payload: string): string | null {
+
+  if (!state_payload.startsWith('invite:')) return null
+  const token = state_payload.slice('invite:'.length)
+  return /^[a-f0-9]{32}$/.test(token) ? token : null
+
+}
+
+function __invite_oauth_failure(slug?: string): NextResponse {
+
+  const url = new URL(slug ? `/invite/${encodeURIComponent(slug)}` : '/', __base_url)
+  if (slug) url.searchParams.set('oauth_error', '1')
+  const res = NextResponse.redirect(url)
+  res.cookies.delete('__atmc__oauth_state__')
+  return res
+
+}
+
 interface discord_user {
   id          : string
   username    : string
-  email       : string | null
+  email      ?: string | null
   // - Discord's own "is this email verified" flag (present when the `email` scope is granted). an     - \\
   // - unverified email is an UNPROVEN ownership claim — a user can change their Discord email to any   - \\
   // - address and OAuth returns it with verified=false. we must NOT store such an email as the         - \\
@@ -190,6 +222,7 @@ async function __finalise_discord_connect(req: NextRequest, args: discord_connec
  * - without ?code → redirect to Discord OAuth consent (with CSRF-proof random state cookie)
  * - with ?code   → exchange code, verify state, mint JWT session, redirect to dashboard
  * - with ?mode=link → OAuth for account linking — signup_token set as httpOnly cookie, NOT URL param
+ * - with ?mode=invite → identify an Invite Rewards visitor without touching dashboard accounts
  * @param {NextRequest} req
  * @returns {NextResponse} redirect
  */
@@ -230,6 +263,18 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
   // - original destination. other Discord errors surface back to /login with the error code.              - \\
   const oauth_error = searchParams.get('error')
   if (oauth_error && !code) {
+    const invite_state = searchParams.get('state') ?? ''
+    const invite_colon = invite_state.indexOf(':')
+    if (invite_colon > 0) {
+      const invite_nonce = invite_state.slice(0, invite_colon)
+      const invite_token = __invite_token_from_state_payload(invite_state.slice(invite_colon + 1))
+      const cookie_nonce = req.cookies.get('__atmc__oauth_state__')?.value
+      if (invite_token) {
+        if (!cookie_nonce || cookie_nonce !== invite_nonce) return __invite_oauth_failure()
+        const cfg = await invite_config_by_token(invite_token).catch(() => null)
+        return __invite_oauth_failure(cfg?.enabled ? cfg.slug : undefined)
+      }
+    }
     if (oauth_error === 'consent_required' || oauth_error === 'interaction_required') {
       let __retry_mode  : string | null = null
       let __retry_return: string        = '/dashboard'
@@ -266,6 +311,38 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
 
   // - initiate: redirect to Discord consent screen - \\
   if (!code) {
+
+    // - invite mode reuses this exact registered callback but requests only the identity needed by - \\
+    // - Invite Rewards. validating the opaque token here prevents the public auth endpoint from       - \\
+    // - becoming a generic Discord OAuth launcher.                                                     - \\
+    if (mode === 'invite') {
+      const invite_token = searchParams.get('token') ?? ''
+      if (!/^[a-f0-9]{32}$/.test(invite_token)) return __invite_oauth_failure()
+
+      const cfg = await invite_config_by_token(invite_token).catch(() => null)
+      if (!cfg?.enabled) return __invite_oauth_failure()
+      if (!__discord_client_id) return __invite_oauth_failure(cfg.slug)
+
+      const state_nonce = crypto.randomUUID()
+      const state_value = `${state_nonce}:invite:${cfg.slug_token}`
+      const params      = new URLSearchParams({
+        client_id    : __discord_client_id,
+        redirect_uri : __redirect_uri,
+        response_type: 'code',
+        scope        : __discord_invite_scope,
+        state        : state_value,
+      })
+
+      const init_res = NextResponse.redirect(`${__discord_auth_url}?${params.toString()}`)
+      init_res.cookies.set('__atmc__oauth_state__', state_nonce, {
+        httpOnly: true,
+        secure  : __is_prod,
+        sameSite: 'lax',
+        path    : '/',
+        maxAge  : __oauth_state_ttl_s,
+      })
+      return init_res
+    }
 
     // - decide prompt automatically. priority:                                                            - \\
     // -   1. force_consent=1 in query → prompt=consent (hard override, used for auto-escalation)           - \\
@@ -351,6 +428,24 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
     return fail_res
   }
 
+  const invite_token  = __invite_token_from_state_payload(state_payload)
+  const invite_config = invite_token
+    ? await invite_config_by_token(invite_token).catch(() => null)
+    : null
+  if (state_payload.startsWith('invite:') && !invite_config?.enabled) return __invite_oauth_failure()
+  if (invite_config && (!__discord_client_id || !__discord_client_secret)) {
+    return __invite_oauth_failure(invite_config.slug)
+  }
+
+  const __oauth_failure_after_state = (error: string): NextResponse => {
+    if (invite_config) return __invite_oauth_failure(invite_config.slug)
+    const err_url = new URL('/login', __base_url)
+    err_url.searchParams.set('error', error)
+    const fail_res = NextResponse.redirect(err_url)
+    fail_res.cookies.delete('__atmc__oauth_state__')
+    return fail_res
+  }
+
   let dc_access_token : string
   let dc_refresh_token: string
   let dc_expires_in   : number
@@ -370,9 +465,7 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
     })
 
     if (!token_res.ok) {
-      const err_url = new URL('/login', __base_url)
-      err_url.searchParams.set('error', 'discord_token_failed')
-      return NextResponse.redirect(err_url)
+      return __oauth_failure_after_state('discord_token_failed')
     }
 
     const token_data = await token_res.json() as {
@@ -386,9 +479,7 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
     dc_expires_in    = token_data.expires_in
     dc_scope         = token_data.scope
   } catch {
-    const err_url = new URL('/login', __base_url)
-    err_url.searchParams.set('error', 'discord_error')
-    return NextResponse.redirect(err_url)
+    return __oauth_failure_after_state('discord_error')
   }
 
   // - fetch discord user info - \\
@@ -400,16 +491,43 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
     })
 
     if (!user_res.ok) {
-      const err_url = new URL('/login', __base_url)
-      err_url.searchParams.set('error', 'discord_user_failed')
-      return NextResponse.redirect(err_url)
+      return __oauth_failure_after_state('discord_user_failed')
     }
 
     discord_user = await user_res.json() as discord_user
   } catch {
-    const err_url = new URL('/login', __base_url)
-    err_url.searchParams.set('error', 'discord_error')
-    return NextResponse.redirect(err_url)
+    return __oauth_failure_after_state('discord_error')
+  }
+
+  // - invite mode terminates here, before any dashboard account lookup, linking, token persistence, - \\
+  // - or session minting. the shared parent-domain visitor cookie is the only durable output.         - \\
+  if (invite_config) {
+    if (!/^\d{17,20}$/.test(discord_user.id) || !discord_user.username) {
+      return __invite_oauth_failure(invite_config.slug)
+    }
+
+    const visitor_token = await new jose.SignJWT({
+      discord_id: discord_user.id,
+      username  : discord_user.global_name ?? discord_user.username,
+      avatar    : discord_avatar_url(discord_user.id, discord_user.avatar),
+      purpose   : 'visitor_oauth',
+    })
+      .setProtectedHeader({ alg: 'HS256' })
+      .setIssuedAt()
+      .setExpirationTime(`${__invite_visitor_cookie_ttl_s}s`)
+      .sign(invite_jwt_secret())
+
+    const invite_res = NextResponse.redirect(new URL(`/invite/${encodeURIComponent(invite_config.slug)}`, __base_url))
+    invite_res.cookies.set(__invite_visitor_cookie, visitor_token, {
+      httpOnly: true,
+      secure  : __is_prod,
+      sameSite: 'lax',
+      path    : '/',
+      domain  : __invite_cookie_domain(),
+      maxAge  : __invite_visitor_cookie_ttl_s,
+    })
+    invite_res.cookies.delete('__atmc__oauth_state__')
+    return invite_res
   }
 
   // - SECURITY: only TRUST the Discord email when Discord says it's verified. an unverified email is an - \\

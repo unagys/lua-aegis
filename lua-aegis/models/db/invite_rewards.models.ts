@@ -10,6 +10,7 @@ export type invite_status       = 'pending' | 'qualified' | 'reversed'
 // - the two economy currencies a wallet / ledger can hold. points redeem into a concrete reward;         - \\
 // - cash is paid out. legacy reward_types never touch a wallet.                                           - \\
 export type invite_reward_currency = 'points' | 'cash'
+export type invite_cash_currency_code = string
 
 // - a concrete reward that points convert INTO on redeem (a subset of reward_type — never points/cash).  - \\
 export type invite_redeem_reward_type = 'whitelist_days' | 'free_key' | 'discord_role'
@@ -41,6 +42,7 @@ export interface invite_reward_config_row {
   rules_text                  : string | null
   invite_channel_id           : string | null
   reward_currency             : invite_reward_currency
+  cash_currency_code          : invite_cash_currency_code
   rate_per_invite             : number
   redeem_reward_type          : invite_redeem_reward_type
   points_per_unit             : number
@@ -65,6 +67,7 @@ export interface invite_wallet_row {
   balance         : number
   lifetime_earned : number
   currency        : invite_reward_currency
+  currency_code   : invite_cash_currency_code | null
   created_at      : string
   updated_at      : string
 }
@@ -77,6 +80,7 @@ export interface invite_wallet_ledger_row {
   kind            : invite_wallet_ledger_kind
   amount          : number
   currency        : invite_reward_currency
+  currency_code   : invite_cash_currency_code | null
   ref             : string | null
   idempotency_key : string | null
   created_at      : string
@@ -89,6 +93,7 @@ export interface invite_payout_row {
   owner_discord_id: string
   amount          : number
   currency        : invite_reward_currency
+  currency_code   : invite_cash_currency_code
   status          : invite_payout_status
   provider        : string
   provider_ref    : string | null
@@ -139,6 +144,7 @@ export interface invite_qualify_result {
   reward_role_id   ?: string | null
   guild_id         ?: string | null
   currency         ?: invite_reward_currency
+  currency_code    ?: invite_cash_currency_code | null
   wallet_balance   ?: number
 }
 
@@ -177,6 +183,7 @@ export interface invite_payout_result {
   balance  ?: number
   matured  ?: number
   min      ?: number
+  currency_code?: invite_cash_currency_code
 }
 
 // - one leaderboard row from invite_leaderboard (migration 126). - \\

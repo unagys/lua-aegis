@@ -21,10 +21,12 @@ import { Badge }             from '@hui-component/badge'
 import { Xmark }             from '@gravity-ui/icons'
 import { cn, csrf_fetch }    from '@/lib/utils'
 import { public_asset_path } from '@/lib/public_asset_url'
+import { invite_currency_format_minor,
+         invite_default_cash_currency } from '@/lib/invite/currency'
 
 interface lb_entry  { rank: number; discord_id: string; username: string; avatar_url: string | null; qualified_count: number; lifetime_earned: number; balance: number; invite_code: string | null; invite_url: string | null; joined_at: string | null }
-interface ledger_row { id: string; owner_discord_id: string; kind: string; amount: number; currency: string; ref: string | null; created_at: string }
-interface payout_row { id: string; owner_discord_id: string; amount: number; status: string; created_at: string }
+interface ledger_row { id: string; owner_discord_id: string; kind: string; amount: number; currency: string; currency_code?: string | null; ref: string | null; created_at: string }
+interface payout_row { id: string; owner_discord_id: string; amount: number; currency_code?: string | null; status: string; created_at: string }
 
 export interface invite_overview {
   currency   : string
@@ -34,6 +36,18 @@ export interface invite_overview {
   leaderboard: lb_entry[]
   ledger     : ledger_row[]
   payouts    : payout_row[]
+}
+
+function economy_amount(value: number, is_cash: boolean, currency_code: string): string {
+
+  return is_cash ? invite_currency_format_minor(value, currency_code) : `${value} pts`
+
+}
+
+function signed_economy_amount(value: number, negative: boolean, is_cash: boolean, currency_code: string): string {
+
+  return `${negative ? '-' : '+'}${economy_amount(value, is_cash, currency_code)}`
+
 }
 
 // - copy any value to the clipboard with a toast. no-op when the value is empty. - \\
@@ -183,8 +197,10 @@ export default function InviteRewardsOverview({ projectUuid, data: preloaded, on
   const data = preloaded !== undefined ? preloaded : fetched
   if ((preloaded === undefined && loading) || !data) return null
 
-  const is_econ = data.reward_type === 'points' || data.reward_type === 'cash'
-  const users   = data.leaderboard
+  const is_econ       = data.reward_type === 'points' || data.reward_type === 'cash'
+  const is_cash       = data.reward_type === 'cash'
+  const currency_code = /^[A-Z]{3}$/.test(data.currency) ? data.currency : invite_default_cash_currency
+  const users         = data.leaderboard
 
   // - open the read-only manage drawer for one inviter. - \\
   const open_manage = (u: lb_entry) => { set_active(u); set_tab('overview'); manage.open() }
@@ -252,12 +268,12 @@ export default function InviteRewardsOverview({ projectUuid, data: preloaded, on
                     </Table.Cell>
                     {is_econ && (
                       <Table.Cell>
-                        <span className="text-[12px] tabular-nums text-foreground/80">{u.lifetime_earned}</span>
+                        <span className="text-[12px] tabular-nums text-foreground/80">{economy_amount(u.lifetime_earned, is_cash, currency_code)}</span>
                       </Table.Cell>
                     )}
                     {is_econ && (
                       <Table.Cell>
-                        <span className="text-[12px] tabular-nums text-foreground/60">{u.balance}</span>
+                        <span className="text-[12px] tabular-nums text-foreground/60">{economy_amount(u.balance, is_cash, currency_code)}</span>
                       </Table.Cell>
                     )}
                     <Table.Cell>
@@ -318,7 +334,7 @@ export default function InviteRewardsOverview({ projectUuid, data: preloaded, on
                     </Table.Cell>
                     {is_econ && (
                       <Table.Cell>
-                        <span className="text-[12px] tabular-nums text-foreground/80">{e.lifetime_earned}</span>
+                        <span className="text-[12px] tabular-nums text-foreground/80">{economy_amount(e.lifetime_earned, is_cash, currency_code)}</span>
                       </Table.Cell>
                     )}
                   </Table.Row>
@@ -351,7 +367,12 @@ export default function InviteRewardsOverview({ projectUuid, data: preloaded, on
                       </Table.Cell>
                       <Table.Cell>
                         <span className={`text-[12px] tabular-nums whitespace-nowrap ${r.kind === 'earn' || r.kind === 'clawback' || r.kind === 'adjust' ? 'text-emerald-500' : 'text-foreground/70'}`}>
-                          {r.kind === 'redeem' || r.kind === 'payout' ? '-' : '+'}{r.amount}
+                          {signed_economy_amount(
+                            r.amount,
+                            r.kind === 'redeem' || r.kind === 'payout',
+                            is_cash,
+                            r.currency_code ?? currency_code,
+                          )}
                         </span>
                       </Table.Cell>
                     </Table.Row>
@@ -382,7 +403,9 @@ export default function InviteRewardsOverview({ projectUuid, data: preloaded, on
                         <span className="text-[12px] text-foreground/60">{p.owner_discord_id}</span>
                       </Table.Cell>
                       <Table.Cell>
-                        <span className="text-[12px] tabular-nums text-foreground/80 whitespace-nowrap">{p.amount}</span>
+                        <span className="text-[12px] tabular-nums text-foreground/80 whitespace-nowrap">
+                          {economy_amount(p.amount, true, p.currency_code ?? currency_code)}
+                        </span>
                       </Table.Cell>
                       <Table.Cell>
                         <span className="text-[12px] capitalize text-foreground/45 whitespace-nowrap">{p.status}</span>
@@ -526,7 +549,7 @@ export default function InviteRewardsOverview({ projectUuid, data: preloaded, on
                               <Ranking size={13} color="currentColor" weight="Bold" className="text-foreground/35" />
                               <span className="text-[13px] text-foreground/40">Lifetime Earned</span>
                             </div>
-                            <span className="text-[13px] text-foreground/75 tabular-nums">{active.lifetime_earned}</span>
+                            <span className="text-[13px] text-foreground/75 tabular-nums">{economy_amount(active.lifetime_earned, is_cash, currency_code)}</span>
                           </div>
                         )}
 
@@ -536,7 +559,7 @@ export default function InviteRewardsOverview({ projectUuid, data: preloaded, on
                               <Wallet size={13} color="currentColor" weight="Bold" className="text-foreground/35" />
                               <span className="text-[13px] text-foreground/40">Balance</span>
                             </div>
-                            <span className="text-[13px] text-foreground/75 tabular-nums">{active.balance}</span>
+                            <span className="text-[13px] text-foreground/75 tabular-nums">{economy_amount(active.balance, is_cash, currency_code)}</span>
                           </div>
                         )}
 
@@ -594,7 +617,12 @@ export default function InviteRewardsOverview({ projectUuid, data: preloaded, on
                                       <Table.Cell>
                                         <div className="flex justify-end">
                                           <span className={`text-[12px] tabular-nums whitespace-nowrap ${r.kind === 'earn' || r.kind === 'clawback' || r.kind === 'adjust' ? 'text-emerald-500' : 'text-foreground/70'}`}>
-                                            {r.kind === 'redeem' || r.kind === 'payout' ? '-' : '+'}{r.amount}
+                                            {signed_economy_amount(
+                                              r.amount,
+                                              r.kind === 'redeem' || r.kind === 'payout',
+                                              is_cash,
+                                              r.currency_code ?? currency_code,
+                                            )}
                                           </span>
                                         </div>
                                       </Table.Cell>

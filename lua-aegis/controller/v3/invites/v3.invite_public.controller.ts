@@ -7,6 +7,7 @@ import { get_supabase }               from '@core/database/supabase'
 import { __rl_api_public,
          __rl_key_generate }          from '@/lib/constants'
 import { invite_config_by_token }     from '@core/database/dal/invite_configs'
+import { bot_guild_panel_target_for_project } from '@core/database/dal/bot_guild_panels'
 import { invite_link_get,
          invite_link_upsert }         from '@core/database/dal/invite_links'
 import { invite_counts_for,
@@ -18,6 +19,7 @@ import { invite_wallet_get,
          invite_leaderboard }         from '@core/database/dal/invite_wallets'
 import { read_visitor_discord }       from '@/controller/v3/rewards/v3.rewards_oauth.controller'
 import { invite_page_url }            from '@/lib/invite/config'
+import { invite_default_cash_currency } from '@/lib/invite/currency'
 import { invite_discord_create,
          invite_discord_assign_role } from '@/controller/v3/invites/_invite_common'
 import type { invite_reward_config_row } from '@/models/db'
@@ -49,6 +51,7 @@ function __public_config(cfg: invite_reward_config_row, project_name: string | n
     // - economy terms the inviter page renders (rate + how points/cash convert). budget_exhausted flags   - \\
     // - that new earns are paused until the owner tops up the cap.                                        - \\
     reward_currency     : cfg.reward_currency,
+    cash_currency_code  : cfg.cash_currency_code ?? invite_default_cash_currency,
     rate_per_invite     : cfg.rate_per_invite,
     redeem_reward_type  : cfg.redeem_reward_type,
     points_per_unit     : cfg.points_per_unit,
@@ -77,26 +80,6 @@ async function __project_name(project_id: string): Promise<string | null> {
 
   const { data } = await get_supabase().from('projects').select('name').eq('id', project_id).maybeSingle()
   return (data as { name?: string } | null)?.name ?? null
-
-}
-
-/**
- * @description resolve the Discord guild + channel the invite should be minted on. channel prefers the
- *   config override, else the guild's panel channel. null guild → owner hasn't linked the bot.
- * @param {string} project_id
- * @param {string | null} channel_override
- * @returns {Promise<{ guild_id: string; channel_id: string | null } | null>}
- */
-async function __guild_target(project_id: string, channel_override: string | null): Promise<{ guild_id: string; channel_id: string | null } | null> {
-
-  const { data } = await get_supabase()
-    .from('bot_guild_configs')
-    .select('guild_id, panel_channel_id')
-    .eq('project_uuid', project_id)
-    .maybeSingle()
-  const row = data as { guild_id?: string; panel_channel_id?: string | null } | null
-  if (!row?.guild_id) return null
-  return { guild_id: row.guild_id, channel_id: channel_override ?? row.panel_channel_id ?? null }
 
 }
 
@@ -153,16 +136,22 @@ export async function handle_invite_me(req: NextRequest): Promise<NextResponse> 
 
   // - economy wallet block (points / cash). null for legacy reward_types so the page just hides it.       - \\
   const is_econ = cfg.reward_type === 'points' || cfg.reward_type === 'cash'
-  let wallet: { balance: number; lifetime_earned: number; currency: string; matured: number } | null = null
+  let wallet: { balance: number; lifetime_earned: number; currency: string; currency_code: string | null; matured: number } | null = null
   if (is_econ) {
     const w = await invite_wallet_get(cfg.project_id, visitor.discord_id).catch(() => null)
     if (w) {
       const matured = cfg.reward_type === 'cash'
         ? await invite_wallet_matured(cfg.project_id, visitor.discord_id, w.balance, cfg.maturation_days).catch(() => 0)
         : w.balance
-      wallet = { balance: w.balance, lifetime_earned: w.lifetime_earned, currency: w.currency, matured }
+      wallet = { balance: w.balance, lifetime_earned: w.lifetime_earned, currency: w.currency, currency_code: w.currency_code, matured }
     } else {
-      wallet = { balance: 0, lifetime_earned: 0, currency: cfg.reward_currency, matured: 0 }
+      wallet = {
+        balance        : 0,
+        lifetime_earned: 0,
+        currency       : cfg.reward_currency,
+        currency_code  : cfg.reward_type === 'cash' ? (cfg.cash_currency_code ?? invite_default_cash_currency) : null,
+        matured        : 0,
+      }
     }
   }
 
@@ -214,8 +203,8 @@ export async function handle_invite_link(req: NextRequest): Promise<NextResponse
     return NextResponse.json(models.ok_response({ code: existing.invite_code, url: `https://discord.gg/${existing.invite_code}` }), { headers: hdrs })
   }
 
-  const target = await __guild_target(cfg.project_id, cfg.invite_channel_id).catch(() => null)
-  if (!target || !target.channel_id) {
+  const target = await bot_guild_panel_target_for_project(cfg.project_id).catch(() => null)
+  if (!target) {
     return NextResponse.json(models.err_response('This server is not ready for invites yet — ask the owner to set up the panel channel', 'NOT_CONFIGURED'), { status: 409, headers: hdrs })
   }
 
@@ -363,7 +352,8 @@ export async function handle_invite_leaderboard(req: NextRequest): Promise<NextR
     }
   })
 
-  return NextResponse.json(models.ok_response({ currency: cfg.reward_currency, reward_type: cfg.reward_type, entries }), { headers: hdrs })
+  const currency = cfg.reward_type === 'cash' ? (cfg.cash_currency_code ?? invite_default_cash_currency) : cfg.reward_currency
+  return NextResponse.json(models.ok_response({ currency, reward_type: cfg.reward_type, entries }), { headers: hdrs })
 
 }
 

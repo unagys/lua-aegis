@@ -32,6 +32,37 @@ export interface bot_guild_panel_patch {
   auto_unwhitelist_expired_keys ?: boolean
 }
 
+export interface bot_guild_panel_target {
+  guild_id  : string
+  channel_id: string
+}
+
+/**
+ * @description resolve the newest valid Discord panel target for a project. updated_at wins first and
+ *   the panel id breaks timestamp ties so every caller selects the same target.
+ * @param {string} project_uuid
+ * @returns {Promise<bot_guild_panel_target | null>}
+ */
+export async function bot_guild_panel_target_for_project(project_uuid: string): Promise<bot_guild_panel_target | null> {
+
+  const { data, error } = await get_supabase()
+    .from('bot_guild_panels')
+    .select('guild_id, channel_id')
+    .eq('project_uuid', project_uuid)
+    .neq('guild_id', '')
+    .neq('channel_id', '')
+    .order('updated_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+
+  if (error) throw error
+  const target = data as { guild_id?: string | null; channel_id?: string | null } | null
+  if (!target?.guild_id?.trim() || !target.channel_id?.trim()) return null
+  return { guild_id: target.guild_id, channel_id: target.channel_id }
+
+}
+
 /**
  * @description list every panel for a guild — used by Manage page to render one card per linked project.
  *   ordered by created_at so the oldest panel shows first (stable order across edits).
