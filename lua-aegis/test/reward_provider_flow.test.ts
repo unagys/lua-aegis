@@ -1,9 +1,10 @@
-import assert                    from 'node:assert/strict'
-import test                      from 'node:test'
-import { readFile }              from 'node:fs/promises'
-import { fileURLToPath }         from 'node:url'
-import { dirname, resolve }      from 'node:path'
-import { evaluate_origin }       from '@core/security/userscript_defense'
+import assert                       from 'node:assert/strict'
+import test                         from 'node:test'
+import { readFile }                 from 'node:fs/promises'
+import { fileURLToPath }            from 'node:url'
+import { dirname, resolve }         from 'node:path'
+import { evaluate_origin }          from '@core/security/userscript_defense'
+import { check_provider_link_host } from '@core/integrations/rewards/link_host'
 
 const __test_dir = dirname(fileURLToPath(import.meta.url))
 const __root     = resolve(__test_dir, '..')
@@ -13,6 +14,65 @@ async function source(path: string): Promise<string> {
   return readFile(resolve(__root, path), 'utf8')
 
 }
+
+test('provider host validation accepts every official Shrtfly short-link domain', () => {
+
+  const hosts = [
+
+    'shrtfly.com',
+    'stfly.biz',
+    'stfly.vip',
+    'shrtslug.biz',
+    'stly.link',
+    'stfly.cc',
+    'shrtlk.click',
+    'srtslug.biz',
+
+  ]
+
+  for (const host of hosts) {
+    assert.deepEqual(check_provider_link_host('Shrtfly', `https://${host}/example`), { ok: true })
+  }
+
+  assert.deepEqual(check_provider_link_host('Shrtfly', 'https://go.shrtslug.biz/example'), { ok: true })
+
+})
+
+test('provider host validation accepts the ShrinkEarn short-link domain', () => {
+
+  assert.deepEqual(check_provider_link_host('ShrinkEarn', 'https://tpi.li/example'), { ok: true })
+  assert.deepEqual(check_provider_link_host('ShrinkEarn', 'https://go.tpi.li/example'), { ok: true })
+
+})
+
+test('provider host validation still rejects lookalikes and unsafe urls', () => {
+
+  const lookalikes = [
+
+    ['Shrtfly', 'https://shrtslug.biz.example.com/example'],
+    ['Shrtfly', 'https://notshrtslug.biz/example'],
+    ['Shrtfly', 'https://shrtslug.biz@evil.example/example'],
+    ['ShrinkEarn', 'https://tpi.li.example.com/example'],
+    ['ShrinkEarn', 'https://nottpi.li/example'],
+
+  ] as const
+
+  for (const [provider, url] of lookalikes) {
+    const result = check_provider_link_host(provider, url)
+
+    assert.equal(result.ok, false)
+    if (!result.ok) assert.equal(result.reason, 'host_mismatch')
+  }
+
+  const unsafe    = check_provider_link_host('Shrtfly', 'javascript:alert(1)')
+  const malformed = check_provider_link_host('ShrinkEarn', 'not a url')
+
+  assert.equal(unsafe.ok, false)
+  if (!unsafe.ok) assert.equal(unsafe.reason, 'not_http')
+  assert.equal(malformed.ok, false)
+  if (!malformed.ok) assert.equal(malformed.reason, 'unparseable')
+
+})
 
 test('Shrtfly accepts its new-context completion without relaxing known-unlocker blocking', () => {
   const completed = evaluate_origin({

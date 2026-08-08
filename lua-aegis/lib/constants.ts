@@ -130,10 +130,10 @@ export const __provider_link_hosts: Readonly<Record<string, readonly string[]>> 
   'Work.ink'   : ['work.ink', 'workink.net'],
   'Lootlabs'   : ['lootlabs.gg', 'loot-links.com', 'loot-link.com', 'lootdest.com', 'lootdest.org', 'links-loot.com'],
   'Lockr.so'   : ['lockr.so', 'lockr.net'],
-  'Shrtfly'    : ['shrtfly.com'],
+  'Shrtfly'    : ['shrtfly.com', 'stfly.biz', 'stfly.vip', 'shrtslug.biz', 'stly.link', 'stfly.cc', 'shrtlk.click', 'srtslug.biz'],
   'ShortJambo' : ['shortjambo.com'],
   'Cuty.io'    : ['cuty.io'],
-  'ShrinkEarn' : ['shrinkearn.com'],
+  'ShrinkEarn' : ['shrinkearn.com', 'tpi.li'],
 }
 
 // - replay protection window - \\
