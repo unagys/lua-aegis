@@ -61,6 +61,23 @@ test('every successful execution entry path uses the transactional writer', asyn
   }
 })
 
+test('v9 heartbeat turns refresh failures into retryable responses', async () => {
+  const controller = await source('controller/v9/v9.heartbeat.controller.ts')
+  const refresh_at  = controller.indexOf('session_store.session_refresh(')
+  const retry_at    = controller.indexOf('return v9.v9_retryable()', refresh_at)
+  const drain_at    = controller.indexOf('outbound.outbound_drain_for_session(', retry_at)
+  assert.ok(refresh_at >= 0)
+  assert.ok(retry_at > refresh_at)
+  assert.ok(drain_at > retry_at)
+})
+
+test('unhandled error logs strip query credentials from endpoints', async () => {
+  const instrumentation = await source('instrumentation.ts')
+  assert.match(instrumentation, /const __path = request\?\.path\?\.split\('\?', 1\)\[0\]/)
+  assert.match(instrumentation, /endpoint: __path/)
+  assert.doesNotMatch(instrumentation, /endpoint: request\?\.path/)
+})
+
 test('reset RPC locks scripts in stable order before writing its boundary', async () => {
   const sql       = await source('core/database/migrations/116_execution_resets.sql')
   const function_at = sql.indexOf('create or replace function public.reset_execution_metrics')

@@ -37,6 +37,7 @@ import * as reward_session_store            from '@core/security/reward_session_
 import * as reward_step_nonce               from '@core/security/reward_step_nonce'
 import * as reward_callback_gate            from '@core/security/reward_callback_gate'
 import * as reward_prefix_ledger            from '@core/security/reward_prefix_ledger'
+import { reward_velocity_floor }            from '@core/security/reward_velocity'
 import { hash_ip }                          from '@core/crypto/hash'
 import { get_provider_adapter,
          is_retired_provider }              from '@core/integrations/rewards'
@@ -1921,23 +1922,23 @@ export async function handle_finish(req: NextRequest, params: { slug: string }):
     // - (start_token, finish_token) pairs from one legit run and then fire /ads/callback for each on  - \\
     // - subsequent runs without ever visiting the provider. they DID hit /s (so click_token is real)   - \\
     // - but the elapsed time between /s and /f reveals it — a human can't watch 3 ads in 2 seconds.    - \\
-    // - the floor is now PER CHECKPOINT rather than all-or-nothing per reward, and no checkpoint is  - \\
-    // - exempt. trust-only checkpoints carry the full floor because the probes are their only         - \\
-    // - evidence; verified ones carry a smaller floor because the provider hash already proves the    - \\
-    // - visit, but zero was too generous — a mixed chain used to let the verified legs contribute      - \\
-    // - nothing at all to the required elapsed time.                                                   - \\
-    // - tune via REWARDS_MIN_SECONDS_PER_CHECKPOINT (trust-only) and                                    - \\
-    // - REWARDS_MIN_SECONDS_PER_CHECKPOINT_VERIFIED. the verified floor stays low enough that Premium   - \\
-    // - users who pay to skip the provider timer still clear it.                                        - \\
-    const __cps            = await reward_checkpoints.checkpoints_by_reward(r.id).catch(() => [])
-    const __floor_trust_s  = Math.max(0, parseInt(process.env.REWARDS_MIN_SECONDS_PER_CHECKPOINT          ?? '25', 10) || 25)
-    const __floor_verif_s  = Math.max(0, parseInt(process.env.REWARDS_MIN_SECONDS_PER_CHECKPOINT_VERIFIED ?? '10', 10) || 10)
-    // - no checkpoint rows (shouldn't happen, but the read can fail) → assume the strictest floor for - \\
-    // - every step rather than silently waiving the gate.                                              - \\
-    const __min_total_s    = __cps.length === 0
-      ? total * __floor_trust_s
-      : __cps.reduce((sum, cp) => sum + (__is_verified_checkpoint(cp) ? __floor_verif_s : __floor_trust_s), 0)
-    const __elapsed_s      = Math.floor((Date.now() - new Date(click.started_at).getTime()) / 1000)
+    // - the floor is N seconds per checkpoint. tune via env REWARDS_MIN_SECONDS_PER_CHECKPOINT.        - \\
+    // - the floor only defends CAPTURE-REPLAY, which is only POSSIBLE against checkpoints with no    - \\
+    // - server-side completion proof. for VERIFIED checkpoints (Linkvertise / Work.ink with          - \\
+    // - anti_bypass on, Lootlabs Advanced) the provider hash already proves the visit happened — a    - \\
+    // - replayer can't forge a fresh valid hash. applying the floor there only false-positives legit  - \\
+    // - FAST completions (e.g. Linkvertise / Work.ink Premium users who pay to skip the timer). so    - \\
+    // - only TRUST-ONLY checkpoints contribute to the floor; verified checkpoints contribute zero.  - \\
+    const __cps             = await reward_checkpoints.checkpoints_by_reward(r.id).catch(() => [])
+    const __trustonly_count = __cps.length === 0
+      ? total
+      : __cps.filter(cp => !__is_verified_checkpoint(cp)).length
+    // - this is an impossible-speed gate, not an estimate of how long a legit provider visit takes. - \\
+    // - cap it at 5s/checkpoint so Premium skips, redirects, and fast networks don't get punished.   - \\
+    // - the env may lower it (including 0 to disable), but a stale high value can't create another   - \\
+    // - false-positive wave. verified checkpoints stay exempt because their provider proof is enough. - \\
+    const __elapsed_s   = Math.floor((Date.now() - new Date(click.started_at).getTime()) / 1000)
+    const __min_total_s = reward_velocity_floor(__trustonly_count, process.env.REWARDS_MIN_SECONDS_PER_CHECKPOINT)
     if (__elapsed_s < __min_total_s) {
       await reward_clicks.click_update(click.id, { status: 'blocked', abandoned_at: new Date().toISOString() })
       // - velocity fail = TEMPORARY blacklist only, never a total/permanent ban. duration + reason   - \\
@@ -1968,7 +1969,7 @@ export async function handle_finish(req: NextRequest, params: { slug: string }):
         }).catch(() => {})
       ))
       __need_rollback = false
-      __dbg_finish_fail('adreward.velocity_fail', 'VELOCITY_FAIL', 'Completed faster than the velocity floor (temp-blacklisted)', { elapsed_s: __elapsed_s, min_total_s: __min_total_s, blacklisted: __bl_targets.map(t => t.kind) })
+      __dbg_finish_fail('adreward.velocity_fail', 'VELOCITY_FAIL', 'Completed faster than the velocity floor (temp-blacklisted)', { elapsed_s: __elapsed_s, min_total_s: __min_total_s, blacklisted: [...new Set(__bl_targets.map(t => t.kind))] })
       return enc(models.err_response('Completed too quickly', 'VELOCITY_FAIL'), { status: 403 })
     }
 

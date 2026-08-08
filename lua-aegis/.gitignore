@@ -11,6 +11,7 @@ coverage
 .next.new/
 .next.test/
 .next-prodtest/
+.next*/
 out/
 build
 dist

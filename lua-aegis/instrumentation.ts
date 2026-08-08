@@ -22,12 +22,13 @@ export async function onRequestError(err: unknown, request: __req_meta, context:
   try {
     const { debug_event } = await import('@core/observability/debug_event')
     const __e = err instanceof Error ? err : null
+    const __path = request?.path?.split('?', 1)[0]
     debug_event({
       severity: 'error',
       domain  : 'api',
       event   : 'unhandled',
       message : __e?.message ?? 'unhandled server error',
-      endpoint: request?.path,
+      endpoint: __path,
       code    : context?.routeType,
       context : {
         method     : request?.method,
