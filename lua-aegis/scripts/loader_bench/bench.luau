@@ -393,37 +393,31 @@ local function make_env()
     }
     local run_service   = { Heartbeat = heartbeat, RenderStepped = heartbeat, Stepped = heartbeat,
                             IsStudio = function() return false end }
-    -- - namecall bridge: the loader's game-kick detector installs hookmetamethod(game,'__namecall') - \\
-    -- - and reads getnamecallmethod(). without a dispatcher a :Kick call never reaches it, so the    - \\
-    -- - kick-report path could not be exercised. `__nc_base` is the "real" method behind the hook.    - \\
-    local __nc_method   = ''
-    local local_player
-    local __nc_hook
-    local __nc_base     = function(_self, reason)
-        if __nc_method ~= 'Kick' then return nil end
-        if KICK == nil then KICK = tostring(reason or '') end
-        ev('kick', tostring(reason or ''))
-        return nil
+    local core_gui      = {}
+    local players
+    local local_player  = { Name = 'BenchPlayer', UserId = 123456789, DisplayName = 'BenchPlayer' }
+    local function show_kick(reason)
+
+        local __message      = tostring(reason or '')
+        local __error_prompt = {
+            TitleFrame  = { ErrorTitle = { Text = 'Disconnected' } },
+            MessageArea = { ErrorFrame = { ErrorMessage = { Text = __message .. ' (Error Code: 267)' } } },
+        }
+        local __overlay = { FindFirstChild = function(_self, name) return name == 'ErrorPrompt' and __error_prompt or nil end }
+        local __prompt  = { FindFirstChild = function(_self, name) return name == 'promptOverlay' and __overlay or nil end }
+        core_gui.FindFirstChild = function(_self, name) return name == 'RobloxPromptGui' and __prompt or nil end
+        local_player.Parent = nil
+        if KICK == nil then KICK = __message end
+        ev('kick', __message)
+
     end
-    local function __nc_dispatch(method, self, ...)
-        local __prev  = __nc_method
-        __nc_method   = method
-        local __fn    = __nc_hook or __nc_base
-        local __ok, __res = pcall(__fn, self, ...)
-        __nc_method   = __prev
-        if not __ok then return nil end
-        return __res
-    end
-    local_player        = { Name = 'BenchPlayer', UserId = 123456789, DisplayName = 'BenchPlayer',
-                            Kick = function(_self, reason)
-                                return __nc_dispatch('Kick', local_player, reason)
-                            end }
-    local players       = { LocalPlayer = local_player, GetPlayers = function() return { local_player } end,
+    local_player.Kick   = function(_self, reason) show_kick(reason) end
+    players             = { LocalPlayer = local_player, GetPlayers = function() return { local_player } end,
                             LocalPlayerChanged = { Connect = function() return { Disconnect = function() end } end } }
+    local_player.Parent = players
     local uis           = { GetPlatform = function() return 'Enum.Platform.Windows' end }
     local loc_service   = {}
     local star_gui      = { SetCore = function() end, WaitForChild = function() return { SetCore = function() end } end }
-    local core_gui      = { }
     local services = {
         RunService = run_service, Players = players, HttpService = http_service,
         UserInputService = uis, LocalizationService = loc_service, StarterGui = star_gui,
@@ -460,14 +454,6 @@ local function make_env()
     ENV.ColorSequence  = { new = function() return {} end }
     ENV.Drawing = { new = function() return loose() end, Fonts = { UI = 0, System = 1, Plex = 2, Monospace = 3 } }
     ENV.cloneref  = function(x) return x end
-    ENV.getnamecallmethod = function() return __nc_method end
-    -- - only __namecall is bridged; any other metamethod returns an inert original. - \\
-    ENV.hookmetamethod    = function(_obj, mm, fn)
-        if mm ~= '__namecall' then return function() end end
-        local __old = __nc_hook or __nc_base
-        __nc_hook   = fn
-        return __old
-    end
     -- - neutralise ONLY the anti-tamper prong-2 global-env trap `setfenv(0, trap)` whose __index does - \\
     -- - `while true do end`. that trap freezes non-cooperatively so the harness could never report the - \\
     -- - kick reason. legit loader use is always setfenv(<function>, env), never level 0, so gating on   - \\
@@ -781,17 +767,18 @@ while sched.frame < MAX_FRAMES do
     end
     if handoff_frame then
         extra_after = extra_after + 1
-        -- - game_kick scenario: the detector only exists post-execution, so fire the kick a few - \\
-        -- - frames after handoff and keep driving so the spawned report can hit /v9/heartbeat.   - \\
-        if __scenario == 'game_kick' and not game_kick_fired and extra_after > 5 then
+        -- - game_kick scenario: wait until the prompt watcher's grace period ends, then expose a - \\
+        -- - persistent ErrorPrompt and detach LocalPlayer exactly like a real Roblox kick.       - \\
+        if __scenario == 'game_kick' and not game_kick_fired and extra_after > 200 then
             game_kick_fired = true
             local __plr = ENV_c.game:GetService('Players').LocalPlayer
             pcall(function() __plr:Kick('You were kicked for exploiting') end)
-            ev('game_kick', 'LocalPlayer:Kick fired by the game')
+            ev('game_kick', 'persistent ErrorPrompt raised by the game')
         end
         -- run ~120 extra frames post-handoff so heartbeat + beacon fire, then stop
-        if extra_after > 120 and BEACON then break end
-        if extra_after > 300 then break end
+        if __scenario ~= 'game_kick' and extra_after > 120 and BEACON then break end
+        if __scenario ~= 'game_kick' and extra_after > 300 then break end
+        if __scenario == 'game_kick' and extra_after > 600 then break end
     end
 end
 

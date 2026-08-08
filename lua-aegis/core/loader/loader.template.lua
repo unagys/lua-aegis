@@ -7111,13 +7111,10 @@ lua_aegis.bootstrapper.steps = {
             lua_aegis.dev.log('ws', 'WebSocket library or ws_token unavailable — falling back to HTTP GET heartbeat')
         end
 
-        -- - kick report — capture the kicks the GAME itself issues and ship them to the analytics.   - \
-        -- - installed HERE (step 9, post-execution) on purpose: the anti-tamper sweep and            - \
-        -- - unhook_loaders both run before __execute_script, so a hook placed earlier gets stripped   - \
-        -- - or flagged. a kick disconnects the client, so a report is sent IMMEDIATELY over the       - \
-        -- - existing /v9/heartbeat envelope instead of waiting for the next beat — there usually      - \
-        -- - isn't one. no new endpoint, no new loop, no per-frame connection.                          - \
-        local __kick_capture                                    -- - fwd decl: used by the detector below - \
+        -- - kick report — capture confirmed game kicks and ship them to analytics immediately over - \
+        -- - the existing /v9/heartbeat envelope. the prompt watcher below does the detection without - \
+        -- - touching the shared datamodel metatable.                                                  - \
+        local __kick_capture                                    -- - fwd decl: used by the watcher below - \
         do
 
             local __kr = {
@@ -7139,7 +7136,6 @@ lua_aegis.bootstrapper.steps = {
                 -- - state - \
                 buffer     = {},
                 sends      = 0,
-                seen       = false,     -- - a CLIENT kick was captured → the dialog isn't a server kick - \
                 aegis      = false,     -- - true while OUR OWN security.kick runs → never report it     - \
 
             }
@@ -7194,35 +7190,10 @@ lua_aegis.bootstrapper.steps = {
 
             end
 
-            -- - CLIENT DETECTOR: one __namecall hook, newcclosure-wrapped. it only runs when :Kick is - \
-            -- - actually called, so it costs nothing per frame. 267 = Roblox's scripted-kick code.     - \
-            local __hookmm, __ncm = hookmetamethod, getnamecallmethod
-            if stdlib.type(__hookmm) == 'function' and stdlib.type(__ncm) == 'function' then
-
-                local __player = lua_aegis.services.player
-                local __old
-                local __detour = function(self, ...)
-                    -- - cheapest check first; __old is assigned before any namecall can reach us. - \
-                    if self == __player and __ncm() == 'Kick' then
-                        __kr.seen = true
-                        pcall(__kick_capture, (...), 267, 'c')
-                    end
-                    return __old(self, ...)
-                end
-                __detour = __ncl_wrap(__detour)   -- - sealed newcclosure ref; global one may be swapped - \
-
-                local __hook_ok, __hook_old = pcall(__hookmm, game, '__namecall', __detour)
-                if __hook_ok then __old = __hook_old end
-                lua_aegis.dev.log('kick', __hook_ok and 'client detector armed' or 'client detector unavailable')
-
-            end
-
-            -- - SERVER DETECTOR: no loop of its own — the external-kick watcher below already proves  - \
-            -- - a real kick, so we just read the dialog it confirmed. skipped when the __namecall hook - \
-            -- - already captured a client kick, and that is exactly what tells the two origins apart. - \
+            -- - the external-kick watcher below already proves a real kick, so this only reads the - \
+            -- - confirmed dialog. prompt state cannot distinguish a client :Kick from a server kick, - \
+            -- - so the existing server bucket remains the conservative fallback.                    - \
             lua_aegis.kick_report.capture_prompt = function()
-
-                if __kr.seen then return end
 
                 local __ok, __title, __body = pcall(function()
                     local __rp = game:GetService('CoreGui'):FindFirstChild('RobloxPromptGui') ; if not __rp then return nil, nil end
@@ -7232,8 +7203,10 @@ lua_aegis.bootstrapper.steps = {
                 end)
 
                 if not __ok or stdlib.type(__body) ~= 'string' then return end
-                local __text = (stdlib.type(__title) == 'string' and #__title > 0) and __title or __body
-                __kick_capture(__text, __body:match('Error Code:%s*(%d+)'), 's')
+                local __code = __body:match('Error Code:%s*(%d+)')
+                local __text = __body:gsub('%s*%(Error Code:%s*%d+%)%s*$', '')
+                if #__text == 0 and stdlib.type(__title) == 'string' then __text = __title end
+                __kick_capture(__text, __code, 's')
 
             end
 
@@ -7305,8 +7278,7 @@ lua_aegis.bootstrapper.steps = {
                         return __lp == nil or __lp.Parent == nil
                     end)
                     if __confirm_ok and __confirm_kill then
-                        -- - confirmed real kick and our __namecall hook never saw it → the text on   - \
-                        -- - the dialog is the game's own SERVER kick. capture before we tear down.    - \
+                        -- - confirmed real kick. capture the dialog before tearing the session down. - \
                         pcall(lua_aegis.kick_report.capture_prompt)
                         __shutdown_session('ErrorPrompt detected')
                         return

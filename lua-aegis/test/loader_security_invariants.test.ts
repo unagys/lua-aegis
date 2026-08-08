@@ -29,6 +29,18 @@ test('loader bootstrap checks active state before returning a cached payload', a
   assert_before(controller, "script_row.status !== 'active'", 'const __cached')
 })
 
+test('loader kick telemetry never hooks datamodel namecalls', async () => {
+
+  const loader = await source('core/loader/loader.template.lua')
+
+  assert.doesNotMatch(loader, /\bhookmetamethod\b/)
+  assert.doesNotMatch(loader, /\bgetnamecallmethod\b/)
+  assert.doesNotMatch(loader, /['"]__namecall['"]/)
+  assert.match(loader, /lua_aegis\.kick_report\.capture_prompt = function\(\)/)
+  assert.match(loader, /if __confirm_ok and __confirm_kill then/)
+
+})
+
 test('production loader canonicalizes transport after deriving the node trust suffix', async () => {
 
   const loader  = await source('core/loader/loader.template.lua')
