@@ -173,17 +173,15 @@ export async function session_start(
  * @param {string} session_id
  * @param {number} extend_s
  * @param {boolean} [known_started] - skip the started re-read when the caller already loaded the row
- * @param {number} [known_expires_at] - row's current expires_at; enables the DAL per-beat PG-write throttle
- * @returns {Promise<whitelist_session | null>}
+ * @returns {Promise<{ expires_at: number } | null>}
  */
 export async function session_refresh(
 
-  session_id      : string,
-  extend_s        : number,
-  known_started   ?: boolean,   // - skip the started-check read when the caller already loaded the row - \\
-  known_expires_at?: number,    // - row's current expires_at — lets the DAL throttle the per-beat PG write - \\
+  session_id   : string,
+  extend_s     : number,
+  known_started?: boolean,
 
-): Promise<whitelist_session | null> {
+): Promise<{ expires_at: number } | null> {
 
   // - only refresh sessions that have been started. /heartbeat already fetched the row a moment ago, - \\
   // - so it passes the started flag to skip a redundant session_get; other callers re-read.           - \\
@@ -194,8 +192,7 @@ export async function session_refresh(
     if (!current_row || !current_row.started) return null
   }
 
-  const refreshed_row = await sessions_dal.session_refresh(session_id, extend_s, known_expires_at)
-  return refreshed_row ? __row_to_session(refreshed_row) : null
+  return sessions_dal.session_refresh(session_id, extend_s)
 
 }
 

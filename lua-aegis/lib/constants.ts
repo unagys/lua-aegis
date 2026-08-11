@@ -188,13 +188,6 @@ export const __rl_heartbeat  = __rl_loader
 // - a bit longer (clean exits still delete instantly via the WS sessionkill frame), which is acceptable. - \\
 export const __hb_extend_s = 360
 
-// - heartbeat PG-write throttle threshold. when SESSION_REFRESH_THROTTLE=on, session_refresh skips the - \\
-// - per-beat PG `expires_at` write while the row is still more than this many seconds from expiry,       - \\
-// - bumping only the Redis TTL. PG is rewritten once headroom drops below this, so PG stays > now+thresh - \\
-// - while the session beats → the pg_cron purge (expires_at < now) can never delete a live row. must be  - \\
-// - comfortably larger than heartbeat_interval × a few retries so transient write failures don't lapse.  - \\
-export const __hb_pg_write_threshold_s = 180
-
 // - heartbeat nonce is NOT strictly single-use: Roblox's HTTP layer (and Cloudflare) retries a      - \\
 // - timed-out GET with the SAME token, so the retry carries the same nonce. single-use turned that   - \\
 // - benign retry into a 'nonce_replay' → instant "Connection Lost" false-kick. allow up to 6 uses    - \\

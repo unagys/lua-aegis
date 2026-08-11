@@ -238,7 +238,7 @@ export async function handle_v9_heartbeat(req: NextRequest): Promise<NextRespons
   // - leave the queue untouched so the next healthy heartbeat can still deliver every message.    - \\
   let refreshed: Awaited<ReturnType<typeof session_store.session_refresh>>
   try {
-    refreshed = await session_store.session_refresh(session_id, __hb_extend_s, __raw_session.started, __raw_session.expires_at)
+    refreshed = await session_store.session_refresh(session_id, __hb_extend_s, __raw_session.started)
   } catch {
     return v9.v9_retryable()
   }
@@ -260,10 +260,7 @@ export async function handle_v9_heartbeat(req: NextRequest): Promise<NextRespons
     )
   }
 
-  const __lease_until = Math.max(
-    refreshed.expires_at,
-    Math.floor(Date.now() / 1000) + __hb_extend_s,
-  )
+  const __lease_until = refreshed.expires_at
 
   return v9.seal_v9_response({
     __status        : 'ok',

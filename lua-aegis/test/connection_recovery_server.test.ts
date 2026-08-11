@@ -54,6 +54,32 @@ test('WebSocket ticks are single-flight and ping or pong frames are not detail l
 
 })
 
+test('WebSocket ticks bound session refresh writes while preserving socket liveness', () => {
+
+  const __server      = source('server.ts')
+  const __tick_start  = __server.indexOf('const __refresh_due = Date.now() >= __next_session_refresh_at')
+  const __tick_end    = __server.indexOf('if (__kick_at != null && __kick_at <= __now_s)', __tick_start)
+  const __tick        = __server.slice(__tick_start, __tick_end)
+  const __near_expiry = __server.indexOf("if (__policy_mode !== 'on' && __next_session_refresh_at <= Date.now())")
+  const __ready       = __server.indexOf('__ready_timer = setTimeout', __near_expiry)
+
+  assert.ok(__tick_start >= 0)
+  assert.ok(__tick_end > __tick_start)
+  assert.ok(__near_expiry >= 0)
+  assert.ok(__ready > __near_expiry)
+  assert.match(__server, /const __ws_tick_ms\s+= 25_000/)
+  assert.match(__server, /const __ws_session_refresh_min_ms\s+= 90_000/)
+  assert.match(__server, /const __ws_session_refresh_jitter_ms\s+= 30_000/)
+  assert.match(__server, /const __ws_session_refresh_headroom_ms\s+= 120_000/)
+  assert.match(__server, /Math\.min\(__now \+ __cadence, Math\.max\(__now, __expiry_deadline\)\)/)
+  assert.match(__tick, /let __row\s+= await sessions_dal\.session_get\(__session_id\)/)
+  assert.match(__tick, /if \(__row && __refresh_due\)/)
+  assert.match(__tick, /await sessions_dal\.session_refresh\(__session_id, __hb_extend_s\)/)
+  assert.match(__tick, /\{ \.\.\.__row, expires_at: __refreshed\.expires_at \}/)
+  assert.doesNotMatch(__tick, /session_get_for_policy_admission|session_delete|session_force_expire/)
+
+})
+
 test('customer E2E WebSocket fault requires explicit mode and exact disposable identities', () => {
 
   const __server = source('server.ts')
@@ -176,7 +202,7 @@ test('loader WebSocket frames are bounded before decrypt and token mismatches ne
   assert.ok(__pre_decrypt > __pre_guard)
   assert.ok(__main_guard > __main_handler)
   assert.ok(__main_decrypt > __main_guard)
-  assert.match(__server, /const __max_ws_frame_payload = 64 \* 1024/)
+  assert.match(__server, /const __max_ws_frame_payload\s+= 64 \* 1024/)
   assert.match(__server, /Buffer\.byteLength\(__env\.payload, 'utf8'\) > __max_ws_debug_payload/)
   assert.doesNotMatch(__fail_branch, /sessions_dal\.|session_force_expire|session_get_for_policy_admission/)
 
@@ -233,14 +259,19 @@ test('resume publishes a rotated WebSocket token only after persistence and regi
 
 })
 
-test('Redis heartbeat refresh advances the embedded expiry and key TTL atomically', () => {
+test('Redis heartbeat alignment updates only an existing cached row', () => {
 
   const __cache = source('core/cache/session_cache.ts')
   const __dal   = source('core/database/dal/sessions.ts')
+  const __align_start = __cache.indexOf('export async function session_cache_align_expiry')
+  const __align_end   = __cache.indexOf('export async function session_cache_invalidate', __align_start)
+  const __align       = __cache.slice(__align_start, __align_end)
 
-  assert.match(__cache, /row\.expires_at = tonumber\(ARGV\[2\]\)/)
-  assert.match(__cache, /redis\.call\('SET', KEYS\[1\], encoded, 'EX', ARGV\[1\], 'XX'\)/)
-  assert.match(__dal, /session_cache_refresh_ttl\(session_id, extend_s, __expires_at\)/)
+  assert.match(__align, /if not raw then return 0 end/)
+  assert.match(__align, /row\.expires_at = tonumber\(ARGV\[1\]\)/)
+  assert.match(__align, /redis\.call\('SET', KEYS\[1\], encoded, 'XX'\)/)
+  assert.match(__align, /redis\.call\('EXPIREAT', KEYS\[1\], ARGV\[1\]\)/)
+  assert.match(__dal, /session_cache_align_expiry\(session_id, row\.expires_at, __now\)/)
 
 })
 

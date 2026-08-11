@@ -92,10 +92,25 @@ const __bind_host = process.env.BIND_HOST ?? '127.0.0.1'
 
 // - ws path: /ws/session/<session_uuid>?token=<ws_token> - \\
 const __ws_path_re = /^\/ws\/session\/([0-9a-fA-F-]{36})\/?$/
-const __max_ws_debug_payload = 8 * 1024
-const __max_ws_frame_payload = 64 * 1024
-const __ws_frame_budget_window_ms = 10_000
-const __ws_frame_budget_kib       = 256
+const __max_ws_debug_payload           = 8 * 1024
+const __max_ws_frame_payload           = 64 * 1024
+const __ws_frame_budget_window_ms      = 10_000
+const __ws_frame_budget_kib            = 256
+const __ws_tick_ms                     = 25_000
+const __ws_session_refresh_min_ms      = 90_000
+const __ws_session_refresh_jitter_ms   = 30_000
+const __ws_session_refresh_headroom_ms = 120_000
+
+function __next_ws_session_refresh_at(expires_at: number): number {
+
+  const __now             = Date.now()
+  const __cadence         = __ws_session_refresh_min_ms
+    + Math.floor(Math.random() * __ws_session_refresh_jitter_ms)
+  const __expiry_deadline = expires_at * 1000 - __ws_session_refresh_headroom_ms
+
+  return Math.min(__now + __cadence, Math.max(__now, __expiry_deadline))
+
+}
 
 function __raw_ws_frame_bytes(data: RawData): number {
 
@@ -787,6 +802,14 @@ async function __boot() {
             __connect_expiry = __policy.expires_at
           }
 
+          let __next_session_refresh_at = __next_ws_session_refresh_at(__connect_expiry)
+          if (__policy_mode !== 'on' && __next_session_refresh_at <= Date.now()) {
+            const __refreshed = await sessions_dal.session_refresh(__session_id, __hb_extend_s)
+            if (!__refreshed) throw new Error('session expired before websocket refresh')
+            __connect_expiry          = __refreshed.expires_at
+            __next_session_refresh_at = __next_ws_session_refresh_at(__connect_expiry)
+          }
+
           ws.off('message', __pre_policy_ack)
           if (__socket_cleaned || ws.readyState !== ws.OPEN) {
             __cleanup_socket()
@@ -883,16 +906,8 @@ async function __boot() {
           // - drain anything queued before the loader connected (race between /start and ws connect) - \\
           void pump_session(__session_id)
 
-          // - WS liveness == session liveness. extend TTL on connect + periodically below so the - \\
-          // - loader can suppress its own HTTP heartbeat POST while the socket is alive. uses the  - \\
-          // - shared __hb_extend_s so WS-connected sessions get the same pause-tolerance as HTTP.  - \\
-          if (__policy_mode !== 'on') {
-            void sessions_dal.session_refresh(__session_id, __hb_extend_s).catch(() => {})
-          }
-
-          // - 25s tick: WS ping + TTL extension + scheduled-shutdown check (kick_at on metadata). - \\
-          // - moves the kick_at check off the heartbeat HTTP path so scheduled shutdowns still    - \\
-          // - fire when the loader has suppressed HTTP polling in favour of WebSocket.            - \\
+          // - keep ping detection at 25s without writing postgres once per socket on every tick. - \\
+          // - near-expiry rows refresh before ready; redis exposes metadata between writes.       - \\
           let __tick_in_flight = false
           __ping_iv = setInterval(() => {
 
@@ -950,39 +965,14 @@ async function __boot() {
                   return
                 }
 
-                const __refreshed = await sessions_dal.session_refresh(__session_id, __hb_extend_s)
-                if (!__refreshed) {
-                  const __policy = {
-                    decision: 'terminal' as const,
-                    reason  : 'session_expired' as const,
-                    outcome : 'expired' as const,
-                    payload : JSON.stringify({ k: 'expired' }),
-                  }
-                  if (__connect_project_id) {
-                    await active_session_terminal.dispatch_active_session_terminal({
-                      project_id     : __connect_project_id,
-                      policy         : __policy,
-                      targets        : { session_ids: [__session_id], exact_count: 1, overflow: false },
-                      expected_socket: ws,
-                    }).catch(() => null)
-                  }
-                  clearInterval(__ping_iv)
-                  return
+                const __refresh_due = Date.now() >= __next_session_refresh_at
+                let __row           = await sessions_dal.session_get(__session_id)
+                if (__row && __refresh_due) {
+                  const __refreshed = await sessions_dal.session_refresh(__session_id, __hb_extend_s)
+                  __row = __refreshed
+                    ? { ...__row, expires_at: __refreshed.expires_at }
+                    : null
                 }
-                const __lease_until = Math.max(
-                  __refreshed.expires_at,
-                  Math.floor(Date.now() / 1000) + __hb_extend_s,
-                )
-                if (!notify_ping(__session_id, __lease_until, ws)) {
-                  clearInterval(__ping_iv)
-                  return
-                }
-                try { ws.ping() } catch { clearInterval(__ping_iv); return }
-
-                const __row      = await sessions_dal.session_get_for_policy_admission(__session_id)
-                const __meta     = (__row?.metadata ?? null) as Record<string, unknown> | null
-                const __kick_at  = typeof __meta?.kick_at === 'number' ? __meta.kick_at : null
-                const __now_s    = Math.floor(Date.now() / 1000)
                 if (!__row) {
                   const __policy = {
                     decision: 'terminal' as const,
@@ -1001,6 +991,19 @@ async function __boot() {
                   clearInterval(__ping_iv)
                   return
                 }
+                __connect_expiry = __row.expires_at
+                if (__refresh_due) {
+                  __next_session_refresh_at = __next_ws_session_refresh_at(__connect_expiry)
+                }
+                if (!notify_ping(__session_id, __connect_expiry, ws)) {
+                  clearInterval(__ping_iv)
+                  return
+                }
+                try { ws.ping() } catch { clearInterval(__ping_iv); return }
+
+                const __meta     = (__row.metadata ?? null) as Record<string, unknown> | null
+                const __kick_at  = typeof __meta?.kick_at === 'number' ? __meta.kick_at : null
+                const __now_s    = Math.floor(Date.now() / 1000)
 
                 void pump_session(__session_id).catch(() => {})
                 if (__kick_at != null && __kick_at <= __now_s) {
@@ -1031,7 +1034,7 @@ async function __boot() {
 
             })()
 
-          }, 25_000)
+          }, __ws_tick_ms)
 
           })().catch((error) => {
             if (__failure_cleanup) __failure_cleanup()

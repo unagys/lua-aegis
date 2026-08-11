@@ -1,18 +1,9 @@
 import { get_redis }    from '@core/cache/redis'
 import type { session_row } from '@/models/db'
 
-// - Redis-backed session row cache (P0.2 — heartbeat egress reduction).                          - \\
-// -                                                                                                - \\
-// - Pattern: cache the full session_row in Redis under `sess:row:<id>` (JSON). heartbeats hit      - \\
-// - Redis EXPIRE on the same key (atomic TTL refresh). resilient: when Redis is unavailable, the    - \\
-// - cache functions no-op and the PG path runs as before.                                            - \\
-// -                                                                                                   - \\
-// - Cache lifetime tied to session TTL: when key TTL expires in Redis, key auto-evicts → next         - \\
-// - session_refresh falls back to PG. PG row + cache stay in sync via:                                 - \\
-// -   - seed on PG fallback (lazy population)                                                            - \\
-// -   - seed at session_start (eager population when binding stamped)                                    - \\
-// -   - invalidate on session_force_expire / session_delete_by_id                                         - \\
-// -   - re-seed on session_set_metadata / session_set_binding (mutations that change row state)            - \\
+// - redis holds full session snapshots for read-heavy heartbeat and websocket paths. postgres stays - \\
+// - authoritative for lease renewal; a successful write only aligns a cache row that still exists.  - \\
+// - cache misses and redis outages fall back to postgres, while revocation paths invalidate the row. - \\
 
 const __ROW_KEY = (id: string) => `sess:row:${id}`
 
@@ -66,41 +57,48 @@ export async function session_cache_get(session_id: string): Promise<session_row
 }
 
 /**
- * @description atomically refresh the cache row's embedded expiry and Redis TTL. keeping both values
- *   aligned prevents a live key from carrying an already-expired row that session_get must reject.
- * @param {string} session_id
- * @param {number} ttl_s
- * @param {number} expires_at - new authenticated lease expiry in Unix seconds
- * @returns {Promise<session_row | null>} refreshed row, or null on miss or Redis unavailability
+ * @description align an existing cached row to an authoritative expiry without recreating it.
+ * @param {string} session_id exact session identity
+ * @param {number} expires_at authoritative expiry in unix seconds
+ * @param {number} server_now server time in unix seconds
+ * @returns {Promise<'updated' | 'missing' | 'unavailable'>} cache-only alignment result
  */
-export async function session_cache_refresh_ttl(
+export async function session_cache_align_expiry(
+
   session_id: string,
-  ttl_s     : number,
   expires_at: number,
-): Promise<session_row | null> {
+  server_now: number,
+
+): Promise<'updated' | 'missing' | 'unavailable'> {
+
+  if (!Number.isSafeInteger(expires_at)
+      || !Number.isSafeInteger(server_now)
+      || server_now <= 0
+      || expires_at <= server_now) {
+    return 'unavailable'
+  }
 
   const redis = get_redis()
-  if (!redis) return null
-  if (ttl_s <= 0 || expires_at <= 0) return null
+  if (!redis) return 'unavailable'
   try {
     const __result = await redis.eval(
       `local raw = redis.call('GET', KEYS[1])
-       if not raw then return nil end
+       if not raw then return 0 end
        local row = cjson.decode(raw)
-       row.expires_at = tonumber(ARGV[2])
+       row.expires_at = tonumber(ARGV[1])
        local encoded = cjson.encode(row)
-       redis.call('SET', KEYS[1], encoded, 'EX', ARGV[1], 'XX')
-       return encoded`,
+       local stored = redis.call('SET', KEYS[1], encoded, 'XX')
+       if not stored then return 0 end
+       redis.call('EXPIREAT', KEYS[1], ARGV[1])
+       return 1`,
       1,
       __ROW_KEY(session_id),
-      String(ttl_s),
       String(expires_at),
     )
-    if (typeof __result !== 'string') return null
-    return JSON.parse(__result) as session_row
+    return __result === 1 ? 'updated' : 'missing'
   } catch (e) {
-    console.log('[ - SESS_CACHE - ] refresh failed', (e as Error).message)
-    return null
+    console.log('[ - SESS_CACHE - ] align failed', (e as Error).message)
+    return 'unavailable'
   }
 
 }

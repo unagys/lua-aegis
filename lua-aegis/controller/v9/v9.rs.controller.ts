@@ -204,10 +204,11 @@ export async function handle_v9_rs(req: NextRequest): Promise<NextResponse> {
   }
 
   // - extend the same active session after its script and binding have both passed. - \\
-  const updated = __authoritative_expiry == null
+  const __refreshed = __authoritative_expiry == null
     ? await session_store.session_refresh(session_id, __auth_active_session_ttl_s, true)
-    : { ...session, expires_at: __authoritative_expiry }
-  if (!updated) return __fallback(hdrs)
+    : { expires_at: __authoritative_expiry }
+  if (!__refreshed) return __fallback(hdrs)
+  const updated = { ...session, expires_at: __refreshed.expires_at }
 
   // - loader-version delivery gate (mirror /start, shared via loader_delivery_block → no drift): a    - \\
   // - stale loader resuming into a re-keyed / WOVEN script would get an undecodable reblob or a broken - \\

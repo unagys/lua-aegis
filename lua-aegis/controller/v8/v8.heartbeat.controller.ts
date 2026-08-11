@@ -126,7 +126,9 @@ async function __handle(
   }
 
   // - refresh session TTL — session_refresh already checks started=true + TTL - \\
-  const refreshed = await session_store.session_refresh(session_id, __hb_extend_s)
+  const refreshed = __raw_session
+    ? await session_store.session_refresh(session_id, __hb_extend_s, __raw_session.started)
+    : null
 
   const ip_hash = await hash.hash_ip(ip, env.session_secret())
 
