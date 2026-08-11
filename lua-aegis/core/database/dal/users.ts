@@ -14,7 +14,7 @@ import {
   users_macro_cache_seed,
   users_macro_cache_invalidate,
 } from '@core/cache/users_macro_cache'
-import { session_cache_invalidate } from '@core/cache/session_cache'
+import { session_cache_revoke } from '@core/cache/session_cache'
 import { record_cache_hit, record_cache_miss } from '@core/cache/_metrics'
 
 // - PATTERN A — DAL-side cache invalidation. every write fn below calls one of these helpers   - \\
@@ -1401,7 +1401,7 @@ export async function user_delete_with_session_expiry(
   }
 
   // - The Redis cache can renew a throttled heartbeat without PG; clear every fence target after commit. - \\
-  await Promise.all(session_ids.map(session_id => session_cache_invalidate(session_id)))
+  await Promise.all(session_ids.map(session_id => session_cache_revoke(session_id)))
 
   if (row.deleted) {
     __invalidate_user(user_id)

@@ -2,13 +2,19 @@ import { get_supabase }              from '@core/database/supabase'
 import type { session_row }           from '@/models/db'
 import { session_cache_seed,
          session_cache_align_expiry,
+         session_cache_finish_checkpoint,
          session_cache_invalidate,
          session_cache_invalidate_strict,
-         session_cache_get }            from '@core/cache/session_cache'
+         session_cache_lookup,
+         session_cache_revoke,
+         session_cache_refresh_expiry,
+         session_redis_hot_path_enabled } from '@core/cache/session_cache'
 
 type session_refresh_row = Pick<session_row, 'expires_at'>
 
 // - session rows are ephemeral; durable hwid binding stays on users. redis is an optional fast path. - \\
+
+const __session_pg_lease_s = 600
 
 export interface session_create_input {
   session_id      : string
@@ -150,16 +156,9 @@ export async function session_create(input: session_create_input): Promise<void>
  */
 export async function session_get(session_id: string): Promise<session_row | null> {
 
-  // - try Redis cache first. session_cache_get returns null on miss / Redis down. cached rows are - \\
-  // - auto-evicted by TTL, so anything we get back is guaranteed to be "not expired" per the      - \\
-  // - cached snapshot. PG fallback still does the > expires_at filter for safety.                  - \\
-  const cached = await session_cache_get(session_id)
-  if (cached) {
-    // - extra safety: if cache somehow outlived the PG row's actual expiry (race during update),  - \\
-    // - reject. expires_at is unix seconds matching server clock.                                  - \\
-    const __now_s = Math.floor(Date.now() / 1000)
-    if (cached.expires_at > __now_s) return cached
-  }
+  const cached = await session_cache_lookup(session_id)
+  if (cached.status === 'hit') return cached.row
+  if (cached.status === 'expired' && session_redis_hot_path_enabled()) return null
 
   const __now = Math.floor(Date.now() / 1000)
   const { data, error } = await get_supabase()
@@ -172,12 +171,7 @@ export async function session_get(session_id: string): Promise<session_row | nul
   if (error) throw error
   const row = (data as session_row | null) ?? null
 
-  // - seed cache for the WS-tick / heartbeat reads that will follow. TTL = remaining seconds until - \\
-  // - expires_at, with a floor of 30s so we don't make tiny pointless cache rows.                    - \\
-  if (row) {
-    const ttl = Math.max(30, row.expires_at - __now)
-    await session_cache_seed(row, ttl)
-  }
+  if (row) await session_cache_seed(row)
   return row
 
 }
@@ -230,7 +224,7 @@ export async function session_start(
 
   // - P0.2: eagerly seed cache so the FIRST heartbeat already hits Redis (skip the PG fallback - \\
   // - on the first heartbeat after start). TTL matches the session's lifetime window.            - \\
-  if (row) await session_cache_seed(row, extend_s)
+  if (row) await session_cache_seed(row)
 
   return row
 
@@ -305,14 +299,7 @@ export async function session_clear_ws_token(session_id: string, expected_token_
 
 }
 
-/**
- * @description heartbeat keepalive: extend ttl only (caller must verify started=true). redis may
- *   mirror a successful write, but PostgreSQL remains authoritative on every legacy refresh.
- * @param {string} session_id
- * @param {number} extend_s
- * @returns {Promise<session_refresh_row | null>}
- */
-export async function session_refresh(
+async function __session_refresh_postgres(
 
   session_id: string,
   extend_s  : number,
@@ -331,13 +318,60 @@ export async function session_refresh(
     .maybeSingle()
 
   if (error) throw error
-  const row = (data as session_refresh_row | null) ?? null
+  return (data as session_refresh_row | null) ?? null
+
+}
+
+/**
+ * @description extend the Redis hot lease and checkpoint PostgreSQL only when its recovery lease is due.
+ * @param {string} session_id
+ * @param {number} extend_s
+ * @returns {Promise<session_refresh_row | null>}
+ */
+export async function session_refresh(
+
+  session_id: string,
+  extend_s  : number,
+
+): Promise<session_refresh_row | null> {
+
+  if (session_redis_hot_path_enabled()) {
+    const __hot = await session_cache_refresh_expiry(session_id, extend_s)
+    if (__hot.status === 'updated') return { expires_at: __hot.expires_at }
+    if (__hot.status === 'expired') return null
+
+    if (__hot.status === 'checkpoint') {
+      let row: session_refresh_row | null
+      try {
+        row = await __session_refresh_postgres(
+          session_id,
+          Math.max(extend_s, __session_pg_lease_s),
+        )
+      } catch (e) {
+        await session_cache_finish_checkpoint(session_id, __hot.checkpoint_token, null)
+        console.log('[ - SESSIONS - ] checkpoint write failed', (e as Error).message)
+        return { expires_at: __hot.expires_at }
+      }
+
+      if (!row) {
+        await session_cache_finish_checkpoint(session_id, __hot.checkpoint_token, null)
+        await session_cache_revoke(session_id).catch(() => {})
+        return null
+      }
+
+      await session_cache_finish_checkpoint(session_id, __hot.checkpoint_token, row.expires_at)
+      return { expires_at: __hot.expires_at }
+    }
+  }
+
+  const __now = Math.floor(Date.now() / 1000)
+  const row   = await __session_refresh_postgres(session_id, extend_s)
 
   // - PG row gone (purged / force-expired / deleted) — invalidate cache so a subsequent session_get - \\
   // - can't resurrect a ghost from Redis. the WS tick reads via session_get next, so this is what    - \\
   // - lets the orphan branch in server.ts fire and shut down the dangling socket.                    - \\
   if (!row) {
-    await session_cache_invalidate(session_id).catch(() => {})
+    await session_cache_revoke(session_id).catch(() => {})
     return null
   }
 
@@ -498,7 +532,7 @@ export async function sessions_purge_expired(limit = 5000): Promise<void> {
   // - now-deleted row from Redis. without this, a cached row whose TTL hasn't elapsed yet can     - \\
   // - keep a session "alive" in the WS registry while the dashboard list query already shows it     - \\
   // - as gone (PG and cache drifted apart).                                                          - \\
-  await Promise.all(ids.map(id => session_cache_invalidate(id).catch(() => {})))
+  await Promise.all(ids.map(id => session_cache_revoke(id).catch(() => {})))
 
 }
 
@@ -745,7 +779,7 @@ export async function session_delete_by_id(session_id: string): Promise<boolean>
   if (error) throw error
   // - P0.2: invalidate cache so subsequent heartbeats fall through to PG (which returns null = - \\
   // - kick). without this, cached row TTL could keep the session alive in Redis after PG delete. - \\
-  await session_cache_invalidate(session_id)
+  await session_cache_revoke(session_id)
   return !!data
 
 }
@@ -776,7 +810,7 @@ export async function session_force_expire(
 
   if (error) throw error
   // - P0.2: invalidate cache so cached row's TTL doesn't outlive the force-expire signal. - \\
-  if (data) await session_cache_invalidate(session_id)
+  if (data) await session_cache_revoke(session_id)
   return !!data
 
 }
@@ -933,7 +967,7 @@ export async function sessions_force_expire_by_script(
   // - keep refreshing off the stale cache and never observe the new expiry (PG is only read on a    - \\
   // - cache miss) — i.e. the kick-all silently no-ops for live sessions.                            - \\
   const __rows = (data as { session_id: string }[] | null) ?? []
-  await Promise.all(__rows.map((r) => session_cache_invalidate(r.session_id)))
+  await Promise.all(__rows.map((r) => session_cache_revoke(r.session_id)))
   return __rows.length
 
 }
@@ -973,7 +1007,7 @@ export async function sessions_force_expire_by_users(
   if (error) throw error
 
   const __rows = (data as { session_id: string }[] | null) ?? []
-  await Promise.all(__rows.map((r) => session_cache_invalidate(r.session_id)))
+  await Promise.all(__rows.map((r) => session_cache_revoke(r.session_id)))
   return __rows.length
 
 }
@@ -1008,7 +1042,7 @@ export async function sessions_force_expire_by_project(
   if (error) throw error
 
   const __rows = (data as { session_id: string }[] | null) ?? []
-  await Promise.all(__rows.map((r) => session_cache_invalidate(r.session_id)))
+  await Promise.all(__rows.map((r) => session_cache_revoke(r.session_id)))
   return __rows.length
 
 }

@@ -14,8 +14,8 @@ test('session writes avoid full PostgREST row representations', () => {
   const __dal            = source('core/database/dal/sessions.ts')
   const __create_start   = __dal.indexOf('export async function session_create')
   const __create_end     = __dal.indexOf('export async function session_get', __create_start)
-  const __refresh_start  = __dal.indexOf('export async function session_refresh')
-  const __refresh_end    = __dal.indexOf('export async function session_stamp_auth_kind', __refresh_start)
+  const __refresh_start  = __dal.indexOf('async function __session_refresh_postgres')
+  const __refresh_end    = __dal.indexOf('export async function session_refresh', __refresh_start)
   const __create         = __dal.slice(__create_start, __create_end)
   const __refresh        = __dal.slice(__refresh_start, __refresh_end)
 
@@ -30,22 +30,28 @@ test('session writes avoid full PostgREST row representations', () => {
 
 })
 
-test('legacy refresh stays authoritative and only aligns an existing cache row', () => {
+test('Redis hot renewal precedes the narrow PostgreSQL fallback', () => {
 
   const __cache            = source('core/cache/session_cache.ts')
   const __dal              = source('core/database/dal/sessions.ts')
-  const __refresh_start    = __dal.indexOf('export async function session_refresh')
+  const __pg_start         = __dal.indexOf('async function __session_refresh_postgres')
+  const __refresh_start    = __dal.indexOf('export async function session_refresh', __pg_start)
   const __refresh_end      = __dal.indexOf('export async function session_stamp_auth_kind', __refresh_start)
-  const __align_start      = __cache.indexOf('export async function session_cache_align_expiry')
-  const __invalidate_start = __cache.indexOf('export async function session_cache_invalidate')
+  const __cache_start      = __cache.indexOf('export async function session_cache_refresh_expiry')
+  const __cache_end        = __cache.indexOf('export async function session_cache_finish_checkpoint', __cache_start)
+  const __pg               = __dal.slice(__pg_start, __refresh_start)
   const __refresh          = __dal.slice(__refresh_start, __refresh_end)
-  const __align            = __cache.slice(__align_start, __invalidate_start)
+  const __hot              = __cache.slice(__cache_start, __cache_end)
+  const __hot_at           = __refresh.indexOf('session_cache_refresh_expiry(session_id, extend_s)')
+  const __fallback_at      = __refresh.lastIndexOf('__session_refresh_postgres(session_id, extend_s)')
 
-  assert.match(__refresh, /\.update\(\{ expires_at: __expires_at \}\)/)
+  assert.match(__pg, /\.update\(\{ expires_at: __expires_at \}\)/)
+  assert.match(__pg, /\.select\('expires_at'\)/)
+  assert.ok(__hot_at >= 0)
+  assert.ok(__fallback_at > __hot_at)
   assert.match(__refresh, /session_cache_align_expiry\(session_id, row\.expires_at, __now\)/)
-  assert.doesNotMatch(__refresh, /session_cache_refresh_ttl|session_cache_commit_refresh/)
-  assert.match(__align, /redis\.call\('SET', KEYS\[1\], encoded, 'XX'\)/)
-  assert.doesNotMatch(__align, /redis\.call\('SET', KEYS\[1\], encoded, 'EX'/)
+  assert.match(__hot, /redis\.call\('SET', KEYS\[1\], encoded, 'XX'\)/)
+  assert.match(__hot, /redis\.call\('SET', KEYS\[2\], ARGV\[3\], 'NX', 'EX'/)
 
 })
 

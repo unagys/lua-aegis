@@ -1,6 +1,7 @@
 import { get_supabase }  from '@core/database/supabase'
 import * as sessions_dal from '@core/database/dal/sessions'
-import { session_cache_invalidate } from '@core/cache/session_cache'
+import { session_cache_invalidate,
+         session_cache_revoke }     from '@core/cache/session_cache'
 
 export type active_session_policy_mode = 'off' | 'shadow' | 'on'
 
@@ -222,6 +223,7 @@ export async function refresh_active_session_policy(
     if (error || !Array.isArray(data) || data.length !== 1) return { decision: 'unavailable' }
     const result = map_active_session_policy_row(data[0])
     if (result.decision === 'allow') await session_cache_invalidate(session_id)
+    if (result.decision === 'terminal') void session_cache_revoke(session_id).catch(() => {})
     return result
   } catch {
     return { decision: 'unavailable' }
