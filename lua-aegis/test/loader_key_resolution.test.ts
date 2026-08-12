@@ -70,6 +70,26 @@ test('loader claims LH2 once and refuses a malformed bridge downgrade', async ()
   assert.match(source, /__consumed_script_key = false/)
 })
 
+test('loader checks bootstrap age with synchronized time before key resolution', async () => {
+  const loader     = await readFile(resolve(process.cwd(), 'core/loader/loader.template.lua'), 'utf8')
+  const run_start  = loader.indexOf('lua_aegis.bootstrapper.run = function()')
+  const run_end    = loader.indexOf('local __preload_started = false', run_start)
+
+  assert.ok(run_start >= 0 && run_end > run_start)
+  const run        = loader.slice(run_start, run_end)
+  const validate   = run.indexOf('if not __sealed_validate_bsdata(ctx)')
+  const sync       = run.indexOf("__mcp_checkpoint('node_sync_join_started')")
+  const age        = run.indexOf('local __bootstrap_timestamp = ctx.bootstrap_timestamp or 0')
+  const resume     = run.indexOf('if __resume then')
+  const resolve_at = run.indexOf('__sealed_resolve_user_key(ctx)')
+
+  assert.ok(validate >= 0 && sync > validate && age > sync)
+  assert.ok(resume > age && resolve_at > resume)
+  assert.match(run, /if ctx\.sync_done == false then[\s\S]+?if ctx\.sync_done == false or ctx\.transport_poisoned then/)
+  assert.equal(loader.match(/__mcp_checkpoint\('node_sync_join_started'\)/g)?.length, 1)
+  assert.equal(loader.match(/__mcp_checkpoint\('node_sync_join_ready'\)/g)?.length, 1)
+})
+
 test('both outdated-loader self-heal paths reuse the opaque handoff', async () => {
   const source = await readFile(resolve(process.cwd(), 'core/loader/loader.template.lua'), 'utf8')
   const calls  = source.match(/__run_fresh_loader\(ctx, __fresh_fn\)/g) ?? []

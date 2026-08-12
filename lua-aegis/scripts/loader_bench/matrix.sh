@@ -31,6 +31,7 @@ run_one 50000  clean 15 clean_50k
 run_one 120000 clean 15 clean_120k
 run_one 120000 warm_cache 15 warm_cache_120k
 run_one 50000  warm_cache_v1 15 warm_cache_v1_50k
+run_one 50000  clock_skew_seeded 15 clock_skew_seeded
 run_one 50000  regional_outdated_init 15 regional_outdated_init
 run_one 50000  regional_outdated_start 15 regional_outdated_start
 run_one 250000 clean 18 clean_250k

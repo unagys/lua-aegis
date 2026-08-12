@@ -4844,7 +4844,10 @@ lua_aegis.bootstrapper.steps = {
         local st = tonumber(data.st)
         if st then
             local __off = st - os.time()
-            if __off > -3600 and __off < 3600 then __clock_offset = __off end
+            if __off > -3600 and __off < 3600 then
+                __clock_offset   = __off
+                ctx.clock_synced = true
+            end
         end
 
         -- - host gate now lives at module scope (see __gate_node) so the bsdata seeding can reuse the - \\
@@ -5037,19 +5040,9 @@ lua_aegis.bootstrapper.steps = {
         lua_aegis.debug.edit(1, 5, 'Initializing bootstrapper...', 'y')
         lua_aegis.dev.log('debug', 'devconsole anchor printed: ' .. stdlib.tostring(config.script_uuid))
 
-        -- - reject stale bootstrap (older than 3 hours) - \
-        local bootstrap_timestamp = bsdata[5] or 0
-        -- - SECURITY 2026-07-02: server-corrected time (server_time = os.time + synced offset) so a - \
-        -- - skewed device clock can't age-out a fresh bootstrap, and it's consistent w/ the server stamp. - \
-        local current_timestamp   = lua_aegis.server_time()
-        lua_aegis.dev.log('bsdata', string.format('bootstrap_ts=%d now=%d age=%d', bootstrap_timestamp, current_timestamp, current_timestamp - bootstrap_timestamp))
-        if current_timestamp - bootstrap_timestamp > 10800 or bootstrap_timestamp > current_timestamp + 120 then
-            lua_aegis.dev.log('bsdata', 'FATAL: bootstrap expired or skewed')
-            __sealed_kick_by_key('bootstrap_expired')
-            return false
-        end
-
-        ctx.bsdata = bsdata
+        -- - strict age validation runs after /server/sync so raw executor time can't expire a fresh token. - \\
+        ctx.bootstrap_timestamp = bsdata[5] or 0
+        ctx.bsdata              = bsdata
         return true
 
     end,
@@ -7619,12 +7612,9 @@ lua_aegis.bootstrapper.run = function()
     __emit_test('info', 'flow', 'bsdata validated')
     __ts_boot('bootstrap')
 
-    -- - kick __sync_nodes off ASAP on a side thread so its /server/sync RTT overlaps the CPU-bound      - \\
-    -- - key resolution + anti-tamper gate instead of sitting serial on the critical path. it reads only - \\
-    -- - ctx.stdlib + the sealed base url (both ready now) and writes __resolved_base_url/__clock_offset, - \\
-    -- - which have no consumer until the JOIN right before __cdn_preload. mirrors the cdn preload async  - \\
-    -- - pattern; no scheduler → run synchronously at the join. never aborts the flow.                    - \\
-    ctx.sync_done = false
+    -- - start sync after signed bsdata validation, then join before the timestamp or key is consumed. - \\
+    ctx.clock_synced = false
+    ctx.sync_done    = false
     local function __sync_run()
         __sealed_sync_nodes(ctx)
         ctx.sync_done = true
@@ -7632,6 +7622,41 @@ lua_aegis.bootstrapper.run = function()
     if not ctx.sync_done then
         task.spawn(__ncl_wrap(__sync_run))
     end
+
+    -- - finish trusted clock sync before key consumption or any authenticated request. - \\
+    __mcp_checkpoint('node_sync_join_started')
+    if ctx.sync_done == false then
+        local __sync_wait = 0
+        while ctx.sync_done == false and __sync_wait < 25 do
+            __sync_wait = __sync_wait + (task.wait() or 0.03)
+        end
+    end
+    __mcp_checkpoint('node_sync_join_ready')
+    if ctx.sync_done == false or ctx.transport_poisoned then
+        __sealed_kick_by_server_code('request_timeout', 'connection_failed')
+        return
+    end
+
+    -- - /pl enforces the same signed timestamp server-side when sync is unavailable. - \\
+    if ctx.clock_synced then
+        local __bootstrap_timestamp = ctx.bootstrap_timestamp or 0
+        local __current_timestamp   = lua_aegis.server_time()
+        lua_aegis.dev.log('bsdata', string.format(
+            'bootstrap_ts=%d now=%d age=%d',
+            __bootstrap_timestamp, __current_timestamp, __current_timestamp - __bootstrap_timestamp
+        ))
+        if __current_timestamp - __bootstrap_timestamp > 10800
+            or __bootstrap_timestamp > __current_timestamp + 120 then
+            lua_aegis.dev.log('bsdata', 'FATAL: bootstrap expired or skewed')
+            __sealed_kick_by_key('bootstrap_expired')
+            return
+        end
+    else
+        lua_aegis.dev.log('bsdata', 'clock sync unavailable; deferring token age validation to /pl')
+    end
+    __emit_test('info', 'flow', 'node ready · base=' .. ctx.stdlib.tostring(__resolved_base_url)
+        .. (__nodes_seeded and ' (bsdata seeded)' or ' (synced)'))
+    __ts_boot('node_ready')
 
     if __resume then
         -- - resume path: user_key comes from the queued stub, not script_key resolution. - \\
@@ -7678,24 +7703,6 @@ lua_aegis.bootstrapper.run = function()
     ctx.auth_start_time = os.clock()
 
     lua_aegis.dev.log('hwid', 'local_hwid=' .. ctx.stdlib.tostring(ctx.local_hwid) .. ' pin=' .. ctx.stdlib.tostring(ctx.device_pin ~= nil))
-
-    -- - Seeded nodes normally leave /server/sync in the background. Serialized transports await its - \\
-    -- - clock correction so envelope freshness remains valid without overlapping the auth request. - \\
-    __mcp_checkpoint('node_sync_join_started')
-    if (ctx.serial_http or not __nodes_seeded) and ctx.sync_done == false then
-        local __sync_wait = 0
-        while ctx.sync_done == false and __sync_wait < 25 do
-            __sync_wait = __sync_wait + (task.wait() or 0.03)
-        end
-    end
-    __mcp_checkpoint('node_sync_join_ready')
-    if ctx.transport_poisoned then
-        __sealed_kick_by_server_code('request_timeout', 'connection_failed')
-        return
-    end
-    __emit_test('info', 'flow', 'node ready · base=' .. ctx.stdlib.tostring(__resolved_base_url)
-        .. (__nodes_seeded and ' (bsdata seeded)' or ' (synced)'))
-    __ts_boot('node_ready')
 
     -- - pay DNS + TCP + TLS to the SESSION host off the critical path. /server/sync hits the sealed      - \\
     -- - origin, so without this the first request to a regional node still handshakes from cold. carries - \\

@@ -15,6 +15,7 @@ local __scenario  = __SCENARIO or 'clean'
 -- - real CPU cost of each simulated frame (freeze detection).                                     - \\
 local __real_clock = os.clock
 local __real_time  = os.time
+local __client_clock_skew_s = (__scenario == 'clock_skew_seeded') and -300 or 0
 
 -- - Minimal helpers. - \\
 local __b64alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
@@ -300,11 +301,26 @@ local ROUTES = { init = nil, start = nil, pl = nil }
 local BEACON = nil   -- - captured /api/v9/dbg POST body (the loader's own reported metrics) - \\
 local KICK   = nil   -- - captured kick reason via LocalPlayer:Kick (harness observes the anti-tamper trip) - \\
 local HB_TOKENS = {} -- - every /v9/heartbeat `t` token seen, so the kick report can be decoded - \\
+local __sync_calls    = 0
+local __auth_init_host = nil
 
 local function http_route(url, method, body)
     ev('http', method .. ' ' .. (url:match('https?://[^?]+') or url):gsub('^https?://[^/]+', ''))
     dbg('http ' .. method .. ' ' .. url:sub(1, 70))
     if url:find('/server/sync', 1, true) then
+        __sync_calls = __sync_calls + 1
+        if __scenario == 'clock_skew_seeded' then
+            return {
+                Success = true,
+                StatusCode = 200,
+                Body = json_encode({
+                    st = math.floor(__real_time()),
+                    nodes = { 'https://sg11-auth.bench.luaegis.local' },
+                    nodes_full = {},
+                }),
+                Headers = {},
+            }
+        end
         if __scenario:find('regional_outdated', 1, true) or __scenario == 'genuine_outdated' then
             return { Success = true, StatusCode = 200, Body = '{"nodes":["https://sg11-auth.bench.luaegis.local"],"nodes_full":[]}', Headers = {} }
         end
@@ -312,6 +328,7 @@ local function http_route(url, method, body)
     end
     if url:find('/system/health', 1, true)   then return { Success = true, StatusCode = 200, Body = '{"isdown":false}', Headers = {} } end
     if url:find('/api/v9/auth/init', 1, true) then
+        __auth_init_host = __auth_init_host or url:match('^https?://([^/]+)')
         local __regional = url:find('sg11-auth.bench.luaegis.local', 1, true) ~= nil
         if (__scenario == 'regional_outdated_init' and __regional) or __scenario == 'genuine_outdated' then
             return { Success = false, StatusCode = 403, Body = '! OUTDATED_LOADER', Headers = {} }
@@ -343,7 +360,7 @@ end
 -- - luau standalone freezes _G, so the loader runs inside a writable env table (setfenv). each - \\
 -- - pass gets its own env; getgenv/_G resolve to it, everything else falls through to real _G.  - \\
 local __real_G = getfenv(0)
-local function make_env()
+local function make_env(__use_client_clock)
     local genv = {}
     local ENV = setmetatable({}, { __index = __real_G })
     ENV.getgenv        = function() return genv end
@@ -383,6 +400,12 @@ local function make_env()
     local __os_flat = {}
     for __k, __v in pairs(os) do __os_flat[__k] = __v end
     __os_flat.clock = hybrid_now
+    if __use_client_clock and __client_clock_skew_s ~= 0 then
+        __os_flat.time = function(__value)
+            if __value ~= nil then return __real_time(__value) end
+            return math.floor(__real_time()) + __client_clock_skew_s
+        end
+    end
     ENV.os             = __os_flat
 
     -- Roblox object graph (only what the loader touches)
@@ -678,10 +701,21 @@ for i = 1, 20 do
     canon_parts[#canon_parts + 1] = part
 end
 snapshot[21] = LA._bs_hmac_hex(table.concat(canon_parts))
+if __scenario == 'clock_skew_seeded' then
+    snapshot.__nd  = 'https://sg11-auth.bench.luaegis.local'
+    snapshot.__ndf = ''
+    snapshot.__ndc = 'bench-clock-skew-v1'
+    snapshot.__nds = LA._bs_hmac_hex(
+        'auth-nodes-v1' .. string.char(0)
+            .. snapshot.__ndc .. string.char(0)
+            .. snapshot.__nd .. string.char(0)
+            .. snapshot.__ndf
+    )
+end
 dbg('snapshot hmac ready')
 
 -- - Client pass runs and measures the real loader end to end. - \\
-local ENV_c, genv_c = make_env()
+local ENV_c, genv_c = make_env(true)
 ENV_c._7sync   = snapshot
 ENV_c._bsdata0 = snapshot
 
@@ -830,6 +864,9 @@ local result = {
     kick_reason   = KICK,
     kick_report   = KICK_REPORT,
     heartbeats    = #HB_TOKENS,
+    sync_calls          = __sync_calls,
+    client_clock_skew_s = __client_clock_skew_s,
+    auth_init_host      = __auth_init_host,
     script_bytes  = __scr_bytes,
     executed      = executed,
     frames_total  = sched.frame,

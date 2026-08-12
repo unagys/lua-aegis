@@ -273,10 +273,10 @@ test('Potassium serializes startup HTTP before speculative preload work', async 
   assert.ok(__auth_at >= 0 && __auth_end > __auth_at)
   assert.match(__run, /local __is_potassium = __executor_label:lower\(\):find\('potassium', 1, true\) ~= nil/)
   assert.match(__run, /ctx\.serial_http\s+= __is_potassium/)
-  assert.match(__run, /ctx\.sync_done = false/)
+  assert.match(__run, /ctx\.clock_synced = false\s+ctx\.sync_done\s+= false/)
   assert.match(__run, /if not ctx\.sync_done then\s+task\.spawn\(__ncl_wrap\(__sync_run\)\)\s+end/)
-  assert.match(__run, /if \(ctx\.serial_http or not __nodes_seeded\) and ctx\.sync_done == false then/)
-  assert.match(__run, /if ctx\.transport_poisoned then\s+__sealed_kick_by_server_code\('request_timeout', 'connection_failed'\)\s+return\s+end/)
+  assert.match(__run, /if ctx\.sync_done == false then\s+local __sync_wait = 0/)
+  assert.match(__run, /if ctx\.sync_done == false or ctx\.transport_poisoned then\s+__sealed_kick_by_server_code\('request_timeout', 'connection_failed'\)\s+return\s+end/)
   assert.match(__run, /if not __is_potassium and ctx\.defer_body and __resolved_base_url ~= __sealed_base_url then/)
   assert.match(__run, /local function __start_preload_before_auth\(\)\s+if __is_potassium then return true end/)
   assert.match(__run, /local function __start_preload_after_auth\(\)\s+if not __is_potassium or ctx\.reblob then return true end/)
@@ -307,6 +307,30 @@ test('Potassium serializes startup HTTP before speculative preload work', async 
   )
   assert.match(loader, /local __fresh_blob, __fresh_error = lua_aegis\.http\.get_raw\(ctx\.cdn_url, ctx\.cdn_headers\)\s+if ctx\.serial_http and stdlib\.tostring\(__fresh_error or ''\) == 'request_timeout' then\s+__mark_native_transport_poisoned\(ctx\)/)
   assert.match(__run, /local __resume_ok = __sealed_auth_resume\(ctx\)\s+__mcp_checkpoint\('auth_resume_returned'\)\s+if ctx\.transport_poisoned then return end/)
+
+})
+
+test('bootstrap freshness uses server time and keeps the server-side fallback fail closed', async () => {
+
+  const loader         = await source('core/loader/loader.template.lua')
+  const preload        = await source('controller/v9/v9.preload.controller.ts')
+  const __validate_at  = loader.indexOf('__validate_bsdata = function(ctx)')
+  const __validate_end = loader.indexOf('__resolve_user_key = function(ctx)', __validate_at)
+  const __run_at       = loader.indexOf('lua_aegis.bootstrapper.run = function()')
+  const __run_end      = loader.indexOf('local __sealed_run = lua_aegis.bootstrapper.run', __run_at)
+
+  assert.ok(__validate_at >= 0 && __validate_end > __validate_at)
+  assert.ok(__run_at >= 0 && __run_end > __run_at)
+  const __validate = loader.slice(__validate_at, __validate_end)
+  const __run      = loader.slice(__run_at, __run_end)
+  assert.match(__validate, /ctx\.bootstrap_timestamp = bsdata\[5\] or 0/)
+  assert.doesNotMatch(__validate, /bootstrap_expired/)
+  assert.match(loader, /ctx\.clock_synced = true/)
+  assert.match(__run, /if ctx\.clock_synced then[\s\S]+?lua_aegis\.server_time\(\)/)
+  assert.match(__run, /clock sync unavailable; deferring token age validation to \/pl/)
+  assert_before(__run, "__mcp_checkpoint('node_sync_join_ready')", 'local __current_timestamp   = lua_aegis.server_time()')
+  assert_before(__run, "__sealed_kick_by_key('bootstrap_expired')", '__start_preload_before_auth()')
+  assert.match(preload, /now_s - build_ts > __bootstrap_ttl_s \|\| build_ts > now_s \+ 60/)
 
 })
 
