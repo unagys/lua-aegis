@@ -1,21 +1,56 @@
 #!/usr/bin/env node
-// - Creates a stabilized logical snapshot of every relation exposed by PostgREST. - \\
+// - Creates migration-grade logical snapshots through PostgreSQL or PostgREST. - \\
 
 import { createClient }                              from '@supabase/supabase-js'
 import next_env                                      from '@next/env'
 import { spawn }                                     from 'node:child_process'
 import { createHash }                                from 'node:crypto'
-import { chmod, mkdir, open, rename, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, open, rename, rm }            from 'node:fs/promises'
 import { dirname, resolve, sep }                     from 'node:path'
 import { createInterface }                           from 'node:readline'
 import { setTimeout as sleep }                       from 'node:timers/promises'
+import { fileURLToPath }                             from 'node:url'
 import * as backup_core                              from './db_backup_core.mjs'
+import { connect_release_schema_database }           from './db_migrate_release_schema_20260813.mjs'
 
+const __filename           = fileURLToPath(import.meta.url)
 const __page_size          = 1000
 const __min_page_size      = 125
 const __max_attempts       = 4
 const __retry_backoff_ms   = 250
 const __request_timeout_ms = 60_000
+const __postgres_catalog_sql = `
+  select c.relname::text as name,
+         array_agg(a.attname::text order by a.attnum) as columns,
+         array_agg(pg_catalog.format_type(a.atttypid, a.atttypmod) order by a.attnum) as column_types,
+         coalesce((
+           select array_agg(pk_a.attname::text order by key_column.ordinality)
+             from pg_catalog.pg_index i
+             cross join lateral unnest(i.indkey) with ordinality as key_column(attnum, ordinality)
+             join pg_catalog.pg_attribute pk_a
+               on pk_a.attrelid = c.oid
+              and pk_a.attnum = key_column.attnum
+            where i.indrelid = c.oid
+              and i.indisprimary
+         ), array[]::text[]) as primary_key,
+         coalesce(
+           array_agg(a.attname::text order by a.attnum)
+             filter (where coalesce(nullif(t.typbasetype, 0), a.atttypid) = $5::regtype),
+           array[]::text[]
+         ) as bigint_columns
+    from pg_catalog.pg_class c
+    join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+    join pg_catalog.pg_attribute a
+      on a.attrelid = c.oid
+     and a.attnum > 0
+     and not a.attisdropped
+    join pg_catalog.pg_type t on t.oid = a.atttypid
+   where n.nspname = $1
+     and c.relkind = any($2::"char"[])
+     and pg_catalog.has_table_privilege($3, c.oid, $4)
+   group by c.oid, c.relname
+   order by c.relname
+`
 
 // - These relations must never disappear silently from a migration-grade backup. - \\
 const __required_relations = [
@@ -141,6 +176,47 @@ function assert_safe_child(parent, child) {
 
 }
 
+function required_relations() {
+
+  const base = process.env.RELEASE_SCHEMA_PRE_MIGRATION_BACKUP === '1'
+    ? __required_relations.filter(name => name !== 'session_terminal_receipts')
+    : __required_relations
+  return process.env.A7MC_SCHEMA_POST_MIGRATION_BACKUP === '1'
+    ? [...base, ...__a7mc_relations]
+    : base
+
+}
+
+/**
+ * @description Rejects direct database backups outside the protected promotion job.
+ * @param {string} url Protected PostgreSQL connection URL.
+ * @param {Record<string, string | undefined>} context GitHub Actions execution context.
+ * @returns {void}
+ */
+export function assert_postgres_backup_context(url, context = process.env) {
+
+  if (context.A7MC_SCHEMA_PROMOTION_DIRECT_BACKUP !== '1'
+      || context.GITHUB_ACTIONS !== 'true'
+      || context.GITHUB_EVENT_NAME !== 'push'
+      || context.GITHUB_JOB !== 'promote_schema'
+      || context.GITHUB_REF !== 'refs/heads/codex/a7mc-external-auth-backend'
+      || context.GITHUB_REPOSITORY !== 'bimoraa/lua-aegis'
+      || context.GITHUB_RUN_ATTEMPT !== '1'
+      || !/^\/srv\/lua-aegis\/worktrees\/schema-[0-9]+-[0-9]+$/.test(context.SCHEMA_WORKTREE ?? '')) {
+    throw new Error('direct PostgreSQL backup is restricted to the protected schema promotion job')
+  }
+  let parsed
+  try {
+    parsed = new URL(url)
+  } catch {
+    throw new Error('SUPABASE_DB_URL is invalid for direct backup')
+  }
+  if (parsed.port !== '5432' || parsed.pathname !== '/postgres' || parsed.search || parsed.hash) {
+    throw new Error('direct backup requires the canonical Supabase session-pooler endpoint')
+  }
+
+}
+
 function fetch_with_timeout(input, init = {}) {
 
   const timeout_signal = AbortSignal.timeout(__request_timeout_ms)
@@ -238,6 +314,241 @@ async function assert_unique_identity_file(spec, path) {
     throw new Error(`${spec.name} identity sort failed${stderr ? `: ${stderr.trim()}` : ''}`)
   }
   if (duplicate_found) throw new Error(`${spec.name} returned a duplicate primary key`)
+
+}
+
+function quote_postgres_identifier(value) {
+
+  if (typeof value !== 'string' || !/^[a-z_][a-z0-9_]*$/.test(value)) {
+    throw new Error('backup PostgreSQL identifier is unsafe')
+  }
+  return `"${value}"`
+
+}
+
+function postgres_query(client, text, values = []) {
+
+  return client.query({
+    query_timeout: __request_timeout_ms,
+    text,
+    values,
+  })
+
+}
+
+function postgres_cursor_sql(spec, identity_only) {
+
+  const relation = quote_postgres_identifier(spec.name)
+  const order_by = spec.order_by
+    .map(column_name => `source.${quote_postgres_identifier(column_name)} asc nulls first`)
+    .join(', ')
+  const identity_columns = (spec.has_unique_identity ? spec.primary_key : spec.order_by)
+    .map(column_name => `source.${quote_postgres_identifier(column_name)}`)
+    .join(', ')
+  const select = identity_only
+    ? `json_build_array(${identity_columns})::text as identity_json`
+    : `row_to_json(source)::text as row_json,
+       json_build_array(${identity_columns})::text as identity_json`
+  return `declare backup_relation_cursor no scroll cursor for
+    select ${select}
+      from public.${relation} as source
+     order by ${order_by}`
+
+}
+
+function assert_postgres_json(value, label, expected_array) {
+
+  if (typeof value !== 'string') throw new Error(`${label} is not database JSON text`)
+  let parsed
+  try {
+    parsed = JSON.parse(value)
+  } catch {
+    throw new Error(`${label} is invalid database JSON text`)
+  }
+  if (expected_array ? !Array.isArray(parsed) : !parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`${label} has the wrong database JSON shape`)
+  }
+
+}
+
+async function stream_postgres_cursor(client, spec, path, identity_only) {
+
+  const file_hash      = createHash('sha256')
+  const identity_hash  = createHash('sha256')
+  const identity_path  = `${path}.identities`
+  let identity_handle  = null
+  let handle           = null
+  let cursor_open       = false
+  let downloaded_count  = 0
+  let page_count        = 0
+
+  const write_chunk = async chunk => {
+
+    if (!handle) return
+    await handle.writeFile(chunk, 'utf8')
+    file_hash.update(chunk)
+
+  }
+
+  try {
+    identity_handle = await open(identity_path, 'wx', 0o600)
+    handle          = identity_only ? null : await open(path, 'wx', 0o600)
+    await postgres_query(client, postgres_cursor_sql(spec, identity_only))
+    cursor_open = true
+    await write_chunk('[')
+    for (;;) {
+      const result = await postgres_query(
+        client,
+        `fetch forward ${__page_size} from backup_relation_cursor`,
+      )
+      if (!Array.isArray(result.rows)) throw new Error(`${spec.name} cursor returned invalid rows`)
+      if (result.rows.length === 0) break
+      if (result.rows.length > __page_size) throw new Error(`${spec.name} cursor exceeded its page size`)
+      const serialized_page = []
+      const identities      = []
+      for (const row of result.rows) {
+        const identity_json = row?.identity_json
+        assert_postgres_json(identity_json, `${spec.name} identity`, true)
+        identity_hash.update(identity_json)
+        identity_hash.update('\n')
+        identities.push(`${identity_json}\n`)
+        if (!identity_only) {
+          const row_json = row?.row_json
+          assert_postgres_json(row_json, `${spec.name} row`, false)
+          serialized_page.push(row_json)
+        }
+        downloaded_count++
+      }
+      if (!identity_only) {
+        await write_chunk(page_count === 0 ? serialized_page.join(',') : `,${serialized_page.join(',')}`)
+      }
+      await identity_handle.writeFile(identities.join(''), 'utf8')
+      page_count++
+    }
+    await write_chunk(']')
+    if (handle) await handle.sync()
+    await identity_handle.sync()
+  } finally {
+    if (cursor_open) {
+      await postgres_query(client, 'close backup_relation_cursor').catch(() => {})
+    }
+    if (handle) await handle.close().catch(() => {})
+    if (identity_handle) await identity_handle.close().catch(() => {})
+  }
+
+  try {
+    await assert_unique_identity_file(spec, identity_path)
+  } finally {
+    await rm(identity_path, { force: true }).catch(() => {})
+  }
+  return {
+    content_sha256 : identity_only ? null : file_hash.digest('hex'),
+    downloaded_count,
+    identity_sha256: identity_hash.digest('hex'),
+    page_count,
+  }
+
+}
+
+/**
+ * @description Streams and verifies one relation twice inside the active PostgreSQL snapshot.
+ * @param {object} client Connected PostgreSQL client.
+ * @param {object} spec Validated relation specification.
+ * @param {string} staging_dir Private snapshot staging directory.
+ * @returns {Promise<{content_sha256: string | null, downloaded_count: number, exact_count: number, identity_sha256: string, page_count: number, page_size: number, pagination: string, stabilization_attempt: number, verification_pages: number}>} Verified relation manifest fields.
+ */
+export async function capture_postgres_relation(client, spec, staging_dir) {
+
+  const attempt_path = resolve(staging_dir, `.${spec.name}.postgres.tmp`)
+  const verify_path  = `${attempt_path}.verify`
+  assert_safe_child(staging_dir, attempt_path)
+  assert_safe_child(staging_dir, verify_path)
+  try {
+    const data_pass     = await stream_postgres_cursor(client, spec, attempt_path, false)
+    const identity_pass = await stream_postgres_cursor(client, spec, verify_path, true)
+    if (data_pass.downloaded_count !== identity_pass.downloaded_count
+        || data_pass.identity_sha256 !== identity_pass.identity_sha256) {
+      throw new Error(`${spec.name} changed inside the PostgreSQL snapshot`)
+    }
+    const final_path = resolve(staging_dir, `${spec.name}.json`)
+    assert_safe_child(staging_dir, final_path)
+    await rename(attempt_path, final_path)
+    return {
+      content_sha256       : data_pass.content_sha256,
+      downloaded_count     : data_pass.downloaded_count,
+      exact_count          : data_pass.downloaded_count,
+      identity_sha256      : data_pass.identity_sha256,
+      page_count           : data_pass.page_count,
+      page_size            : __page_size,
+      pagination           : 'postgres_cursor',
+      stabilization_attempt: 1,
+      verification_pages   : identity_pass.page_count,
+    }
+  } catch (error) {
+    await rm(attempt_path, { force: true }).catch(() => {})
+    await rm(`${attempt_path}.identities`, { force: true }).catch(() => {})
+    await rm(verify_path, { force: true }).catch(() => {})
+    await rm(`${verify_path}.identities`, { force: true }).catch(() => {})
+    throw error
+  }
+
+}
+
+/**
+ * @description Opens and proves the one read-only repeatable-read backup transaction.
+ * @param {object} client Connected PostgreSQL client.
+ * @returns {Promise<void>}
+ */
+export async function begin_postgres_snapshot(client) {
+
+  await postgres_query(client, 'begin transaction isolation level repeatable read read only')
+  try {
+    await postgres_query(client, `
+      select set_config('TimeZone', 'UTC', true),
+             set_config('DateStyle', 'ISO, YMD', true),
+             set_config('bytea_output', 'hex', true),
+             set_config('extra_float_digits', '3', true)
+    `)
+    const result = await postgres_query(client, `
+      select current_setting('transaction_isolation')::text as isolation,
+             current_setting('transaction_read_only')::text as read_only,
+             current_setting('TimeZone')::text as timezone,
+             current_setting('DateStyle')::text as date_style,
+             current_setting('bytea_output')::text as bytea_output,
+             current_setting('extra_float_digits')::text as extra_float_digits
+    `)
+    if (!Array.isArray(result.rows)
+        || result.rows.length !== 1
+        || result.rows[0]?.isolation !== 'repeatable read'
+        || result.rows[0]?.read_only !== 'on'
+        || result.rows[0]?.timezone !== 'UTC'
+        || result.rows[0]?.date_style !== 'ISO, YMD'
+        || result.rows[0]?.bytea_output !== 'hex'
+        || result.rows[0]?.extra_float_digits !== '3') {
+      throw new Error('backup PostgreSQL transaction proof failed')
+    }
+  } catch (error) {
+    await postgres_query(client, 'rollback').catch(() => {})
+    throw error
+  }
+
+}
+
+/**
+ * @description Reads and validates every service-role-readable public relation from PostgreSQL catalogs.
+ * @param {object} client Connected PostgreSQL client.
+ * @returns {Promise<object[]>} Validated relation specifications.
+ */
+export async function postgres_relation_specs(client) {
+
+  const result = await postgres_query(client, __postgres_catalog_sql, [
+    'public',
+    ['r', 'p', 'v', 'm'],
+    'service_role',
+    'SELECT',
+    'pg_catalog.int8',
+  ])
+  return backup_core.relation_specs_from_catalog(result.rows, __fallback_order_by)
 
 }
 
@@ -445,11 +756,111 @@ async function capture_relation(client, spec, cutoff_at, staging_dir) {
 
 async function write_private_json(path, value) {
 
-  await writeFile(path, JSON.stringify(value, null, 2), {
-    encoding: 'utf8',
-    flag    : 'wx',
-    mode    : 0o600,
-  })
+  const handle = await open(path, 'wx', 0o600)
+  try {
+    await handle.writeFile(JSON.stringify(value, null, 2), 'utf8')
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+
+}
+
+async function sync_directory(path) {
+
+  const handle = await open(path, 'r')
+  try {
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+
+}
+
+/**
+ * @description Captures and atomically publishes one migration-grade PostgreSQL snapshot.
+ * @param {{client: object, expected_project_ref: string, source_url: string, backup_root: string, started_at: string}} input Guarded snapshot inputs.
+ * @returns {Promise<{manifest: object, snapshot_dir: string}>} Published snapshot metadata.
+ */
+export async function create_postgres_snapshot(input) {
+
+  const timestamp    = input.started_at.replace(/[:.]/g, '-').slice(0, 23)
+  const staging_dir  = resolve(input.backup_root, `.snapshot_${timestamp}_${process.pid}.tmp`)
+  const snapshot_dir = resolve(input.backup_root, `snapshot_${timestamp}`)
+  assert_safe_child(input.backup_root, staging_dir)
+  assert_safe_child(input.backup_root, snapshot_dir)
+  await mkdir(input.backup_root, { recursive: true, mode: 0o700 })
+  await chmod(input.backup_root, 0o700)
+  await mkdir(staging_dir, { mode: 0o700 })
+
+  let transaction_open   = false
+  let snapshot_published = false
+  try {
+    await begin_postgres_snapshot(input.client)
+    transaction_open = true
+    const specs = await postgres_relation_specs(input.client)
+    backup_core.assert_required_relations(specs, required_relations())
+    const schema_sha256 = createHash('sha256')
+      .update(backup_core.canonical_json(specs))
+      .digest('hex')
+    const tables = []
+    for (const spec of specs) {
+      process.stdout.write(`[ - BACKUP - ] ${spec.name.padEnd(42)} `)
+      const captured = await capture_postgres_relation(input.client, spec, staging_dir)
+      tables.push({
+        name                 : spec.name,
+        columns              : spec.columns,
+        column_types         : spec.column_types,
+        primary_key          : spec.primary_key,
+        order_by             : spec.order_by,
+        bigint_columns       : spec.bigint_columns,
+        cutoff_column        : null,
+        has_unique_identity  : spec.has_unique_identity,
+        cutoff_at            : null,
+        exact_count          : captured.exact_count,
+        downloaded_count     : captured.downloaded_count,
+        page_count           : captured.page_count,
+        page_size            : captured.page_size,
+        pagination           : captured.pagination,
+        verification_pages   : captured.verification_pages,
+        stabilization_attempt: captured.stabilization_attempt,
+        content_sha256       : captured.content_sha256,
+        identity_sha256      : captured.identity_sha256,
+        completed_at         : new Date().toISOString(),
+      })
+      console.log(`ok ${captured.downloaded_count} rows`)
+    }
+
+    const manifest = backup_core.build_manifest({
+      format_version      : 3,
+      source              : 'supabase_postgres_repeatable_read',
+      consistency         : 'database_repeatable_read',
+      transaction_snapshot: true,
+      project_ref         : input.expected_project_ref,
+      source_url_sha256   : createHash('sha256').update(input.source_url).digest('hex'),
+      started_at           : input.started_at,
+      completed_at         : new Date().toISOString(),
+      page_size            : __page_size,
+      schema_sha256,
+      tables,
+    })
+    await write_private_json(resolve(staging_dir, 'manifest.json'), manifest)
+    await sync_directory(staging_dir)
+    await postgres_query(input.client, 'commit')
+    transaction_open = false
+    await rename(staging_dir, snapshot_dir)
+    snapshot_published = true
+    await sync_directory(input.backup_root)
+    return { manifest, snapshot_dir }
+  } catch (error) {
+    if (transaction_open) await postgres_query(input.client, 'rollback').catch(() => {})
+    await rm(staging_dir, { recursive: true, force: true }).catch(() => {})
+    if (snapshot_published) {
+      await rm(snapshot_dir, { recursive: true, force: true }).catch(() => {})
+      await sync_directory(input.backup_root).catch(() => {})
+    }
+    throw error
+  }
 
 }
 
@@ -482,15 +893,36 @@ async function main() {
   }
   const source_url = fixture_local ? parsed_url.origin : canonical_source_url
 
+  const direct_mode = process.env.A7MC_SCHEMA_PROMOTION_DIRECT_BACKUP === '1'
+  if (process.env.A7MC_SCHEMA_PROMOTION_DIRECT_BACKUP
+      && process.env.A7MC_SCHEMA_PROMOTION_DIRECT_BACKUP !== '1') {
+    throw new Error('A7MC_SCHEMA_PROMOTION_DIRECT_BACKUP must be exactly 1 when set')
+  }
+  if (direct_mode) {
+    const database_url = process.env.SUPABASE_DB_URL
+    if (!database_url) throw new Error('SUPABASE_DB_URL is required for direct backup')
+    assert_postgres_backup_context(database_url)
+    const client = await connect_release_schema_database(database_url, expected_project_ref)
+    try {
+      const backup_root = resolve(process.cwd(), '..', 'backups')
+      const result      = await create_postgres_snapshot({
+        client,
+        expected_project_ref,
+        source_url,
+        backup_root,
+        started_at,
+      })
+      console.log(`[ - BACKUP - ] saved to: ${result.snapshot_dir}`)
+      console.log(`[ - BACKUP - ] relations: ${result.manifest.relation_count} | rows: ${result.manifest.row_count}`)
+    } finally {
+      await client.end()
+    }
+    return
+  }
+
   const openapi = await fetch_openapi(url, key)
   const specs   = backup_core.relation_specs_from_openapi(openapi, __fallback_order_by)
-  const base_required_relations = process.env.RELEASE_SCHEMA_PRE_MIGRATION_BACKUP === '1'
-    ? __required_relations.filter(name => name !== 'session_terminal_receipts')
-    : __required_relations
-  const required_relations = process.env.A7MC_SCHEMA_POST_MIGRATION_BACKUP === '1'
-    ? [...base_required_relations, ...__a7mc_relations]
-    : base_required_relations
-  backup_core.assert_required_relations(specs, required_relations)
+  backup_core.assert_required_relations(specs, required_relations())
 
   const schema_sha256 = createHash('sha256')
     .update(backup_core.canonical_json(specs))
@@ -516,6 +948,7 @@ async function main() {
   await mkdir(staging_dir, { mode: 0o700 })
 
   const tables = []
+  let snapshot_published = false
   try {
     for (const spec of specs) {
       process.stdout.write(`[ - BACKUP - ] ${spec.name.padEnd(42)} `)
@@ -549,23 +982,32 @@ async function main() {
       tables,
     })
     await write_private_json(resolve(staging_dir, 'manifest.json'), manifest)
+    await sync_directory(staging_dir)
     await rename(staging_dir, snapshot_dir)
+    snapshot_published = true
+    await sync_directory(backup_root)
 
     console.log(`[ - BACKUP - ] saved to: ${snapshot_dir}`)
     console.log(`[ - BACKUP - ] relations: ${manifest.relation_count} | rows: ${manifest.row_count}`)
   } catch (error) {
     await rm(staging_dir, { recursive: true, force: true }).catch(() => {})
+    if (snapshot_published) {
+      await rm(snapshot_dir, { recursive: true, force: true }).catch(() => {})
+      await sync_directory(backup_root).catch(() => {})
+    }
     throw error
   }
 
 }
 
-const __previous_umask = process.umask(0o077)
-main()
-  .catch(error => {
-    console.error(`[ - BACKUP - ] failed: ${safe_error_message(error)}`)
-    process.exitCode = 1
-  })
-  .finally(() => {
-    process.umask(__previous_umask)
-  })
+if (resolve(process.argv[1] ?? '') === __filename) {
+  const __previous_umask = process.umask(0o077)
+  main()
+    .catch(error => {
+      console.error(`[ - BACKUP - ] failed: ${safe_error_message(error)}`)
+      process.exitCode = 1
+    })
+    .finally(() => {
+      process.umask(__previous_umask)
+    })
+}

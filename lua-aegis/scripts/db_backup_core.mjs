@@ -136,6 +136,73 @@ export function relation_specs_from_openapi(document, fallback_order_by = {}) {
 }
 
 /**
+ * @description Builds deterministic relation specifications from a guarded PostgreSQL catalog read.
+ * @param {Array<{name: string, columns: string[], column_types: string[], primary_key: string[], bigint_columns: string[]}>} rows Catalog relation rows.
+ * @param {Record<string, string[]>} fallback_order_by Explicit stable orders for legacy relations without primary keys.
+ * @returns {Array<{name: string, columns: string[], column_types: string[], primary_key: string[], order_by: string[], bigint_columns: string[], cutoff_column: null, has_unique_identity: boolean}>} Sorted relation specifications.
+ */
+export function relation_specs_from_catalog(rows, fallback_order_by = {}) {
+
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw new Error('PostgreSQL catalog exposed no backup relations')
+  }
+  const specs = []
+  const seen  = new Set()
+  for (const row of rows) {
+    const name           = row?.name
+    const columns        = row?.columns
+    const column_types   = row?.column_types
+    const primary_key    = row?.primary_key
+    const bigint_columns = row?.bigint_columns
+    assert_identifier(name, 'relation name')
+    if (seen.has(name)) throw new Error(`PostgreSQL catalog duplicated relation ${name}`)
+    seen.add(name)
+    if (!Array.isArray(columns) || columns.length === 0
+        || !Array.isArray(column_types) || column_types.length !== columns.length
+        || !Array.isArray(primary_key) || !Array.isArray(bigint_columns)) {
+      throw new Error(`${name} has invalid PostgreSQL catalog metadata`)
+    }
+    for (const column_name of columns) assert_identifier(column_name, `${name} column`)
+    for (const column_type of column_types) {
+      if (typeof column_type !== 'string' || !column_type || column_type.length > 256) {
+        throw new Error(`${name} has invalid PostgreSQL column type metadata`)
+      }
+    }
+    for (const column_name of [...primary_key, ...bigint_columns]) {
+      assert_identifier(column_name, `${name} catalog column`)
+      if (!columns.includes(column_name)) {
+        throw new Error(`${name} catalog column ${column_name} is missing`)
+      }
+    }
+    const fallback = Object.hasOwn(fallback_order_by, name)
+      ? fallback_order_by[name]
+      : []
+    for (const column_name of fallback) {
+      assert_identifier(column_name, `${name} fallback column`)
+      if (!columns.includes(column_name)) {
+        throw new Error(`${name} fallback column ${column_name} is missing`)
+      }
+    }
+    const order_by = primary_key.length > 0 ? primary_key : fallback
+    if (order_by.length === 0) {
+      throw new Error(`${name} has no primary key or explicit fallback order`)
+    }
+    specs.push({
+      name,
+      columns,
+      column_types,
+      primary_key,
+      order_by,
+      bigint_columns,
+      cutoff_column      : null,
+      has_unique_identity: primary_key.length > 0,
+    })
+  }
+  return specs.sort((left, right) => left.name.localeCompare(right.name))
+
+}
+
+/**
  * @description Verifies that every migration-critical relation is exposed to the backup role.
  * @param {Array<{name: string}>} specs Discovered relation specifications.
  * @param {string[]} required_relations Required relation names.
@@ -265,19 +332,19 @@ export function relation_page_plan(exact_count, page_size) {
 
 /**
  * @description Builds a credential-free manifest for a completed logical snapshot.
- * @param {{project_ref: string, source_url_sha256: string, started_at: string, completed_at: string, page_size: number, schema_sha256: string, tables: Array<{downloaded_count: number} & Record<string, unknown>>}} input Manifest fields.
+ * @param {{format_version?: number, source?: string, consistency?: string, transaction_snapshot?: boolean, project_ref: string, source_url_sha256: string, started_at: string, completed_at: string, page_size: number, schema_sha256: string, tables: Array<{downloaded_count: number} & Record<string, unknown>>}} input Manifest fields.
  * @returns {BackupManifest} Safe backup manifest.
  */
 export function build_manifest(input) {
 
   const row_count = input.tables.reduce((total, table) => total + table.downloaded_count, 0)
   return {
-    format_version      : 2,
-    source              : 'supabase_service_role_rest',
+    format_version      : input.format_version ?? 2,
+    source              : input.source ?? 'supabase_service_role_rest',
     project_ref         : input.project_ref,
     source_url_sha256   : input.source_url_sha256,
-    consistency         : 'identity_stable_per_relation_at_cutoff',
-    transaction_snapshot: false,
+    consistency         : input.consistency ?? 'identity_stable_per_relation_at_cutoff',
+    transaction_snapshot: input.transaction_snapshot ?? false,
     started_at          : input.started_at,
     completed_at        : input.completed_at,
     page_size           : input.page_size,

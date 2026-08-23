@@ -297,6 +297,7 @@ jobs:
         shell: bash
         working-directory: ${{ env.SCHEMA_WORKTREE }}/lua-aegis
         env:
+          A7MC_SCHEMA_PROMOTION_DIRECT_BACKUP: '1'
           RELEASE_SCHEMA_PRE_MIGRATION_BACKUP: '1'
         run: |
           set -euo pipefail
@@ -342,6 +343,8 @@ jobs:
       - name: Create verified pre-147 backup
         shell: bash
         working-directory: ${{ env.SCHEMA_WORKTREE }}/lua-aegis
+        env:
+          A7MC_SCHEMA_PROMOTION_DIRECT_BACKUP: '1'
         run: |
           set -euo pipefail
           node scripts/db_backup.mjs
@@ -377,6 +380,7 @@ jobs:
         shell: bash
         working-directory: ${{ env.SCHEMA_WORKTREE }}/lua-aegis
         env:
+          A7MC_SCHEMA_PROMOTION_DIRECT_BACKUP: '1'
           A7MC_SCHEMA_POST_MIGRATION_BACKUP: '1'
         run: |
           set -euo pipefail

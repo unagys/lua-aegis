@@ -8,6 +8,7 @@ import * as tls               from 'node:tls'
 import { fileURLToPath }      from 'node:url'
 import next_env               from '@next/env'
 import pg                     from 'pg'
+import { canonical_json }     from './db_backup_core.mjs'
 
 const __filename          = fileURLToPath(import.meta.url)
 const __dirname           = path.dirname(__filename)
@@ -19,6 +20,42 @@ const __database_host     = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.pooler\.supa
 const __backup_max_age_ms = 6 * 60 * 60 * 1000
 const __set_role_sql      = 'SET ROLE postgres'
 const __identity_sql      = 'SELECT session_user::text AS session_user, current_user::text AS current_user'
+const __postgres_manifest_keys = [
+  'completed_at',
+  'consistency',
+  'format_version',
+  'page_size',
+  'project_ref',
+  'relation_count',
+  'relations',
+  'row_count',
+  'schema_sha256',
+  'source',
+  'source_url_sha256',
+  'started_at',
+  'transaction_snapshot',
+]
+const __postgres_relation_keys = [
+  'bigint_columns',
+  'column_types',
+  'columns',
+  'completed_at',
+  'content_sha256',
+  'cutoff_at',
+  'cutoff_column',
+  'downloaded_count',
+  'exact_count',
+  'has_unique_identity',
+  'identity_sha256',
+  'name',
+  'order_by',
+  'page_count',
+  'page_size',
+  'pagination',
+  'primary_key',
+  'stabilization_attempt',
+  'verification_pages',
+]
 
 export const __release_schema_ledger = [
   {
@@ -107,6 +144,39 @@ async function assert_count(client, query, expected, label, values = []) {
 function sha256(value) {
 
   return createHash('sha256').update(value).digest('hex')
+
+}
+
+function has_exact_keys(value, expected) {
+
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const keys = Object.keys(value).sort()
+  return keys.length === expected.length && keys.every((key, index) => key === expected[index])
+
+}
+
+function is_identifier_array(value, columns = null, allow_empty = true) {
+
+  return Array.isArray(value)
+    && (allow_empty || value.length > 0)
+    && new Set(value).size === value.length
+    && value.every(item => /^[a-z_][a-z0-9_]*$/.test(String(item))
+      && (!columns || columns.includes(item)))
+
+}
+
+function postgres_relation_schema(relation) {
+
+  return {
+    name               : relation.name,
+    columns            : relation.columns,
+    column_types       : relation.column_types,
+    primary_key        : relation.primary_key,
+    order_by           : relation.order_by,
+    bigint_columns     : relation.bigint_columns,
+    cutoff_column      : relation.cutoff_column,
+    has_unique_identity: relation.has_unique_identity,
+  }
 
 }
 
@@ -941,10 +1011,90 @@ export function verify_release_schema_backup(
     throw new Error('release schema backup permissions or file types are unsafe')
   }
   const manifest = JSON.parse(fs.readFileSync(manifest_path, 'utf8'))
-  if (manifest.format_version !== 2
-      || manifest.source !== 'supabase_service_role_rest'
-      || !Array.isArray(manifest.relations)) {
+  const rest_manifest = manifest.format_version === 2
+    && manifest.source === 'supabase_service_role_rest'
+    && manifest.consistency === 'identity_stable_per_relation_at_cutoff'
+    && manifest.transaction_snapshot === false
+  const postgres_manifest = manifest.format_version === 3
+    && manifest.source === 'supabase_postgres_repeatable_read'
+    && manifest.consistency === 'database_repeatable_read'
+    && manifest.transaction_snapshot === true
+  if ((!rest_manifest && !postgres_manifest) || !Array.isArray(manifest.relations)) {
     throw new Error('release schema backup manifest is not migration-grade')
+  }
+  if (postgres_manifest) {
+    const started_at   = Date.parse(manifest.started_at)
+    const completed_at = Date.parse(manifest.completed_at)
+    if (!has_exact_keys(manifest, __postgres_manifest_keys)
+        || !Number.isSafeInteger(manifest.page_size)
+        || manifest.page_size < 1
+        || manifest.page_size > 1000
+        || !Number.isSafeInteger(manifest.relation_count)
+        || manifest.relation_count < 1
+        || !Number.isSafeInteger(manifest.row_count)
+        || manifest.row_count < 0
+        || !/^[0-9a-f]{64}$/.test(String(manifest.schema_sha256 ?? ''))
+        || !Number.isFinite(started_at)
+        || !Number.isFinite(completed_at)
+        || new Date(started_at).toISOString() !== manifest.started_at
+        || new Date(completed_at).toISOString() !== manifest.completed_at
+        || started_at > completed_at) {
+      throw new Error('release schema PostgreSQL backup manifest metadata drift')
+    }
+    const names = new Set()
+    let row_count = 0
+    for (const [index, relation] of manifest.relations.entries()) {
+      const previous_name = manifest.relations[index - 1]?.name
+      if (!has_exact_keys(relation, __postgres_relation_keys)
+          || !/^[a-z_][a-z0-9_]*$/.test(String(relation.name ?? ''))
+          || names.has(relation.name)
+          || (index > 0 && String(previous_name).localeCompare(relation.name) >= 0)
+          || !Number.isSafeInteger(relation.exact_count)
+          || relation.exact_count < 0
+          || relation.exact_count !== relation.downloaded_count
+          || !/^[0-9a-f]{64}$/.test(String(relation.content_sha256 ?? ''))
+          || !/^[0-9a-f]{64}$/.test(String(relation.identity_sha256 ?? ''))
+          || relation.pagination !== 'postgres_cursor'
+          || !Array.isArray(relation.columns)
+          || relation.columns.length === 0
+          || new Set(relation.columns).size !== relation.columns.length
+          || relation.columns.some(column => !/^[a-z_][a-z0-9_]*$/.test(String(column)))
+          || !Array.isArray(relation.column_types)
+          || relation.column_types.length !== relation.columns.length
+          || relation.column_types.some(type => typeof type !== 'string' || !type || type.length > 256)
+          || !is_identifier_array(relation.primary_key, relation.columns)
+          || !is_identifier_array(relation.order_by, relation.columns, false)
+          || !is_identifier_array(relation.bigint_columns, relation.columns)
+          || relation.has_unique_identity !== (relation.primary_key.length > 0)
+          || (relation.primary_key.length > 0
+            && canonical_json(relation.order_by) !== canonical_json(relation.primary_key))
+          || relation.cutoff_column !== null
+          || relation.cutoff_at !== null
+          || !Number.isSafeInteger(relation.page_size)
+          || relation.page_size !== manifest.page_size
+          || !Number.isSafeInteger(relation.page_count)
+          || relation.page_count !== Math.ceil(relation.downloaded_count / relation.page_size)
+          || relation.verification_pages !== relation.page_count
+          || relation.stabilization_attempt !== 1
+          || !Number.isFinite(Date.parse(relation.completed_at))
+          || new Date(Date.parse(relation.completed_at)).toISOString() !== relation.completed_at
+          || Date.parse(relation.completed_at) < started_at
+          || Date.parse(relation.completed_at) > completed_at) {
+        throw new Error('release schema PostgreSQL backup metadata drift')
+      }
+      names.add(relation.name)
+      row_count += relation.downloaded_count
+      if (!Number.isSafeInteger(row_count)) {
+        throw new Error('release schema PostgreSQL backup row count drift')
+      }
+    }
+    if (manifest.relation_count !== manifest.relations.length || manifest.row_count !== row_count) {
+      throw new Error('release schema PostgreSQL backup relation count drift')
+    }
+    const schema_sha256 = sha256(canonical_json(manifest.relations.map(postgres_relation_schema)))
+    if (manifest.schema_sha256 !== schema_sha256) {
+      throw new Error('release schema PostgreSQL backup schema hash drift')
+    }
   }
   if (!/^[a-z0-9]{20}$/.test(expected_project_ref)
       || manifest.project_ref !== expected_project_ref
@@ -963,10 +1113,22 @@ export function verify_release_schema_backup(
     if (!relation) throw new Error(`release schema backup is missing ${name}`)
     if (relation.exact_count !== relation.downloaded_count
         || !/^[0-9a-f]{64}$/.test(String(relation.content_sha256 ?? ''))
-        || !/^[0-9a-f]{64}$/.test(String(relation.identity_sha256 ?? ''))) {
+        || !/^[0-9a-f]{64}$/.test(String(relation.identity_sha256 ?? ''))
+        || (postgres_manifest && relation.pagination !== 'postgres_cursor')) {
       throw new Error(`release schema backup did not verify ${name}`)
     }
-    verify_backup_relation_file(path.resolve(resolved, `${name}.json`), relation)
+    if (!postgres_manifest) verify_backup_relation_file(path.resolve(resolved, `${name}.json`), relation)
+  }
+  if (postgres_manifest) {
+    const expected_files = ['manifest.json', ...manifest.relations.map(relation => `${relation.name}.json`)].sort()
+    const actual_files   = fs.readdirSync(resolved, { withFileTypes: true })
+    if (actual_files.some(entry => !entry.isFile() || entry.isSymbolicLink())
+        || canonical_json(actual_files.map(entry => entry.name).sort()) !== canonical_json(expected_files)) {
+      throw new Error('release schema PostgreSQL backup relation file set drift')
+    }
+    for (const relation of manifest.relations) {
+      verify_backup_relation_file(path.resolve(resolved, `${relation.name}.json`), relation)
+    }
   }
   return manifest
 

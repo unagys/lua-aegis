@@ -2,12 +2,20 @@ import assert                    from 'node:assert/strict'
 import test                      from 'node:test'
 import { spawn }                 from 'node:child_process'
 import { once }                  from 'node:events'
+import { createHash }            from 'node:crypto'
 import { createServer }          from 'node:http'
 import { mkdir, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises'
 import { tmpdir }                from 'node:os'
 import { fileURLToPath }         from 'node:url'
 import { dirname, join, resolve } from 'node:path'
 import * as backup_core          from '../scripts/db_backup_core.mjs'
+import {
+  assert_postgres_backup_context,
+  begin_postgres_snapshot,
+  capture_postgres_relation,
+  create_postgres_snapshot,
+}                                from '../scripts/db_backup.mjs'
+import { verify_release_schema_backup } from '../scripts/db_migrate_release_schema_20260813.mjs'
 
 const __test_dir = dirname(fileURLToPath(import.meta.url))
 const __root     = resolve(__test_dir, '..')
@@ -69,6 +77,62 @@ const __spec = {
   bigint_columns      : ['id'],
   cutoff_column       : 'created_at',
   has_unique_identity : true,
+}
+const __postgres_proof = {
+  bytea_output      : 'hex',
+  date_style        : 'ISO, YMD',
+  extra_float_digits: '3',
+  isolation         : 'repeatable read',
+  read_only         : 'on',
+  timezone          : 'UTC',
+}
+
+type postgres_row = {
+  identity_json: string
+  row_json?: string
+}
+
+function postgres_cursor_fixture(
+  data_batches: postgres_row[][],
+  identity_batches: postgres_row[][],
+  fail_fetch = false,
+) {
+
+  const events = [] as string[]
+  let batches  = [] as postgres_row[][]
+  let index    = 0
+  return {
+    events,
+    client: {
+      async query(input: { text: string }) {
+
+        const sql = input.text.trim().replace(/\s+/g, ' ')
+        events.push(sql)
+        if (sql.startsWith('declare backup_relation_cursor')) {
+          batches = sql.includes('row_to_json(source)') ? data_batches : identity_batches
+          index   = 0
+          return { rows: [] }
+        }
+        if (sql.startsWith('fetch forward')) {
+          if (fail_fetch) throw new Error('fixture cursor statement timeout 57014')
+          return { rows: batches[index++] ?? [] }
+        }
+        return { rows: [] }
+
+      },
+    },
+  }
+
+}
+
+function chunk_rows(rows: postgres_row[], size: number): postgres_row[][] {
+
+  const batches = [] as postgres_row[][]
+  for (let index = 0; index < rows.length; index += size) {
+    batches.push(rows.slice(index, index + size))
+  }
+  return [...batches, []]
+
 }
 
 async function run_cli_fixture(mode: fixture_mode): Promise<fixture_result> {
@@ -324,6 +388,335 @@ test('backup schema discovery fails when a required relation disappears', () => 
     () => backup_core.assert_required_relations([{ name: 'sessions' }], ['sessions', 'users']),
     /required backup relations are missing: users/,
   )
+})
+
+test('PostgreSQL catalog discovery rejects unsafe, duplicated, and unordered relations', () => {
+
+  const valid = {
+    name          : 'audit_logs',
+    columns       : ['id', 'created_at'],
+    column_types  : ['bigint', 'timestamp with time zone'],
+    primary_key   : ['id'],
+    bigint_columns: ['id'],
+  }
+  assert.deepEqual(backup_core.relation_specs_from_catalog([valid]), [{
+    ...valid,
+    order_by             : ['id'],
+    cutoff_column        : null,
+    has_unique_identity  : true,
+  }])
+  assert.throws(
+    () => backup_core.relation_specs_from_catalog([{ ...valid, name: 'audit_logs;drop' }]),
+    /safe PostgreSQL identifier/,
+  )
+  assert.throws(
+    () => backup_core.relation_specs_from_catalog([{
+      ...valid,
+      columns    : ['id', 'created_at;drop'],
+      primary_key: ['id'],
+    }]),
+    /safe PostgreSQL identifier/,
+  )
+  assert.throws(
+    () => backup_core.relation_specs_from_catalog([valid, valid]),
+    /duplicated relation audit_logs/,
+  )
+  assert.throws(
+    () => backup_core.relation_specs_from_catalog([{ ...valid, primary_key: [] }]),
+    /no primary key or explicit fallback order/,
+  )
+
+})
+
+test('PostgreSQL cursor preserves database JSON text without JavaScript type drift', async () => {
+
+  const root    = await mkdtemp(resolve(tmpdir(), 'lua-aegis-postgres-row-'))
+  const raw_row = '{"id":9007199254740993,"nothing":null,"bytes":"\\\\x00ff","at":"2026-08-23T04:05:06.123456+00:00","json":{"z":1,"a":2},"jsonb":{"a":2,"z":1},"items":[1,null,"x"],"tags":["a","b"]}'
+  const identity = '[9007199254740993,"\\\\x00ff","2026-08-23T04:05:06.123456+00:00"]'
+  const fixture = postgres_cursor_fixture(
+    [[{ row_json: raw_row, identity_json: identity }], []],
+    [[{ identity_json: identity }], []],
+  )
+  const spec = {
+    name                : 'typed_rows',
+    columns             : ['id', 'nothing', 'bytes', 'at', 'json', 'jsonb', 'items', 'tags'],
+    primary_key         : ['id', 'bytes', 'at'],
+    order_by             : ['id', 'bytes', 'at'],
+    bigint_columns      : ['id'],
+    cutoff_column       : null,
+    has_unique_identity : true,
+  }
+  try {
+    const captured = await capture_postgres_relation(fixture.client, spec, root)
+    assert.equal(await readFile(resolve(root, 'typed_rows.json'), 'utf8'), `[${raw_row}]`)
+    assert.equal(captured.downloaded_count, 1)
+    assert.equal(captured.identity_sha256, createHash('sha256').update(`${identity}\n`).digest('hex'))
+    const declaration = fixture.events.find(event => event.startsWith('declare backup_relation_cursor')) ?? ''
+    assert.match(declaration, /row_to_json\(source\)::text/)
+    assert.match(declaration, /json_build_array\(source\."id", source\."bytes", source\."at"\)::text/)
+    assert.ok(declaration.indexOf('"id"') < declaration.indexOf('"bytes"'))
+    assert.ok(declaration.indexOf('"bytes"') < declaration.indexOf('"at"'))
+  } finally {
+    await rm(root, { force: true, recursive: true })
+  }
+
+})
+
+test('PostgreSQL cursor streams large relations without OFFSET, gaps, or duplicates', async () => {
+
+  const root = await mkdtemp(resolve(tmpdir(), 'lua-aegis-postgres-large-'))
+  const rows = Array.from({ length: 2501 }, (_, index) => ({
+    row_json     : `{"id":${index + 1}}`,
+    identity_json: `[${index + 1}]`,
+  }))
+  const fixture = postgres_cursor_fixture(
+    chunk_rows(rows, 1000),
+    chunk_rows(rows.map(({ identity_json }) => ({ identity_json })), 1000),
+  )
+  try {
+    const captured = await capture_postgres_relation(fixture.client, {
+      ...__spec,
+      cutoff_column: null,
+    }, root)
+    const output = JSON.parse(await readFile(resolve(root, 'events.json'), 'utf8'))
+    assert.equal(output.length, 2501)
+    assert.equal(output[0].id, 1)
+    assert.equal(output.at(-1).id, 2501)
+    assert.equal(new Set(output.map((row: { id: number }) => row.id)).size, 2501)
+    assert.equal(captured.page_count, 3)
+    assert.equal(captured.verification_pages, 3)
+    assert.equal(fixture.events.some(event => /\boffset\b/i.test(event)), false)
+    assert.equal(fixture.events.some(event => /count\s*\(/i.test(event)), false)
+  } finally {
+    await rm(root, { force: true, recursive: true })
+  }
+
+})
+
+test('PostgreSQL cursor rejects dual-pass drift and removes every staged file', async () => {
+
+  const root = await mkdtemp(resolve(tmpdir(), 'lua-aegis-postgres-drift-'))
+  const fixture = postgres_cursor_fixture(
+    [[{ row_json: '{"id":1}', identity_json: '[1]' }], []],
+    [[{ identity_json: '[2]' }], []],
+  )
+  try {
+    await assert.rejects(
+      capture_postgres_relation(fixture.client, { ...__spec, cutoff_column: null }, root),
+      /changed inside the PostgreSQL snapshot/,
+    )
+    assert.deepEqual(await readdir(root), [])
+  } finally {
+    await rm(root, { force: true, recursive: true })
+  }
+
+})
+
+test('PostgreSQL cursor rejects duplicate typed identities before publication', async () => {
+
+  const root = await mkdtemp(resolve(tmpdir(), 'lua-aegis-postgres-duplicate-'))
+  const fixture = postgres_cursor_fixture(
+    [[
+      { row_json: '{"id":1}', identity_json: '[1]' },
+      { row_json: '{"id":1}', identity_json: '[1]' },
+    ], []],
+    [[{ identity_json: '[1]' }, { identity_json: '[1]' }], []],
+  )
+  try {
+    await assert.rejects(
+      capture_postgres_relation(fixture.client, { ...__spec, cutoff_column: null }, root),
+      /duplicate primary key/,
+    )
+    assert.deepEqual(await readdir(root), [])
+  } finally {
+    await rm(root, { force: true, recursive: true })
+  }
+
+})
+
+test('PostgreSQL transaction proof rolls back before catalog access on mismatch', async () => {
+
+  const events = [] as string[]
+  const client = {
+    async query(input: { text: string }) {
+
+      const sql = input.text.trim().replace(/\s+/g, ' ')
+      events.push(sql)
+      if (sql.includes("current_setting('transaction_isolation')")) {
+        return { rows: [{ ...__postgres_proof, isolation: 'read committed', read_only: 'off' }] }
+      }
+      return { rows: [] }
+
+    },
+  }
+  await assert.rejects(begin_postgres_snapshot(client), /transaction proof failed/)
+  assert.equal(events[0], 'begin transaction isolation level repeatable read read only')
+  assert.match(events[1] ?? '', /set_config\('TimeZone', 'UTC', true\)/)
+  assert.match(events[1] ?? '', /set_config\('bytea_output', 'hex', true\)/)
+  assert.match(events[2] ?? '', /current_setting\('transaction_isolation'\)/)
+  assert.equal(events[3], 'rollback')
+
+})
+
+test('direct PostgreSQL backup accepts only the protected promotion context', () => {
+
+  const database_url = 'postgresql://postgres.abcdefghijklmnopqrst:fixture@aws-0-test.pooler.supabase.com:5432/postgres'
+  const context = {
+    A7MC_SCHEMA_PROMOTION_DIRECT_BACKUP: '1',
+    GITHUB_ACTIONS    : 'true',
+    GITHUB_EVENT_NAME : 'push',
+    GITHUB_JOB        : 'promote_schema',
+    GITHUB_REF        : 'refs/heads/codex/a7mc-external-auth-backend',
+    GITHUB_REPOSITORY : 'bimoraa/lua-aegis',
+    GITHUB_RUN_ATTEMPT: '1',
+    SCHEMA_WORKTREE   : '/srv/lua-aegis/worktrees/schema-123-1',
+  }
+  assert.doesNotThrow(() => assert_postgres_backup_context(database_url, context))
+  for (const [name, value] of [
+    ['A7MC_SCHEMA_PROMOTION_DIRECT_BACKUP', '0'],
+    ['GITHUB_ACTIONS', 'false'],
+    ['GITHUB_EVENT_NAME', 'workflow_dispatch'],
+    ['GITHUB_JOB', 'verify'],
+    ['GITHUB_REF', 'refs/heads/main'],
+    ['GITHUB_REPOSITORY', 'fork/lua-aegis'],
+    ['GITHUB_RUN_ATTEMPT', '2'],
+    ['SCHEMA_WORKTREE', '/tmp/schema-123-1'],
+  ]) {
+    assert.throws(
+      () => assert_postgres_backup_context(database_url, { ...context, [name]: value }),
+      /restricted to the protected schema promotion job/,
+    )
+  }
+  for (const invalid_url of [
+    'not-a-url',
+    'postgresql://postgres.abcdefghijklmnopqrst:fixture@aws-0-test.pooler.supabase.com:6543/postgres',
+    'postgresql://postgres.abcdefghijklmnopqrst:fixture@aws-0-test.pooler.supabase.com:5432/other',
+    'postgresql://postgres.abcdefghijklmnopqrst:fixture@aws-0-test.pooler.supabase.com:5432/postgres?sslmode=require',
+  ]) {
+    assert.throws(() => assert_postgres_backup_context(invalid_url, context), /invalid|canonical/)
+  }
+
+})
+
+test('PostgreSQL snapshot fsyncs its manifest before commit and publishes atomically', async () => {
+
+  const root       = await mkdtemp(resolve(tmpdir(), 'lua-aegis-postgres-snapshot-'))
+  const backup_root = resolve(root, 'backups')
+  const started_at  = '2026-08-23T05:00:00.000Z'
+  const staging_dir = resolve(backup_root, `.snapshot_2026-08-23T05-00-00-000_${process.pid}.tmp`)
+  const events      = [] as string[]
+  let manifest_ready = false
+  const catalog_rows = __required_relations.map(name => ({
+    name,
+    columns       : ['id'],
+    column_types  : ['uuid'],
+    primary_key   : ['id'],
+    bigint_columns: [],
+  }))
+  const client = {
+    async query(input: { text: string }) {
+
+      const sql = input.text.trim().replace(/\s+/g, ' ')
+      events.push(sql)
+      if (sql.includes("current_setting('transaction_isolation')")) {
+        return { rows: [__postgres_proof] }
+      }
+      if (sql.includes('from pg_catalog.pg_class c')) return { rows: catalog_rows }
+      if (sql.startsWith('fetch forward')) return { rows: [] }
+      if (sql === 'commit') {
+        const manifest = JSON.parse(await readFile(resolve(staging_dir, 'manifest.json'), 'utf8'))
+        manifest_ready = manifest.format_version === 3 && manifest.transaction_snapshot === true
+      }
+      return { rows: [] }
+
+    },
+  }
+  try {
+    const result = await create_postgres_snapshot({
+      client,
+      expected_project_ref: 'abcdefghijklmnopqrst',
+      source_url : 'https://abcdefghijklmnopqrst.supabase.co',
+      backup_root,
+      started_at,
+    })
+    const manifest = result.manifest as {
+      consistency: string
+      relations: Array<{ bigint_columns: string[], has_unique_identity: boolean, pagination: string }>
+      source: string
+    }
+    assert.equal(manifest_ready, true)
+    assert.equal(manifest.source, 'supabase_postgres_repeatable_read')
+    assert.equal(manifest.consistency, 'database_repeatable_read')
+    assert.equal(manifest.relations.every(relation => relation.pagination === 'postgres_cursor'), true)
+    assert.equal(manifest.relations.every(relation => relation.has_unique_identity), true)
+    assert.equal(manifest.relations.every(relation => relation.bigint_columns.length === 0), true)
+    assert.doesNotThrow(() => verify_release_schema_backup(
+      result.snapshot_dir,
+      Date.now(),
+      'abcdefghijklmnopqrst',
+    ))
+    assert.equal((await stat(result.snapshot_dir)).mode & 0o777, 0o700)
+    assert.equal(events.filter(event => event === 'begin transaction isolation level repeatable read read only').length, 1)
+    assert.equal(events.filter(event => event === 'commit').length, 1)
+    assert.equal(events.filter(event => event === 'rollback').length, 0)
+    assert.equal(events.filter(event => event.startsWith('declare backup_relation_cursor')).length, __required_relations.length * 2)
+    assert.equal(events.filter(event => event.startsWith('close backup_relation_cursor')).length, __required_relations.length * 2)
+    assert.equal(events.at(-1), 'commit')
+    assert.ok(events.indexOf('begin transaction isolation level repeatable read read only') < events.findIndex(event => event.includes('from pg_catalog.pg_class c')))
+  } finally {
+    await rm(root, { force: true, recursive: true })
+  }
+
+})
+
+test('PostgreSQL statement failure rolls back and publishes no partial snapshot', async () => {
+
+  const root        = await mkdtemp(resolve(tmpdir(), 'lua-aegis-postgres-failure-'))
+  const backup_root = resolve(root, 'backups')
+  const events      = [] as string[]
+  const catalog_rows = __required_relations.map(name => ({
+    name,
+    columns       : ['id'],
+    column_types  : ['uuid'],
+    primary_key   : ['id'],
+    bigint_columns: [],
+  }))
+  const client = {
+    async query(input: { text: string }) {
+
+      const sql = input.text.trim().replace(/\s+/g, ' ')
+      events.push(sql)
+      if (sql.includes("current_setting('transaction_isolation')")) {
+        return { rows: [__postgres_proof] }
+      }
+      if (sql.includes('from pg_catalog.pg_class c')) return { rows: catalog_rows }
+      if (sql.startsWith('declare backup_relation_cursor') && sql.includes('public."audit_logs"')) {
+        throw new Error('canceling statement due to statement timeout 57014')
+      }
+      if (sql.startsWith('fetch forward')) return { rows: [] }
+      return { rows: [] }
+
+    },
+  }
+  try {
+    await assert.rejects(
+      create_postgres_snapshot({
+        client,
+        expected_project_ref: 'abcdefghijklmnopqrst',
+        source_url : 'https://abcdefghijklmnopqrst.supabase.co',
+        backup_root,
+        started_at : '2026-08-23T05:30:00.000Z',
+      }),
+      /statement timeout 57014/,
+    )
+    assert.equal(events.filter(event => event === 'begin transaction isolation level repeatable read read only').length, 1)
+    assert.equal(events.filter(event => event === 'rollback').length, 1)
+    assert.equal(events.filter(event => event === 'commit').length, 0)
+    assert.deepEqual(await readdir(backup_root), [])
+  } finally {
+    await rm(root, { force: true, recursive: true })
+  }
+
 })
 
 test('backup pagination crosses the PostgREST row boundary without truncation', () => {

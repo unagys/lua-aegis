@@ -53,6 +53,8 @@ function backup_manifest(completed_at: string, include_receipts = true) {
   return {
     format_version: 2,
     source        : 'supabase_service_role_rest',
+    consistency   : 'identity_stable_per_relation_at_cutoff',
+    transaction_snapshot: false,
     project_ref   : __project_ref,
     source_url_sha256: __source_hash,
     completed_at,

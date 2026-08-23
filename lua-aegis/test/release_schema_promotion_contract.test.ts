@@ -21,6 +21,7 @@ import {
   verify_release_schema_source,
   verify_release_schema_sources,
 } from '../scripts/db_migrate_release_schema_20260813.mjs'
+import { canonical_json } from '../scripts/db_backup_core.mjs'
 
 const __test_dir = dirname(fileURLToPath(import.meta.url))
 const __root     = resolve(__test_dir, '..')
@@ -31,6 +32,22 @@ const __project_ref   = 'abcdefghijklmnopqrst'
 const __source_hash   = createHash('sha256')
   .update(`https://${__project_ref}.supabase.co`)
   .digest('hex')
+
+function direct_schema_hash(relations: Array<Record<string, unknown>>): string {
+
+  const schema = relations.map(relation => ({
+    name               : relation.name,
+    columns            : relation.columns,
+    column_types       : relation.column_types,
+    primary_key        : relation.primary_key,
+    order_by           : relation.order_by,
+    bigint_columns     : relation.bigint_columns,
+    cutoff_column      : relation.cutoff_column,
+    has_unique_identity: relation.has_unique_identity,
+  }))
+  return createHash('sha256').update(canonical_json(schema)).digest('hex')
+
+}
 
 function database_fixture(session_user: string, current_user = 'postgres', fail_set_role = false) {
 
@@ -216,21 +233,51 @@ const __backup_relations = [
   'invite_payouts',
 ]
 
-function backup_manifest(completed_at: string, relation_names = __backup_relations) {
+function backup_manifest(
+  completed_at: string,
+  relation_names = __backup_relations,
+  direct = false,
+) {
 
+  const names     = direct ? [...relation_names].sort((left, right) => left.localeCompare(right)) : relation_names
+  const relations = names.map(name => ({
+    name,
+    exact_count     : 0,
+    downloaded_count: 0,
+    content_sha256  : __content_hash,
+    identity_sha256 : __identity_hash,
+    ...(direct ? {
+      pagination   : 'postgres_cursor',
+      columns      : ['id'],
+      column_types : ['uuid'],
+      primary_key  : ['id'],
+      order_by     : ['id'],
+      bigint_columns: [],
+      has_unique_identity: true,
+      cutoff_column: null,
+      cutoff_at    : null,
+      page_count   : 0,
+      page_size    : 1000,
+      verification_pages: 0,
+      stabilization_attempt: 1,
+      completed_at,
+    } : {}),
+  }))
   return {
-    format_version: 2,
-    source        : 'supabase_service_role_rest',
+    format_version: direct ? 3 : 2,
+    source        : direct ? 'supabase_postgres_repeatable_read' : 'supabase_service_role_rest',
+    consistency   : direct ? 'database_repeatable_read' : 'identity_stable_per_relation_at_cutoff',
+    transaction_snapshot: direct,
     project_ref   : __project_ref,
     source_url_sha256: __source_hash,
+    ...(direct ? {
+      started_at  : new Date(Date.parse(completed_at) - 1000).toISOString(),
+      page_size   : 1000,
+      schema_sha256: direct_schema_hash(relations),
+    } : {}),
     completed_at,
-    relations     : relation_names.map(name => ({
-      name,
-      exact_count     : 0,
-      downloaded_count: 0,
-      content_sha256  : __content_hash,
-      identity_sha256 : __identity_hash,
-    })),
+    ...(direct ? { relation_count: relations.length, row_count: 0 } : {}),
+    relations,
   }
 
 }
@@ -557,6 +604,80 @@ test('release schema apply accepts only a recent verified baseline backup', asyn
     )
     await chmod(resolve(snapshot, 'manifest.json'), 0o600)
     assert.doesNotThrow(() => verify_release_schema_backup(snapshot, now, __project_ref))
+    await writeFile(
+      resolve(snapshot, 'manifest.json'),
+      JSON.stringify(backup_manifest(new Date(now).toISOString(), __backup_relations, true)),
+    )
+    assert.doesNotThrow(() => verify_release_schema_backup(snapshot, now, __project_ref))
+    const drifted_direct = backup_manifest(new Date(now).toISOString(), __backup_relations, true)
+    drifted_direct.relations[0].pagination = 'offset'
+    await writeFile(resolve(snapshot, 'manifest.json'), JSON.stringify(drifted_direct))
+    assert.throws(() => verify_release_schema_backup(snapshot, now, __project_ref), /metadata drift/)
+    const complete_direct = backup_manifest(
+      new Date(now).toISOString(),
+      [...__backup_relations, 'session_terminal_receipts'],
+      true,
+    )
+    await writeFile(resolve(snapshot, 'session_terminal_receipts.json'), '[]', { mode: 0o600 })
+    await writeFile(resolve(snapshot, 'manifest.json'), JSON.stringify(complete_direct))
+    assert.doesNotThrow(() => verify_release_schema_backup(snapshot, now, __project_ref))
+    const omitted_direct = backup_manifest(new Date(now).toISOString(), __backup_relations, true)
+    await writeFile(resolve(snapshot, 'manifest.json'), JSON.stringify(omitted_direct))
+    assert.throws(() => verify_release_schema_backup(snapshot, now, __project_ref), /file set drift/)
+    const malformed_extra = structuredClone(complete_direct)
+    malformed_extra.relations.at(-1)!.column_types = []
+    await writeFile(resolve(snapshot, 'manifest.json'), JSON.stringify(malformed_extra))
+    assert.throws(() => verify_release_schema_backup(snapshot, now, __project_ref), /metadata drift/)
+    const reordered_direct = structuredClone(complete_direct)
+    reordered_direct.relations.reverse()
+    await writeFile(resolve(snapshot, 'manifest.json'), JSON.stringify(reordered_direct))
+    assert.throws(() => verify_release_schema_backup(snapshot, now, __project_ref), /metadata drift/)
+    const schema_drift = structuredClone(complete_direct)
+    schema_drift.relations.at(-1)!.column_types = ['text']
+    await writeFile(resolve(snapshot, 'manifest.json'), JSON.stringify(schema_drift))
+    assert.throws(() => verify_release_schema_backup(snapshot, now, __project_ref), /schema hash drift/)
+    const two_column_direct = structuredClone(complete_direct)
+    const two_column_relation = two_column_direct.relations.at(-1)!
+    two_column_relation.columns      = ['id', 'created_at']
+    two_column_relation.column_types = ['uuid', 'timestamp with time zone']
+    two_column_direct.schema_sha256   = direct_schema_hash(two_column_direct.relations)
+    await writeFile(resolve(snapshot, 'manifest.json'), JSON.stringify(two_column_direct))
+    assert.doesNotThrow(() => verify_release_schema_backup(snapshot, now, __project_ref))
+    const column_order_drift    = structuredClone(two_column_direct)
+    const column_order_relation = column_order_drift.relations.at(-1)
+    assert.ok(column_order_relation?.columns)
+    column_order_relation.columns.reverse()
+    await writeFile(resolve(snapshot, 'manifest.json'), JSON.stringify(column_order_drift))
+    assert.throws(() => verify_release_schema_backup(snapshot, now, __project_ref), /schema hash drift/)
+    const manifest_drift = structuredClone(complete_direct)
+    manifest_drift.schema_sha256 = 'f'.repeat(64)
+    await writeFile(resolve(snapshot, 'manifest.json'), JSON.stringify(manifest_drift))
+    assert.throws(() => verify_release_schema_backup(snapshot, now, __project_ref), /schema hash drift/)
+    const unexpected_metadata = structuredClone(complete_direct)
+    Object.assign(unexpected_metadata.relations.at(-1)!, { nullable_columns: [] })
+    await writeFile(resolve(snapshot, 'manifest.json'), JSON.stringify(unexpected_metadata))
+    assert.throws(() => verify_release_schema_backup(snapshot, now, __project_ref), /metadata drift/)
+    await writeFile(resolve(snapshot, 'manifest.json'), JSON.stringify(complete_direct))
+    await writeFile(resolve(snapshot, 'session_terminal_receipts.json'), '[{}]')
+    assert.throws(() => verify_release_schema_backup(snapshot, now, __project_ref), /content hash drift/)
+    await writeFile(resolve(snapshot, 'session_terminal_receipts.json'), '[]')
+    const duplicate_direct = structuredClone(complete_direct)
+    duplicate_direct.relations.at(-1)!.name = __backup_relations[0]
+    await writeFile(resolve(snapshot, 'manifest.json'), JSON.stringify(duplicate_direct))
+    assert.throws(() => verify_release_schema_backup(snapshot, now, __project_ref), /metadata drift/)
+    const relation_count_drift = structuredClone(complete_direct)
+    relation_count_drift.relation_count = (relation_count_drift.relation_count ?? 0) - 1
+    await writeFile(resolve(snapshot, 'manifest.json'), JSON.stringify(relation_count_drift))
+    assert.throws(() => verify_release_schema_backup(snapshot, now, __project_ref), /relation count drift/)
+    const row_count_drift = structuredClone(complete_direct)
+    row_count_drift.row_count = (row_count_drift.row_count ?? 0) + 1
+    await writeFile(resolve(snapshot, 'manifest.json'), JSON.stringify(row_count_drift))
+    assert.throws(() => verify_release_schema_backup(snapshot, now, __project_ref), /relation count drift/)
+    await rm(resolve(snapshot, 'session_terminal_receipts.json'))
+    await writeFile(
+      resolve(snapshot, 'manifest.json'),
+      JSON.stringify(backup_manifest(new Date(now).toISOString())),
+    )
     assert.throws(
       () => verify_release_schema_backup(snapshot, now, 'zyxwvutsrqponmlkjihg'),
       /project identity mismatch/,
@@ -675,6 +796,7 @@ test('registered backend workflow promotes 143-146 before 147 with independent b
   assert.match(workflow, /SUPABASE_DB_URL/)
   assert.match(workflow, /RELEASE_SCHEMA_EXPECTED_PROJECT_REF/)
   assert.match(workflow, /RELEASE_SCHEMA_PRE_MIGRATION_BACKUP: '1'/)
+  assert.equal(workflow.match(/A7MC_SCHEMA_PROMOTION_DIRECT_BACKUP: '1'/g)?.length, 3)
   assert.match(workflow, /RELEASE_SCHEMA_MIGRATION_APPROVED: '1'/)
   assert.match(workflow, /RELEASE_SCHEMA_BACKUP_CONFIRMED: '1'/)
   assert.match(workflow, /db_migrate_release_schema_20260813\.mjs --apply/)
@@ -717,6 +839,8 @@ test('registered backend workflow promotes 143-146 before 147 with independent b
   assert.match(backup, /'auth_nonces',[\s\S]*'audit_logs',[\s\S]*'session_terminal_receipts'/)
   assert.match(backup, /RELEASE_SCHEMA_PRE_MIGRATION_BACKUP === '1'/)
   assert.match(backup, /A7MC_SCHEMA_POST_MIGRATION_BACKUP === '1'/)
+  assert.match(backup, /begin transaction isolation level repeatable read read only/)
+  assert.match(backup, /supabase_postgres_repeatable_read/)
 
 })
 
@@ -776,6 +900,7 @@ test('schema promotion requires one exact approved push SHA and keeps ordinary C
   assert.match(promotion.slice(env_load, preflight), /RELEASE_SCHEMA_EXPECTED_PROJECT_REF/)
   assert.doesNotMatch(promotion, /cp "\$env_source"|env_target=|--env-file/)
   assert.doesNotMatch(verify, /secrets\.|self-hosted|--apply|SUPABASE_DB_URL/)
+  assert.doesNotMatch(verify, /A7MC_SCHEMA_PROMOTION_DIRECT_BACKUP/)
   assert.equal(
     workflow.match(/ops: jalankan promosi schema a7mc 143-147 \[a7mc-schema-promotion\]/g)?.length,
     3,
