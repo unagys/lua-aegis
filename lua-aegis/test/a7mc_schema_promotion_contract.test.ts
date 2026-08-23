@@ -224,6 +224,15 @@ test('migration 147 source and ledger identity are pinned', () => {
     __runner,
     /return connect_release_schema_database\(url, expected_ref\)/,
   )
+  const __release_runner = readFileSync(
+    new URL('../scripts/db_migrate_release_schema_20260813.mjs', import.meta.url),
+    'utf8',
+  )
+  assert.match(__release_runner, /deploy\/certs\/supabase_prod_ca_2021\.crt/)
+  assert.match(__release_runner, /release_schema_tls_config\(connection_string\)/)
+  assert.match(__release_runner, /rejectUnauthorized\s*:\s*true/)
+  assert.match(__release_runner, /checkServerIdentity/)
+  assert.doesNotMatch(__release_runner, /rejectUnauthorized:\s*false|NODE_TLS_REJECT_UNAUTHORIZED/)
   assert.doesNotMatch(__runner, /new pg\.Client|process\.env\.DATABASE_URL/)
 
 })

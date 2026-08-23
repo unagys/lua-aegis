@@ -4,6 +4,7 @@
 import { createHash }         from 'node:crypto'
 import fs                     from 'node:fs'
 import path                   from 'node:path'
+import * as tls               from 'node:tls'
 import { fileURLToPath }      from 'node:url'
 import next_env               from '@next/env'
 import pg                     from 'pg'
@@ -12,6 +13,9 @@ const __filename          = fileURLToPath(import.meta.url)
 const __dirname           = path.dirname(__filename)
 const __root              = path.resolve(__dirname, '..')
 const __migration_root    = path.join(__root, 'core/database/migrations')
+const __database_ca_path  = path.resolve(__root, '..', 'deploy/certs/supabase_prod_ca_2021.crt')
+const __database_ca_hash  = '700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7'
+const __database_host     = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.pooler\.supabase\.com$/
 const __backup_max_age_ms = 6 * 60 * 60 * 1000
 const __set_role_sql      = 'SET ROLE postgres'
 const __identity_sql      = 'SELECT session_user::text AS session_user, current_user::text AS current_user'
@@ -103,6 +107,48 @@ async function assert_count(client, query, expected, label, values = []) {
 function sha256(value) {
 
   return createHash('sha256').update(value).digest('hex')
+
+}
+
+/**
+ * @description Loads the exact pinned Supabase database CA and preserves hostname verification.
+ * @param {string} url Guarded Supabase session-pooler connection URL.
+ * @param {string} [ca_path] Pinned CA path, injectable only for contract tests.
+ * @returns {{ca: string, checkServerIdentity: typeof tls.checkServerIdentity, rejectUnauthorized: boolean, servername: string}} Node TLS configuration for pg.
+ */
+export function release_schema_tls_config(url, ca_path = __database_ca_path) {
+
+  let parsed
+  let hostname
+  let ca
+  try {
+    parsed   = new URL(url)
+    hostname = parsed.hostname
+  } catch {
+    throw new Error('SUPABASE_DB_URL has an invalid TLS hostname')
+  }
+  if (!__database_host.test(hostname)) {
+    throw new Error('SUPABASE_DB_URL has an untrusted TLS hostname')
+  }
+  for (const name of ['sslcert', 'sslkey', 'sslrootcert', 'sslmode']) {
+    if (parsed.searchParams.has(name)) {
+      throw new Error('SUPABASE_DB_URL contains a forbidden TLS override')
+    }
+  }
+  try {
+    ca = fs.readFileSync(ca_path)
+  } catch {
+    throw new Error('pinned Supabase database CA is missing')
+  }
+  if (sha256(ca) !== __database_ca_hash) {
+    throw new Error('pinned Supabase database CA hash mismatch')
+  }
+  return {
+    ca                 : ca.toString('ascii'),
+    checkServerIdentity: tls.checkServerIdentity,
+    rejectUnauthorized : true,
+    servername         : hostname,
+  }
 
 }
 
@@ -947,7 +993,7 @@ export function release_schema_pooler_role(url, expected_ref) {
   }
   const suffix = `.${expected_ref}`
   if (!['postgres:', 'postgresql:'].includes(parsed.protocol)
-      || !parsed.hostname
+      || !__database_host.test(parsed.hostname)
       || !username.endsWith(suffix)) {
     throw new Error('SUPABASE_DB_URL does not match RELEASE_SCHEMA_EXPECTED_PROJECT_REF')
   }
@@ -971,7 +1017,7 @@ export async function connect_release_schema_database(
   expected_ref,
   create_client = connection_string => new pg.Client({
     connectionString: connection_string,
-    ssl             : { rejectUnauthorized: true },
+    ssl             : release_schema_tls_config(connection_string),
   }),
 ) {
 

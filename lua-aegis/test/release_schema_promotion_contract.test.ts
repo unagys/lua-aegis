@@ -12,6 +12,7 @@ import {
   apply_release_schema,
   connect_release_schema_database,
   release_schema_pooler_role,
+  release_schema_tls_config,
   release_schema_ledger_versions,
   release_schema_state,
   verify_release_schema_backup,
@@ -84,12 +85,52 @@ test('migration connections decode only a canonical terminal pooler role suffix'
     `postgresql://Postgres.${__project_ref}:fixture@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres`,
     `postgresql://nested.role.${__project_ref}:fixture@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres`,
     `postgresql://postgres.${__project_ref}.${__project_ref}:fixture@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres`,
+    `postgresql://postgres.${__project_ref}:fixture@database.invalid:5432/postgres`,
   ]) {
     assert.throws(
       () => release_schema_pooler_role(__url, __project_ref),
       /EXPECTED_PROJECT_REF|noncanonical pooler role/,
     )
   }
+
+})
+
+test('migration connections pin the exact Supabase CA with hostname verification', async () => {
+
+  const __host     = 'aws-0-ap-southeast-1.pooler.supabase.com'
+  const __url      = `postgresql://postgres.${__project_ref}:fixture@${__host}:5432/postgres`
+  const __ca_path  = resolve(__repo, 'deploy/certs/supabase_prod_ca_2021.crt')
+  const __expected = '700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7'
+  const __config   = release_schema_tls_config(__url)
+  assert.equal(createHash('sha256').update(readFileSync(__ca_path)).digest('hex'), __expected)
+  assert.equal(createHash('sha256').update(__config.ca).digest('hex'), __expected)
+  assert.equal(__config.rejectUnauthorized, true)
+  assert.equal(__config.servername, __host)
+  assert.equal(typeof __config.checkServerIdentity, 'function')
+  const __certificate = { subjectaltname: 'DNS:*.pooler.supabase.com' }
+  assert.equal(__config.checkServerIdentity(__host, __certificate as never), undefined)
+  assert.match(
+    String(__config.checkServerIdentity('database.invalid', __certificate as never)?.message),
+    /Hostname\/IP does not match certificate/,
+  )
+  for (const __name of ['sslcert', 'sslkey', 'sslrootcert', 'sslmode']) {
+    assert.throws(
+      () => release_schema_tls_config(`${__url}?${__name}=require`),
+      /forbidden TLS override/,
+    )
+  }
+
+})
+
+test('migration connections reject a missing or tampered pinned CA before connect', async () => {
+
+  const __url       = `postgresql://postgres.${__project_ref}:fixture@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres`
+  const __directory = await mkdtemp(resolve(tmpdir(), 'release-schema-ca-'))
+  const __ca_path   = resolve(__directory, 'supabase.crt')
+  assert.throws(() => release_schema_tls_config(__url, __ca_path), /CA is missing/)
+  await writeFile(__ca_path, '-----BEGIN CERTIFICATE-----\ntampered\n-----END CERTIFICATE-----\n', { mode: 0o600 })
+  assert.throws(() => release_schema_tls_config(__url, __ca_path), /CA hash mismatch/)
+  await rm(__directory, { force: true, recursive: true })
 
 })
 
@@ -612,8 +653,8 @@ test('deploy blocks promotion on release schema drift and detects every covered 
   assert.match(runner, /await client\.query\('rollback'\)/)
   assert.match(runner, /SUPABASE_DB_URL/)
   assert.doesNotMatch(runner, /process\.env\.DATABASE_URL/)
-  assert.match(runner, /rejectUnauthorized: true/)
-  assert.doesNotMatch(runner, /rejectUnauthorized: false/)
+  assert.match(runner, /rejectUnauthorized\s*:\s*true/)
+  assert.doesNotMatch(runner, /rejectUnauthorized\s*:\s*false/)
 
 })
 
