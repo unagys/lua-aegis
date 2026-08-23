@@ -8,10 +8,13 @@ import { createHash }                                from 'node:crypto'
 import { chmod, mkdir, open, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, resolve, sep }                     from 'node:path'
 import { createInterface }                           from 'node:readline'
+import { setTimeout as sleep }                       from 'node:timers/promises'
 import * as backup_core                              from './db_backup_core.mjs'
 
 const __page_size          = 1000
-const __max_attempts       = 3
+const __min_page_size      = 125
+const __max_attempts       = 4
+const __retry_backoff_ms   = 250
 const __request_timeout_ms = 60_000
 
 // - These relations must never disappear silently from a migration-grade backup. - \\
@@ -108,6 +111,30 @@ function supabase_error_message(error, status) {
 
 }
 
+function relation_page_error(spec, error, status) {
+
+  const page_error = new Error(
+    `${spec.name} page read failed: ${supabase_error_message(error, status)}`,
+  )
+  page_error.page_read = true
+  page_error.transient = error?.code === '57014'
+    || (Number.isInteger(status) && status >= 500 && status <= 599)
+  return page_error
+
+}
+
+function is_page_read_error(error) {
+
+  return error instanceof Error && error.page_read === true
+
+}
+
+function is_transient_page_error(error) {
+
+  return is_page_read_error(error) && error.transient === true
+
+}
+
 function assert_safe_child(parent, child) {
 
   if (!child.startsWith(`${parent}${sep}`)) throw new Error('backup path escaped its root')
@@ -171,7 +198,7 @@ async function fetch_relation_page(client, spec, cutoff_at, select_columns, offs
   }
   const { data, error, status } = await query.range(offset, offset + limit - 1)
   if (error) {
-    throw new Error(`${spec.name} page read failed: ${supabase_error_message(error, status)}`)
+    throw relation_page_error(spec, error, status)
   }
   return data ?? []
 
@@ -214,7 +241,7 @@ async function assert_unique_identity_file(spec, path) {
 
 }
 
-async function stream_relation_data(client, spec, cutoff_at, path) {
+async function stream_relation_data(client, spec, cutoff_at, path, page_size) {
 
   const exact_count     = await count_relation(client, spec, cutoff_at)
   const file_hash       = createHash('sha256')
@@ -224,7 +251,7 @@ async function stream_relation_data(client, spec, cutoff_at, path) {
   const handle          = await open(path, 'wx', 0o600)
   let identity_handle   = null
   let downloaded_count  = 0
-  const pages           = backup_core.relation_page_plan(exact_count, __page_size)
+  const pages           = backup_core.relation_page_plan(exact_count, page_size)
 
   const write_chunk = async chunk => {
 
@@ -300,7 +327,7 @@ async function stream_relation_data(client, spec, cutoff_at, path) {
 
 }
 
-async function verify_relation_identity(client, spec, cutoff_at, identity_path) {
+async function verify_relation_identity(client, spec, cutoff_at, identity_path, page_size) {
 
   const exact_count = await count_relation(client, spec, cutoff_at)
   const identity_hash   = createHash('sha256')
@@ -310,7 +337,7 @@ async function verify_relation_identity(client, spec, cutoff_at, identity_path) 
     ? await open(identity_path, 'wx', 0o600)
     : null
   let downloaded_count  = 0
-  const pages            = backup_core.relation_page_plan(exact_count, __page_size)
+  const pages            = backup_core.relation_page_plan(exact_count, page_size)
 
   try {
     for (const page of pages) {
@@ -371,14 +398,15 @@ async function verify_relation_identity(client, spec, cutoff_at, identity_path) 
 async function capture_relation(client, spec, cutoff_at, staging_dir) {
 
   let last_error = null
+  let page_size  = __page_size
   for (let attempt = 1; attempt <= __max_attempts; attempt++) {
     const attempt_path = resolve(staging_dir, `.${spec.name}.${attempt}.tmp`)
     const verify_path  = `${attempt_path}.verify.identities`
     assert_safe_child(staging_dir, attempt_path)
     assert_safe_child(staging_dir, verify_path)
     try {
-      const data_pass     = await stream_relation_data(client, spec, cutoff_at, attempt_path)
-      const identity_pass = await verify_relation_identity(client, spec, cutoff_at, verify_path)
+      const data_pass     = await stream_relation_data(client, spec, cutoff_at, attempt_path, page_size)
+      const identity_pass = await verify_relation_identity(client, spec, cutoff_at, verify_path, page_size)
       if (data_pass.exact_count !== identity_pass.exact_count
           || data_pass.downloaded_count !== identity_pass.downloaded_count
           || data_pass.identity_sha256 !== identity_pass.identity_sha256) {
@@ -392,6 +420,7 @@ async function capture_relation(client, spec, cutoff_at, staging_dir) {
         exact_count          : data_pass.exact_count,
         downloaded_count     : data_pass.downloaded_count,
         page_count           : data_pass.page_count,
+        page_size,
         verification_pages   : identity_pass.page_count,
         stabilization_attempt: attempt,
         content_sha256       : data_pass.content_sha256,
@@ -402,6 +431,11 @@ async function capture_relation(client, spec, cutoff_at, staging_dir) {
       await rm(attempt_path, { force: true }).catch(() => {})
       await rm(`${attempt_path}.identities`, { force: true }).catch(() => {})
       await rm(verify_path, { force: true }).catch(() => {})
+      if (is_page_read_error(error) && !is_transient_page_error(error)) throw error
+      if (is_transient_page_error(error) && attempt < __max_attempts) {
+        page_size = Math.max(__min_page_size, Math.floor(page_size / 2))
+        await sleep(__retry_backoff_ms * attempt)
+      }
     }
   }
 
@@ -495,6 +529,7 @@ async function main() {
         exact_count          : captured.exact_count,
         downloaded_count     : captured.downloaded_count,
         page_count           : captured.page_count,
+        page_size            : captured.page_size,
         verification_pages   : captured.verification_pages,
         stabilization_attempt: captured.stabilization_attempt,
         content_sha256       : captured.content_sha256,

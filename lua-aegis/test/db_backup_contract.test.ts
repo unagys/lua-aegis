@@ -41,7 +41,16 @@ const __required_relations = [
   'referral_payouts',
 ]
 
-type fixture_mode = 'stable' | 'mismatch_once' | 'mismatch_always' | 'duplicate_always'
+type fixture_mode =
+  | 'stable'
+  | 'mismatch_once'
+  | 'mismatch_always'
+  | 'duplicate_always'
+  | 'timeout_once'
+  | 'timeout_twice'
+  | 'timeout_always'
+  | 'verification_5xx_once'
+  | 'non_transient_page_failure'
 
 type fixture_result = {
   backup_root             : string
@@ -129,6 +138,49 @@ async function run_cli_fixture(mode: fixture_mode): Promise<fixture_result> {
         10,
       )
       const end = start + limit - 1
+      const transient_limit = mode === 'timeout_once'
+        ? 500
+        : mode === 'timeout_twice'
+          ? 250
+          : mode === 'timeout_always'
+            ? 0
+            : null
+      if (relation_name === 'activity' && select === '*' && request.method === 'GET'
+          && transient_limit !== null && limit > transient_limit) {
+        response.statusCode = 500
+        response.setHeader('content-type', 'application/json')
+        response.end(JSON.stringify({
+          code   : '57014',
+          details: null,
+          hint   : null,
+          message: 'canceling statement due to statement timeout',
+        }))
+        return
+      }
+      if (relation_name === 'activity' && select === '*' && request.method === 'GET'
+          && mode === 'non_transient_page_failure') {
+        response.statusCode = 400
+        response.setHeader('content-type', 'application/json')
+        response.end(JSON.stringify({
+          code   : '42501',
+          details: null,
+          hint   : null,
+          message: 'permission denied for relation activity',
+        }))
+        return
+      }
+      if (relation_name === 'activity' && select === 'id' && request.method === 'GET'
+          && mode === 'verification_5xx_once' && limit > 500) {
+        response.statusCode = 503
+        response.setHeader('content-type', 'application/json')
+        response.end(JSON.stringify({
+          code   : 'PGRST001',
+          details: null,
+          hint   : null,
+          message: 'temporary upstream database failure',
+        }))
+        return
+      }
       let selected_rows   = source_rows
       if (relation_name === 'activity' && select === 'id') {
         if (start === 0) activity_identity_pass++
@@ -377,6 +429,119 @@ test('backup CLI retries one identity mismatch before publishing', async () => {
   }
 })
 
+test('backup CLI halves page size and restarts a relation after one statement timeout', async () => {
+  const result = await run_cli_fixture('timeout_once')
+  try {
+    assert.equal(result.exit_code, 0, `${result.stderr}\n${result.requests.join('\n')}`)
+    const entries       = await readdir(result.backup_root, { withFileTypes: true })
+    const snapshot      = entries.find(entry => entry.isDirectory() && entry.name.startsWith('snapshot_'))
+    assert.ok(snapshot)
+    const manifest      = JSON.parse(await readFile(resolve(result.backup_root, snapshot.name, 'manifest.json'), 'utf8'))
+    const activity_meta = manifest.relations.find((relation: { name: string }) => relation.name === 'activity')
+    const data_requests = result.requests.filter(request => (
+      request.includes('/rest/v1/activity?select=*') && request.startsWith('GET ')
+    ))
+    assert.equal(activity_meta.stabilization_attempt, 2)
+    assert.equal(activity_meta.page_size, 500)
+    assert.equal(activity_meta.page_count, 3)
+    assert.equal(activity_meta.verification_pages, 3)
+    assert.match(data_requests[0], /offset=0&limit=1000/)
+    assert.match(data_requests[1], /offset=0&limit=500/)
+    assert.match(data_requests[2], /offset=500&limit=500/)
+    assert.match(data_requests[3], /offset=1000&limit=1/)
+  } finally {
+    await cleanup_fixture(result)
+  }
+})
+
+test('backup CLI recovers from multiple statement timeouts at adaptive page boundaries', async () => {
+  const result = await run_cli_fixture('timeout_twice')
+  try {
+    assert.equal(result.exit_code, 0, `${result.stderr}\n${result.requests.join('\n')}`)
+    const entries       = await readdir(result.backup_root, { withFileTypes: true })
+    const snapshot      = entries.find(entry => entry.isDirectory() && entry.name.startsWith('snapshot_'))
+    assert.ok(snapshot)
+    const manifest      = JSON.parse(await readFile(resolve(result.backup_root, snapshot.name, 'manifest.json'), 'utf8'))
+    const activity_meta = manifest.relations.find((relation: { name: string }) => relation.name === 'activity')
+    const data_requests = result.requests.filter(request => (
+      request.includes('/rest/v1/activity?select=*') && request.startsWith('GET ')
+    ))
+    assert.equal(activity_meta.stabilization_attempt, 3)
+    assert.equal(activity_meta.page_size, 250)
+    assert.equal(activity_meta.page_count, 5)
+    assert.equal(activity_meta.verification_pages, 5)
+    assert.match(data_requests[0], /offset=0&limit=1000/)
+    assert.match(data_requests[1], /offset=0&limit=500/)
+    assert.match(data_requests[2], /offset=0&limit=250/)
+    assert.match(data_requests.at(-1) ?? '', /offset=1000&limit=1/)
+  } finally {
+    await cleanup_fixture(result)
+  }
+})
+
+test('backup CLI restarts data capture after a transient verification 5xx', async () => {
+  const result = await run_cli_fixture('verification_5xx_once')
+  try {
+    assert.equal(result.exit_code, 0, `${result.stderr}\n${result.requests.join('\n')}`)
+    const entries       = await readdir(result.backup_root, { withFileTypes: true })
+    const snapshot      = entries.find(entry => entry.isDirectory() && entry.name.startsWith('snapshot_'))
+    assert.ok(snapshot)
+    const manifest      = JSON.parse(await readFile(resolve(result.backup_root, snapshot.name, 'manifest.json'), 'utf8'))
+    const activity_meta = manifest.relations.find((relation: { name: string }) => relation.name === 'activity')
+    const data_requests = result.requests.filter(request => (
+      request.includes('/rest/v1/activity?select=*') && request.startsWith('GET ')
+    ))
+    const verify_requests = result.requests.filter(request => (
+      request.includes('/rest/v1/activity?select=id') && request.startsWith('GET ')
+    ))
+    assert.equal(activity_meta.stabilization_attempt, 2)
+    assert.equal(activity_meta.page_size, 500)
+    assert.match(data_requests[0], /offset=0&limit=1000/)
+    assert.match(data_requests[1], /offset=1000&limit=1/)
+    assert.match(data_requests[2], /offset=0&limit=500/)
+    assert.match(verify_requests[0], /offset=0&limit=1000/)
+    assert.ok(verify_requests.some(request => /offset=0&limit=500/.test(request)))
+  } finally {
+    await cleanup_fixture(result)
+  }
+})
+
+test('backup CLI exhausts transient retries without publishing partial data', async () => {
+  const result = await run_cli_fixture('timeout_always')
+  try {
+    assert.equal(result.exit_code, 1)
+    assert.match(result.stderr, /activity did not stabilize:[\s\S]*status 500 code 57014/)
+    const entries       = await readdir(result.backup_root, { withFileTypes: true })
+    const data_requests = result.requests.filter(request => (
+      request.includes('/rest/v1/activity?select=*') && request.startsWith('GET ')
+    ))
+    assert.deepEqual(entries.map(entry => entry.name), [])
+    assert.equal(data_requests.length, 4)
+    assert.match(data_requests[0], /offset=0&limit=1000/)
+    assert.match(data_requests[1], /offset=0&limit=500/)
+    assert.match(data_requests[2], /offset=0&limit=250/)
+    assert.match(data_requests[3], /offset=0&limit=125/)
+  } finally {
+    await cleanup_fixture(result)
+  }
+})
+
+test('backup CLI fails a non-transient page error without retrying', async () => {
+  const result = await run_cli_fixture('non_transient_page_failure')
+  try {
+    assert.equal(result.exit_code, 1)
+    assert.match(result.stderr, /activity page read failed: status 400 code 42501/)
+    const entries       = await readdir(result.backup_root, { withFileTypes: true })
+    const data_requests = result.requests.filter(request => (
+      request.includes('/rest/v1/activity?select=*') && request.startsWith('GET ')
+    ))
+    assert.deepEqual(entries.map(entry => entry.name), [])
+    assert.equal(data_requests.length, 1)
+  } finally {
+    await cleanup_fixture(result)
+  }
+})
+
 test('backup CLI removes staging and publishes nothing after repeated identity drift', async () => {
   const result = await run_cli_fixture('mismatch_always')
   try {
@@ -404,10 +569,13 @@ test('backup CLI rejects non-adjacent duplicate primary keys with bounded memory
 test('backup CLI uses Next env loading, private modes, and atomic directory publication', async () => {
   const source = await readFile(resolve(__root, 'scripts/db_backup.mjs'), 'utf8')
   assert.match(source, /next_env\.loadEnvConfig\(/)
+  assert.match(source, /AbortSignal\.timeout\(__request_timeout_ms\)/)
   assert.match(source, /mode: 0o700/)
   assert.match(source, /open\(path, 'wx', 0o600\)/)
   assert.match(source, /await handle\.writeFile\(chunk, 'utf8'\)/)
+  assert.match(source, /assert_unique_identity_file\(/)
   assert.match(source, /verify_relation_identity\(/)
+  assert.match(source, /await rename\(attempt_path, final_path\)/)
   assert.match(
     source,
     /'auth_nonces',[\s\S]*'audit_logs',[\s\S]*'session_terminal_receipts'/,
