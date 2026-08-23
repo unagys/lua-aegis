@@ -9,6 +9,8 @@ import { fileURLToPath }              from 'node:url'
 import {
   __release_schema_ledger,
   apply_release_schema,
+  connect_release_schema_database,
+  release_schema_pooler_role,
   release_schema_ledger_versions,
   release_schema_state,
   verify_release_schema_backup,
@@ -27,6 +29,135 @@ const __project_ref   = 'abcdefghijklmnopqrst'
 const __source_hash   = createHash('sha256')
   .update(`https://${__project_ref}.supabase.co`)
   .digest('hex')
+
+function database_fixture(session_user: string, current_user = 'postgres', fail_set_role = false) {
+
+  const __events = [] as string[]
+  const __client = {
+    async connect() {
+
+      __events.push('connect')
+
+    },
+    async query(sql: string) {
+
+      __events.push(sql)
+      if (sql === 'SET ROLE postgres') {
+        if (fail_set_role) throw new Error('fixture SET ROLE failure')
+        return { rows: [] }
+      }
+      if (sql === 'SELECT session_user::text AS session_user, current_user::text AS current_user') {
+        return { rows: [{ session_user, current_user }] }
+      }
+      throw new Error(`query ran before database identity proof: ${sql}`)
+
+    },
+    async end() {
+
+      __events.push('end')
+
+    },
+  }
+  return { client: __client, events: __events }
+
+}
+
+test('migration connections decode only a canonical terminal pooler role suffix', () => {
+
+  assert.equal(
+    release_schema_pooler_role(
+      `postgresql://postgres.${__project_ref}:fixture@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres`,
+      __project_ref,
+    ),
+    'postgres',
+  )
+  assert.equal(
+    release_schema_pooler_role(
+      `postgresql://a7mc_migration_once.${__project_ref}:fixture@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres`,
+      __project_ref,
+    ),
+    'a7mc_migration_once',
+  )
+  for (const __url of [
+    `postgresql://postgres:fixture@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres`,
+    `postgresql://Postgres.${__project_ref}:fixture@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres`,
+    `postgresql://nested.role.${__project_ref}:fixture@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres`,
+    `postgresql://postgres.${__project_ref}.${__project_ref}:fixture@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres`,
+  ]) {
+    assert.throws(
+      () => release_schema_pooler_role(__url, __project_ref),
+      /EXPECTED_PROJECT_REF|noncanonical pooler role/,
+    )
+  }
+
+})
+
+test('migration connections prove ordinary postgres before any catalog query', async () => {
+
+  const __url     = `postgresql://postgres.${__project_ref}:fixture@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres`
+  const __fixture = database_fixture('postgres')
+  const __client  = await connect_release_schema_database(__url, __project_ref, (url: string) => {
+
+    assert.equal(url, __url)
+    return __fixture.client
+
+  })
+  assert.equal(__client, __fixture.client)
+  assert.deepEqual(__fixture.events, [
+    'connect',
+    'SET ROLE postgres',
+    'SELECT session_user::text AS session_user, current_user::text AS current_user',
+  ])
+
+})
+
+test('migration connections prove a temporary NOINHERIT login after SET ROLE', async () => {
+
+  const __role    = 'a7mc_migration_once'
+  const __url     = `postgresql://${__role}.${__project_ref}:fixture@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres`
+  const __fixture = database_fixture(__role)
+  await connect_release_schema_database(__url, __project_ref, () => __fixture.client)
+  assert.deepEqual(__fixture.events, [
+    'connect',
+    'SET ROLE postgres',
+    'SELECT session_user::text AS session_user, current_user::text AS current_user',
+  ])
+
+})
+
+test('migration connections stop and close when SET ROLE fails', async () => {
+
+  const __url     = `postgresql://postgres.${__project_ref}:fixture@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres`
+  const __fixture = database_fixture('postgres', 'postgres', true)
+  await assert.rejects(
+    connect_release_schema_database(__url, __project_ref, () => __fixture.client),
+    /fixture SET ROLE failure/,
+  )
+  assert.deepEqual(__fixture.events, ['connect', 'SET ROLE postgres', 'end'])
+
+})
+
+test('migration connections reject identity mismatch before any migration query', async () => {
+
+  const __url = `postgresql://a7mc_migration_once.${__project_ref}:fixture@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres`
+  for (const [__session_user, __current_user] of [
+    ['wrong_login', 'postgres'],
+    ['a7mc_migration_once', 'wrong_role'],
+  ]) {
+    const __fixture = database_fixture(__session_user, __current_user)
+    await assert.rejects(
+      connect_release_schema_database(__url, __project_ref, () => __fixture.client),
+      /database role identity proof failed/,
+    )
+    assert.deepEqual(__fixture.events, [
+      'connect',
+      'SET ROLE postgres',
+      'SELECT session_user::text AS session_user, current_user::text AS current_user',
+      'end',
+    ])
+  }
+
+})
 
 async function source(path: string): Promise<string> {
 

@@ -219,6 +219,12 @@ test('migration 147 source and ledger identity are pinned', () => {
   assert.match(__runner, /candidate\.version < target\.version/)
   assert.match(__runner, /order by candidate\.version desc\s+limit 1/)
   assert.doesNotMatch(__runner, /max\(previous\.version\)/)
+  assert.match(__runner, /connect_release_schema_database/)
+  assert.match(
+    __runner,
+    /return connect_release_schema_database\(url, expected_ref\)/,
+  )
+  assert.doesNotMatch(__runner, /new pg\.Client|process\.env\.DATABASE_URL/)
 
 })
 

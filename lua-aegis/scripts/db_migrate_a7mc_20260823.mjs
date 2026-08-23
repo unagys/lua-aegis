@@ -6,9 +6,9 @@ import fs                  from 'node:fs'
 import path                from 'node:path'
 import { fileURLToPath }   from 'node:url'
 import next_env            from '@next/env'
-import pg                  from 'pg'
 import {
   __release_schema_ledger,
+  connect_release_schema_database,
   verify_release_schema_backup,
   verify_backup_relation_file,
   verify_release_schema_database,
@@ -162,15 +162,7 @@ async function connect_database() {
   next_env.loadEnvConfig(__root, false)
   const url          = process.env.SUPABASE_DB_URL
   const expected_ref = process.env.RELEASE_SCHEMA_EXPECTED_PROJECT_REF
-  if (!url || !expected_ref || !/^[a-z0-9]{20}$/.test(expected_ref)) {
-    throw new Error('SUPABASE_DB_URL and RELEASE_SCHEMA_EXPECTED_PROJECT_REF are required')
-  }
-  const parsed   = new URL(url)
-  const identity = `${decodeURIComponent(parsed.username)}@${parsed.hostname}`
-  if (!identity.includes(expected_ref)) throw new Error('SUPABASE_DB_URL does not match RELEASE_SCHEMA_EXPECTED_PROJECT_REF')
-  const client = new pg.Client({ connectionString: url, ssl: { rejectUnauthorized: true } })
-  await client.connect()
-  return client
+  return connect_release_schema_database(url, expected_ref)
 
 }
 

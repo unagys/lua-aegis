@@ -13,6 +13,8 @@ const __dirname           = path.dirname(__filename)
 const __root              = path.resolve(__dirname, '..')
 const __migration_root    = path.join(__root, 'core/database/migrations')
 const __backup_max_age_ms = 6 * 60 * 60 * 1000
+const __set_role_sql      = 'SET ROLE postgres'
+const __identity_sql      = 'SELECT session_user::text AS session_user, current_user::text AS current_user'
 
 export const __release_schema_ledger = [
   {
@@ -924,22 +926,81 @@ export function verify_release_schema_backup(
 
 }
 
+/**
+ * @description Decodes the canonical session-pooler role from a guarded database URL.
+ * @param {string} url Supabase session-pooler connection URL.
+ * @param {string} expected_ref Expected 20-character Supabase project reference.
+ * @returns {string} Exact PostgreSQL session role expected after authentication.
+ */
+export function release_schema_pooler_role(url, expected_ref) {
+
+  if (!url || !/^[a-z0-9]{20}$/.test(expected_ref)) {
+    throw new Error('SUPABASE_DB_URL and RELEASE_SCHEMA_EXPECTED_PROJECT_REF are required')
+  }
+  let parsed
+  let username
+  try {
+    parsed   = new URL(url)
+    username = decodeURIComponent(parsed.username)
+  } catch {
+    throw new Error('SUPABASE_DB_URL has an invalid pooler identity')
+  }
+  const suffix = `.${expected_ref}`
+  if (!['postgres:', 'postgresql:'].includes(parsed.protocol)
+      || !parsed.hostname
+      || !username.endsWith(suffix)) {
+    throw new Error('SUPABASE_DB_URL does not match RELEASE_SCHEMA_EXPECTED_PROJECT_REF')
+  }
+  const role = username.slice(0, -suffix.length)
+  if (!/^[a-z_][a-z0-9_]{0,62}$/.test(role)) {
+    throw new Error('SUPABASE_DB_URL has a noncanonical pooler role')
+  }
+  return role
+
+}
+
+/**
+ * @description Connects and proves the elevated database identity before returning the client.
+ * @param {string} url Supabase session-pooler connection URL.
+ * @param {string} expected_ref Expected 20-character Supabase project reference.
+ * @param {Function} [create_client] Injectable PostgreSQL client factory.
+ * @returns {Promise<object>} Connected PostgreSQL client with current_user proven as postgres.
+ */
+export async function connect_release_schema_database(
+  url,
+  expected_ref,
+  create_client = connection_string => new pg.Client({
+    connectionString: connection_string,
+    ssl             : { rejectUnauthorized: true },
+  }),
+) {
+
+  const expected_session_user = release_schema_pooler_role(url, expected_ref)
+  const client                = create_client(url)
+  await client.connect()
+  try {
+    await client.query(__set_role_sql)
+    const identity = await client.query(__identity_sql)
+    if (!Array.isArray(identity.rows)
+        || identity.rows.length !== 1
+        || identity.rows[0]?.current_user !== 'postgres'
+        || identity.rows[0]?.session_user !== expected_session_user) {
+      throw new Error('database role identity proof failed')
+    }
+    return client
+  } catch (error) {
+    await client.end().catch(() => {})
+    throw error
+  }
+
+}
+
 async function connect_database() {
 
   next_env.loadEnvConfig(__root, false)
   const url          = process.env.SUPABASE_DB_URL
   const expected_ref = process.env.RELEASE_SCHEMA_EXPECTED_PROJECT_REF
-  if (!url || !expected_ref || !/^[a-z0-9]{20}$/.test(expected_ref)) {
-    throw new Error('SUPABASE_DB_URL and RELEASE_SCHEMA_EXPECTED_PROJECT_REF are required')
-  }
-  const parsed   = new URL(url)
-  const identity = `${decodeURIComponent(parsed.username)}@${parsed.hostname}`
-  if (!identity.includes(expected_ref)) {
-    throw new Error('SUPABASE_DB_URL does not match RELEASE_SCHEMA_EXPECTED_PROJECT_REF')
-  }
-  const client = new pg.Client({ connectionString: url, ssl: { rejectUnauthorized: true } })
-  await client.connect()
-  return client
+  return connect_release_schema_database(url, expected_ref)
 
 }
 
