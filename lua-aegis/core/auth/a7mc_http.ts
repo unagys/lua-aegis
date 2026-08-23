@@ -23,17 +23,35 @@ import { a7mc_error }                    from '@core/auth/a7mc_contract'
 import type { a7mc_keys }                from '@core/auth/a7mc_keys'
 
 const __clock_skew_s = 60n
-const __headers      = {
-  'Cache-Control': 'no-store',
-  'Pragma'       : 'no-cache',
-  'Content-Type' : 'text/plain; charset=utf-8',
-} as const
 
 export interface a7mc_opened_request {
   frame       : a7mc_frame
   transcript  : Buffer
   request_hash: Buffer
   session_matches: boolean
+}
+
+/**
+ * @description stamp the exact A7MC response metadata after global middleware has run.
+ * @param {NextResponse} response protocol response
+ * @returns {NextResponse} response with the locked metadata contract
+ */
+export function a7mc_response_headers(response: NextResponse): NextResponse {
+
+  response.headers.set('Cache-Control',                'no-store')
+  response.headers.set('CDN-Cache-Control',            'no-store')
+  response.headers.set('Cloudflare-CDN-Cache-Control', 'no-store')
+  response.headers.set('Pragma',                       'no-cache')
+  response.headers.set('Content-Type',                 'text/plain; charset=utf-8')
+  response.headers.delete('Access-Control-Allow-Origin')
+  response.headers.delete('Access-Control-Allow-Credentials')
+  response.headers.delete('Access-Control-Allow-Headers')
+  response.headers.delete('Access-Control-Allow-Methods')
+  response.headers.delete('Access-Control-Max-Age')
+  response.headers.delete('Access-Control-Expose-Headers')
+  response.headers.delete('Location')
+  return response
+
 }
 
 function b64url(value: string, length: number): Buffer {
@@ -63,7 +81,7 @@ function session_equal(left: string, right: string): boolean {
 export function a7mc_wire_response(body: Buffer | string, status: number): NextResponse {
 
   const __body = Buffer.isBuffer(body) ? new Uint8Array(body) : body
-  return new NextResponse(__body, { status, headers: __headers })
+  return a7mc_response_headers(new NextResponse(__body, { status }))
 
 }
 

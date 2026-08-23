@@ -284,6 +284,8 @@ test('ext host isolation, scoped reset, and deployment templates preserve the lo
   assert.match(__middleware, /__HOST_EXT\s+= 'ext\.luaegis\.net'/)
   assert.match(__middleware, /__a7mc_header !== 'a7mc-desktop\/1'/)
   assert.match(__middleware, /req\.method !== 'POST'/)
+  assert.match(__middleware, /return a7mc_response_headers\(__finalize\(NextResponse\.next\(\)\)\)/)
+  assert.match(__middleware, /const __NO_STORE = 'no-store, private'/)
   assert.match(__reset, /__scope_body\.scope === 'a7mc-desktop'/)
   assert.match(__reset, /Object\.keys\(__scope_body\)\.length === 3/)
   assert.match(__reset, /Invalid reset scope/)

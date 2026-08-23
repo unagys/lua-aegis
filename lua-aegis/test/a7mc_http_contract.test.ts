@@ -22,7 +22,9 @@ import {
 }                                          from '@core/crypto/a7mc_protocol'
 import {
   a7mc_open_request,
+  a7mc_response_headers,
   a7mc_seal_response,
+  a7mc_wire_response,
 }                                          from '@core/auth/a7mc_http'
 
 const __license   = '0123456789ABCDEF0123456789ABCDEF'
@@ -138,5 +140,39 @@ test('A7MC signed response keeps AK1, HMAC, request hash, and Ed25519 identity i
   assert.equal(__response[7], a7mc_b64url(__request_hash))
   assert.equal(a7mc_verify_mac(a7mc_derive_key(__fixture.ikm, 'init', 's2c'), __transcript, Buffer.from(__response[9], 'base64url')), true)
   assert.equal(a7mc_server_verify(__public, __transcript, Buffer.from(__response[11], 'base64url')), true)
+
+})
+
+test('A7MC response metadata overrides global cache defaults and strips browser routing headers', () => {
+
+  const __response = new NextResponse('fixture', {
+    headers: {
+      'Access-Control-Allow-Credentials': 'true',
+      'Access-Control-Allow-Methods'    : 'POST',
+      'Access-Control-Allow-Origin'     : '*',
+      'Access-Control-Expose-Headers'   : 'X-CSRF-Token',
+      'Cache-Control'                   : 'no-store, private',
+      'CDN-Cache-Control'               : 'public',
+      'Cloudflare-CDN-Cache-Control'    : 'public',
+      'Location'                        : 'https://luaegis.net',
+    },
+  })
+
+  const __stamped = a7mc_response_headers(__response)
+  assert.equal(__stamped.headers.get('Cache-Control'),                'no-store')
+  assert.equal(__stamped.headers.get('CDN-Cache-Control'),            'no-store')
+  assert.equal(__stamped.headers.get('Cloudflare-CDN-Cache-Control'), 'no-store')
+  assert.equal(__stamped.headers.get('Pragma'),                       'no-cache')
+  assert.equal(__stamped.headers.get('Content-Type'),                 'text/plain; charset=utf-8')
+  assert.equal(__stamped.headers.get('Access-Control-Allow-Origin'),      null)
+  assert.equal(__stamped.headers.get('Access-Control-Allow-Credentials'), null)
+  assert.equal(__stamped.headers.get('Access-Control-Allow-Methods'),     null)
+  assert.equal(__stamped.headers.get('Access-Control-Expose-Headers'),    null)
+  assert.equal(__stamped.headers.get('Location'),                         null)
+
+  const __wire = a7mc_wire_response('wire', 401)
+  assert.equal(__wire.headers.get('Cache-Control'), 'no-store')
+  assert.equal(__wire.headers.get('Pragma'),        'no-cache')
+  assert.equal(__wire.headers.get('Content-Type'),  'text/plain; charset=utf-8')
 
 })
