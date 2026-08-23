@@ -4,7 +4,7 @@ import {
   createPrivateKey,
   createPublicKey,
 }                                          from 'node:crypto'
-import { NextRequest }                     from 'next/server'
+import { NextRequest, NextResponse }       from 'next/server'
 import type { a7mc_frame }                 from '@/models'
 import { ak1_decrypt, ak1_encrypt }        from '@core/crypto/ak1'
 import {
