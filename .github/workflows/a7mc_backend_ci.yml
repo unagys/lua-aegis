@@ -376,6 +376,8 @@ jobs:
       - name: Create verified post-migration backup
         shell: bash
         working-directory: ${{ env.SCHEMA_WORKTREE }}/lua-aegis
+        env:
+          A7MC_SCHEMA_POST_MIGRATION_BACKUP: '1'
         run: |
           set -euo pipefail
           node scripts/db_backup.mjs

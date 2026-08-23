@@ -739,15 +739,19 @@ alter table public.a7mc_devices enable row level security;
 alter table public.a7mc_sessions enable row level security;
 alter table public.a7mc_device_audit enable row level security;
 
-revoke all on public.a7mc_signing_keys, public.a7mc_releases, public.a7mc_devices, public.a7mc_sessions, public.a7mc_device_audit from public, anon, authenticated;
-grant select, insert, update, delete on public.a7mc_signing_keys, public.a7mc_releases, public.a7mc_devices, public.a7mc_sessions, public.a7mc_device_audit to service_role;
-grant usage, select on sequence public.a7mc_device_audit_id_seq to service_role;
+revoke all on public.a7mc_signing_keys, public.a7mc_releases, public.a7mc_devices, public.a7mc_sessions, public.a7mc_device_audit from public, anon, authenticated, service_role;
+grant select on public.a7mc_signing_keys to service_role;
+grant select, insert, update on public.a7mc_releases to service_role;
+grant select, insert, update on public.a7mc_devices, public.a7mc_sessions to service_role;
+grant select, insert on public.a7mc_device_audit to service_role;
+revoke all on sequence public.a7mc_device_audit_id_seq from public, anon, authenticated, service_role;
+grant usage on sequence public.a7mc_device_audit_id_seq to service_role;
 
-revoke execute on function public.a7mc_init_session(uuid, uuid, uuid, uuid, uuid, text, text, bytea, bytea, bytea, bytea, bytea, bytea, bytea, bytea, bytea, text, text, bytea, timestamptz, bytea, bytea, smallint, timestamptz) from public, anon, authenticated;
-revoke execute on function public.a7mc_register_staged_release(uuid, uuid, text, bytea, bytea, bytea, bytea, bigint, text, uuid, bytea, bytea, bytea, bytea, text, text) from public, anon, authenticated;
-revoke execute on function public.a7mc_activate_session(uuid, uuid, text, bigint, bytea, bytea, bytea, bytea, bytea, bytea, bytea, bytea, timestamptz, bytea, bytea, smallint, timestamptz) from public, anon, authenticated;
-revoke execute on function public.a7mc_refresh_session(uuid, uuid, bigint, bigint, bytea, bytea, timestamptz, bytea, bytea, smallint, timestamptz) from public, anon, authenticated;
-revoke execute on function public.a7mc_reset_device(uuid, uuid, uuid, uuid, text) from public, anon, authenticated;
+revoke all on function public.a7mc_init_session(uuid, uuid, uuid, uuid, uuid, text, text, bytea, bytea, bytea, bytea, bytea, bytea, bytea, bytea, bytea, text, text, bytea, timestamptz, bytea, bytea, smallint, timestamptz) from public, anon, authenticated, service_role;
+revoke all on function public.a7mc_register_staged_release(uuid, uuid, text, bytea, bytea, bytea, bytea, bigint, text, uuid, bytea, bytea, bytea, bytea, text, text) from public, anon, authenticated, service_role;
+revoke all on function public.a7mc_activate_session(uuid, uuid, text, bigint, bytea, bytea, bytea, bytea, bytea, bytea, bytea, bytea, timestamptz, bytea, bytea, smallint, timestamptz) from public, anon, authenticated, service_role;
+revoke all on function public.a7mc_refresh_session(uuid, uuid, bigint, bigint, bytea, bytea, timestamptz, bytea, bytea, smallint, timestamptz) from public, anon, authenticated, service_role;
+revoke all on function public.a7mc_reset_device(uuid, uuid, uuid, uuid, text) from public, anon, authenticated, service_role;
 grant execute on function public.a7mc_init_session(uuid, uuid, uuid, uuid, uuid, text, text, bytea, bytea, bytea, bytea, bytea, bytea, bytea, bytea, bytea, text, text, bytea, timestamptz, bytea, bytea, smallint, timestamptz) to service_role;
 grant execute on function public.a7mc_register_staged_release(uuid, uuid, text, bytea, bytea, bytea, bytea, bigint, text, uuid, bytea, bytea, bytea, bytea, text, text) to service_role;
 grant execute on function public.a7mc_activate_session(uuid, uuid, text, bigint, bytea, bytea, bytea, bytea, bytea, bytea, bytea, bytea, timestamptz, bytea, bytea, smallint, timestamptz) to service_role;

@@ -712,8 +712,11 @@ test('registered backend workflow promotes 143-146 before 147 with independent b
     workflow.slice(a7mc_apply, post_backup),
     /db_migrate_a7mc_20260823\.mjs --apply[\s\S]*db_migrate_a7mc_20260823\.mjs --check/,
   )
+  assert.match(workflow.slice(post_backup), /A7MC_SCHEMA_POST_MIGRATION_BACKUP: '1'/)
+  assert.doesNotMatch(workflow.slice(pre_147_backup, a7mc_apply), /A7MC_SCHEMA_POST_MIGRATION_BACKUP/)
   assert.match(backup, /'auth_nonces',[\s\S]*'audit_logs',[\s\S]*'session_terminal_receipts'/)
   assert.match(backup, /RELEASE_SCHEMA_PRE_MIGRATION_BACKUP === '1'/)
+  assert.match(backup, /A7MC_SCHEMA_POST_MIGRATION_BACKUP === '1'/)
 
 })
 

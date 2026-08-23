@@ -8,10 +8,13 @@ import { resolve }                    from 'node:path'
 import {
   a7mc_schema_ledger_version,
   apply_a7mc_schema,
+  verify_a7mc_function_grants,
+  verify_a7mc_runtime_access,
   verify_a7mc_schema_backup,
   verify_a7mc_schema_ledger_rows,
   verify_a7mc_sequence_grants,
   verify_a7mc_schema_source,
+  verify_a7mc_table_grants,
 }                                     from '../scripts/db_migrate_a7mc_20260823.mjs'
 
 const __content_hash  = createHash('sha256').update('[]').digest('hex')
@@ -20,6 +23,21 @@ const __project_ref   = 'abcdefghijklmnopqrst'
 const __source_hash   = createHash('sha256')
   .update(`https://${__project_ref}.supabase.co`)
   .digest('hex')
+const __table_privileges = {
+  a7mc_device_audit: ['INSERT', 'SELECT'],
+  a7mc_devices     : ['INSERT', 'SELECT', 'UPDATE'],
+  a7mc_releases    : ['INSERT', 'SELECT', 'UPDATE'],
+  a7mc_sessions    : ['INSERT', 'SELECT', 'UPDATE'],
+  a7mc_signing_keys: ['SELECT'],
+} as const
+const __owner_table_privileges = ['DELETE', 'INSERT', 'REFERENCES', 'SELECT', 'TRIGGER', 'TRUNCATE', 'UPDATE']
+const __function_specs = [
+  ['a7mc_register_staged_release', 'uuid, uuid, text, bytea, bytea, bytea, bytea, bigint, text, uuid, bytea, bytea, bytea, bytea, text, text'],
+  ['a7mc_init_session', 'uuid, uuid, uuid, uuid, uuid, text, text, bytea, bytea, bytea, bytea, bytea, bytea, bytea, bytea, bytea, text, text, bytea, timestamp with time zone, bytea, bytea, smallint, timestamp with time zone'],
+  ['a7mc_activate_session', 'uuid, uuid, text, bigint, bytea, bytea, bytea, bytea, bytea, bytea, bytea, bytea, timestamp with time zone, bytea, bytea, smallint, timestamp with time zone'],
+  ['a7mc_refresh_session', 'uuid, uuid, bigint, bigint, bytea, bytea, timestamp with time zone, bytea, bytea, smallint, timestamp with time zone'],
+  ['a7mc_reset_device', 'uuid, uuid, uuid, uuid, text'],
+] as const
 
 function backup_manifest(completed_at: string, include_receipts = true) {
 
@@ -49,7 +67,7 @@ function backup_manifest(completed_at: string, include_receipts = true) {
 
 }
 
-function migration_fixture(initial: 'applied' | 'drift' | 'missing', fail: 'apply' | 'base' | null = null) {
+function migration_fixture(initial: 'applied' | 'drift' | 'missing', fail: 'apply' | 'base' | 'catalog' | 'runtime' | null = null) {
 
   let __state = initial
   const __events = [] as string[]
@@ -75,6 +93,12 @@ function migration_fixture(initial: 'applied' | 'drift' | 'missing', fail: 'appl
       if (fail === 'base') throw new Error('fixture base failure')
 
     },
+    verify_runtime: async () => {
+
+      __events.push('verify-runtime')
+      if (fail === 'runtime') throw new Error('fixture runtime failure')
+
+    },
     get_state: async () => ({ state: __state, row: null }),
     apply_sql: async () => {
 
@@ -86,6 +110,7 @@ function migration_fixture(initial: 'applied' | 'drift' | 'missing', fail: 'appl
     verify: async (_client: object, verify_ledger: boolean) => {
 
       __events.push(`verify:${verify_ledger}`)
+      if (!verify_ledger && fail === 'catalog') throw new Error('fixture catalog failure')
       if (verify_ledger && __state !== 'applied') throw new Error('fixture ledger missing')
       if (!verify_ledger && __state !== 'drift') throw new Error('fixture objects missing')
 
@@ -220,6 +245,10 @@ test('migration 147 source and ledger identity are pinned', () => {
   assert.match(__runner, /order by candidate\.version desc\s+limit 1/)
   assert.doesNotMatch(__runner, /max\(previous\.version\)/)
   assert.match(__runner, /connect_release_schema_database/)
+  assert.match(__runner, /pg_catalog\.aclexplode/)
+  assert.match(__runner, /pg_catalog\.has_table_privilege/)
+  assert.match(__runner, /pg_catalog\.has_function_privilege/)
+  assert.doesNotMatch(__runner, /information_schema\.table_privileges/)
   assert.match(
     __runner,
     /return connect_release_schema_database\(url, expected_ref\)/,
@@ -237,18 +266,212 @@ test('migration 147 source and ledger identity are pinned', () => {
 
 })
 
+test('migration 147 table ACL is exact for DAL, RPC, importer, and backup access', () => {
+
+  const __valid = Object.entries(__table_privileges).flatMap(([__name, __expected]) => {
+
+    const __privileges = __expected as readonly string[]
+    return [
+      ...__owner_table_privileges.map(__privilege => ({
+        name          : __name,
+        grantee       : 'postgres',
+        privilege_type: __privilege,
+        is_grantable  : false,
+        is_owner      : true,
+      })),
+      ...__privileges.map(__privilege => ({
+        name          : __name,
+        grantee       : 'service_role',
+        privilege_type: __privilege,
+        is_grantable  : false,
+        is_owner      : false,
+      })),
+    ]
+
+  })
+  const __access = Object.entries(__table_privileges).map(([__name, __expected]) => {
+
+    const __privileges = __expected as readonly string[]
+    return {
+      name                 : __name,
+      service_select       : __privileges.includes('SELECT'),
+      service_insert       : __privileges.includes('INSERT'),
+      service_update       : __privileges.includes('UPDATE'),
+      service_delete       : __privileges.includes('DELETE'),
+      service_truncate     : __privileges.includes('TRUNCATE'),
+      service_references   : __privileges.includes('REFERENCES'),
+      service_trigger      : __privileges.includes('TRIGGER'),
+      service_maintain     : false,
+      anon_any             : false,
+      authenticated_any    : false,
+      anon_maintain        : false,
+      authenticated_maintain: false,
+    }
+
+  })
+  assert.doesNotThrow(() => verify_a7mc_table_grants(__valid, __access))
+  for (const __grantee of ['PUBLIC', 'anon', 'authenticated', 'unexpected_runtime_role']) {
+    assert.throws(
+      () => verify_a7mc_table_grants([...__valid, {
+        name          : 'a7mc_signing_keys',
+        grantee       : __grantee,
+        privilege_type: 'SELECT',
+        is_grantable  : false,
+        is_owner      : false,
+      }], __access),
+      /table grant drift for a7mc_signing_keys/,
+    )
+  }
+  assert.throws(
+    () => verify_a7mc_table_grants([...__valid, {
+      name          : 'a7mc_signing_keys',
+      grantee       : 'service_role',
+      privilege_type: 'DELETE',
+      is_grantable  : false,
+      is_owner      : false,
+    }], __access),
+    /table grant drift for a7mc_signing_keys/,
+  )
+  assert.throws(
+    () => verify_a7mc_table_grants(__valid, __access.map(__row => (
+      __row.name === 'a7mc_signing_keys' ? { ...__row, service_delete: true } : __row
+    ))),
+    /table grant drift for a7mc_signing_keys/,
+  )
+  for (const __field of ['anon_any', 'authenticated_any'] as const) {
+    assert.throws(
+      () => verify_a7mc_table_grants(__valid, __access.map(__row => (
+        __row.name === 'a7mc_sessions' ? { ...__row, [__field]: true } : __row
+      ))),
+      /table grant drift for a7mc_sessions/,
+    )
+  }
+  assert.throws(
+    () => verify_a7mc_table_grants(__valid.map(__row => (
+      __row.name === 'a7mc_releases' && __row.grantee === 'service_role' && __row.privilege_type === 'INSERT'
+        ? { ...__row, is_grantable: true }
+        : __row
+    )), __access),
+    /table grant drift for a7mc_releases/,
+  )
+  const __pg17_rows = [
+    ...__valid,
+    ...Object.keys(__table_privileges).map(__name => ({
+      name          : __name,
+      grantee       : 'postgres',
+      privilege_type: 'MAINTAIN',
+      is_grantable  : false,
+      is_owner      : true,
+    })),
+  ]
+  assert.doesNotThrow(() => verify_a7mc_table_grants(__pg17_rows, __access, 170000))
+  assert.throws(
+    () => verify_a7mc_table_grants(__pg17_rows, __access.map(__row => (
+      __row.name === 'a7mc_devices' ? { ...__row, service_maintain: true } : __row
+    )), 170000),
+    /table grant drift for a7mc_devices/,
+  )
+
+})
+
+test('migration 147 requires existing invoker privileges without widening legacy ACLs', () => {
+
+  const __tables = [
+    { name: 'projects', can_select: true, can_insert: false, can_update: true, can_delete: false },
+    { name: 'scripts', can_select: true, can_insert: false, can_update: true, can_delete: false },
+    { name: 'unused_keys', can_select: true, can_insert: false, can_update: true, can_delete: true },
+    { name: 'users', can_select: true, can_insert: true, can_update: true, can_delete: false },
+  ]
+  const __role = {
+    bypass_rls      : true,
+    public_usage    : true,
+    extensions_usage: true,
+    digest_execute  : true,
+  }
+  assert.doesNotThrow(() => verify_a7mc_runtime_access(__tables, __role))
+  for (const __field of ['bypass_rls', 'public_usage', 'extensions_usage', 'digest_execute'] as const) {
+    assert.throws(
+      () => verify_a7mc_runtime_access(__tables, { ...__role, [__field]: false }),
+      /runtime prerequisite drift/,
+    )
+  }
+  assert.throws(
+    () => verify_a7mc_runtime_access(__tables.map(__row => (
+      __row.name === 'unused_keys' ? { ...__row, can_delete: false } : __row
+    )), __role),
+    /runtime prerequisite drift for unused_keys/,
+  )
+  assert.throws(
+    () => verify_a7mc_runtime_access(__tables.filter(__row => __row.name !== 'projects'), __role),
+    /runtime prerequisite drift/,
+  )
+
+})
+
+test('migration 147 function ACL is exact and exposed roles cannot execute', () => {
+
+  const __valid = __function_specs.flatMap(([__name, __args]) => ([
+    {
+      name          : __name,
+      args          : __args,
+      grantee       : 'postgres',
+      privilege_type: 'EXECUTE',
+      is_grantable  : false,
+      is_owner      : true,
+    },
+    {
+      name          : __name,
+      args          : __args,
+      grantee       : 'service_role',
+      privilege_type: 'EXECUTE',
+      is_grantable  : false,
+      is_owner      : false,
+    },
+  ]))
+  const __access = __function_specs.map(([__name, __args]) => ({
+    name                 : __name,
+    args                 : __args,
+    service_execute      : true,
+    anon_execute         : false,
+    authenticated_execute: false,
+  }))
+  assert.doesNotThrow(() => verify_a7mc_function_grants(__valid, __access))
+  for (const __grantee of ['PUBLIC', 'anon', 'authenticated', 'unexpected_runtime_role']) {
+    assert.throws(
+      () => verify_a7mc_function_grants([...__valid, {
+        ...__valid[0],
+        grantee : __grantee,
+        is_owner: false,
+      }], __access),
+      /function grant drift for a7mc_register_staged_release/,
+    )
+  }
+  assert.throws(
+    () => verify_a7mc_function_grants(__valid, __access.map((__row, __index) => (
+      __index === 0 ? { ...__row, authenticated_execute: true } : __row
+    ))),
+    /function grant drift for a7mc_register_staged_release/,
+  )
+  assert.throws(
+    () => verify_a7mc_function_grants(__valid.map((__row, __index) => (
+      __index === 1 ? { ...__row, is_grantable: true } : __row
+    )), __access),
+    /function grant drift for a7mc_register_staged_release/,
+  )
+
+})
+
 test('migration 147 audit sequence ACL is exact and service-role only', () => {
 
   const __valid = [
     { grantee: 'postgres', privilege_type: 'SELECT', is_grantable: false, is_owner: true },
     { grantee: 'postgres', privilege_type: 'UPDATE', is_grantable: false, is_owner: true },
     { grantee: 'postgres', privilege_type: 'USAGE', is_grantable: false, is_owner: true },
-    { grantee: 'service_role', privilege_type: 'SELECT', is_grantable: false, is_owner: false },
     { grantee: 'service_role', privilege_type: 'USAGE', is_grantable: false, is_owner: false },
   ]
   const __access = {
     service_usage      : true,
-    service_select     : true,
+    service_select     : false,
     service_update     : false,
     anon_usage         : false,
     anon_select        : false,
@@ -298,6 +521,7 @@ test('migration 147 audit sequence ACL is exact and service-role only', () => {
     'authenticated_usage',
     'authenticated_select',
     'authenticated_update',
+    'service_select',
     'service_update',
   ]) {
     assert.throws(
@@ -305,7 +529,7 @@ test('migration 147 audit sequence ACL is exact and service-role only', () => {
       /sequence grant drift/,
     )
   }
-  for (const __field of ['service_usage', 'service_select']) {
+  for (const __field of ['service_usage']) {
     assert.throws(
       () => verify_a7mc_sequence_grants(__valid, { ...__access, [__field]: false }),
       /sequence grant drift/,
@@ -328,6 +552,27 @@ test('migration 147 audit sequence ACL is exact and service-role only', () => {
     )), __access),
     /sequence grant drift/,
   )
+
+})
+
+test('migration 147 accepts the production partial-resume state after exact 143-146', () => {
+
+  const __prior_sql = readFileSync(
+    new URL('../core/database/migrations/146_session_terminal_receipts_purge_cron.sql', import.meta.url),
+    'utf8',
+  )
+  assert.equal(verify_a7mc_schema_ledger_rows([{
+    version                : null,
+    name                   : null,
+    statements             : null,
+    idempotency_key        : null,
+    prior_version          : null,
+    prior_name             : null,
+    prior_statements       : null,
+    ledger_tail_version    : '20260823092709',
+    ledger_tail_name       : 'session_terminal_receipts_purge_cron_146',
+    ledger_tail_statements : [__prior_sql],
+  }]), 'missing')
 
 })
 
@@ -380,7 +625,8 @@ test('migration 147 records the ledger only after SQL and catalog verification',
   const __fixture = migration_fixture('missing')
   await apply_a7mc_schema(__fixture.client, __fixture.operations)
   assert.ok(__fixture.events.indexOf('lock table supabase_migrations.schema_migrations in share row exclusive mode') < __fixture.events.indexOf('verify-base'))
-  assert.ok(__fixture.events.indexOf('verify-base') < __fixture.events.indexOf('apply-sql'))
+  assert.ok(__fixture.events.indexOf('verify-base') < __fixture.events.indexOf('verify-runtime'))
+  assert.ok(__fixture.events.indexOf('verify-runtime') < __fixture.events.indexOf('apply-sql'))
   assert.ok(__fixture.events.indexOf('apply-sql') < __fixture.events.indexOf('verify:false'))
   assert.ok(__fixture.events.indexOf('verify:false') < __fixture.events.indexOf('record-ledger'))
   assert.ok(__fixture.events.indexOf('record-ledger') < __fixture.events.indexOf('verify:true'))
@@ -400,9 +646,9 @@ test('migration 147 is idempotent after exact ledger and catalog verification', 
 
 })
 
-test('migration 147 rolls back before ledger publication on base or SQL failure', async () => {
+test('migration 147 rolls back before ledger publication on base, runtime, SQL, or catalog failure', async () => {
 
-  for (const __failure of ['base', 'apply'] as const) {
+  for (const __failure of ['base', 'runtime', 'apply', 'catalog'] as const) {
     const __fixture = migration_fixture('missing', __failure)
     await assert.rejects(
       apply_a7mc_schema(__fixture.client, __fixture.operations),

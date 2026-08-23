@@ -211,7 +211,7 @@ test('migration 147 is additive, ledger-gated, and locks every auth transition',
   assert.match(__register, /v_existing\.kek_kid = p_kek_kid and v_existing\.dek_commitment = p_dek_commitment/)
   assert.match(__register, /'already_staged', v_existing\.id, v_existing\.import_request_id, v_existing\.kek_kid/)
   assert.match(__sql, /grant execute on function public\.a7mc_register_staged_release[\s\S]*to service_role/)
-  assert.match(__sql, /grant usage, select on sequence public\.a7mc_device_audit_id_seq to service_role/)
+  assert.match(__sql, /grant usage on sequence public\.a7mc_device_audit_id_seq to service_role/)
 
 })
 
@@ -225,7 +225,7 @@ test('migration 147 keeps every A7MC RPC invoker-only and clamps signed leases',
   for (const __name of __a7mc_rpcs) {
     const __function = sql_function(__sql, __name)
     assert.match(__function, /language\s+plpgsql\s+security\s+invoker\s+set\s+search_path\s*=\s*''\s+as\s+\$\$/i)
-    assert.match(__sql, new RegExp(`revoke execute on function public\\.${__name}\\([^;]+\\) from public, anon, authenticated;`))
+    assert.match(__sql, new RegExp(`revoke all on function public\\.${__name}\\([^;]+\\) from public, anon, authenticated, service_role;`))
     assert.match(__sql, new RegExp(`grant execute on function public\\.${__name}\\([^;]+\\) to service_role;`))
   }
 

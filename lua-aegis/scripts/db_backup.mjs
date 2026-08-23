@@ -43,6 +43,13 @@ const __required_relations = [
   'referral_cash_ledger',
   'referral_payouts',
 ]
+const __a7mc_relations = [
+  'a7mc_signing_keys',
+  'a7mc_releases',
+  'a7mc_devices',
+  'a7mc_sessions',
+  'a7mc_device_audit',
+]
 
 // - This historical copy has no database primary key, so every column forms its stable order. - \\
 const __fallback_order_by = {
@@ -443,9 +450,12 @@ async function main() {
 
   const openapi = await fetch_openapi(url, key)
   const specs   = backup_core.relation_specs_from_openapi(openapi, __fallback_order_by)
-  const required_relations = process.env.RELEASE_SCHEMA_PRE_MIGRATION_BACKUP === '1'
+  const base_required_relations = process.env.RELEASE_SCHEMA_PRE_MIGRATION_BACKUP === '1'
     ? __required_relations.filter(name => name !== 'session_terminal_receipts')
     : __required_relations
+  const required_relations = process.env.A7MC_SCHEMA_POST_MIGRATION_BACKUP === '1'
+    ? [...base_required_relations, ...__a7mc_relations]
+    : base_required_relations
   backup_core.assert_required_relations(specs, required_relations)
 
   const schema_sha256 = createHash('sha256')

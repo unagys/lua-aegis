@@ -417,6 +417,11 @@ test('backup CLI uses Next env loading, private modes, and atomic directory publ
     /'invite_reward_configs',[\s\S]*'invite_wallets',[\s\S]*'invite_wallet_ledger',[\s\S]*'invite_payouts'/,
   )
   assert.match(source, /RELEASE_SCHEMA_PRE_MIGRATION_BACKUP === '1'/)
+  assert.match(source, /A7MC_SCHEMA_POST_MIGRATION_BACKUP === '1'/)
+  assert.match(
+    source,
+    /'a7mc_signing_keys',[\s\S]*'a7mc_releases',[\s\S]*'a7mc_devices',[\s\S]*'a7mc_sessions',[\s\S]*'a7mc_device_audit'/,
+  )
   assert.doesNotMatch(source, /new Set\(/)
   assert.doesNotMatch(source, /rows\.push\(/)
   assert.match(source, /await write_private_json\(resolve\(staging_dir, 'manifest\.json'\)/)

@@ -22,7 +22,7 @@ const __migration      = {
   version: 147,
   name   : 'a7mc_external_auth_147',
   file   : '147_a7mc_external_auth.sql',
-  sha256 : '18cc17cae6fe91d828d1e4ad401b1fd14e24de2de4e9d09d4a359f0929c4d89f',
+  sha256 : 'c2daade25a69b92710e4bee83edc64bfa096bd028f0200bac370d25b06ec7a38',
 }
 const __predecessor = __release_schema_ledger.find(migration => migration.version === 146)
 const __tables = [
@@ -32,6 +32,20 @@ const __tables = [
   'a7mc_sessions',
   'a7mc_device_audit',
 ]
+const __table_privileges = {
+  a7mc_device_audit: ['INSERT', 'SELECT'],
+  a7mc_devices     : ['INSERT', 'SELECT', 'UPDATE'],
+  a7mc_releases    : ['INSERT', 'SELECT', 'UPDATE'],
+  a7mc_sessions    : ['INSERT', 'SELECT', 'UPDATE'],
+  a7mc_signing_keys: ['SELECT'],
+}
+const __base_table_privileges = ['DELETE', 'INSERT', 'REFERENCES', 'SELECT', 'TRIGGER', 'TRUNCATE', 'UPDATE']
+const __runtime_table_privileges = {
+  projects   : ['SELECT', 'UPDATE'],
+  scripts    : ['SELECT', 'UPDATE'],
+  unused_keys: ['DELETE', 'SELECT', 'UPDATE'],
+  users      : ['INSERT', 'SELECT', 'UPDATE'],
+}
 const __functions = [
   ['a7mc_register_staged_release', 'uuid, uuid, text, bytea, bytea, bytea, bytea, bigint, text, uuid, bytea, bytea, bytea, bytea, text, text'],
   ['a7mc_init_session', 'uuid, uuid, uuid, uuid, uuid, text, text, bytea, bytea, bytea, bytea, bytea, bytea, bytea, bytea, bytea, text, text, bytea, timestamp with time zone, bytea, bytea, smallint, timestamp with time zone'],
@@ -235,8 +249,90 @@ async function schema_state(client) {
 
 }
 
+async function runtime_access(client) {
+
+  const tables = await client.query(`
+    select c.relname as name,
+           pg_catalog.has_table_privilege('service_role', c.oid, 'SELECT') as can_select,
+           pg_catalog.has_table_privilege('service_role', c.oid, 'INSERT') as can_insert,
+           pg_catalog.has_table_privilege('service_role', c.oid, 'UPDATE') as can_update,
+           pg_catalog.has_table_privilege('service_role', c.oid, 'DELETE') as can_delete
+      from pg_catalog.pg_class c
+      join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+     where n.nspname = 'public'
+       and c.relkind = 'r'
+       and c.relname = any($1::text[])
+     order by c.relname
+  `, [Object.keys(__runtime_table_privileges)])
+  const role = await client.query(`
+    select coalesce((
+             select r.rolbypassrls
+               from pg_catalog.pg_roles r
+              where r.rolname = 'service_role'
+           ), false) as bypass_rls,
+           pg_catalog.has_schema_privilege('service_role', 'public', 'USAGE') as public_usage,
+           pg_catalog.has_schema_privilege('service_role', 'extensions', 'USAGE') as extensions_usage,
+           pg_catalog.has_function_privilege(
+             'service_role', 'extensions.digest(text,text)', 'EXECUTE'
+           ) as digest_execute
+  `)
+  return { role: role.rows[0] ?? null, tables: tables.rows }
+
+}
+
+/**
+ * @description Verifies existing service-role prerequisites without widening legacy privileges.
+ * @param {Array<object>} tables Effective legacy table privileges.
+ * @param {object | null} role Effective role, schema, and digest privileges.
+ * @returns {void}
+ */
+export function verify_a7mc_runtime_access(tables, role) {
+
+  const access_fields = {
+    DELETE: 'can_delete',
+    INSERT: 'can_insert',
+    SELECT: 'can_select',
+    UPDATE: 'can_update',
+  }
+  if (tables.length !== Object.keys(__runtime_table_privileges).length
+      || tables.some(row => __runtime_table_privileges[row.name] === undefined)
+      || role?.bypass_rls !== true
+      || role?.public_usage !== true
+      || role?.extensions_usage !== true
+      || role?.digest_execute !== true) {
+    throw new Error('migration 147 service-role runtime prerequisite drift')
+  }
+  for (const [name, privileges] of Object.entries(__runtime_table_privileges)) {
+    const matches = tables.filter(row => row.name === name)
+    if (matches.length !== 1
+        || privileges.some(privilege => matches[0][access_fields[privilege]] !== true)) {
+      throw new Error(`migration 147 service-role runtime prerequisite drift for ${name}`)
+    }
+  }
+
+}
+
+async function verify_runtime_access(client) {
+
+  const access = await runtime_access(client)
+  verify_a7mc_runtime_access(access.tables, access.role)
+
+}
+
 async function schema_catalog(client) {
 
+  const server = await client.query("select current_setting('server_version_num')::integer as version_num")
+  const server_version_num = Number(server.rows[0]?.version_num)
+  if (!Number.isSafeInteger(server_version_num) || server_version_num < 140000) {
+    throw new Error('migration 147 unsupported PostgreSQL version')
+  }
+  const maintain_columns = server_version_num >= 170000
+    ? `pg_catalog.has_table_privilege('service_role', c.oid, 'MAINTAIN') as service_maintain,
+           pg_catalog.has_table_privilege('anon', c.oid, 'MAINTAIN') as anon_maintain,
+           pg_catalog.has_table_privilege('authenticated', c.oid, 'MAINTAIN') as authenticated_maintain,`
+    : `false as service_maintain,
+           false as anon_maintain,
+           false as authenticated_maintain,`
   const tables = await client.query(`
     select c.relname as name, c.relrowsecurity, c.relforcerowsecurity, c.relacl::text as acl
       from pg_catalog.pg_class c
@@ -244,36 +340,87 @@ async function schema_catalog(client) {
      where n.nspname = 'public' and c.relkind = 'r' and c.relname = any($1::text[])
      order by c.relname
   `, [__tables])
-  const grants = await client.query(`
-    select table_name, grantee, privilege_type
-      from information_schema.table_privileges
-     where table_schema = 'public' and table_name = any($1::text[])
-     order by table_name, grantee, privilege_type
+  const table_grants = await client.query(`
+    select c.relname as name,
+           coalesce(r.rolname, 'PUBLIC') as grantee,
+           a.privilege_type,
+           a.is_grantable,
+           r.oid = c.relowner as is_owner
+      from pg_catalog.pg_class c
+      join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+      cross join lateral pg_catalog.aclexplode(
+        coalesce(c.relacl, pg_catalog.acldefault('r', c.relowner))
+      ) a
+      left join pg_catalog.pg_roles r on r.oid = a.grantee
+     where n.nspname = 'public'
+       and c.relkind = 'r'
+       and c.relname = any($1::text[])
+     order by c.relname, grantee, a.privilege_type
+  `, [__tables])
+  const table_access = await client.query(`
+    select c.relname as name,
+           pg_catalog.has_table_privilege('service_role', c.oid, 'SELECT') as service_select,
+           pg_catalog.has_table_privilege('service_role', c.oid, 'INSERT') as service_insert,
+           pg_catalog.has_table_privilege('service_role', c.oid, 'UPDATE') as service_update,
+           pg_catalog.has_table_privilege('service_role', c.oid, 'DELETE') as service_delete,
+           pg_catalog.has_table_privilege('service_role', c.oid, 'TRUNCATE') as service_truncate,
+           pg_catalog.has_table_privilege('service_role', c.oid, 'REFERENCES') as service_references,
+           pg_catalog.has_table_privilege('service_role', c.oid, 'TRIGGER') as service_trigger,
+           ${maintain_columns}
+           (pg_catalog.has_table_privilege('anon', c.oid, 'SELECT')
+             or pg_catalog.has_table_privilege('anon', c.oid, 'INSERT')
+             or pg_catalog.has_table_privilege('anon', c.oid, 'UPDATE')
+             or pg_catalog.has_table_privilege('anon', c.oid, 'DELETE')
+             or pg_catalog.has_table_privilege('anon', c.oid, 'TRUNCATE')
+             or pg_catalog.has_table_privilege('anon', c.oid, 'REFERENCES')
+             or pg_catalog.has_table_privilege('anon', c.oid, 'TRIGGER')) as anon_any,
+           (pg_catalog.has_table_privilege('authenticated', c.oid, 'SELECT')
+             or pg_catalog.has_table_privilege('authenticated', c.oid, 'INSERT')
+             or pg_catalog.has_table_privilege('authenticated', c.oid, 'UPDATE')
+             or pg_catalog.has_table_privilege('authenticated', c.oid, 'DELETE')
+             or pg_catalog.has_table_privilege('authenticated', c.oid, 'TRUNCATE')
+             or pg_catalog.has_table_privilege('authenticated', c.oid, 'REFERENCES')
+             or pg_catalog.has_table_privilege('authenticated', c.oid, 'TRIGGER')) as authenticated_any
+      from pg_catalog.pg_class c
+      join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+     where n.nspname = 'public'
+       and c.relkind = 'r'
+       and c.relname = any($1::text[])
+     order by c.relname
   `, [__tables])
   const functions = await client.query(`
     select p.proname as name,
            pg_catalog.oidvectortypes(p.proargtypes) as args,
            p.prosecdef as security_definer,
            p.proconfig as config,
-           p.proacl::text as acl,
-           exists (
-             select 1
-               from pg_catalog.aclexplode(coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))) a
-              where a.grantee = 0 and a.privilege_type = 'EXECUTE'
-           ) as public_execute,
-           exists (
-             select 1
-               from pg_catalog.aclexplode(coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))) a
-               join pg_catalog.pg_roles r on r.oid = a.grantee
-              where r.rolname in ('anon', 'authenticated') and a.privilege_type = 'EXECUTE'
-           ) as exposed_role_execute,
-           exists (
-             select 1
-               from pg_catalog.aclexplode(coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))) a
-               join pg_catalog.pg_roles r on r.oid = a.grantee
-              where r.rolname = 'service_role' and a.privilege_type = 'EXECUTE'
-           ) as service_role_execute,
            encode(extensions.digest(convert_to(p.prosrc, 'UTF8'), 'sha256'), 'hex') as body_sha256
+      from pg_catalog.pg_proc p
+      join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+     where n.nspname = 'public' and p.proname = any($1::text[])
+     order by p.proname, args
+  `, [__functions.map(spec => spec[0])])
+  const function_grants = await client.query(`
+    select p.proname as name,
+           pg_catalog.oidvectortypes(p.proargtypes) as args,
+           coalesce(r.rolname, 'PUBLIC') as grantee,
+           a.privilege_type,
+           a.is_grantable,
+           r.oid = p.proowner as is_owner
+      from pg_catalog.pg_proc p
+      join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+      cross join lateral pg_catalog.aclexplode(
+        coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))
+      ) a
+      left join pg_catalog.pg_roles r on r.oid = a.grantee
+     where n.nspname = 'public' and p.proname = any($1::text[])
+     order by p.proname, args, grantee, a.privilege_type
+  `, [__functions.map(spec => spec[0])])
+  const function_access = await client.query(`
+    select p.proname as name,
+           pg_catalog.oidvectortypes(p.proargtypes) as args,
+           pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as service_execute,
+           pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_execute,
+           pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as authenticated_execute
       from pg_catalog.pg_proc p
       join pg_catalog.pg_namespace n on n.oid = p.pronamespace
      where n.nspname = 'public' and p.proname = any($1::text[])
@@ -321,12 +468,106 @@ async function schema_catalog(client) {
        and c.relname = 'a7mc_device_audit_id_seq'
   `)
   return {
+    function_access: function_access.rows,
+    function_grants: function_grants.rows,
     functions      : functions.rows,
-    grants         : grants.rows,
     indexes        : indexes.rows,
     sequence_grants: sequence_grants.rows,
     sequence_access: sequence_access.rows[0] ?? null,
+    server_version_num,
+    table_access   : table_access.rows,
+    table_grants   : table_grants.rows,
     tables         : tables.rows,
+  }
+
+}
+
+/**
+ * @description Verifies exact direct and effective table ACLs for the A7MC runtime role.
+ * @param {Array<object>} rows Expanded table ACL rows from pg_catalog.
+ * @param {Array<object>} access Effective table access rows from pg_catalog.
+ * @param {number} [server_version_num] PostgreSQL server version number.
+ * @returns {void}
+ */
+export function verify_a7mc_table_grants(rows, access, server_version_num = 160000) {
+
+  if (!Number.isSafeInteger(server_version_num) || server_version_num < 140000) {
+    throw new Error('migration 147 unsupported PostgreSQL version')
+  }
+  const owner_privileges = server_version_num >= 170000
+    ? [...__base_table_privileges, 'MAINTAIN'].sort()
+    : __base_table_privileges
+  const access_fields = {
+    DELETE    : 'service_delete',
+    INSERT    : 'service_insert',
+    MAINTAIN  : 'service_maintain',
+    REFERENCES: 'service_references',
+    SELECT    : 'service_select',
+    TRIGGER   : 'service_trigger',
+    TRUNCATE  : 'service_truncate',
+    UPDATE    : 'service_update',
+  }
+  if (rows.some(row => !__tables.includes(row.name)) || access.length !== __tables.length) {
+    throw new Error('migration 147 table grant drift')
+  }
+  for (const table of __tables) {
+    const expected = __table_privileges[table]
+    const direct   = rows.filter(row => row.name === table)
+    const owner    = direct.filter(row => row.is_owner === true)
+    const service  = direct.filter(row => row.grantee === 'service_role' && row.is_owner !== true)
+    const other    = direct.filter(row => row.is_owner !== true && row.grantee !== 'service_role')
+    const effective = access.filter(row => row.name === table)
+    if (expected === undefined
+        || owner.some(row => row.grantee !== 'postgres')
+        || owner.map(row => row.privilege_type).sort().join(',') !== owner_privileges.join(',')
+        || service.map(row => row.privilege_type).sort().join(',') !== expected.join(',')
+        || other.length > 0
+        || direct.some(row => row.is_grantable === true)
+        || effective.length !== 1
+        || effective[0].anon_any !== false
+        || effective[0].authenticated_any !== false
+        || effective[0].anon_maintain !== false
+        || effective[0].authenticated_maintain !== false
+        || owner_privileges.some(privilege => (
+          effective[0][access_fields[privilege]] !== expected.includes(privilege)
+        ))) {
+      throw new Error(`migration 147 table grant drift for ${table}`)
+    }
+  }
+
+}
+
+/**
+ * @description Verifies exact direct and effective function ACLs for the A7MC runtime role.
+ * @param {Array<object>} rows Expanded function ACL rows from pg_catalog.
+ * @param {Array<object>} access Effective function access rows from pg_catalog.
+ * @returns {void}
+ */
+export function verify_a7mc_function_grants(rows, access) {
+
+  if (rows.some(row => !__functions.some(spec => spec[0] === row.name && spec[1] === row.args))
+      || access.length !== __functions.length) {
+    throw new Error('migration 147 function grant drift')
+  }
+  for (const [name, args] of __functions) {
+    const direct    = rows.filter(row => row.name === name && row.args === args)
+    const owner     = direct.filter(row => row.is_owner === true)
+    const service   = direct.filter(row => row.grantee === 'service_role' && row.is_owner !== true)
+    const other     = direct.filter(row => row.is_owner !== true && row.grantee !== 'service_role')
+    const effective = access.filter(row => row.name === name && row.args === args)
+    if (owner.length !== 1
+        || owner[0].grantee !== 'postgres'
+        || owner[0].privilege_type !== 'EXECUTE'
+        || service.length !== 1
+        || service[0].privilege_type !== 'EXECUTE'
+        || other.length > 0
+        || direct.some(row => row.is_grantable === true)
+        || effective.length !== 1
+        || effective[0].service_execute !== true
+        || effective[0].anon_execute !== false
+        || effective[0].authenticated_execute !== false) {
+      throw new Error(`migration 147 function grant drift for ${name}`)
+    }
   }
 
 }
@@ -338,17 +579,7 @@ async function verify_catalog(client, verify_ledger = true) {
       || catalog.tables.some(row => row.relrowsecurity !== true)) {
     throw new Error('migration 147 table RLS drift')
   }
-  const forbidden_grants = catalog.grants.filter(row => ['PUBLIC', 'anon', 'authenticated'].includes(row.grantee))
-  if (forbidden_grants.length > 0) throw new Error('migration 147 exposed table grant drift')
-  for (const table of __tables) {
-    const privileges = catalog.grants
-      .filter(row => row.table_name === table && row.grantee === 'service_role')
-      .map(row => row.privilege_type)
-      .sort()
-    if (privileges.join(',') !== 'DELETE,INSERT,SELECT,UPDATE') {
-      throw new Error(`migration 147 service-role table grant drift for ${table}`)
-    }
-  }
+  verify_a7mc_table_grants(catalog.table_grants, catalog.table_access, catalog.server_version_num)
   if (catalog.functions.length !== __functions.length) throw new Error('migration 147 function count drift')
   for (const [name, args] of __functions) {
     const matches = catalog.functions.filter(row => row.name === name && row.args === args)
@@ -357,13 +588,11 @@ async function verify_catalog(client, verify_ledger = true) {
     const search_path = Array.isArray(row.config) && row.config.length === 1 ? row.config[0] : ''
     if (row.security_definer !== false
         || !['search_path=', 'search_path=""'].includes(search_path)
-        || row.public_execute !== false
-        || row.exposed_role_execute !== false
-        || row.service_role_execute !== true
         || !/^[0-9a-f]{64}$/.test(row.body_sha256)) {
       throw new Error(`migration 147 function security drift for ${name}`)
     }
   }
+  verify_a7mc_function_grants(catalog.function_grants, catalog.function_access)
   verify_a7mc_sequence_grants(catalog.sequence_grants, catalog.sequence_access)
   if (catalog.indexes.length < 8
       || catalog.indexes.some(row => row.indisvalid !== true || row.indisready !== true)) {
@@ -399,11 +628,12 @@ export function verify_a7mc_sequence_grants(rows, access) {
     .sort()
   if (forbidden.length > 0
       || unexpected.length > 0
-      || service.join(',') !== 'SELECT,USAGE'
+      || rows.filter(row => row.is_owner === true).some(row => row.grantee !== 'postgres')
+      || service.join(',') !== 'USAGE'
       || owner.join(',') !== 'SELECT,UPDATE,USAGE'
       || rows.some(row => row.is_grantable === true)
       || access?.service_usage !== true
-      || access?.service_select !== true
+      || access?.service_select !== false
       || access?.service_update !== false
       || access?.anon_usage !== false
       || access?.anon_select !== false
@@ -464,6 +694,7 @@ async function record_migration(client) {
 export async function apply_a7mc_schema(client, operations = {}) {
 
   const verify_base = operations.verify_base ?? verify_release_schema_database
+  const verify_runtime = operations.verify_runtime ?? verify_runtime_access
   const get_state   = operations.get_state ?? schema_state
   const apply_sql   = operations.apply_sql ?? (async target => target.query(migration_sql()))
   const verify      = operations.verify ?? verify_catalog
@@ -471,6 +702,7 @@ export async function apply_a7mc_schema(client, operations = {}) {
   const final_check = operations.final_check ?? (async target => {
 
     await verify_release_schema_database(target)
+    await verify_runtime_access(target)
     const state = await schema_state(target)
     if (state.state !== 'applied') throw new Error('migration 147 is missing after apply')
     await verify_catalog(target)
@@ -486,6 +718,7 @@ export async function apply_a7mc_schema(client, operations = {}) {
       await client.query("set local statement_timeout = '10min'")
       await client.query('lock table supabase_migrations.schema_migrations in share row exclusive mode')
       await verify_base(client)
+      await verify_runtime(client)
       const state = await get_state(client)
       if (state.state === 'drift') throw new Error('migration 147 is partially applied or drifted')
       if (state.state === 'missing') {
@@ -511,6 +744,7 @@ export async function apply_a7mc_schema(client, operations = {}) {
 async function check_a7mc_schema(client) {
 
   await verify_release_schema_database(client)
+  await verify_runtime_access(client)
   const state = await schema_state(client)
   if (state.state !== 'applied') throw new Error(`migration 147 is ${state.state}`)
   await verify_catalog(client)
@@ -520,6 +754,7 @@ async function check_a7mc_schema(client) {
 async function preflight_a7mc_schema(client) {
 
   await verify_release_schema_database(client)
+  await verify_runtime_access(client)
   const state = await schema_state(client)
   if (state.state === 'drift') throw new Error('migration 147 is partially applied or drifted')
   if (state.state === 'applied') await verify_catalog(client)
