@@ -7,7 +7,6 @@ on:
   pull_request:
     paths:
       - '.github/workflows/a7mc_backend_ci.yml'
-      - '.github/workflows/a7mc_schema_promotion.yml'
       - 'deploy/**'
       - 'ecosystem.config.js'
       - 'lua-aegis/**'
@@ -15,14 +14,13 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: a7mc-backend-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    concurrency:
+      group: a7mc-backend-${{ github.ref }}
+      cancel-in-progress: true
     env:
       CI_FIXTURE_ONLY: '1'
       NEXT_PUBLIC_SUPABASE_URL: https://abcdefghijklmnopqrst.supabase.co
@@ -55,6 +53,8 @@ jobs:
     steps:
       - name: Check out reviewed source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -95,3 +95,278 @@ jobs:
 
       - name: Build the backend candidate
         run: npm run build
+
+  promotion_guard:
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/codex/a7mc-external-auth-backend' &&
+      github.event.head_commit.message == 'ops: jalankan promosi schema a7mc 143-147 [a7mc-schema-promotion]'
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    concurrency:
+      group: a7mc-schema-promotion-guard-${{ github.sha }}
+      cancel-in-progress: false
+    outputs:
+      authorized: ${{ steps.bind.outputs.authorized }}
+      bound_sha: ${{ steps.bind.outputs.bound_sha }}
+    steps:
+      - name: Bind promotion to the reviewed branch head
+        id: bind
+        shell: bash
+        env:
+          EXPECTED_HEAD_SHA: ${{ vars.A7MC_SCHEMA_PROMOTION_EXPECTED_SHA }}
+          GITHUB_API_ROOT: ${{ github.api_url }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PROMOTION_ACTOR: ${{ github.actor }}
+          PROMOTION_HEAD_MESSAGE: ${{ github.event.head_commit.message }}
+          PROMOTION_HEAD_SHA: ${{ github.sha }}
+          PROMOTION_REF: ${{ github.ref }}
+          PROMOTION_REPOSITORY: ${{ github.repository }}
+          PROMOTION_RUN_ID: ${{ github.run_id }}
+          PROMOTION_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          [ "$PROMOTION_ACTOR" = 'bimoraa' ] || { echo 'Unauthorized promotion actor'; exit 1; }
+          [ "$PROMOTION_REF" = 'refs/heads/codex/a7mc-external-auth-backend' ] || { echo 'Unexpected promotion ref'; exit 1; }
+          [ "$PROMOTION_HEAD_MESSAGE" = 'ops: jalankan promosi schema a7mc 143-147 [a7mc-schema-promotion]' ] || { echo 'Unexpected promotion commit marker'; exit 1; }
+          [ "$PROMOTION_RUN_ATTEMPT" = '1' ] || { echo 'Promotion workflow reruns are blocked'; exit 1; }
+          printf '%s' "$EXPECTED_HEAD_SHA" | grep -Eq '^[0-9a-f]{40}$' || { echo 'Invalid expected head SHA'; exit 1; }
+          [ "$PROMOTION_HEAD_SHA" = "$EXPECTED_HEAD_SHA" ] || { echo 'Promotion head SHA mismatch'; exit 1; }
+          prior_runs="$(curl --fail --silent --show-error \
+            --header 'Accept: application/vnd.github+json' \
+            --header "Authorization: Bearer $GITHUB_TOKEN" \
+            --header 'X-GitHub-Api-Version: 2026-03-10' \
+            "$GITHUB_API_ROOT/repos/$PROMOTION_REPOSITORY/actions/workflows/a7mc_backend_ci.yml/runs?event=push&head_sha=$EXPECTED_HEAD_SHA&per_page=100")"
+          replay_count="$(printf '%s' "$prior_runs" | jq \
+            --arg current_run_id "$PROMOTION_RUN_ID" \
+            --arg expected_head_sha "$EXPECTED_HEAD_SHA" \
+            '[.workflow_runs[] | select(.head_sha == $expected_head_sha and (.id | tostring) != $current_run_id)] | length')"
+          [ "$replay_count" = '0' ] || { echo 'Promotion SHA was already used by another push run'; exit 1; }
+          echo 'authorized=true' >> "$GITHUB_OUTPUT"
+          echo "bound_sha=$EXPECTED_HEAD_SHA" >> "$GITHUB_OUTPUT"
+
+  promote_schema:
+    needs: [verify, promotion_guard]
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/codex/a7mc-external-auth-backend' &&
+      github.event.head_commit.message == 'ops: jalankan promosi schema a7mc 143-147 [a7mc-schema-promotion]' &&
+      needs.promotion_guard.outputs.authorized == 'true'
+    environment: production
+    runs-on: [self-hosted, lua-aegis-vps]
+    timeout-minutes: 90
+    concurrency:
+      group: production-schema-promotion
+      cancel-in-progress: false
+    env:
+      SCHEMA_WORKTREE: /srv/lua-aegis/worktrees/schema-${{ github.run_id }}-${{ github.run_attempt }}
+
+    steps:
+      - name: Prepare isolated reviewed source
+        shell: bash
+        env:
+          EXPECTED_HEAD_SHA: ${{ needs.promotion_guard.outputs.bound_sha }}
+        run: |
+          set -euo pipefail
+          case "$SCHEMA_WORKTREE" in
+            /srv/lua-aegis/worktrees/schema-*) ;;
+            *) echo 'Unsafe schema worktree path'; exit 1 ;;
+          esac
+          git check-ref-format --branch "$GITHUB_REF_NAME" >/dev/null
+          git -C /srv/lua-aegis fetch --no-tags origin \
+            "+refs/heads/${GITHUB_REF_NAME}:refs/remotes/origin/${GITHUB_REF_NAME}"
+          reviewed_sha="$(git -C /srv/lua-aegis rev-parse "refs/remotes/origin/${GITHUB_REF_NAME}^{commit}")"
+          [ "$reviewed_sha" = "$EXPECTED_HEAD_SHA" ] || { echo 'Remote branch head no longer matches the reviewed SHA'; exit 1; }
+          mkdir -p /srv/lua-aegis/worktrees
+          git -C /srv/lua-aegis worktree add --detach "$SCHEMA_WORKTREE" "$EXPECTED_HEAD_SHA"
+          checked_out_sha="$(git -C "$SCHEMA_WORKTREE" rev-parse HEAD)"
+          [ "$checked_out_sha" = "$EXPECTED_HEAD_SHA" ] || { echo 'Isolated source SHA mismatch'; exit 1; }
+
+      - name: Install exact locked dependencies
+        shell: bash
+        working-directory: ${{ env.SCHEMA_WORKTREE }}/lua-aegis
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts
+
+      - name: Load only the required migration environment
+        shell: bash
+        env:
+          PRODUCTION_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          PROJECT_REF: ${{ secrets.RELEASE_SCHEMA_EXPECTED_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          if [ -z "$PRODUCTION_DB_URL" ] || [ -z "$PROJECT_REF" ]; then
+            echo 'Required protected production schema credentials are unavailable'
+            exit 1
+          fi
+          printf '%s' "$PROJECT_REF" | grep -Eq '^[a-z0-9]{20}$' || { echo 'Invalid protected Supabase project reference'; exit 1; }
+          case "$PRODUCTION_DB_URL" in
+            *$'\n'*|*$'\r'*) echo 'Protected database URL contains invalid line breaks'; exit 1 ;;
+            postgresql://*) ;;
+            *) echo 'Protected database URL is malformed'; exit 1 ;;
+          esac
+
+          env_source=''
+          for candidate in .env.production.local .env.production .env.local .env; do
+            if [ -f "/srv/lua-aegis/lua-aegis/${candidate}" ]; then
+              env_source="/srv/lua-aegis/lua-aegis/${candidate}"
+              break
+            fi
+          done
+          [ -n "$env_source" ] || { echo 'No protected VPS runtime environment file is available'; exit 1; }
+
+          read_env_value() {
+            local name="$1"
+            local count
+            local value
+            count="$(grep -c "^${name}=" "$env_source")"
+            [ "$count" = '1' ] || { echo "Required runtime value is missing or duplicated: ${name}"; exit 1; }
+            value="$(grep -m1 "^${name}=" "$env_source")"
+            value="${value#*=}"
+            case "$value" in
+              \"*\") value="${value#\"}"; value="${value%\"}" ;;
+              \'*\') value="${value#\'}"; value="${value%\'}" ;;
+            esac
+            [ -n "$value" ] || { echo "Required runtime value is empty: ${name}"; exit 1; }
+            printf '%s' "$value"
+          }
+
+          public_url="$(read_env_value NEXT_PUBLIC_SUPABASE_URL)"
+          service_role="$(read_env_value SUPABASE_SERVICE_ROLE_KEY)"
+          [ "$public_url" = "https://${PROJECT_REF}.supabase.co" ] || { echo 'Supabase public URL does not match the protected project reference'; exit 1; }
+          printf '%s' "$service_role" | grep -Eq '^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$' || { echo 'Supabase service role value is malformed'; exit 1; }
+
+          for value in "$public_url" "$service_role" "$PRODUCTION_DB_URL" "$PROJECT_REF"; do
+            echo "::add-mask::${value}"
+          done
+          {
+            printf 'NEXT_PUBLIC_SUPABASE_URL=%s\n' "$public_url"
+            printf 'SUPABASE_SERVICE_ROLE_KEY=%s\n' "$service_role"
+            printf 'SUPABASE_DB_URL=%s\n' "$PRODUCTION_DB_URL"
+            printf 'RELEASE_SCHEMA_EXPECTED_PROJECT_REF=%s\n' "$PROJECT_REF"
+          } >> "$GITHUB_ENV"
+
+      - name: Run release schema preflight for 143-146
+        shell: bash
+        working-directory: ${{ env.SCHEMA_WORKTREE }}/lua-aegis
+        run: |
+          set -euo pipefail
+          node scripts/db_migrate_release_schema_20260813.mjs --preflight
+
+      - name: Create verified pre-143 backup
+        shell: bash
+        working-directory: ${{ env.SCHEMA_WORKTREE }}/lua-aegis
+        env:
+          RELEASE_SCHEMA_PRE_MIGRATION_BACKUP: '1'
+        run: |
+          set -euo pipefail
+          node scripts/db_backup.mjs
+          snapshot="$(find "$SCHEMA_WORKTREE/backups" -mindepth 1 -maxdepth 1 -type d -name 'snapshot_*' -print | sort | tail -n 1)"
+          if [ -z "$snapshot" ] || [ ! -f "$snapshot/manifest.json" ]; then
+            echo 'Verified pre-migration snapshot was not produced'
+            exit 1
+          fi
+          mkdir -p /srv/lua-aegis/backups
+          chmod 700 /srv/lua-aegis/backups
+          destination="/srv/lua-aegis/backups/$(basename "$snapshot")"
+          case "$destination" in
+            /srv/lua-aegis/backups/snapshot_*) ;;
+            *) echo 'Unsafe backup destination'; exit 1 ;;
+          esac
+          [ ! -e "$destination" ] || { echo 'Backup destination already exists'; exit 1; }
+          mv "$snapshot" "$destination"
+          chmod -R go-rwx "$destination"
+          echo "SCHEMA_BACKUP_PATH=$destination" >> "$GITHUB_ENV"
+          echo 'Verified pre-migration backup published'
+
+      - name: Apply release schema migrations 143-146
+        shell: bash
+        working-directory: ${{ env.SCHEMA_WORKTREE }}/lua-aegis
+        env:
+          RELEASE_SCHEMA_MIGRATION_APPROVED: '1'
+          RELEASE_SCHEMA_BACKUP_CONFIRMED: '1'
+        run: |
+          set -euo pipefail
+          export RELEASE_SCHEMA_BACKUP_PATH="$SCHEMA_BACKUP_PATH"
+          node scripts/db_migrate_release_schema_20260813.mjs --apply
+          node scripts/db_migrate_release_schema_20260813.mjs --check
+
+      - name: Run A7MC schema preflight for 147
+        shell: bash
+        working-directory: ${{ env.SCHEMA_WORKTREE }}/lua-aegis
+        run: |
+          set -euo pipefail
+          node scripts/db_migrate_release_schema_20260813.mjs --check
+          node scripts/db_migrate_a7mc_20260823.mjs --preflight
+
+      - name: Create verified pre-147 backup
+        shell: bash
+        working-directory: ${{ env.SCHEMA_WORKTREE }}/lua-aegis
+        run: |
+          set -euo pipefail
+          node scripts/db_backup.mjs
+          snapshot="$(find "$SCHEMA_WORKTREE/backups" -mindepth 1 -maxdepth 1 -type d -name 'snapshot_*' -print | sort | tail -n 1)"
+          if [ -z "$snapshot" ] || [ ! -f "$snapshot/manifest.json" ]; then
+            echo 'Verified pre-147 snapshot was not produced'
+            exit 1
+          fi
+          destination="/srv/lua-aegis/backups/$(basename "$snapshot")"
+          case "$destination" in
+            /srv/lua-aegis/backups/snapshot_*) ;;
+            *) echo 'Unsafe backup destination'; exit 1 ;;
+          esac
+          [ ! -e "$destination" ] || { echo 'Pre-147 backup destination already exists'; exit 1; }
+          mv "$snapshot" "$destination"
+          chmod -R go-rwx "$destination"
+          echo "SCHEMA_BACKUP_PATH=$destination" >> "$GITHUB_ENV"
+          echo 'Verified pre-147 backup published'
+
+      - name: Apply A7MC schema migration 147
+        shell: bash
+        working-directory: ${{ env.SCHEMA_WORKTREE }}/lua-aegis
+        env:
+          A7MC_SCHEMA_MIGRATION_APPROVED: '1'
+          A7MC_SCHEMA_BACKUP_CONFIRMED: '1'
+        run: |
+          set -euo pipefail
+          export A7MC_SCHEMA_BACKUP_PATH="$SCHEMA_BACKUP_PATH"
+          node scripts/db_migrate_a7mc_20260823.mjs --apply
+          node scripts/db_migrate_a7mc_20260823.mjs --check
+
+      - name: Create verified post-migration backup
+        shell: bash
+        working-directory: ${{ env.SCHEMA_WORKTREE }}/lua-aegis
+        run: |
+          set -euo pipefail
+          node scripts/db_backup.mjs
+          snapshot="$(find "$SCHEMA_WORKTREE/backups" -mindepth 1 -maxdepth 1 -type d -name 'snapshot_*' -print | sort | tail -n 1)"
+          if [ -z "$snapshot" ] || [ ! -f "$snapshot/manifest.json" ]; then
+            echo 'Verified post-migration snapshot was not produced'
+            exit 1
+          fi
+          destination="/srv/lua-aegis/backups/$(basename "$snapshot")"
+          case "$destination" in
+            /srv/lua-aegis/backups/snapshot_*) ;;
+            *) echo 'Unsafe post-migration backup destination'; exit 1 ;;
+          esac
+          [ ! -e "$destination" ] || { echo 'Post-migration backup destination already exists'; exit 1; }
+          mv "$snapshot" "$destination"
+          chmod -R go-rwx "$destination"
+          echo 'Verified post-migration backup published'
+
+      - name: Remove isolated schema worktree
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${SCHEMA_WORKTREE:-}" in
+            /srv/lua-aegis/worktrees/schema-*) ;;
+            *) echo 'Unsafe schema worktree path'; exit 1 ;;
+          esac
+          if [ -d "$SCHEMA_WORKTREE" ]; then
+            git -C /srv/lua-aegis worktree remove --force "$SCHEMA_WORKTREE"
+          fi

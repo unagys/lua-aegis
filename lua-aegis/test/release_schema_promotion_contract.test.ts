@@ -624,18 +624,15 @@ test('production deployment invokes the read-only release schema gate on the VPS
 
 })
 
-test('manual protected schema workflow separates 143-146 and 147 behind backups', async () => {
+test('registered backend workflow promotes 143-146 before 147 with independent backups', async () => {
 
-  const workflow = await source('.github/workflows/a7mc_schema_promotion.yml')
+  const workflow = await source('.github/workflows/a7mc_backend_ci.yml')
   const backup   = await source('lua-aegis/scripts/db_backup.mjs')
+  assert.doesNotMatch(workflow, /workflow_dispatch:/)
   assert.match(workflow, /environment: production/)
-  assert.match(workflow, /github\.actor == 'bimoraa'/)
-  assert.match(workflow, /github\.ref_name == 'codex\/a7mc-external-auth-backend'/)
   assert.match(workflow, /SUPABASE_DB_URL/)
   assert.match(workflow, /RELEASE_SCHEMA_EXPECTED_PROJECT_REF/)
-  assert.match(workflow, /release-schema-143-146/)
-  assert.match(workflow, /a7mc-schema-147/)
-  assert.match(workflow, /RELEASE_SCHEMA_PRE_MIGRATION_BACKUP:/)
+  assert.match(workflow, /RELEASE_SCHEMA_PRE_MIGRATION_BACKUP: '1'/)
   assert.match(workflow, /RELEASE_SCHEMA_MIGRATION_APPROVED: '1'/)
   assert.match(workflow, /RELEASE_SCHEMA_BACKUP_CONFIRMED: '1'/)
   assert.match(workflow, /db_migrate_release_schema_20260813\.mjs --apply/)
@@ -643,18 +640,112 @@ test('manual protected schema workflow separates 143-146 and 147 behind backups'
   assert.match(workflow, /A7MC_SCHEMA_BACKUP_CONFIRMED: '1'/)
   assert.match(workflow, /db_migrate_a7mc_20260823\.mjs --apply/)
   assert.match(workflow, /Create verified post-migration backup/)
+  const release_preflight = workflow.indexOf('Run release schema preflight for 143-146')
+  const pre_143_backup    = workflow.indexOf('Create verified pre-143 backup')
+  const release_apply     = workflow.indexOf('Apply release schema migrations 143-146')
+  const a7mc_preflight    = workflow.indexOf('Run A7MC schema preflight for 147')
+  const pre_147_backup    = workflow.indexOf('Create verified pre-147 backup')
+  const a7mc_apply        = workflow.indexOf('Apply A7MC schema migration 147')
+  const post_backup       = workflow.indexOf('Create verified post-migration backup')
+  assert.ok(release_preflight >= 0)
+  assert.ok(pre_143_backup > release_preflight)
+  assert.ok(release_apply > pre_143_backup)
+  assert.ok(a7mc_preflight > release_apply)
+  assert.ok(pre_147_backup > a7mc_preflight)
+  assert.ok(a7mc_apply > pre_147_backup)
+  assert.ok(post_backup > a7mc_apply)
+  assert.match(
+    workflow.slice(release_preflight, pre_143_backup),
+    /db_migrate_release_schema_20260813\.mjs --preflight/,
+  )
+  assert.match(
+    workflow.slice(release_apply, a7mc_preflight),
+    /db_migrate_release_schema_20260813\.mjs --apply[\s\S]*db_migrate_release_schema_20260813\.mjs --check/,
+  )
+  assert.match(
+    workflow.slice(a7mc_preflight, pre_147_backup),
+    /db_migrate_release_schema_20260813\.mjs --check[\s\S]*db_migrate_a7mc_20260823\.mjs --preflight/,
+  )
+  assert.match(
+    workflow.slice(a7mc_apply, post_backup),
+    /db_migrate_a7mc_20260823\.mjs --apply[\s\S]*db_migrate_a7mc_20260823\.mjs --check/,
+  )
   assert.match(backup, /'auth_nonces',[\s\S]*'audit_logs',[\s\S]*'session_terminal_receipts'/)
   assert.match(backup, /RELEASE_SCHEMA_PRE_MIGRATION_BACKUP === '1'/)
+
+})
+
+test('schema promotion requires one exact approved push SHA and keeps ordinary CI isolated', async () => {
+
+  const workflow        = await source('.github/workflows/a7mc_backend_ci.yml')
+  const verify_start    = workflow.indexOf('  verify:')
+  const guard_start     = workflow.indexOf('  promotion_guard:')
+  const promotion_start = workflow.indexOf('  promote_schema:')
+  assert.ok(verify_start >= 0)
+  assert.ok(guard_start > verify_start)
+  assert.ok(promotion_start > guard_start)
+
+  const verify    = workflow.slice(verify_start, guard_start)
+  const guard     = workflow.slice(guard_start, promotion_start)
+  const promotion = workflow.slice(promotion_start)
+  assert.match(workflow.slice(0, verify_start), /permissions:\s+contents: read/)
+  assert.doesNotMatch(workflow.slice(0, verify_start), /actions: read/)
+  assert.match(verify, /persist-credentials: false/)
+  assert.doesNotMatch(verify, /actions: read/)
+  assert.match(guard, /github\.event_name == 'push'/)
+  assert.match(guard, /github\.ref == 'refs\/heads\/codex\/a7mc-external-auth-backend'/)
+  assert.match(guard, /github\.event\.head_commit\.message == 'ops: jalankan promosi schema a7mc 143-147 \[a7mc-schema-promotion\]'/)
+  assert.match(guard, /environment: production[\s\S]*runs-on: ubuntu-latest/)
+  assert.match(guard, /permissions:\s+actions: read/)
+  assert.match(guard, /EXPECTED_HEAD_SHA: \$\{\{ vars\.A7MC_SCHEMA_PROMOTION_EXPECTED_SHA \}\}/)
+  assert.match(guard, /GITHUB_TOKEN: \$\{\{ github\.token \}\}/)
+  assert.match(guard, /\[ "\$PROMOTION_ACTOR" = 'bimoraa' \]/)
+  assert.match(guard, /\[ "\$PROMOTION_REF" = 'refs\/heads\/codex\/a7mc-external-auth-backend' \]/)
+  assert.match(guard, /\[ "\$PROMOTION_RUN_ATTEMPT" = '1' \]/)
+  assert.match(guard, /\^\[0-9a-f\]\{40\}\$/)
+  assert.match(guard, /\[ "\$PROMOTION_HEAD_SHA" = "\$EXPECTED_HEAD_SHA" \]/)
+  assert.match(guard, /group: a7mc-schema-promotion-guard-\$\{\{ github\.sha \}\}/)
+  assert.match(guard, /actions\/workflows\/a7mc_backend_ci\.yml\/runs\?event=push&head_sha=\$EXPECTED_HEAD_SHA/)
+  assert.match(guard, /select\(\.head_sha == \$expected_head_sha and \(\.id \| tostring\) != \$current_run_id\)/)
+  assert.match(guard, /\[ "\$replay_count" = '0' \]/)
+  assert.match(guard, /authorized=true/)
+  assert.doesNotMatch(guard, /secrets\.|self-hosted|--apply|SUPABASE_DB_URL/)
+  assert.match(promotion, /needs: \[verify, promotion_guard\]/)
+  assert.match(promotion, /needs\.promotion_guard\.outputs\.authorized == 'true'/)
+  assert.match(promotion, /EXPECTED_HEAD_SHA: \$\{\{ needs\.promotion_guard\.outputs\.bound_sha \}\}/)
+  assert.match(promotion, /group: production-schema-promotion/)
+  assert.match(promotion, /cancel-in-progress: false/)
+  assert.match(promotion, /reviewed_sha.*EXPECTED_HEAD_SHA/)
+  assert.match(promotion, /checked_out_sha.*EXPECTED_HEAD_SHA/)
+  const env_load  = promotion.indexOf('Load only the required migration environment')
+  const preflight = promotion.indexOf('Run release schema preflight for 143-146')
+  assert.ok(env_load >= 0)
+  assert.ok(preflight > env_load)
+  assert.doesNotMatch(promotion.slice(0, env_load), /secrets\.|SUPABASE_DB_URL|SUPABASE_SERVICE_ROLE_KEY/)
+  assert.doesNotMatch(promotion.slice(0, env_load), /node scripts\/|node --import|npm run|npm audit/)
+  assert.match(verify, /db_migrate_release_schema_20260813\.mjs --source-check/)
+  assert.match(verify, /db_migrate_a7mc_20260823\.mjs --source-check/)
+  assert.match(promotion.slice(env_load, preflight), /NEXT_PUBLIC_SUPABASE_URL/)
+  assert.match(promotion.slice(env_load, preflight), /SUPABASE_SERVICE_ROLE_KEY/)
+  assert.match(promotion.slice(env_load, preflight), /SUPABASE_DB_URL/)
+  assert.match(promotion.slice(env_load, preflight), /RELEASE_SCHEMA_EXPECTED_PROJECT_REF/)
+  assert.doesNotMatch(promotion, /cp "\$env_source"|env_target=|--env-file/)
+  assert.doesNotMatch(verify, /secrets\.|self-hosted|--apply|SUPABASE_DB_URL/)
+  assert.equal(
+    workflow.match(/ops: jalankan promosi schema a7mc 143-147 \[a7mc-schema-promotion\]/g)?.length,
+    3,
+  )
 
 })
 
 test('A7MC backend CI builds only with explicit non-production fixture inputs', async () => {
 
   const workflow = await source('.github/workflows/a7mc_backend_ci.yml')
-  assert.match(workflow, /CI_FIXTURE_ONLY: '1'/)
-  assert.match(workflow, /NEXT_PUBLIC_SUPABASE_URL: https:\/\/abcdefghijklmnopqrst\.supabase\.co/)
-  assert.match(workflow, /BOT_API_SHARED_SECRET: ci-fixture-/)
-  assert.doesNotMatch(workflow, /\$\{\{\s*secrets\./)
+  const verify   = workflow.slice(workflow.indexOf('  verify:'), workflow.indexOf('  promotion_guard:'))
+  assert.match(verify, /CI_FIXTURE_ONLY: '1'/)
+  assert.match(verify, /NEXT_PUBLIC_SUPABASE_URL: https:\/\/abcdefghijklmnopqrst\.supabase\.co/)
+  assert.match(verify, /BOT_API_SHARED_SECRET: ci-fixture-/)
+  assert.doesNotMatch(verify, /\$\{\{\s*secrets\./)
 
 })
 
