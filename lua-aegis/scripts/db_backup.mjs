@@ -326,6 +326,20 @@ function quote_postgres_identifier(value) {
 
 }
 
+function postgres_row_alias(columns) {
+
+  if (!Array.isArray(columns)) throw new Error('backup PostgreSQL columns are invalid')
+  for (const column_name of columns) {
+    quote_postgres_identifier(column_name)
+  }
+  for (let index = 0; index <= columns.length; index++) {
+    const candidate = index === 0 ? '__backup_row' : `__backup_row_${index}`
+    if (!columns.includes(candidate)) return quote_postgres_identifier(candidate)
+  }
+  throw new Error('backup PostgreSQL row alias is unavailable')
+
+}
+
 function postgres_query(client, text, values = []) {
 
   return client.query({
@@ -339,19 +353,20 @@ function postgres_query(client, text, values = []) {
 function postgres_cursor_sql(spec, identity_only) {
 
   const relation = quote_postgres_identifier(spec.name)
+  const row_alias = postgres_row_alias(spec.columns)
   const order_by = spec.order_by
-    .map(column_name => `source.${quote_postgres_identifier(column_name)} asc nulls first`)
+    .map(column_name => `${row_alias}.${quote_postgres_identifier(column_name)} asc nulls first`)
     .join(', ')
   const identity_columns = (spec.has_unique_identity ? spec.primary_key : spec.order_by)
-    .map(column_name => `source.${quote_postgres_identifier(column_name)}`)
+    .map(column_name => `${row_alias}.${quote_postgres_identifier(column_name)}`)
     .join(', ')
   const select = identity_only
     ? `json_build_array(${identity_columns})::text as identity_json`
-    : `row_to_json(source)::text as row_json,
+    : `row_to_json(${row_alias})::text as row_json,
        json_build_array(${identity_columns})::text as identity_json`
   return `declare backup_relation_cursor no scroll cursor for
     select ${select}
-      from public.${relation} as source
+      from public.${relation} as ${row_alias}
      order by ${order_by}`
 
 }

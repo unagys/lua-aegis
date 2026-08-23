@@ -109,7 +109,7 @@ function postgres_cursor_fixture(
         const sql = input.text.trim().replace(/\s+/g, ' ')
         events.push(sql)
         if (sql.startsWith('declare backup_relation_cursor')) {
-          batches = sql.includes('row_to_json(source)') ? data_batches : identity_batches
+          batches = sql.includes('row_to_json(') ? data_batches : identity_batches
           index   = 0
           return { rows: [] }
         }
@@ -452,10 +452,63 @@ test('PostgreSQL cursor preserves database JSON text without JavaScript type dri
     assert.equal(captured.downloaded_count, 1)
     assert.equal(captured.identity_sha256, createHash('sha256').update(`${identity}\n`).digest('hex'))
     const declaration = fixture.events.find(event => event.startsWith('declare backup_relation_cursor')) ?? ''
-    assert.match(declaration, /row_to_json\(source\)::text/)
-    assert.match(declaration, /json_build_array\(source\."id", source\."bytes", source\."at"\)::text/)
+    assert.match(declaration, /row_to_json\("__backup_row"\)::text/)
+    assert.match(declaration, /json_build_array\("__backup_row"\."id", "__backup_row"\."bytes", "__backup_row"\."at"\)::text/)
     assert.ok(declaration.indexOf('"id"') < declaration.indexOf('"bytes"'))
     assert.ok(declaration.indexOf('"bytes"') < declaration.indexOf('"at"'))
+  } finally {
+    await rm(root, { force: true, recursive: true })
+  }
+
+})
+
+test('PostgreSQL cursor alias cannot collide with relation columns', async () => {
+
+  const root     = await mkdtemp(resolve(tmpdir(), 'lua-aegis-postgres-alias-'))
+  const raw_row  = '{"source":"alpha","__backup_row":"beta","__backup_row_1":null,"id":9007199254740993}'
+  const identity = '[9007199254740993]'
+  const fixture  = postgres_cursor_fixture(
+    [[{ row_json: raw_row, identity_json: identity }], []],
+    [[{ identity_json: identity }], []],
+  )
+  const spec = {
+    name                : 'project_banned_hwids',
+    columns             : ['source', '__backup_row', '__backup_row_1', 'id'],
+    primary_key         : ['id'],
+    order_by             : ['id'],
+    bigint_columns      : ['id'],
+    cutoff_column       : null,
+    has_unique_identity : true,
+  }
+  try {
+    await capture_postgres_relation(fixture.client, spec, root)
+    assert.equal(await readFile(resolve(root, 'project_banned_hwids.json'), 'utf8'), `[${raw_row}]`)
+    const declaration = fixture.events.find(event => event.startsWith('declare backup_relation_cursor')) ?? ''
+    assert.match(declaration, /row_to_json\("__backup_row_2"\)::text/)
+    assert.match(declaration, /from public\."project_banned_hwids" as "__backup_row_2"/)
+    assert.match(declaration, /json_build_array\("__backup_row_2"\."id"\)::text/)
+    assert.match(declaration, /order by "__backup_row_2"\."id" asc nulls first/)
+    assert.doesNotMatch(declaration, /row_to_json\(source\)/)
+  } finally {
+    await rm(root, { force: true, recursive: true })
+  }
+
+})
+
+test('PostgreSQL cursor rejects unsafe columns before issuing SQL', async () => {
+
+  const root    = await mkdtemp(resolve(tmpdir(), 'lua-aegis-postgres-alias-unsafe-'))
+  const fixture = postgres_cursor_fixture([], [])
+  try {
+    await assert.rejects(
+      capture_postgres_relation(fixture.client, {
+        ...__spec,
+        columns: [...__spec.columns, 'source";drop table users;--'],
+      }, root),
+      /identifier is unsafe/,
+    )
+    assert.deepEqual(fixture.events, [])
+    assert.deepEqual(await readdir(root), [])
   } finally {
     await rm(root, { force: true, recursive: true })
   }
