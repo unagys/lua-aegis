@@ -30,6 +30,26 @@ module.exports = {
       time             : true,
     },
     {
+      // - isolated A7MC origin. secrets stay in root-owned files; PM2 only carries their paths. - \\
+      name             : 'lua-aegis-ext',
+      cwd              : '/var/www/lua-aegis-ext/current/lua-aegis',
+      uid              : 'lua-aegis-ext',
+      gid              : 'lua-aegis-ext',
+      script           : 'npm',
+      args             : 'run start:a7mc',
+      env              : {
+        NODE_ENV                            : 'production',
+        PORT                                : '3002',
+        NODE_OPTIONS                        : '--max-old-space-size=768',
+        A7MC_EXTERNAL_AUTH_ENABLED          : '1',
+        A7MC_SCRIPT_ALLOWLIST               : process.env.A7MC_SCRIPT_ALLOWLIST,
+        A7MC_ROOT_KEK_FILE                  : '/etc/lua-aegis/secrets/a7mc_root_kek.b64',
+        A7MC_SIGNING_ACTIVE_PRIVATE_KEY_FILE: '/etc/lua-aegis/secrets/a7mc_ed25519_active.pk8.b64',
+      },
+      max_memory_restart: '900M',
+      time             : true,
+    },
+    {
       // - customer-facing user bot (/whitelist, panel buttons, sessions). - \\
       name             : 'lua-aegis-user-bot',
       cwd              : './lua-aegis-user-bot',

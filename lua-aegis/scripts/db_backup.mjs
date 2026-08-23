@@ -23,6 +23,13 @@ const __required_relations = [
   'unused_keys',
   'users',
   'sessions',
+  'auth_nonces',
+  'audit_logs',
+  'session_terminal_receipts',
+  'invite_reward_configs',
+  'invite_wallets',
+  'invite_wallet_ledger',
+  'invite_payouts',
   'activity',
   'analytics',
   'roblox_place_cache',
@@ -412,13 +419,34 @@ async function main() {
 
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY
-  if (!url || !key) {
-    throw new Error('NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required')
+  const expected_project_ref = process.env.RELEASE_SCHEMA_EXPECTED_PROJECT_REF
+  if (!url || !key || !expected_project_ref) {
+    throw new Error('NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, and RELEASE_SCHEMA_EXPECTED_PROJECT_REF are required')
   }
+  if (!/^[a-z0-9]{20}$/.test(expected_project_ref)) {
+    throw new Error('RELEASE_SCHEMA_EXPECTED_PROJECT_REF is invalid')
+  }
+  const parsed_url = new URL(url)
+  const canonical_source_url = `https://${expected_project_ref}.supabase.co`
+  const fixture_local = process.env.NODE_ENV === 'test'
+    && process.env.DB_BACKUP_FIXTURE_ALLOW_LOCAL === '1'
+    && ['127.0.0.1', '::1'].includes(parsed_url.hostname)
+  if (!fixture_local && (parsed_url.origin !== canonical_source_url
+      || parsed_url.pathname !== '/'
+      || parsed_url.search
+      || parsed_url.hash
+      || parsed_url.username
+      || parsed_url.password)) {
+    throw new Error('NEXT_PUBLIC_SUPABASE_URL does not match RELEASE_SCHEMA_EXPECTED_PROJECT_REF')
+  }
+  const source_url = fixture_local ? parsed_url.origin : canonical_source_url
 
   const openapi = await fetch_openapi(url, key)
   const specs   = backup_core.relation_specs_from_openapi(openapi, __fallback_order_by)
-  backup_core.assert_required_relations(specs, __required_relations)
+  const required_relations = process.env.RELEASE_SCHEMA_PRE_MIGRATION_BACKUP === '1'
+    ? __required_relations.filter(name => name !== 'session_terminal_receipts')
+    : __required_relations
+  backup_core.assert_required_relations(specs, required_relations)
 
   const schema_sha256 = createHash('sha256')
     .update(backup_core.canonical_json(specs))
@@ -467,6 +495,8 @@ async function main() {
     }
 
     const manifest = backup_core.build_manifest({
+      project_ref: expected_project_ref,
+      source_url_sha256: createHash('sha256').update(source_url).digest('hex'),
       started_at,
       completed_at : new Date().toISOString(),
       page_size    : __page_size,

@@ -58,7 +58,8 @@ HAS_ROOT=$(echo "$CHANGED" | grep -cE '^(package\.json|\.env|ecosystem\.config)'
 # - changed in a broad release. FORCE_LOADER_REBUILD=1 is reserved for a separately approved run.    - \\
 LOADER_TEMPLATE_CHANGED=$(echo "$CHANGED" | grep -c '^lua-aegis/core/loader/loader\.template\.lua$' || true)
 HAS_LOADER_TPL=0
-HAS_RELEASE_MIGRATIONS=$(echo "$CHANGED" | grep -cE '^lua-aegis/core/database/migrations/(130_store_banner|131_invite_reversal|132_loader_debug_perf_split)\.sql$' || true)
+HAS_RELEASE_MIGRATIONS=$(echo "$CHANGED" | grep -cE '^lua-aegis/core/database/migrations/(130_store_banner|131_invite_reversal|132_loader_debug_perf_split|133_affiliate_program|134_affiliate_fk_indexes|135_atomic_payment_refund|136_affiliate_absolute_payment_limit)\.sql$' || true)
+HAS_RELEASE_SCHEMA_MIGRATIONS=$(echo "$CHANGED" | grep -cE '^lua-aegis/core/database/migrations/(142_invite_cash_currency|143_auth_nonce_uses|144_session_terminal_receipts|145_v9_active_session_policy_v2|146_session_terminal_receipts_purge_cron|147_a7mc_external_auth)\.sql$' || true)
 
 if [ "$LOADER_TEMPLATE_CHANGED" -gt 0 ]; then
   echo "[ - DEPLOY - ] loader.template.lua changed → automatic Luraph rebuild remains disabled"
@@ -91,6 +92,11 @@ if [ "$HAS_RELEASE_MIGRATIONS" -gt 0 ]; then
   echo "[ - DEPLOY - ] applying 2026-08-01 additive release migrations"
   ( cd lua-aegis && node scripts/db_migrate_release_20260801.js )
 fi
+
+if [ "$HAS_RELEASE_SCHEMA_MIGRATIONS" -gt 0 ]; then
+  echo "[ - DEPLOY - ] release schema changed → enforcing the read-only production ledger gate"
+fi
+( cd lua-aegis && node scripts/db_migrate_release_schema_20260813.mjs --check )
 
 # !!! VERIFIED WEBSITE BUILD + SHORT PROMOTION RESTART !!! \\
 if [ "$HAS_WEB" -gt 0 ]; then

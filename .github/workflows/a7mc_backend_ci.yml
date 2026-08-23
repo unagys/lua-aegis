@@ -1,0 +1,97 @@
+name: a7mc-backend-ci
+
+on:
+  push:
+    branches:
+      - codex/a7mc-external-auth-backend
+  pull_request:
+    paths:
+      - '.github/workflows/a7mc_backend_ci.yml'
+      - '.github/workflows/a7mc_schema_promotion.yml'
+      - 'deploy/**'
+      - 'ecosystem.config.js'
+      - 'lua-aegis/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: a7mc-backend-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CI_FIXTURE_ONLY: '1'
+      NEXT_PUBLIC_SUPABASE_URL: https://abcdefghijklmnopqrst.supabase.co
+      SUPABASE_SERVICE_ROLE_KEY: ci-fixture-service-role-key-000000000000000000000000
+      SUPABASE_ANON_KEY: ci-fixture-anon-key-000000000000000000000000000000
+      JWT_SECRET: ci-fixture-jwt-secret-00000000000000000000000000000000
+      JWT_REFRESH_SECRET: ci-fixture-jwt-refresh-000000000000000000000000000000
+      SESSION_SECRET: ci-fixture-session-secret-000000000000000000000000000000
+      INTERNAL_API_KEY: ci-fixture-internal-api-key-000000000000000000000000000000
+      BOT_API_SHARED_SECRET: ci-fixture-bot-api-secret-000000000000000000000000000000
+      SCRIPT_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      SCRIPT_HMAC_SECRET: ci-fixture-script-hmac-0000000000000000000000000000000
+      SIGNUP_TOKEN_SECRET: ci-fixture-signup-token-000000000000000000000000000000
+      BOOTSTRAP_SECRET: ci-fixture-bootstrap-secret-000000000000000000000000000000
+      CRON_SECRET: ci-fixture-cron-secret-0000000000000000000000000000000
+      REWARDS_HMAC_SECRET: ci-fixture-rewards-hmac-000000000000000000000000000000
+      JWT_REWARDS_SECRET: ci-fixture-rewards-jwt-0000000000000000000000000000000
+      APP_URL: https://app.ci.invalid
+      NEXT_PUBLIC_APP_URL: https://app.ci.invalid
+      NEXT_PUBLIC_API_URL: https://api.ci.invalid
+      NEXT_PUBLIC_ADS_URL: https://ads.ci.invalid
+      NEXT_PUBLIC_LOADER_URL: https://loader.ci.invalid
+      NEXT_PUBLIC_DOCS_URL: https://docs.ci.invalid
+      NEXT_PUBLIC_SDK_URL: https://sdk.ci.invalid
+      TRUSTED_PROXY: cloudflare
+    defaults:
+      run:
+        working-directory: lua-aegis
+
+    steps:
+      - name: Check out reviewed source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: lua-aegis/package-lock.json
+
+      - name: Install exact dependencies
+        run: npm ci
+
+      - name: Verify migration source ledgers
+        run: |
+          node scripts/db_migrate_release_schema_20260813.mjs --source-check
+          node scripts/db_migrate_a7mc_20260823.mjs --source-check
+
+      - name: Run type and loader safety gates
+        run: |
+          rm -f tsconfig.tsbuildinfo
+          npm run type-check
+          npm run loader-safe
+
+      - name: Run A7MC and schema security contracts
+        run: |
+          node --import tsx --test \
+            test/release_schema_promotion_contract.test.ts \
+            test/a7mc_schema_promotion_contract.test.ts \
+            test/a7mc_backend_contract.test.ts \
+            test/a7mc_http_contract.test.ts \
+            test/a7mc_protocol_golden.test.ts \
+            test/a7mc_release_import.test.ts \
+            test/db_backup_contract.test.ts
+
+      - name: Audit dependencies and diff hygiene
+        run: |
+          npm audit --audit-level=low
+          git diff --check
+
+      - name: Build the backend candidate
+        run: npm run build

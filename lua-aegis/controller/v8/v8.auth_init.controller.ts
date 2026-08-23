@@ -234,6 +234,10 @@ export async function handle_auth_init(req: NextRequest): Promise<NextResponse> 
     return new NextResponse(`! Key Blacklisted, Reason: ${__ban_reason}. Blacklisted for ${__ban_dur}.`, { status: 403, headers: hdrs })
   }
 
+  if (key_row.status === 'frozen') {
+    return new NextResponse('! Key Frozen.', { status: 403, headers: hdrs })
+  }
+
   if (key_row.status === 'expired') {
     return new NextResponse('! Key Expired.', { status: 403, headers: hdrs })
   }

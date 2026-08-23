@@ -20,6 +20,13 @@ const __required_relations = [
   'unused_keys',
   'users',
   'sessions',
+  'auth_nonces',
+  'audit_logs',
+  'session_terminal_receipts',
+  'invite_reward_configs',
+  'invite_wallets',
+  'invite_wallet_ledger',
+  'invite_payouts',
   'activity',
   'analytics',
   'roblox_place_cache',
@@ -178,6 +185,8 @@ async function run_cli_fixture(mode: fixture_mode): Promise<fixture_result> {
       PATH                     : process.env.PATH,
       SUPABASE_SERVICE_ROLE_KEY: 'fixture-service-role',
       NEXT_PUBLIC_SUPABASE_URL : `http://127.0.0.1:${address.port}`,
+      RELEASE_SCHEMA_EXPECTED_PROJECT_REF: 'abcdefghijklmnopqrst',
+      DB_BACKUP_FIXTURE_ALLOW_LOCAL: '1',
     },
   })
   let stdout = ''
@@ -305,6 +314,8 @@ test('backup canonicalization treats prototype-looking keys as ordinary data', (
 
 test('backup manifest is explicit about its non-transactional consistency', () => {
   const manifest = backup_core.build_manifest({
+    project_ref   : 'abcdefghijklmnopqrst',
+    source_url_sha256: 'a'.repeat(64),
     started_at    : '2026-08-02T00:00:00.000Z',
     completed_at  : '2026-08-02T00:00:01.000Z',
     page_size     : 500,
@@ -314,6 +325,8 @@ test('backup manifest is explicit about its non-transactional consistency', () =
 
   assert.equal(manifest.consistency, 'identity_stable_per_relation_at_cutoff')
   assert.equal(manifest.transaction_snapshot, false)
+  assert.equal(manifest.project_ref, 'abcdefghijklmnopqrst')
+  assert.equal(manifest.source_url_sha256, 'a'.repeat(64))
   assert.equal(manifest.relation_count, 1)
   assert.equal(manifest.row_count, 2)
   assert.doesNotMatch(JSON.stringify(manifest), /SUPABASE|DATABASE_URL|https?:\/\//)
@@ -395,6 +408,15 @@ test('backup CLI uses Next env loading, private modes, and atomic directory publ
   assert.match(source, /open\(path, 'wx', 0o600\)/)
   assert.match(source, /await handle\.writeFile\(chunk, 'utf8'\)/)
   assert.match(source, /verify_relation_identity\(/)
+  assert.match(
+    source,
+    /'auth_nonces',[\s\S]*'audit_logs',[\s\S]*'session_terminal_receipts'/,
+  )
+  assert.match(
+    source,
+    /'invite_reward_configs',[\s\S]*'invite_wallets',[\s\S]*'invite_wallet_ledger',[\s\S]*'invite_payouts'/,
+  )
+  assert.match(source, /RELEASE_SCHEMA_PRE_MIGRATION_BACKUP === '1'/)
   assert.doesNotMatch(source, /new Set\(/)
   assert.doesNotMatch(source, /rows\.push\(/)
   assert.match(source, /await write_private_json\(resolve\(staging_dir, 'manifest\.json'\)/)

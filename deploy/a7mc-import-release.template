@@ -1,0 +1,28 @@
+#!/bin/sh
+
+set -eu
+umask 077
+
+__app_root='/var/www/lua-aegis-ext/current/lua-aegis'
+__env_file='/etc/lua-aegis/a7mc-import.env'
+__script="${__app_root}/scripts/a7mc_release_import.ts"
+__tsx="${__app_root}/node_modules/.bin/tsx"
+
+[ "$(id -un)" = 'lua-aegis-ext-import' ] || exit 126
+[ "$#" -eq 3 ] || exit 126
+[ "$1" = '--commit' ] || exit 126
+[ "$2" = '--frame-fd' ] || exit 126
+[ "$3" = '0' ] || exit 126
+[ ! -L "$__env_file" ] || exit 126
+[ -f "$__env_file" ] || exit 126
+[ "$(stat -c '%U:%G:%a' "$__env_file")" = 'root:lua-aegis-ext:640' ] || exit 126
+[ -x "$__tsx" ] || exit 126
+[ -f "$__script" ] || exit 126
+
+set -a
+. "$__env_file"
+set +a
+
+export NODE_ENV='production'
+export PATH='/usr/bin:/bin'
+exec "$__tsx" "$__script" --commit --frame-fd 0

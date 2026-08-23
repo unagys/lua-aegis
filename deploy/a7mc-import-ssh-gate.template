@@ -1,0 +1,10 @@
+#!/bin/sh
+
+set -eu
+
+__expected='/opt/lua-aegis-ext/bin/a7mc-import-release --commit --frame-fd 0'
+
+[ "${SSH_ORIGINAL_COMMAND-}" = "$__expected" ] || exit 126
+[ -z "${SSH_TTY-}" ] || exit 126
+
+exec /opt/lua-aegis-ext/bin/a7mc-import-release --commit --frame-fd 0

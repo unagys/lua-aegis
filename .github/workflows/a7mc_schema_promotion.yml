@@ -1,0 +1,207 @@
+name: protected-a7mc-schema-promotion
+
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: Ordered production schema phase
+        required: true
+        type: choice
+        options:
+          - release-schema-143-146
+          - a7mc-schema-147
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-schema-promotion
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    if: github.actor == 'bimoraa' && github.ref_name == 'codex/a7mc-external-auth-backend'
+    environment: production
+    runs-on: [self-hosted, lua-aegis-vps]
+    timeout-minutes: 90
+    env:
+      SCHEMA_WORKTREE: /srv/lua-aegis/worktrees/schema-${{ github.run_id }}-${{ github.run_attempt }}
+
+    steps:
+      - name: Prepare isolated reviewed source
+        shell: bash
+        env:
+          PRODUCTION_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          PROJECT_REF: ${{ secrets.RELEASE_SCHEMA_EXPECTED_PROJECT_REF }}
+        run: |
+          set -euo pipefail
+          case "$SCHEMA_WORKTREE" in
+            /srv/lua-aegis/worktrees/schema-*) ;;
+            *) echo "Unsafe schema worktree path"; exit 1 ;;
+          esac
+          if [ -z "$PRODUCTION_DB_URL" ] || [ -z "$PROJECT_REF" ]; then
+            echo "Required protected production schema credentials are unavailable"
+            exit 1
+          fi
+          if ! printf '%s' "$PROJECT_REF" | grep -Eq '^[a-z0-9]{20}$'; then
+            echo "Invalid protected Supabase project reference"
+            exit 1
+          fi
+
+          git check-ref-format --branch "$GITHUB_REF_NAME" >/dev/null
+          git -C /srv/lua-aegis fetch origin "${GITHUB_REF_NAME}:refs/remotes/origin/${GITHUB_REF_NAME}"
+          mkdir -p /srv/lua-aegis/worktrees
+          git -C /srv/lua-aegis worktree add --detach "$SCHEMA_WORKTREE" "origin/${GITHUB_REF_NAME}"
+
+          env_source=''
+          for candidate in .env.production.local .env.production .env.local .env; do
+            if [ -f "/srv/lua-aegis/lua-aegis/${candidate}" ]; then
+              env_source="/srv/lua-aegis/lua-aegis/${candidate}"
+              break
+            fi
+          done
+          if [ -z "$env_source" ]; then
+            echo "No protected VPS runtime environment file is available"
+            exit 1
+          fi
+
+          env_target="$SCHEMA_WORKTREE/lua-aegis/.env.local"
+          umask 077
+          cp "$env_source" "$env_target"
+          printf '\nSUPABASE_DB_URL=%s\nRELEASE_SCHEMA_EXPECTED_PROJECT_REF=%s\n' \
+            "$PRODUCTION_DB_URL" "$PROJECT_REF" >> "$env_target"
+          chmod 600 "$env_target"
+          for required_name in \
+            NEXT_PUBLIC_SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY SUPABASE_DB_URL \
+            RELEASE_SCHEMA_EXPECTED_PROJECT_REF; do
+            if ! grep -q "^${required_name}=" "$env_target"; then
+              echo "Required protected value is missing: ${required_name}"
+              exit 1
+            fi
+          done
+
+      - name: Install exact locked dependencies
+        shell: bash
+        working-directory: ${{ env.SCHEMA_WORKTREE }}/lua-aegis
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts
+
+      - name: Run source, security, and legacy gates
+        shell: bash
+        working-directory: ${{ env.SCHEMA_WORKTREE }}/lua-aegis
+        run: |
+          set -euo pipefail
+          node scripts/db_migrate_release_schema_20260813.mjs --source-check
+          node scripts/db_migrate_a7mc_20260823.mjs --source-check
+          npm run type-check
+          npm run loader-safe
+          node --import tsx --test \
+            test/release_schema_promotion_contract.test.ts \
+            test/a7mc_schema_promotion_contract.test.ts \
+            test/a7mc_backend_contract.test.ts \
+            test/a7mc_http_contract.test.ts \
+            test/a7mc_protocol_golden.test.ts \
+            test/a7mc_release_import.test.ts
+          npm audit --audit-level=low
+          git diff --check
+
+      - name: Run live read-only schema preflight
+        shell: bash
+        working-directory: ${{ env.SCHEMA_WORKTREE }}/lua-aegis
+        run: |
+          set -euo pipefail
+          if [ "${{ inputs.phase }}" = 'release-schema-143-146' ]; then
+            node --env-file=.env.local scripts/db_migrate_release_schema_20260813.mjs --preflight
+          else
+            node --env-file=.env.local scripts/db_migrate_release_schema_20260813.mjs --check
+            node --env-file=.env.local scripts/db_migrate_a7mc_20260823.mjs --preflight
+          fi
+
+      - name: Create verified pre-migration backup
+        id: backup
+        shell: bash
+        working-directory: ${{ env.SCHEMA_WORKTREE }}/lua-aegis
+        env:
+          RELEASE_SCHEMA_PRE_MIGRATION_BACKUP: ${{ inputs.phase == 'release-schema-143-146' && '1' || '0' }}
+        run: |
+          set -euo pipefail
+          node --env-file=.env.local scripts/db_backup.mjs
+          snapshot="$(find "$SCHEMA_WORKTREE/backups" -mindepth 1 -maxdepth 1 -type d -name 'snapshot_*' -print | sort | tail -n 1)"
+          if [ -z "$snapshot" ] || [ ! -f "$snapshot/manifest.json" ]; then
+            echo "Verified pre-migration snapshot was not produced"
+            exit 1
+          fi
+          mkdir -p /srv/lua-aegis/backups
+          chmod 700 /srv/lua-aegis/backups
+          destination="/srv/lua-aegis/backups/$(basename "$snapshot")"
+          case "$destination" in
+            /srv/lua-aegis/backups/snapshot_*) ;;
+            *) echo "Unsafe backup destination"; exit 1 ;;
+          esac
+          [ ! -e "$destination" ] || { echo "Backup destination already exists"; exit 1; }
+          mv "$snapshot" "$destination"
+          chmod -R go-rwx "$destination"
+          echo "SCHEMA_BACKUP_PATH=$destination" >> "$GITHUB_ENV"
+          echo "Verified pre-migration backup published"
+
+      - name: Apply release schema migrations 143-146
+        if: inputs.phase == 'release-schema-143-146'
+        shell: bash
+        working-directory: ${{ env.SCHEMA_WORKTREE }}/lua-aegis
+        env:
+          RELEASE_SCHEMA_MIGRATION_APPROVED: '1'
+          RELEASE_SCHEMA_BACKUP_CONFIRMED: '1'
+        run: |
+          set -euo pipefail
+          export RELEASE_SCHEMA_BACKUP_PATH="$SCHEMA_BACKUP_PATH"
+          node --env-file=.env.local scripts/db_migrate_release_schema_20260813.mjs --apply
+          node --env-file=.env.local scripts/db_migrate_release_schema_20260813.mjs --check
+
+      - name: Apply A7MC schema migration 147
+        if: inputs.phase == 'a7mc-schema-147'
+        shell: bash
+        working-directory: ${{ env.SCHEMA_WORKTREE }}/lua-aegis
+        env:
+          A7MC_SCHEMA_MIGRATION_APPROVED: '1'
+          A7MC_SCHEMA_BACKUP_CONFIRMED: '1'
+        run: |
+          set -euo pipefail
+          export A7MC_SCHEMA_BACKUP_PATH="$SCHEMA_BACKUP_PATH"
+          node --env-file=.env.local scripts/db_migrate_a7mc_20260823.mjs --apply
+          node --env-file=.env.local scripts/db_migrate_a7mc_20260823.mjs --check
+
+      - name: Create verified post-migration backup
+        shell: bash
+        working-directory: ${{ env.SCHEMA_WORKTREE }}/lua-aegis
+        run: |
+          set -euo pipefail
+          node --env-file=.env.local scripts/db_backup.mjs
+          snapshot="$(find "$SCHEMA_WORKTREE/backups" -mindepth 1 -maxdepth 1 -type d -name 'snapshot_*' -print | sort | tail -n 1)"
+          if [ -z "$snapshot" ] || [ ! -f "$snapshot/manifest.json" ]; then
+            echo "Verified post-migration snapshot was not produced"
+            exit 1
+          fi
+          destination="/srv/lua-aegis/backups/$(basename "$snapshot")"
+          case "$destination" in
+            /srv/lua-aegis/backups/snapshot_*) ;;
+            *) echo "Unsafe post-migration backup destination"; exit 1 ;;
+          esac
+          [ ! -e "$destination" ] || { echo "Post-migration backup destination already exists"; exit 1; }
+          mv "$snapshot" "$destination"
+          chmod -R go-rwx "$destination"
+          echo "Verified post-migration backup published"
+
+      - name: Remove isolated schema worktree
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${SCHEMA_WORKTREE:-}" in
+            /srv/lua-aegis/worktrees/schema-*) ;;
+            *) echo "Unsafe schema worktree path"; exit 1 ;;
+          esac
+          if [ -d "$SCHEMA_WORKTREE" ]; then
+            rm -f "$SCHEMA_WORKTREE/lua-aegis/.env.local"
+            git -C /srv/lua-aegis worktree remove --force "$SCHEMA_WORKTREE"
+          fi

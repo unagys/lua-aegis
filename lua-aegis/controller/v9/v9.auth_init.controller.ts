@@ -419,6 +419,11 @@ export async function handle_v9_auth_init(req: NextRequest): Promise<NextRespons
       `You have been blacklisted. Reason: ${__ban_reason}. Blacklisted for ${__ban_dur}.`,
       { key_id: key_row.id, script_uuid })
   }
+  if (key_row.status === 'frozen') {
+    return v9.v9_user_kick('key_invalid', opts, ip_hash,
+      'Key Frozen.',
+      { key_id: key_row.id, script_uuid, reason: 'key_frozen' })
+  }
   if (key_row.status === 'expired') {
     return v9.v9_user_kick('key_expired', opts, ip_hash,
       'Key Expired.',

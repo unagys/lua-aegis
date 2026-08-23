@@ -13,6 +13,8 @@ import * as roblox_places                                     from '@core/databa
 import { banned_hwid_remove }                                 from '@core/database/dal/banned_hwids'
 import * as active_session_policy                             from '@core/security/active_session_policy'
 import * as active_session_terminal                           from '@core/security/active_session_terminal'
+import * as a7mc_dal                                          from '@core/database/dal/a7mc'
+import { a7mc_script_allowed }                                from '@core/auth/a7mc_config'
 import * as audit                                             from '@core/logger/audit'
 import * as models                                            from '@/models'
 import { make_endpoint_cache }                                from '@core/cache/_simple_endpoint_cache'
@@ -508,6 +510,25 @@ export async function handle_user_reset_hwid_v3(
   }
 
   const __user = __resolved.user
+  const __scope_body = await req.clone().json().catch(() => null) as Record<string, unknown> | null
+  const __a7mc_scope = __scope_body !== null
+    && Object.keys(__scope_body).length === 3
+    && __scope_body.scope === 'a7mc-desktop'
+    && typeof __scope_body.script_id === 'string'
+    && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(__scope_body.script_id)
+    && typeof __scope_body.reason === 'string'
+    && __scope_body.reason.length >= 1
+    && __scope_body.reason.length <= 240
+    && __scope_body.reason === __scope_body.reason.trim()
+  const __has_scope = __scope_body !== null
+    && Object.prototype.hasOwnProperty.call(__scope_body, 'scope')
+
+  if (__has_scope && !__a7mc_scope) {
+    return NextResponse.json(
+      models.err_response('Invalid reset scope', 'BAD_REQUEST'),
+      { status: 400, headers: hdrs },
+    )
+  }
 
   // - banned users can't lift the HWID gate via this endpoint. unblacklist first via POST /unban.    -\\
   // -  bot panels enforce the same rule client-side, but we re-check here so a direct API call from   -\\
@@ -517,6 +538,57 @@ export async function handle_user_reset_hwid_v3(
       models.err_response('User is blacklisted — unban first via POST /users/{id}/unban', 'BANNED'),
       { status: 403, headers: hdrs },
     )
+  }
+
+  if (__a7mc_scope) {
+    const __script_id = __scope_body.script_id as string
+    const __reason    = __scope_body.reason as string
+    if (__user.script_id !== __script_id || !a7mc_script_allowed(__script_id)) {
+      return NextResponse.json(
+        models.err_response('A7MC device scope is not allowed for this user', 'FORBIDDEN'),
+        { status: 403, headers: hdrs },
+      )
+    }
+    try {
+      const __reset = await a7mc_dal.a7mc_reset_device(
+        __user.id,
+        project.id,
+        __script_id,
+        account_id,
+        __reason,
+      )
+      if (!__reset) throw new Error('missing reset result')
+      audit.audit_log({
+        event   : 'hwid.reset',
+        metadata: {
+          mode            : 'a7mc_device_reset',
+          project_id      : project.id,
+          script_id       : __script_id,
+          user_id         : __user.id,
+          identifier      : __resolved.kind,
+          owner_id        : account_id,
+          revoked_sessions: __reset.revoked_sessions,
+          generation      : __reset.generation,
+        },
+      })
+      return NextResponse.json(
+        models.ok_response({
+          reset           : __reset.reset,
+          scope           : 'a7mc-desktop',
+          script_id       : __script_id,
+          revoked_sessions: __reset.revoked_sessions,
+          generation      : __reset.generation,
+          user_id         : __user.id,
+        }),
+        { status: 200, headers: hdrs },
+      )
+    } catch (e) {
+      console.log('[ - A7MC_RESET - ] failed:', (e as Error).message)
+      return NextResponse.json(
+        models.err_response('Failed to reset A7MC device', 'INTERNAL'),
+        { status: 500, headers: hdrs },
+      )
+    }
   }
 
   if (__user.status === 'no_hwid') {

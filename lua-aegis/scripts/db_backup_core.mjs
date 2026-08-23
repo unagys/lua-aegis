@@ -4,7 +4,7 @@ const __identifier_pattern = /^[a-z_][a-z0-9_]*$/
 const __primary_marker     = '<pk/>'
 
 /**
- * @typedef {{format_version: number, source: string, consistency: string, transaction_snapshot: boolean, started_at: string, completed_at: string, page_size: number, schema_sha256: string, relation_count: number, row_count: number, relations: object[]}} BackupManifest
+ * @typedef {{format_version: number, source: string, project_ref: string, source_url_sha256: string, consistency: string, transaction_snapshot: boolean, started_at: string, completed_at: string, page_size: number, schema_sha256: string, relation_count: number, row_count: number, relations: object[]}} BackupManifest
  */
 
 function assert_identifier(value, label) {
@@ -265,7 +265,7 @@ export function relation_page_plan(exact_count, page_size) {
 
 /**
  * @description Builds a credential-free manifest for a completed logical snapshot.
- * @param {{started_at: string, completed_at: string, page_size: number, schema_sha256: string, tables: Array<{downloaded_count: number} & Record<string, unknown>>}} input Manifest fields.
+ * @param {{project_ref: string, source_url_sha256: string, started_at: string, completed_at: string, page_size: number, schema_sha256: string, tables: Array<{downloaded_count: number} & Record<string, unknown>>}} input Manifest fields.
  * @returns {BackupManifest} Safe backup manifest.
  */
 export function build_manifest(input) {
@@ -274,6 +274,8 @@ export function build_manifest(input) {
   return {
     format_version      : 2,
     source              : 'supabase_service_role_rest',
+    project_ref         : input.project_ref,
+    source_url_sha256   : input.source_url_sha256,
     consistency         : 'identity_stable_per_relation_at_cutoff',
     transaction_snapshot: false,
     started_at          : input.started_at,

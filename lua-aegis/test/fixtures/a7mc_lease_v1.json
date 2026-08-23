@@ -1,0 +1,66 @@
+{
+  "fixture_only": true,
+  "protocol": "a7mc-desktop/1",
+  "domain": "A7MC-LEASE-V1",
+  "lp": {
+    "length_type": "u32be",
+    "rule": "u32be(byte_length) || value",
+    "order": [
+      { "index": 1, "name": "domain", "type": "ascii", "value_hex": "41374d432d4c454153452d5631" },
+      { "index": 2, "name": "version", "type": "u16be", "value_hex": "0001" },
+      { "index": 3, "name": "host", "type": "ascii", "value_hex": "6578742e6c7561656769732e6e6574" },
+      { "index": 4, "name": "session_id", "type": "uuid_rfc4122_raw16", "value_hex": "22222222222242228222222222222222" },
+      { "index": 5, "name": "device_id", "type": "uuid_rfc4122_raw16", "value_hex": "33333333333343338333333333333333" },
+      { "index": 6, "name": "generation", "type": "u64be", "value_hex": "0000000000000007" },
+      { "index": 7, "name": "release_id", "type": "uuid_rfc4122_raw16", "value_hex": "44444444444444448444444444444444" },
+      { "index": 8, "name": "build_id", "type": "utf8", "value_hex": "666978747572652d6275696c642d31" },
+      { "index": 9, "name": "core_cipher_sha256", "type": "raw32", "value_hex": "3131313131313131313131313131313131313131313131313131313131313131" },
+      { "index": 10, "name": "core_plain_sha256", "type": "raw32", "value_hex": "3232323232323232323232323232323232323232323232323232323232323232" },
+      { "index": 11, "name": "min_client_version", "type": "ascii", "value_hex": "312e302e30" },
+      { "index": 12, "name": "issued_at_s", "type": "u64be", "value_hex": "000000006a89d590" },
+      { "index": 13, "name": "not_before_s", "type": "u64be", "value_hex": "000000006a89d590" },
+      { "index": 14, "name": "expires_at_s", "type": "u64be", "value_hex": "000000006a89d5ea" },
+      { "index": 15, "name": "sequence", "type": "u64be", "value_hex": "0000000000000001" }
+    ]
+  },
+  "claims": {
+    "version": 1,
+    "host": "ext.luaegis.net",
+    "session_id": "22222222-2222-4222-8222-222222222222",
+    "device_id": "33333333-3333-4333-8333-333333333333",
+    "generation": "7",
+    "release_id": "44444444-4444-4444-8444-444444444444",
+    "build_id": "fixture-build-1",
+    "core_cipher_sha256_b64url": "MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTE",
+    "core_plain_sha256_b64url": "MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjI",
+    "min_client_version": "1.0.0",
+    "issued_at_s": "1787418000",
+    "not_before_s": "1787418000",
+    "expires_at_s": "1787418090",
+    "sequence": "1"
+  },
+  "lease": {
+    "utf8": "[1,\"ext.luaegis.net\",\"22222222-2222-4222-8222-222222222222\",\"33333333-3333-4333-8333-333333333333\",\"7\",\"44444444-4444-4444-8444-444444444444\",\"fixture-build-1\",\"MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTE\",\"MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjI\",\"1.0.0\",\"1787418000\",\"1787418000\",\"1787418090\",\"1\"]",
+    "hex": "5b312c226578742e6c7561656769732e6e6574222c2232323232323232322d323232322d343232322d383232322d323232323232323232323232222c2233333333333333332d333333332d343333332d383333332d333333333333333333333333222c2237222c2234343434343434342d343434342d343434342d383434342d343434343434343434343434222c22666978747572652d6275696c642d31222c224d5445784d5445784d5445784d5445784d5445784d5445784d5445784d5445784d5445784d5445784d5445222c224d6a49794d6a49794d6a49794d6a49794d6a49794d6a49794d6a49794d6a49794d6a49794d6a49794d6a49222c22312e302e30222c2231373837343138303030222c2231373837343138303030222c2231373837343138303930222c2231225d",
+    "base64url": "WzEsImV4dC5sdWFlZ2lzLm5ldCIsIjIyMjIyMjIyLTIyMjItNDIyMi04MjIyLTIyMjIyMjIyMjIyMiIsIjMzMzMzMzMzLTMzMzMtNDMzMy04MzMzLTMzMzMzMzMzMzMzMyIsIjciLCI0NDQ0NDQ0NC00NDQ0LTQ0NDQtODQ0NC00NDQ0NDQ0NDQ0NDQiLCJmaXh0dXJlLWJ1aWxkLTEiLCJNVEV4TVRFeE1URXhNVEV4TVRFeE1URXhNVEV4TVRFeE1URXhNVEV4TVRFIiwiTWpJeU1qSXlNakl5TWpJeU1qSXlNakl5TWpJeU1qSXlNakl5TWpJeU1qSSIsIjEuMC4wIiwiMTc4NzQxODAwMCIsIjE3ODc0MTgwMDAiLCIxNzg3NDE4MDkwIiwiMSJd",
+    "sha256_hex": "275ba5ffb4eaa4ba8a8e7e83e2ab8af2e88bd6ba899ca10e4abf320b2df94d84"
+  },
+  "transcript": {
+    "hex": "0000000d41374d432d4c454153452d56310000000200010000000f6578742e6c7561656769732e6e65740000001022222222222242228222222222222222000000103333333333334333833333333333333300000008000000000000000700000010444444444444444484444444444444440000000f666978747572652d6275696c642d3100000020313131313131313131313131313131313131313131313131313131313131313100000020323232323232323232323232323232323232323232323232323232323232323200000005312e302e3000000008000000006a89d59000000008000000006a89d59000000008000000006a89d5ea000000080000000000000001",
+    "base64url": "AAAADUE3TUMtTEVBU0UtVjEAAAACAAEAAAAPZXh0Lmx1YWVnaXMubmV0AAAAECIiIiIiIkIigiIiIiIiIiIAAAAQMzMzMzMzQzODMzMzMzMzMwAAAAgAAAAAAAAABwAAABBERERERERERIREREREREREAAAAD2ZpeHR1cmUtYnVpbGQtMQAAACAxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMQAAACAyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMgAAAAUxLjAuMAAAAAgAAAAAaonVkAAAAAgAAAAAaonVkAAAAAgAAAAAaonV6gAAAAgAAAAAAAAAAQ",
+    "sha256_hex": "1b7366b26dae49054ebe38afcc04e5395900c7bbff83334505095b9582a00fdf"
+  },
+  "signing": {
+    "algorithm": "Ed25519",
+    "test_seed_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "public_spki_der_hex": "302a300506032b657003210003a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+    "kid": "oFCDfYUHBYLM9zlLCYiEfMMSy4glm4lImfbyOc8XkaU",
+    "signature_raw64_hex": "20713b622dbd3d727185488a6160e0122363ca2a46ae4f88fb7329f53f1a59edfca9c94bf568de588465fae4cbfbd8f8a04c42d9a73069d503140d2458099306",
+    "signature_raw64_base64url": "IHE7Yi29PXJxhUiKYWDgEiNjyipGrk-I-3Mp9T8aWe38qclL9WjeWIRl-uTL-9j4oExC2acwadUDFA0kWAmTBg"
+  },
+  "windows_cng": {
+    "raw_secret_little_endian_hex": "a991223ce9aab0c6b415b2eb0d744c02e3dd97b82c24d3922c60a4762a171ab0",
+    "hkdf_input_big_endian_hex": "b01a172a76a4602c92d3242cb897dde3024c740debb215b4c6b0aae93c2291a9",
+    "rule": "Reverse exactly 32 BCRYPT_KDF_RAW_SECRET bytes before HKDF."
+  }
+}

@@ -30,12 +30,13 @@ const __HOST_APP      = __host_from(env.app_url)
 const __HOST_DOCS     = __host_from(env.docs_url)
 const __HOST_SDK      = __host_from(env.sdk_url)
 const __HOST_REDIRECT = __host_from(env.redirect_url)
+const __HOST_EXT      = 'ext.luaegis.net'
 const __HOST_CUSTOMER_E2E = process.env.NODE_ENV !== 'production'
   && process.env.LOADER_CUSTOMER_E2E_RUNTIME === '1'
   ? __host_from(process.env.E2E_LOADER_ORIGIN ?? '')
   : ''
 
-type __subdomain = 'api' | 'ads' | 'loader' | 'docs' | 'sdk' | 'redirect' | 'auth' | 'e2e' | 'main' | 'unknown'
+type __subdomain = 'api' | 'ads' | 'loader' | 'docs' | 'sdk' | 'redirect' | 'auth' | 'ext' | 'e2e' | 'main' | 'unknown'
 
 // - regional auth-node hosts (from AUTH_NODES, e.g. sg1-auth.luaegis.net). these serve ONLY the     - \\
 // - loader's v9 auth surface — dashboard, marketing, /api/v3, login etc. all 404 here. derived from  - \\
@@ -44,7 +45,7 @@ type __subdomain = 'api' | 'ads' | 'loader' | 'docs' | 'sdk' | 'redirect' | 'aut
 // - broader rules win, and we only lock down hosts dedicated to auth nodes.                           - \\
 const __strip_port = (s: string) => s.split(':')[0]
 const __KNOWN_SUBDOMAIN_HOSTS = new Set(
-  [env.api_url, env.ads_url, env.loader_url, env.docs_url, env.sdk_url, env.redirect_url, env.app_url]
+  [env.api_url, env.ads_url, env.loader_url, env.docs_url, env.sdk_url, env.redirect_url, env.app_url, `https://${__HOST_EXT}`]
     .map(u => __strip_port(__host_from(u)))
     .filter(Boolean),
 )
@@ -89,6 +90,11 @@ const __is_auth_path = (p: string): boolean =>
   p === '/server/sync'             ||
   p === '/api/v3/keys/check'
 
+const __is_ext_path = (p: string): boolean =>
+  p === '/api/v9/auth/init' ||
+  p === '/api/v9/heartbeat' ||
+  /^\/api\/v9\/auth\/start\/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(p)
+
 // - docs subdomain owns the public documentation site rooted at /docs. - \\
 const __is_docs_path = (p: string): boolean =>
   p === '/docs' || p.startsWith('/docs/')
@@ -131,6 +137,7 @@ function __subdomain_for(host: string): __subdomain {
   if (__HOST_CUSTOMER_E2E && __h === __strip(__HOST_CUSTOMER_E2E)) return 'e2e'
   // - auth nodes checked first: a dedicated regional-auth host must never fall through to 'main'. - \\
   if (__AUTH_HOSTS.has(__h))            return 'auth'
+  if (__h === __HOST_EXT)               return 'ext'
   if (__h === __strip(__HOST_API))      return 'api'
   if (__h === __strip(__HOST_ADS))      return 'ads'
   if (__h === __strip(__HOST_LOADER))   return 'loader'
@@ -608,6 +615,36 @@ export async function middleware(req: NextRequest) {
     apply_security_headers(res, __nonce, pathname)
     __apply_cors_headers(res, req, __sub)
     return res
+  }
+
+  // - A7MC is pinned to one host and never follows the legacy redirect path. - \\
+  const __a7mc_header = req.headers.get('x-a7mc-protocol')
+  if (__a7mc_header !== null && (__sub !== 'ext' || __a7mc_header !== 'a7mc-desktop/1')) {
+    return __finalize(new NextResponse(null, { status: 404 }))
+  }
+
+  if (__sub === 'ext') {
+    const __session_header = req.headers.get('x-a7mc-session')
+    const __is_heartbeat   = pathname === '/api/v9/heartbeat'
+    const __session_ok     = __is_heartbeat
+      ? __session_header !== null
+        && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(__session_header)
+        && !__session_header.includes(',')
+      : __session_header === null
+    const __authorization = req.headers.get('authorization')
+    if (process.env.A7MC_EXTERNAL_AUTH_ENABLED !== '1'
+        || !__is_ext_path(pathname)
+        || req.nextUrl.search !== ''
+        || __a7mc_header !== 'a7mc-desktop/1'
+        || req.headers.get('origin') !== null
+        || req.headers.get('content-type') !== 'text/plain; charset=utf-8'
+        || req.headers.get('accept') !== 'text/plain'
+        || !__session_ok
+        || (pathname === '/api/v9/auth/init' ? __authorization === null : __authorization !== null)) {
+      return __finalize(new NextResponse(null, { status: 404 }))
+    }
+    if (req.method !== 'POST') return __finalize(new NextResponse(null, { status: 405 }))
+    return __finalize(NextResponse.next())
   }
 
   // !!! HOST-BASED ROUTING + LEGACY 301 + CORS (prod-only) !!! \\

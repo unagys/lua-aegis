@@ -1,0 +1,13 @@
+{
+  "schema": "a7mc-release/1",
+  "script_id": "11111111-1111-4111-8111-111111111111",
+  "build_id": "a7mc-win-1.0.0-20260823.3",
+  "algorithm": "aes-256-gcm",
+  "client_version": "1.0.0",
+  "min_client_version": "1.0.0",
+  "ciphertext_size": 399,
+  "cipher_hash": "k2VXlKHzJYTAfcLzLFciuMUMa84YA29Z0nkgcI4GE_E",
+  "plain_hash": "7xeHMrBXl_RUkResC7jn5diNlTFUK-XEAyMEyEmGOxs",
+  "core_nonce": "HAW07BEBYWknM-bz",
+  "core_tag": "rGoPJBzn48sdGmDz5Ea-Ew"
+}

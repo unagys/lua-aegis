@@ -1,0 +1,1 @@
+restrict,command="/opt/lua-aegis-ext/bin/a7mc-import-ssh-gate" ssh-ed25519 <WINDOWS_A7MC_IMPORT_PUBLIC_KEY>

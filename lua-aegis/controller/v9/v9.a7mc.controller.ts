@@ -1,0 +1,1005 @@
+import {
+  createECDH,
+  createHash,
+  randomBytes,
+  randomUUID,
+  timingSafeEqual,
+}                                            from 'node:crypto'
+import { NextRequest, NextResponse }         from 'next/server'
+import type {
+  a7mc_device_row,
+  a7mc_release_row,
+  a7mc_session_row,
+}                                            from '@/models/db'
+import type {
+  a7mc_device_state,
+  a7mc_error_code,
+}                                            from '@/models'
+import { get_client_ip }                     from '@core/security/requestGuard'
+import { a7mc_get_config }                   from '@core/auth/a7mc_config'
+import {
+  a7mc_parse_init_body,
+  a7mc_parse_refresh_body,
+  a7mc_parse_start_body,
+  a7mc_version_allowed,
+}                                            from '@core/auth/a7mc_contract'
+import {
+  a7mc_open_request,
+  a7mc_seal_error,
+  a7mc_seal_response,
+  a7mc_wire_response,
+  type a7mc_opened_request as a7mc_http_request,
+}                                            from '@core/auth/a7mc_http'
+import { a7mc_get_keys, type a7mc_keys }     from '@core/auth/a7mc_keys'
+import * as a7mc_dal                         from '@core/database/dal/a7mc'
+import {
+  a7mc_b64url,
+  a7mc_device_verify,
+  a7mc_encode_lease,
+  a7mc_lease_transcript,
+  a7mc_prior_lease_hash,
+  a7mc_server_sign,
+}                                            from '@core/crypto/a7mc_protocol'
+import { a7mc_open, a7mc_seal }              from '@core/crypto/a7mc_seal'
+import { a7mc_wrap_material }                from '@core/crypto/a7mc_wrap'
+import {
+  a7mc_limit,
+  a7mc_limit_buckets,
+  a7mc_replay_begin,
+  a7mc_store_receipt,
+}                                            from '@core/security/a7mc_redis'
+
+const __license_pattern = /^[A-Za-z0-9]{32}$/
+const __uuid_pattern    = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const __lease_s         = 90
+const __pre_session_s   = 30
+const __refresh_s       = '30'
+
+interface __device_result {
+  state           : a7mc_device_state
+  device          : a7mc_device_row | null
+  sign_thumbprint : Buffer
+  wrap_thumbprint : Buffer
+  public_sign_thumb: string
+  public_wrap_thumb: string
+}
+
+function decode_bytea(value: string): Buffer {
+
+  return a7mc_dal.a7mc_decode_bytea(value)
+
+}
+
+function hash(value: Buffer): Buffer {
+
+  return createHash('sha256').update(value).digest()
+
+}
+
+function equal(left: Buffer, right: Buffer): boolean {
+
+  return left.length === right.length && timingSafeEqual(left, right)
+
+}
+
+function date_at(epoch_s: bigint | number): string {
+
+  return new Date(Number(epoch_s) * 1000).toISOString()
+
+}
+
+function status_code(decision: string): a7mc_error_code {
+
+  const __mapping: Record<string, a7mc_error_code> = {
+    auth_denied          : 'AUTH_DENIED',
+    session_expired      : 'SESSION_EXPIRED',
+    entitlement_banned   : 'ENTITLEMENT_BANNED',
+    entitlement_frozen   : 'ENTITLEMENT_FROZEN',
+    entitlement_expired  : 'ENTITLEMENT_EXPIRED',
+    device_revoked       : 'DEVICE_REVOKED',
+    device_mismatch      : 'DEVICE_MISMATCH',
+    device_already_bound : 'DEVICE_ALREADY_BOUND',
+    script_disabled      : 'SCRIPT_DISABLED',
+    release_revoked      : 'RELEASE_REVOKED',
+    sequence_conflict    : 'SEQUENCE_CONFLICT',
+    replayed_request     : 'REPLAYED_REQUEST',
+    client_outdated      : 'CLIENT_OUTDATED',
+  }
+  return __mapping[decision] ?? 'AUTH_UNAVAILABLE'
+
+}
+
+function entitlement_code(entitlement: a7mc_dal.a7mc_entitlement): a7mc_error_code | null {
+
+  const __now = Math.floor(Date.now() / 1000)
+  if (entitlement.script.status !== 'active') return 'SCRIPT_DISABLED'
+  if (entitlement.user) {
+    if (entitlement.user.status === 'banned') return 'ENTITLEMENT_BANNED'
+    if (entitlement.user.frozen_at != null) return 'ENTITLEMENT_FROZEN'
+    if (entitlement.user.key_expire != null && entitlement.user.key_expire <= __now) return 'ENTITLEMENT_EXPIRED'
+  }
+  if (entitlement.unused?.key_expire != null && entitlement.unused.key_expire <= __now) {
+    return 'ENTITLEMENT_EXPIRED'
+  }
+  return null
+
+}
+
+function authorization(req: NextRequest): string | null {
+
+  const __value = req.headers.get('authorization')
+  if (!__value || __value.includes(',')) return null
+  const __match = /^A7MC1 ([A-Za-z0-9]{32})$/.exec(__value)
+  return __match?.[1] ?? null
+
+}
+
+function response_from_receipt(row: a7mc_session_row, op: 'init' | 'start' | 'refresh'): NextResponse | null {
+
+  if (row.receipt_op !== op || !row.receipt_response_bytes || row.receipt_http_status === null
+      || !row.receipt_expires_at || Date.parse(row.receipt_expires_at) <= Date.now()) return null
+  if (op === 'init' && row.state !== 'initialized') return null
+  if (op === 'start' && (row.state !== 'active' || row.last_sequence !== 1 || Date.parse(row.lease_expires_at) <= Date.now())) return null
+  if (op === 'refresh' && (row.state !== 'active' || Date.parse(row.lease_expires_at) <= Date.now())) return null
+  const __wire = decode_bytea(row.receipt_response_bytes)
+  if (__wire.length === 0 || __wire.length > 64 * 1024) return null
+  return a7mc_wire_response(__wire, row.receipt_http_status)
+
+}
+
+function empty(status: number): NextResponse {
+
+  return new NextResponse(null, { status, headers: { 'Cache-Control': 'no-store' } })
+
+}
+
+function sealed_error(input: {
+  code          : a7mc_error_code
+  request       : a7mc_http_request
+  path          : string
+  session_id    : string
+  ikm           : Buffer
+  outer_key     : string
+  keys          : a7mc_keys
+  retry_after_ms?: number
+}): NextResponse {
+
+  const __sealed = a7mc_seal_error({
+    code          : input.code,
+    op            : input.request.frame[1],
+    path          : input.path,
+    session_id    : input.session_id,
+    sequence      : BigInt(input.request.frame[5]),
+    request_hash  : input.request.request_hash,
+    ikm           : input.ikm,
+    outer_key     : input.outer_key,
+    keys          : input.keys,
+    retry_after_ms: input.retry_after_ms,
+  })
+  return a7mc_wire_response(__sealed.wire, __sealed.status)
+
+}
+
+function open_secret(keys: a7mc_keys, row: a7mc_session_row, kind: 'pre' | 'session' | 'license'): Buffer {
+
+  if (kind === 'pre') {
+    return a7mc_open(keys.root_kek, {
+      ciphertext: decode_bytea(row.sealed_pre_secret),
+      iv        : decode_bytea(row.sealed_pre_secret_iv),
+      tag       : decode_bytea(row.sealed_pre_secret_tag),
+    }, `a7mc:session:${row.id}:pre`)
+  }
+  if (kind === 'license') {
+    return a7mc_open(keys.root_kek, {
+      ciphertext: decode_bytea(row.sealed_license),
+      iv        : decode_bytea(row.sealed_license_iv),
+      tag       : decode_bytea(row.sealed_license_tag),
+    }, `a7mc:session:${row.id}:license`)
+  }
+  if (!row.sealed_session_secret || !row.sealed_session_iv || !row.sealed_session_tag) {
+    throw new Error('missing active session secret')
+  }
+  return a7mc_open(keys.root_kek, {
+    ciphertext: decode_bytea(row.sealed_session_secret),
+    iv        : decode_bytea(row.sealed_session_iv),
+    tag       : decode_bytea(row.sealed_session_tag),
+  }, `a7mc:session:${row.id}:session`)
+
+}
+
+async function device_result(
+  entitlement: a7mc_dal.a7mc_entitlement,
+  sign_spki  : Buffer,
+  wrap_spki  : Buffer,
+): Promise<__device_result> {
+
+  const __sign_thumb = hash(sign_spki)
+  const __wrap_thumb = hash(wrap_spki)
+  if (!entitlement.user) {
+    return {
+      state            : 'new',
+      device           : null,
+      sign_thumbprint  : __sign_thumb,
+      wrap_thumbprint  : __wrap_thumb,
+      public_sign_thumb: '',
+      public_wrap_thumb: '',
+    }
+  }
+
+  const __devices = await a7mc_dal.a7mc_devices_live(entitlement.user.id, entitlement.script.id)
+  if (__devices.length === 0) {
+    return {
+      state            : 'new',
+      device           : null,
+      sign_thumbprint  : __sign_thumb,
+      wrap_thumbprint  : __wrap_thumb,
+      public_sign_thumb: '',
+      public_wrap_thumb: '',
+    }
+  }
+  if (__devices.length !== 1) throw new Error('DEVICE_MISMATCH')
+
+  const __device      = __devices[0]
+  const __stored_sign = decode_bytea(__device.sign_thumbprint)
+  const __stored_wrap = decode_bytea(__device.wrap_thumbprint)
+  const __sign_match  = equal(__stored_sign, __sign_thumb) && equal(decode_bytea(__device.sign_spki), sign_spki)
+  const __wrap_match  = equal(__stored_wrap, __wrap_thumb) && equal(decode_bytea(__device.wrap_spki), wrap_spki)
+  if (!__sign_match || !__wrap_match) {
+    throw new Error(__sign_match !== __wrap_match ? 'DEVICE_MISMATCH' : 'DEVICE_ALREADY_BOUND')
+  }
+  return {
+    state            : 'known',
+    device           : __device,
+    sign_thumbprint  : __sign_thumb,
+    wrap_thumbprint  : __wrap_thumb,
+    public_sign_thumb: a7mc_b64url(__stored_sign),
+    public_wrap_thumb: a7mc_b64url(__stored_wrap),
+  }
+
+}
+
+async function replay_response(
+  op          : 'init' | 'start' | 'refresh',
+  nonce       : string,
+  request_hash: Buffer,
+): Promise<{ state: 'new' } | { state: 'response'; response: NextResponse } | { state: 'pending' | 'replay' | 'unavailable' }> {
+
+  const __replay = await a7mc_replay_begin(op, nonce, request_hash)
+  if (__replay.kind === 'retry' || __replay.kind === 'new' || __replay.kind === 'pending') {
+    const __row      = await a7mc_dal.a7mc_session_by_receipt(op, request_hash)
+    const __response = __row ? response_from_receipt(__row, op) : null
+    if (__response) {
+      await a7mc_store_receipt(request_hash, decode_bytea(__row!.receipt_response_bytes!))
+      return { state: 'response', response: __response }
+    }
+    if (__replay.kind === 'new') return { state: 'new' }
+  }
+  const __state = __replay.kind === 'pending'
+    ? 'pending'
+    : __replay.kind === 'retry'
+      ? 'unavailable'
+      : __replay.kind
+  return { state: __state }
+
+}
+
+function private_scalar(): Buffer {
+
+  for (let __attempt = 0; __attempt < 64; __attempt++) {
+    const __candidate = randomBytes(32)
+    try {
+      const __ecdh = createECDH('prime256v1')
+      __ecdh.setPrivateKey(__candidate)
+      return __candidate
+    } catch {
+      __candidate.fill(0)
+    }
+  }
+  throw new Error('failed to generate P-256 scalar')
+
+}
+
+function signed_lease(input: {
+  row          : a7mc_session_row
+  release      : a7mc_release_row
+  device_id    : string
+  generation   : bigint
+  sequence     : bigint
+  issued_at    : bigint
+  expires_at   : bigint
+  keys         : a7mc_keys
+}): { lease: Buffer; signature: Buffer; hash: Buffer } {
+
+  const __lease_input = {
+    session_id       : input.row.id,
+    device_id        : input.device_id,
+    generation       : input.generation,
+    release_id       : input.release.id,
+    build_id         : input.release.build_id,
+    cipher_hash      : decode_bytea(input.release.cipher_hash),
+    plain_hash       : decode_bytea(input.release.plain_hash),
+    min_client_version: input.release.min_client_version,
+    issued_at        : input.issued_at,
+    not_before       : input.issued_at,
+    expires_at       : input.expires_at,
+    sequence         : input.sequence,
+  }
+  const __lease     = a7mc_encode_lease(__lease_input)
+  const __signature = a7mc_server_sign(input.keys.signing_private, a7mc_lease_transcript(__lease_input))
+  return {
+    lease    : __lease,
+    signature: __signature,
+    hash     : a7mc_prior_lease_hash(__lease, input.keys.signing_kid, __signature),
+  }
+
+}
+
+async function operation_limit(
+  req       : NextRequest,
+  op        : 'init' | 'start' | 'refresh',
+  identifiers: { license?: string; session_id?: string; device_id?: string },
+): Promise<{ ok: true } | { ok: false; code: 'RATE_LIMITED' | 'AUTH_UNAVAILABLE'; retry_after_ms: number }> {
+
+  try {
+    const __result = await a7mc_limit(a7mc_limit_buckets(op, { ip: get_client_ip(req), ...identifiers }))
+    if (__result.ok) return { ok: true }
+    return {
+      ok            : false,
+      code          : __result.unavailable ? 'AUTH_UNAVAILABLE' : 'RATE_LIMITED',
+      retry_after_ms: __result.retry_after_ms,
+    }
+  } catch {
+    return { ok: false, code: 'AUTH_UNAVAILABLE', retry_after_ms: 1_000 }
+  }
+
+}
+
+/**
+ * @description POST-only A7MC init branch on the existing v9 init path.
+ * @param {NextRequest} req external desktop request
+ * @returns {Promise<NextResponse>} signed AK1 protocol response
+ */
+export async function handle_a7mc_init(req: NextRequest): Promise<NextResponse> {
+
+  const __path    = '/api/v9/auth/init'
+  const __license = authorization(req)
+  if (!__license || !__license_pattern.test(__license)) return empty(401)
+
+  let __keys: a7mc_keys
+  let __request: a7mc_http_request
+  try {
+    __keys    = await a7mc_get_keys()
+    __request = await a7mc_open_request(req, __license, Buffer.from(__license, 'utf8'), 'init', __path, null)
+    if (!__request.session_matches || __request.frame[5] !== '0') throw new Error('invalid init sequence')
+  } catch {
+    return empty(401)
+  }
+
+  const __session_id = randomUUID()
+  let __body: ReturnType<typeof a7mc_parse_init_body>
+  try {
+    __body = a7mc_parse_init_body(__request.frame[8])
+  } catch {
+    return sealed_error({ code: 'BAD_REQUEST', request: __request, path: __path, session_id: __session_id, ikm: Buffer.from(__license), outer_key: __license, keys: __keys })
+  }
+
+  const __script_id = __body.body[3]
+  try {
+    if (!a7mc_get_config().scripts.has(__script_id)) throw new Error('script denied')
+  } catch {
+    return sealed_error({ code: 'AUTH_DENIED', request: __request, path: __path, session_id: __session_id, ikm: Buffer.from(__license), outer_key: __license, keys: __keys })
+  }
+
+  const __limit = await operation_limit(req, 'init', { license: __license })
+  if (!__limit.ok) {
+    return sealed_error({ code: __limit.code, retry_after_ms: __limit.retry_after_ms, request: __request, path: __path, session_id: __session_id, ikm: Buffer.from(__license), outer_key: __license, keys: __keys })
+  }
+
+  const __replay = await replay_response('init', __request.frame[4], __request.request_hash)
+  if (__replay.state === 'response') return __replay.response
+  if (__replay.state !== 'new') {
+    const __code = __replay.state === 'replay' ? 'REPLAYED_REQUEST' : 'AUTH_UNAVAILABLE'
+    return sealed_error({ code: __code, request: __request, path: __path, session_id: __session_id, ikm: Buffer.from(__license), outer_key: __license, keys: __keys })
+  }
+
+  const __entitlement = await a7mc_dal.a7mc_entitlement_by_license(__script_id, __license).catch(() => null)
+  if (!__entitlement) {
+    return sealed_error({ code: 'AUTH_DENIED', request: __request, path: __path, session_id: __session_id, ikm: Buffer.from(__license), outer_key: __license, keys: __keys })
+  }
+  const __entitlement_code = entitlement_code(__entitlement)
+  if (__entitlement_code) {
+    return sealed_error({ code: __entitlement_code, request: __request, path: __path, session_id: __session_id, ikm: Buffer.from(__license), outer_key: __license, keys: __keys })
+  }
+
+  const __cipher_hash = Buffer.from(__body.body[6], 'base64url')
+  const __release = await a7mc_dal.a7mc_release_active(__script_id, __body.body[5], __cipher_hash).catch(() => null)
+  if (!__release) {
+    return sealed_error({ code: 'RELEASE_REVOKED', request: __request, path: __path, session_id: __session_id, ikm: Buffer.from(__license), outer_key: __license, keys: __keys })
+  }
+  if (!a7mc_version_allowed(__body.body[4], __release.min_client_version)) {
+    return sealed_error({ code: 'CLIENT_OUTDATED', request: __request, path: __path, session_id: __session_id, ikm: Buffer.from(__license), outer_key: __license, keys: __keys })
+  }
+
+  let __device: __device_result
+  try {
+    __device = await device_result(__entitlement, __body.sign_spki, __body.wrap_spki)
+  } catch (__error) {
+    const __code = (__error as Error).message === 'DEVICE_ALREADY_BOUND' ? 'DEVICE_ALREADY_BOUND' : 'DEVICE_MISMATCH'
+    return sealed_error({ code: __code, request: __request, path: __path, session_id: __session_id, ikm: Buffer.from(__license), outer_key: __license, keys: __keys })
+  }
+
+  const __now          = BigInt(Math.floor(Date.now() / 1000))
+  const __expires      = __now + BigInt(__pre_session_s)
+  const __challenge    = randomBytes(32)
+  const __pre_secret   = randomBytes(32)
+  const __license_raw  = Buffer.from(__license, 'utf8')
+  const __sealed_pre   = a7mc_seal(__keys.root_kek, __pre_secret, `a7mc:session:${__session_id}:pre`)
+  const __sealed_key   = a7mc_seal(__keys.root_kek, __license_raw, `a7mc:session:${__session_id}:license`)
+  const __response_body = [
+    1,
+    __session_id,
+    a7mc_b64url(__challenge),
+    a7mc_b64url(__pre_secret),
+    String(__expires),
+    String(__now),
+    __device.state,
+    __device.public_sign_thumb,
+    __device.public_wrap_thumb,
+    'claimed',
+    __release.id,
+    __release.build_id,
+    a7mc_b64url(decode_bytea(__release.cipher_hash)),
+    __release.min_client_version,
+  ] as const
+  const __wire = a7mc_seal_response({
+    op          : 'init',
+    path        : __path,
+    session_id  : __session_id,
+    sequence    : 0n,
+    request_hash: __request.request_hash,
+    body        : __response_body,
+    ikm         : __license_raw,
+    outer_key   : __license,
+    keys        : __keys,
+    timestamp   : __now,
+  })
+
+  try {
+    const __transition = await a7mc_dal.a7mc_init_session({
+      session_id           : __session_id,
+      user_id              : __entitlement.user?.id ?? null,
+      project_id           : __entitlement.project.id,
+      script_id            : __script_id,
+      release_id           : __release.id,
+      entitlement_source   : __entitlement.source,
+      license              : __license,
+      challenge            : __challenge,
+      sealed_pre_secret    : __sealed_pre.ciphertext,
+      sealed_pre_secret_iv : __sealed_pre.iv,
+      sealed_pre_secret_tag: __sealed_pre.tag,
+      sealed_license       : __sealed_key.ciphertext,
+      sealed_license_iv    : __sealed_key.iv,
+      sealed_license_tag   : __sealed_key.tag,
+      claimed_sign_spki    : __body.sign_spki,
+      claimed_wrap_spki    : __body.wrap_spki,
+      client_version       : __body.body[4],
+      build_id             : __body.body[5],
+      cipher_hash          : __cipher_hash,
+      expires_at           : date_at(__expires),
+      receipt_request_hash : __request.request_hash,
+      receipt_response     : __wire,
+      receipt_status       : 200,
+      receipt_expires_at   : date_at(__expires),
+    })
+    if (!__transition || __transition.decision !== 'allow') {
+      return sealed_error({ code: status_code(__transition?.decision ?? ''), request: __request, path: __path, session_id: __session_id, ikm: __license_raw, outer_key: __license, keys: __keys })
+    }
+  } catch {
+    return sealed_error({ code: 'AUTH_UNAVAILABLE', request: __request, path: __path, session_id: __session_id, ikm: __license_raw, outer_key: __license, keys: __keys })
+  } finally {
+    __pre_secret.fill(0)
+    __license_raw.fill(0)
+  }
+
+  await a7mc_store_receipt(__request.request_hash, __wire)
+  return a7mc_wire_response(__wire, 200)
+
+}
+
+async function start_device(
+  row             : a7mc_session_row,
+  sign_spki       : Buffer,
+  wrap_spki       : Buffer,
+): Promise<{ id: string; generation: bigint; sign_thumbprint: Buffer; wrap_thumbprint: Buffer }> {
+
+  const __sign_thumb = hash(sign_spki)
+  const __wrap_thumb = hash(wrap_spki)
+  if (!row.user_id) {
+    return { id: randomUUID(), generation: 1n, sign_thumbprint: __sign_thumb, wrap_thumbprint: __wrap_thumb }
+  }
+  const __devices = await a7mc_dal.a7mc_devices_live(row.user_id, row.script_id)
+  if (__devices.length > 1) throw new Error('DEVICE_MISMATCH')
+  if (__devices.length === 0) {
+    const __generation = await a7mc_dal.a7mc_device_generation(row.user_id, row.script_id)
+    return { id: randomUUID(), generation: BigInt(__generation), sign_thumbprint: __sign_thumb, wrap_thumbprint: __wrap_thumb }
+  }
+
+  const __device      = __devices[0]
+  const __stored_sign = decode_bytea(__device.sign_thumbprint)
+  const __stored_wrap = decode_bytea(__device.wrap_thumbprint)
+  const __sign_match  = equal(__stored_sign, __sign_thumb) && equal(decode_bytea(__device.sign_spki), sign_spki)
+  const __wrap_match  = equal(__stored_wrap, __wrap_thumb) && equal(decode_bytea(__device.wrap_spki), wrap_spki)
+  if (!__sign_match || !__wrap_match) {
+    throw new Error(__sign_match !== __wrap_match ? 'DEVICE_MISMATCH' : 'DEVICE_ALREADY_BOUND')
+  }
+  return {
+    id               : __device.id,
+    generation       : BigInt(__device.generation),
+    sign_thumbprint  : __stored_sign,
+    wrap_thumbprint  : __stored_wrap,
+  }
+
+}
+
+/**
+ * @description POST-only A7MC activation branch on the existing v9 start path.
+ * @param {NextRequest} req external desktop request
+ * @param {string} session_id canonical path session UUID
+ * @returns {Promise<NextResponse>} signed manifest, device wrap, and lease
+ */
+export async function handle_a7mc_start(req: NextRequest, session_id: string): Promise<NextResponse> {
+
+  if (!__uuid_pattern.test(session_id)) return empty(404)
+  const __path = `/api/v9/auth/start/${session_id}`
+  const __row  = await a7mc_dal.a7mc_session_by_id(session_id).catch(() => null)
+  if (!__row) return empty(401)
+
+  let __keys       : a7mc_keys
+  let __pre_secret : Buffer
+  let __license_raw: Buffer
+  try {
+    __keys        = await a7mc_get_keys()
+    __pre_secret  = open_secret(__keys, __row, 'pre')
+    __license_raw = open_secret(__keys, __row, 'license')
+  } catch {
+    return empty(401)
+  }
+  const __outer_key = a7mc_b64url(__pre_secret)
+  let __request: a7mc_http_request
+  try {
+    __request = await a7mc_open_request(req, __outer_key, __pre_secret, 'start', __path, session_id)
+    if (__request.frame[5] !== '1') throw new Error('invalid start sequence')
+  } catch {
+    __pre_secret.fill(0)
+    __license_raw.fill(0)
+    return empty(401)
+  }
+
+  if (!__request.session_matches) {
+    const __response = sealed_error({ code: 'AUTH_DENIED', request: __request, path: __path, session_id, ikm: __pre_secret, outer_key: __outer_key, keys: __keys })
+    __pre_secret.fill(0)
+    __license_raw.fill(0)
+    return __response
+  }
+
+  const __existing = response_from_receipt(__row, 'start')
+  if (__row.state === 'active') {
+    const __same = __row.receipt_request_hash
+      ? equal(decode_bytea(__row.receipt_request_hash), __request.request_hash)
+      : false
+    if (__same && __existing && __row.last_sequence === 1 && Date.parse(__row.lease_expires_at) > Date.now()) {
+      await a7mc_store_receipt(__request.request_hash, decode_bytea(__row.receipt_response_bytes!))
+      __pre_secret.fill(0)
+      __license_raw.fill(0)
+      return __existing
+    }
+    const __code = Date.parse(__row.lease_expires_at) <= Date.now() ? 'SESSION_EXPIRED' : 'SEQUENCE_CONFLICT'
+    const __response = sealed_error({ code: __code, request: __request, path: __path, session_id, ikm: __pre_secret, outer_key: __outer_key, keys: __keys })
+    __pre_secret.fill(0)
+    __license_raw.fill(0)
+    return __response
+  }
+  if (__row.state !== 'initialized' || Date.parse(__row.lease_expires_at) <= Date.now()) {
+    const __response = sealed_error({ code: 'SESSION_EXPIRED', request: __request, path: __path, session_id, ikm: __pre_secret, outer_key: __outer_key, keys: __keys })
+    __pre_secret.fill(0)
+    __license_raw.fill(0)
+    return __response
+  }
+
+  let __body: ReturnType<typeof a7mc_parse_start_body>
+  try {
+    __body = a7mc_parse_start_body(__request.frame[8])
+  } catch {
+    const __response = sealed_error({ code: 'BAD_REQUEST', request: __request, path: __path, session_id, ikm: __pre_secret, outer_key: __outer_key, keys: __keys })
+    __pre_secret.fill(0)
+    __license_raw.fill(0)
+    return __response
+  }
+  const __proof = Buffer.from(__request.frame[12], 'base64url')
+  if (!a7mc_device_verify(__body.sign_spki, __request.transcript, __proof)) {
+    const __response = sealed_error({ code: 'AUTH_DENIED', request: __request, path: __path, session_id, ikm: __pre_secret, outer_key: __outer_key, keys: __keys })
+    __pre_secret.fill(0)
+    __license_raw.fill(0)
+    return __response
+  }
+
+  const __challenge = Buffer.from(__body.body[1], 'base64url')
+  const __row_challenge = decode_bytea(__row.challenge)
+  const __body_cipher = Buffer.from(__body.body[6], 'base64url')
+  if (!equal(__challenge, __row_challenge)
+      || !equal(__body.sign_spki, decode_bytea(__row.claimed_sign_spki))
+      || !equal(__body.wrap_spki, decode_bytea(__row.claimed_wrap_spki))
+      || __body.body[4] !== __row.client_version
+      || __body.body[5] !== __row.build_id
+      || !equal(__body_cipher, decode_bytea(__row.cipher_hash))) {
+    const __response = sealed_error({ code: 'AUTH_DENIED', request: __request, path: __path, session_id, ikm: __pre_secret, outer_key: __outer_key, keys: __keys })
+    __pre_secret.fill(0)
+    __license_raw.fill(0)
+    return __response
+  }
+
+  const __limit = await operation_limit(req, 'start', { session_id })
+  if (!__limit.ok) {
+    const __response = sealed_error({ code: __limit.code, retry_after_ms: __limit.retry_after_ms, request: __request, path: __path, session_id, ikm: __pre_secret, outer_key: __outer_key, keys: __keys })
+    __pre_secret.fill(0)
+    __license_raw.fill(0)
+    return __response
+  }
+  const __replay = await replay_response('start', __request.frame[4], __request.request_hash)
+  if (__replay.state === 'response') {
+    __pre_secret.fill(0)
+    __license_raw.fill(0)
+    return __replay.response
+  }
+  if (__replay.state !== 'new') {
+    const __code = __replay.state === 'replay' ? 'REPLAYED_REQUEST' : 'AUTH_UNAVAILABLE'
+    const __response = sealed_error({ code: __code, request: __request, path: __path, session_id, ikm: __pre_secret, outer_key: __outer_key, keys: __keys })
+    __pre_secret.fill(0)
+    __license_raw.fill(0)
+    return __response
+  }
+
+  const __release = await a7mc_dal.a7mc_release_active(__row.script_id, __row.build_id, decode_bytea(__row.cipher_hash)).catch(() => null)
+  if (!__release) {
+    const __response = sealed_error({ code: 'RELEASE_REVOKED', request: __request, path: __path, session_id, ikm: __pre_secret, outer_key: __outer_key, keys: __keys })
+    __pre_secret.fill(0)
+    __license_raw.fill(0)
+    return __response
+  }
+  if (!a7mc_version_allowed(__row.client_version, __release.min_client_version)) {
+    const __response = sealed_error({ code: 'CLIENT_OUTDATED', request: __request, path: __path, session_id, ikm: __pre_secret, outer_key: __outer_key, keys: __keys })
+    __pre_secret.fill(0)
+    __license_raw.fill(0)
+    return __response
+  }
+
+  let __device: Awaited<ReturnType<typeof start_device>>
+  try {
+    __device = await start_device(__row, __body.sign_spki, __body.wrap_spki)
+  } catch (__error) {
+    const __code = (__error as Error).message === 'DEVICE_ALREADY_BOUND' ? 'DEVICE_ALREADY_BOUND' : 'DEVICE_MISMATCH'
+    const __response = sealed_error({ code: __code, request: __request, path: __path, session_id, ikm: __pre_secret, outer_key: __outer_key, keys: __keys })
+    __pre_secret.fill(0)
+    __license_raw.fill(0)
+    return __response
+  }
+
+  const __now        = BigInt(Math.floor(Date.now() / 1000))
+  const __expires    = __now + BigInt(__lease_s)
+  const __sequence   = 1n
+  const __session_secret = randomBytes(32)
+  const __sealed_session = a7mc_seal(__keys.root_kek, __session_secret, `a7mc:session:${session_id}:session`)
+  let __release_dek: Buffer
+  try {
+    __release_dek = a7mc_open(__keys.root_kek, {
+      ciphertext: decode_bytea(__release.sealed_dek),
+      iv        : decode_bytea(__release.sealed_dek_iv),
+      tag       : decode_bytea(__release.sealed_dek_tag),
+    }, `a7mc:release:${__release.id}:dek`)
+  } catch {
+    __pre_secret.fill(0)
+    __license_raw.fill(0)
+    __session_secret.fill(0)
+    return empty(503)
+  }
+
+  const __lease = signed_lease({
+    row       : __row,
+    release   : __release,
+    device_id : __device.id,
+    generation: __device.generation,
+    sequence  : __sequence,
+    issued_at : __now,
+    expires_at: __expires,
+    keys      : __keys,
+  })
+  const __ephemeral_private = private_scalar()
+  const __wrap = a7mc_wrap_material({
+    session_id       : session_id,
+    device_id        : __device.id,
+    generation       : __device.generation,
+    release_id       : __release.id,
+    build_id         : __release.build_id,
+    cipher_hash      : decode_bytea(__release.cipher_hash),
+    plain_hash       : decode_bytea(__release.plain_hash),
+    request_hash     : __request.request_hash,
+    session_secret   : __session_secret,
+    release_dek      : __release_dek,
+    device_wrap_spki : __body.wrap_spki,
+    lease_sequence   : __sequence,
+    ephemeral_private: __ephemeral_private,
+    salt             : randomBytes(32),
+    iv               : randomBytes(12),
+  })
+  __ephemeral_private.fill(0)
+
+  const __manifest = Buffer.from(JSON.stringify([
+    1,
+    __release.id,
+    __release.build_id,
+    'aes-256-gcm',
+    a7mc_b64url(decode_bytea(__release.core_nonce)),
+    a7mc_b64url(decode_bytea(__release.core_tag)),
+    a7mc_b64url(decode_bytea(__release.cipher_hash)),
+    a7mc_b64url(decode_bytea(__release.plain_hash)),
+    __release.min_client_version,
+  ]), 'utf8')
+  const __response_body = [
+    1,
+    __device.id,
+    'claimed',
+    String(__device.generation),
+    a7mc_b64url(__manifest),
+    'p256-hkdf-sha256-aes256gcm-v1',
+    a7mc_b64url(__wrap.ephemeral_public),
+    a7mc_b64url(__wrap.salt),
+    a7mc_b64url(__wrap.iv),
+    a7mc_b64url(__wrap.ciphertext),
+    a7mc_b64url(__wrap.tag),
+    a7mc_b64url(__lease.lease),
+    __keys.signing_kid,
+    a7mc_b64url(__lease.signature),
+    String(__now),
+    __refresh_s,
+  ] as const
+  const __wire = a7mc_seal_response({
+    op          : 'start',
+    path        : __path,
+    session_id,
+    sequence    : __sequence,
+    request_hash: __request.request_hash,
+    body        : __response_body,
+    ikm         : __pre_secret,
+    outer_key   : __outer_key,
+    keys        : __keys,
+    timestamp   : __now,
+  })
+
+  let __transition: Awaited<ReturnType<typeof a7mc_dal.a7mc_activate_session>>
+  try {
+    __transition = await a7mc_dal.a7mc_activate_session({
+      session_id            : session_id,
+      device_id             : __device.id,
+      license               : __license_raw.toString('utf8'),
+      generation            : String(__device.generation),
+      sign_spki             : __body.sign_spki,
+      wrap_spki             : __body.wrap_spki,
+      sign_thumbprint       : __device.sign_thumbprint,
+      wrap_thumbprint       : __device.wrap_thumbprint,
+      sealed_session_secret : __sealed_session.ciphertext,
+      sealed_session_iv     : __sealed_session.iv,
+      sealed_session_tag    : __sealed_session.tag,
+      lease_hash            : __lease.hash,
+      lease_expires_at      : date_at(__expires),
+      request_hash          : __request.request_hash,
+      response_bytes        : __wire,
+      response_status       : 200,
+      receipt_expires_at    : date_at(__expires),
+    })
+  } catch {
+    __transition = null
+  }
+  if (!__transition || __transition.decision !== 'allow') {
+    const __response = sealed_error({
+      code      : status_code(__transition?.decision ?? ''),
+      request   : __request,
+      path      : __path,
+      session_id,
+      ikm       : __pre_secret,
+      outer_key : __outer_key,
+      keys      : __keys,
+    })
+    __pre_secret.fill(0)
+    __license_raw.fill(0)
+    __session_secret.fill(0)
+    __release_dek.fill(0)
+    return __response
+  }
+
+  __pre_secret.fill(0)
+  __license_raw.fill(0)
+  __session_secret.fill(0)
+  __release_dek.fill(0)
+  await a7mc_store_receipt(__request.request_hash, __wire)
+  return a7mc_wire_response(__wire, 200)
+
+}
+
+/**
+ * @description POST-only A7MC refresh branch on the existing v9 heartbeat path.
+ * @param {NextRequest} req external desktop request
+ * @returns {Promise<NextResponse>} signed short lease refresh
+ */
+export async function handle_a7mc_refresh(req: NextRequest): Promise<NextResponse> {
+
+  const __path       = '/api/v9/heartbeat'
+  const __session_id = req.headers.get('x-a7mc-session')
+  if (!__session_id || __session_id.includes(',') || !__uuid_pattern.test(__session_id)) return empty(404)
+  const __row = await a7mc_dal.a7mc_session_by_id(__session_id).catch(() => null)
+  if (!__row) return empty(401)
+
+  let __keys          : a7mc_keys
+  let __session_secret: Buffer
+  try {
+    __keys           = await a7mc_get_keys()
+    __session_secret = open_secret(__keys, __row, 'session')
+  } catch {
+    return empty(401)
+  }
+  const __outer_key = a7mc_b64url(__session_secret)
+  let __request: a7mc_http_request
+  try {
+    __request = await a7mc_open_request(req, __outer_key, __session_secret, 'refresh', __path, __session_id)
+  } catch {
+    __session_secret.fill(0)
+    return empty(401)
+  }
+
+  if (!__request.session_matches) {
+    const __response = sealed_error({ code: 'AUTH_DENIED', request: __request, path: __path, session_id: __session_id, ikm: __session_secret, outer_key: __outer_key, keys: __keys })
+    __session_secret.fill(0)
+    return __response
+  }
+
+  const __existing = response_from_receipt(__row, 'refresh')
+  const __same_receipt = __row.receipt_request_hash
+    ? equal(decode_bytea(__row.receipt_request_hash), __request.request_hash)
+    : false
+  if (__same_receipt && __existing && __row.last_sequence === Number(__request.frame[5])
+      && __row.state === 'active' && Date.parse(__row.lease_expires_at) > Date.now()) {
+    await a7mc_store_receipt(__request.request_hash, decode_bytea(__row.receipt_response_bytes!))
+    __session_secret.fill(0)
+    return __existing
+  }
+  if (__row.state !== 'active' || Date.parse(__row.lease_expires_at) <= Date.now()) {
+    const __response = sealed_error({ code: 'SESSION_EXPIRED', request: __request, path: __path, session_id: __session_id, ikm: __session_secret, outer_key: __outer_key, keys: __keys })
+    __session_secret.fill(0)
+    return __response
+  }
+
+  let __body: ReturnType<typeof a7mc_parse_refresh_body>
+  try {
+    __body = a7mc_parse_refresh_body(__request.frame[8])
+  } catch {
+    const __response = sealed_error({ code: 'BAD_REQUEST', request: __request, path: __path, session_id: __session_id, ikm: __session_secret, outer_key: __outer_key, keys: __keys })
+    __session_secret.fill(0)
+    return __response
+  }
+  const __sequence = BigInt(__request.frame[5])
+  if (__sequence !== BigInt(__row.last_sequence) + 1n
+      || __body[1] !== __row.device_id
+      || BigInt(__body[2]) !== BigInt(__row.generation)
+      || __body[4] !== __row.client_version
+      || __body[5] !== __row.build_id
+      || !__row.last_lease_hash
+      || !equal(Buffer.from(__body[3], 'base64url'), decode_bytea(__row.last_lease_hash))) {
+    const __response = sealed_error({ code: 'SEQUENCE_CONFLICT', request: __request, path: __path, session_id: __session_id, ikm: __session_secret, outer_key: __outer_key, keys: __keys })
+    __session_secret.fill(0)
+    return __response
+  }
+  if (!__row.user_id || !__row.device_id) {
+    const __response = sealed_error({ code: 'AUTH_DENIED', request: __request, path: __path, session_id: __session_id, ikm: __session_secret, outer_key: __outer_key, keys: __keys })
+    __session_secret.fill(0)
+    return __response
+  }
+
+  const __devices = await a7mc_dal.a7mc_devices_live(__row.user_id, __row.script_id).catch(() => [])
+  const __device  = __devices.length === 1 && __devices[0].id === __row.device_id ? __devices[0] : null
+  const __proof   = Buffer.from(__request.frame[12], 'base64url')
+  if (!__device || !a7mc_device_verify(decode_bytea(__device.sign_spki), __request.transcript, __proof)) {
+    const __response = sealed_error({ code: __device ? 'AUTH_DENIED' : 'DEVICE_REVOKED', request: __request, path: __path, session_id: __session_id, ikm: __session_secret, outer_key: __outer_key, keys: __keys })
+    __session_secret.fill(0)
+    return __response
+  }
+
+  const __limit = await operation_limit(req, 'refresh', {
+    session_id: __session_id,
+    device_id : __row.device_id,
+  })
+  if (!__limit.ok) {
+    const __response = sealed_error({ code: __limit.code, retry_after_ms: __limit.retry_after_ms, request: __request, path: __path, session_id: __session_id, ikm: __session_secret, outer_key: __outer_key, keys: __keys })
+    __session_secret.fill(0)
+    return __response
+  }
+  const __replay = await replay_response('refresh', __request.frame[4], __request.request_hash)
+  if (__replay.state === 'response') {
+    __session_secret.fill(0)
+    return __replay.response
+  }
+  if (__replay.state !== 'new') {
+    const __code = __replay.state === 'replay' ? 'REPLAYED_REQUEST' : 'AUTH_UNAVAILABLE'
+    const __response = sealed_error({ code: __code, request: __request, path: __path, session_id: __session_id, ikm: __session_secret, outer_key: __outer_key, keys: __keys })
+    __session_secret.fill(0)
+    return __response
+  }
+
+  const __release = await a7mc_dal.a7mc_release_active(__row.script_id, __row.build_id, decode_bytea(__row.cipher_hash)).catch(() => null)
+  if (!__release) {
+    const __response = sealed_error({ code: 'RELEASE_REVOKED', request: __request, path: __path, session_id: __session_id, ikm: __session_secret, outer_key: __outer_key, keys: __keys })
+    __session_secret.fill(0)
+    return __response
+  }
+  if (!a7mc_version_allowed(__row.client_version, __release.min_client_version)) {
+    const __response = sealed_error({ code: 'CLIENT_OUTDATED', request: __request, path: __path, session_id: __session_id, ikm: __session_secret, outer_key: __outer_key, keys: __keys })
+    __session_secret.fill(0)
+    return __response
+  }
+
+  const __now     = BigInt(Math.floor(Date.now() / 1000))
+  const __expires = __now + BigInt(__lease_s)
+  const __lease   = signed_lease({
+    row       : __row,
+    release   : __release,
+    device_id : __row.device_id,
+    generation: BigInt(__row.generation),
+    sequence  : __sequence,
+    issued_at : __now,
+    expires_at: __expires,
+    keys      : __keys,
+  })
+  const __response_body = [
+    1,
+    'ok',
+    String(__row.generation),
+    a7mc_b64url(__lease.lease),
+    __keys.signing_kid,
+    a7mc_b64url(__lease.signature),
+    String(__now),
+    __refresh_s,
+  ] as const
+  const __wire = a7mc_seal_response({
+    op          : 'refresh',
+    path        : __path,
+    session_id  : __session_id,
+    sequence    : __sequence,
+    request_hash: __request.request_hash,
+    body        : __response_body,
+    ikm         : __session_secret,
+    outer_key   : __outer_key,
+    keys        : __keys,
+    timestamp   : __now,
+  })
+  const __transition = await a7mc_dal.a7mc_refresh_session({
+    session_id       : __session_id,
+    device_id        : __row.device_id,
+    generation       : String(__row.generation),
+    sequence         : String(__sequence),
+    prior_lease_hash : Buffer.from(__body[3], 'base64url'),
+    lease_hash       : __lease.hash,
+    lease_expires_at : date_at(__expires),
+    request_hash     : __request.request_hash,
+    response_bytes   : __wire,
+    response_status  : 200,
+    receipt_expires_at: date_at(__expires),
+  }).catch(() => null)
+  if (!__transition || __transition.decision !== 'allow') {
+    const __response = sealed_error({ code: status_code(__transition?.decision ?? ''), request: __request, path: __path, session_id: __session_id, ikm: __session_secret, outer_key: __outer_key, keys: __keys })
+    __session_secret.fill(0)
+    return __response
+  }
+
+  __session_secret.fill(0)
+  await a7mc_store_receipt(__request.request_hash, __wire)
+  return a7mc_wire_response(__wire, 200)
+
+}
