@@ -353,11 +353,30 @@ async function assert_release_schema_ledger(client) {
 
   const expected_names = __release_schema_ledger.map(migration => migration.name)
   const result = await client.query(`
-    select version, name, statements
-      from supabase_migrations.schema_migrations
-     where name = any($1::text[])
-        or name ~ '_(143|144|145|146)$'
-     order by version
+    select target.version, target.name, target.statements,
+           predecessor.version as prior_version,
+           predecessor.name as prior_name,
+           predecessor.statements as prior_statements,
+           ledger_tail.version as ledger_tail_version,
+           ledger_tail.name as ledger_tail_name,
+           ledger_tail.statements as ledger_tail_statements
+      from supabase_migrations.schema_migrations target
+      left join lateral (
+        select candidate.version, candidate.name, candidate.statements
+          from supabase_migrations.schema_migrations candidate
+         where candidate.version < target.version
+         order by candidate.version desc
+         limit 1
+      ) predecessor on true
+      cross join lateral (
+        select candidate.version, candidate.name, candidate.statements
+          from supabase_migrations.schema_migrations candidate
+         order by candidate.version desc
+         limit 1
+      ) ledger_tail
+     where target.name = any($1::text[])
+        or target.name ~ '_(143|144|145|146)$'
+     order by target.version
   `, [expected_names])
   verify_release_schema_ledger_rows(result.rows)
 
@@ -384,6 +403,8 @@ export function verify_release_schema_ledger_rows(rows) {
     throw new Error('migration 142 is missing from the release schema ledger')
   }
   let previous_version = 0n
+  let previous_row     = null
+  let previous_source  = null
   let missing_seen     = false
   for (const migration of __release_schema_ledger) {
     const rows = rows_by_name.get(migration.name) ?? []
@@ -400,10 +421,29 @@ export function verify_release_schema_ledger_rows(rows) {
     const version = BigInt(row.version)
     if (version <= previous_version) throw new Error(`release schema ledger version order drift for ${migration.name}`)
     previous_version = version
+    if (previous_row && previous_source) {
+      const prior_sql = Array.isArray(row.prior_statements) ? row.prior_statements.join('') : ''
+      if (row.prior_version !== previous_row.version
+          || row.prior_name !== previous_source.name
+          || sha256(prior_sql) !== previous_source.sha256) {
+        throw new Error(`release schema immediate predecessor drift for ${migration.name}`)
+      }
+    }
     const sql = Array.isArray(row.statements) ? row.statements.join('') : ''
     if (sha256(sql) !== migration.sha256
         || (migration.applied_version && row.version !== migration.applied_version)) {
       throw new Error(`divergent release schema ledger row ${migration.name}`)
+    }
+    previous_row    = row
+    previous_source = migration
+  }
+  if (missing_seen && previous_row && previous_source) {
+    const first    = rows[0] ?? {}
+    const tail_sql = Array.isArray(first.ledger_tail_statements) ? first.ledger_tail_statements.join('') : ''
+    if (first.ledger_tail_version !== previous_row.version
+        || first.ledger_tail_name !== previous_source.name
+        || sha256(tail_sql) !== previous_source.sha256) {
+      throw new Error('release schema ledger tail diverges from the canonical applied prefix')
     }
   }
 
@@ -1062,6 +1102,7 @@ export async function apply_release_schema(client, operations = {}) {
     try {
       await client.query("set local lock_timeout = '5s'")
       await client.query("set local statement_timeout = '10min'")
+      await client.query('lock table supabase_migrations.schema_migrations in share row exclusive mode')
       await verify_guard(client)
       let applied_count = 0
       let missing_seen  = false
@@ -1093,6 +1134,7 @@ export async function apply_release_schema(client, operations = {}) {
         applied_count++
         log(`[ - MIGRATE - ] applied ${migration.file}`)
       }
+      await verify_guard(client)
       await client.query('commit')
     } catch (error) {
       await client.query('rollback')

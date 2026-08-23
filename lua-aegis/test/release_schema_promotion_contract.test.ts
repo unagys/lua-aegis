@@ -172,6 +172,29 @@ function require_source(file: string): string {
 
 }
 
+function ledger_fixture_rows(count = __release_schema_ledger.length) {
+
+  const versions = __release_schema_ledger.map((migration, index) => (
+    migration.applied_version ?? `2026082304000${index * 2}`
+  ))
+  const rows = __release_schema_ledger.slice(0, count).map((migration, index) => ({
+    version         : versions[index],
+    name            : migration.name,
+    statements      : [require_source(migration.file)],
+    prior_version   : index === 0 ? null : versions[index - 1],
+    prior_name      : index === 0 ? null : __release_schema_ledger[index - 1].name,
+    prior_statements: index === 0 ? null : [require_source(__release_schema_ledger[index - 1].file)],
+  }))
+  const tail = rows.at(-1)
+  return rows.map(row => ({
+    ...row,
+    ledger_tail_version   : tail?.version ?? null,
+    ledger_tail_name      : tail?.name ?? null,
+    ledger_tail_statements: tail?.statements ?? null,
+  }))
+
+}
+
 test('release schema state rejects missing or one-sided ledger history', () => {
 
   assert.deepEqual(release_schema_state({ state: 'missing', row: null }, 'missing'), {
@@ -186,12 +209,7 @@ test('release schema state rejects missing or one-sided ledger history', () => {
 
 test('release schema ledger rejects unknown, duplicate, and source-divergent rows', () => {
 
-  const migration = __release_schema_ledger[0]
-  const row       = {
-    version   : migration.applied_version,
-    name      : migration.name,
-    statements: [require_source(migration.file)],
-  }
+  const row = ledger_fixture_rows(1)[0]
   assert.doesNotThrow(() => verify_release_schema_ledger_rows([row]))
   assert.throws(
     () => verify_release_schema_ledger_rows([{ ...row, name: 'unexpected_release_143' }]),
@@ -206,15 +224,59 @@ test('release schema ledger rejects unknown, duplicate, and source-divergent row
     /divergent release schema ledger row/,
   )
 
-  const __ordered_rows = __release_schema_ledger.slice(0, 3).map((item, index) => ({
-    version   : index === 0 ? item.applied_version : `20260823040${index === 1 ? '200' : '100'}`,
-    name      : item.name,
-    statements: [require_source(item.file)],
-  }))
+  const __ordered_rows = ledger_fixture_rows(3)
+  __ordered_rows[2].version = '20260823040000'
   assert.throws(
     () => verify_release_schema_ledger_rows(__ordered_rows),
     /version order drift/,
   )
+  const __malformed = ledger_fixture_rows(2)
+  __malformed[1].version = 'not-a-version'
+  assert.throws(
+    () => verify_release_schema_ledger_rows(__malformed),
+    /invalid release schema ledger version/,
+  )
+
+})
+
+test('release schema ledger rejects hidden intervening rows and permits later migrations', () => {
+
+  const __runner = readFileSync(
+    resolve(__root, 'scripts/db_migrate_release_schema_20260813.mjs'),
+    'utf8',
+  )
+  assert.match(__runner, /left join lateral[\s\S]*candidate\.version < target\.version[\s\S]*order by candidate\.version desc[\s\S]*limit 1/)
+  assert.match(__runner, /cross join lateral[\s\S]*ledger_tail/)
+  const __canonical = ledger_fixture_rows()
+  assert.doesNotThrow(() => verify_release_schema_ledger_rows(__canonical))
+
+  const __intervening = structuredClone(__canonical)
+  __intervening[2].prior_version    = '20260823040003'
+  __intervening[2].prior_name       = 'unrelated_intervening_migration'
+  __intervening[2].prior_statements = ['select 1;']
+  assert.throws(
+    () => verify_release_schema_ledger_rows(__intervening),
+    /immediate predecessor drift/,
+  )
+
+  const __partial = ledger_fixture_rows(2).map(row => ({
+    ...row,
+    ledger_tail_version   : '20260823040003',
+    ledger_tail_name      : 'unrelated_intervening_migration',
+    ledger_tail_statements: ['select 1;'],
+  }))
+  assert.throws(
+    () => verify_release_schema_ledger_rows(__partial),
+    /ledger tail diverges from the canonical applied prefix/,
+  )
+
+  const __later = __canonical.map(row => ({
+    ...row,
+    ledger_tail_version   : '20260823049999',
+    ledger_tail_name      : 'later_unrelated_migration_148',
+    ledger_tail_statements: ['select 1;'],
+  }))
+  assert.doesNotThrow(() => verify_release_schema_ledger_rows(__later))
 
 })
 
@@ -240,8 +302,10 @@ test('release schema promotes a clean 142 baseline through 146 in one transactio
   const fixture = migration_fixture({ 142: 'applied' })
   await apply_release_schema(fixture.client, fixture.operations)
   assert.ok(fixture.events.indexOf('begin') < fixture.events.indexOf('sql:143'))
+  assert.ok(fixture.events.indexOf('lock table supabase_migrations.schema_migrations in share row exclusive mode') < fixture.events.indexOf('sql:143'))
   assert.ok(fixture.events.indexOf('sql:143') < fixture.events.findIndex(event => event.startsWith('record:143:')))
   assert.ok(fixture.events.findIndex(event => event.startsWith('record:146:')) < fixture.events.indexOf('commit'))
+  assert.equal(fixture.events.filter(event => event === 'verify-guard').length, 2)
   assert.ok(fixture.events.indexOf('commit') < fixture.events.indexOf('final-check'))
   assert.equal(fixture.events.includes('rollback'), false)
 
@@ -274,6 +338,30 @@ test('release schema rolls back SQL and ledger state on a migration failure', as
   assert.equal(fixture.events.includes('commit'), false)
   assert.equal(fixture.events.includes('rollback'), true)
   assert.equal(fixture.events.at(-1)?.startsWith('select pg_advisory_unlock'), true)
+  assert.deepEqual(
+    __release_schema_ledger.map(migration => fixture.state.get(migration.version) ?? 'missing'),
+    ['applied', 'missing', 'missing', 'missing', 'missing'],
+  )
+
+})
+
+test('release schema rolls back when the final locked ledger readback drifts', async () => {
+
+  const fixture = migration_fixture({ 142: 'applied' })
+  let guards = 0
+  fixture.operations.verify_guard = async () => {
+
+    guards++
+    fixture.events.push('verify-guard')
+    if (guards === 2) throw new Error('fixture final ledger drift')
+
+  }
+  await assert.rejects(
+    apply_release_schema(fixture.client, fixture.operations),
+    /fixture final ledger drift/,
+  )
+  assert.equal(fixture.events.includes('commit'), false)
+  assert.equal(fixture.events.includes('rollback'), true)
   assert.deepEqual(
     __release_schema_ledger.map(migration => fixture.state.get(migration.version) ?? 'missing'),
     ['applied', 'missing', 'missing', 'missing', 'missing'],

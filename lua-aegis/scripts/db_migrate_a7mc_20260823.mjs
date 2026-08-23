@@ -105,14 +105,39 @@ export function verify_a7mc_schema_backup(
  */
 export function verify_a7mc_schema_ledger_rows(rows) {
 
-  for (const row of rows) {
+  if (rows.length === 0) throw new Error('missing A7MC schema ledger evidence')
+  const targets = rows.filter(row => row.name !== null)
+  for (const row of targets) {
     if (row.name !== __migration.name) throw new Error(`unknown A7MC schema ledger row ${row.name}`)
   }
-  if (rows.length > 1) throw new Error(`duplicate A7MC schema ledger row ${__migration.name}`)
-  if (rows.length === 0) return 'missing'
-  const row = rows[0]
+  if (targets.length > 1) throw new Error(`duplicate A7MC schema ledger row ${__migration.name}`)
+  if (targets.length === 0) {
+    if (rows.length !== 1) throw new Error('invalid missing A7MC schema ledger evidence')
+    const row          = rows[0]
+    const tail_version = String(row.ledger_tail_version ?? '')
+    const tail_sql     = Array.isArray(row.ledger_tail_statements)
+      ? row.ledger_tail_statements.join('')
+      : ''
+    if (row.version !== null
+        || row.statements !== null
+        || row.idempotency_key !== null
+        || row.prior_version !== null
+        || row.prior_name !== null
+        || row.prior_statements !== null) {
+      throw new Error('invalid missing A7MC schema ledger evidence')
+    }
+    if (!__predecessor
+        || !/^[0-9]{14}$/.test(tail_version)
+        || row.ledger_tail_name !== __predecessor.name
+        || sha256(tail_sql) !== __predecessor.sha256) {
+      throw new Error('A7MC schema ledger canonical predecessor is missing')
+    }
+    return 'missing'
+  }
+  if (targets.length !== rows.length) throw new Error('invalid applied A7MC schema ledger evidence')
+  const row                   = targets[0]
   const version               = String(row.version ?? '')
-  const prior_version = String(row.prior_version ?? '')
+  const prior_version         = String(row.prior_version ?? '')
   if (!/^[0-9]{14}$/.test(version)
       || !/^[0-9]{14}$/.test(prior_version)) {
     throw new Error('invalid A7MC schema ledger version')
@@ -155,8 +180,17 @@ async function ledger_rows(client) {
     select target.version, target.name, target.statements, target.idempotency_key,
            predecessor.version as prior_version,
            predecessor.name as prior_name,
-           predecessor.statements as prior_statements
-      from supabase_migrations.schema_migrations target
+           predecessor.statements as prior_statements,
+           ledger_tail.version as ledger_tail_version,
+           ledger_tail.name as ledger_tail_name,
+           ledger_tail.statements as ledger_tail_statements
+      from (select 1) anchor
+      left join lateral (
+        select candidate.version, candidate.name, candidate.statements, candidate.idempotency_key
+          from supabase_migrations.schema_migrations candidate
+         where candidate.name = $1 or candidate.name ~ '_147$'
+         order by candidate.version
+      ) target on true
       left join lateral (
         select candidate.version, candidate.name, candidate.statements
           from supabase_migrations.schema_migrations candidate
@@ -164,7 +198,12 @@ async function ledger_rows(client) {
          order by candidate.version desc
          limit 1
       ) predecessor on true
-     where target.name = $1 or target.name ~ '_147$'
+      left join lateral (
+        select candidate.version, candidate.name, candidate.statements
+          from supabase_migrations.schema_migrations candidate
+         order by candidate.version desc
+         limit 1
+      ) ledger_tail on true
      order by target.version
   `, [__migration.name])
   return result.rows
@@ -370,7 +409,7 @@ export function verify_a7mc_sequence_grants(rows, access) {
       || unexpected.length > 0
       || service.join(',') !== 'SELECT,USAGE'
       || owner.join(',') !== 'SELECT,UPDATE,USAGE'
-      || rows.some(row => row.grantee === 'service_role' && row.is_grantable === true)
+      || rows.some(row => row.is_grantable === true)
       || access?.service_usage !== true
       || access?.service_select !== true
       || access?.service_update !== false
@@ -453,6 +492,7 @@ export async function apply_a7mc_schema(client, operations = {}) {
     try {
       await client.query("set local lock_timeout = '5s'")
       await client.query("set local statement_timeout = '10min'")
+      await client.query('lock table supabase_migrations.schema_migrations in share row exclusive mode')
       await verify_base(client)
       const state = await get_state(client)
       if (state.state === 'drift') throw new Error('migration 147 is partially applied or drifted')

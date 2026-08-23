@@ -116,7 +116,54 @@ test('migration 147 source and ledger identity are pinned', () => {
 
   assert.doesNotThrow(() => verify_a7mc_schema_source())
   assert.throws(() => verify_a7mc_schema_source('-- drift'), /pinned SHA-256/)
-  assert.equal(verify_a7mc_schema_ledger_rows([]), 'missing')
+  const __prior_sql = readFileSync(
+    new URL('../core/database/migrations/146_session_terminal_receipts_purge_cron.sql', import.meta.url),
+    'utf8',
+  )
+  const __missing = {
+    version                : null,
+    name                   : null,
+    statements             : null,
+    idempotency_key        : null,
+    prior_version          : null,
+    prior_name             : null,
+    prior_statements       : null,
+    ledger_tail_version    : '20260823043004',
+    ledger_tail_name       : 'session_terminal_receipts_purge_cron_146',
+    ledger_tail_statements : [__prior_sql],
+  }
+  assert.equal(verify_a7mc_schema_ledger_rows([__missing]), 'missing')
+  assert.throws(
+    () => verify_a7mc_schema_ledger_rows([]),
+    /missing A7MC schema ledger evidence/,
+  )
+  assert.throws(
+    () => verify_a7mc_schema_ledger_rows([__missing, __missing]),
+    /invalid missing A7MC schema ledger evidence/,
+  )
+  for (const [__field, __value] of [
+    ['version', '20260823043005'],
+    ['statements', ['-- target']],
+    ['idempotency_key', 'target'],
+    ['prior_version', '20260823043004'],
+    ['prior_name', 'session_terminal_receipts_purge_cron_146'],
+    ['prior_statements', [__prior_sql]],
+  ] as const) {
+    assert.throws(
+      () => verify_a7mc_schema_ledger_rows([{ ...__missing, [__field]: __value }]),
+      /invalid missing A7MC schema ledger evidence/,
+    )
+  }
+  for (const __drift of [
+    { ledger_tail_name: 'unrelated_schema_148' },
+    { ledger_tail_statements: ['-- drift'] },
+    { ledger_tail_version: 'not-a-version' },
+  ]) {
+    assert.throws(
+      () => verify_a7mc_schema_ledger_rows([{ ...__missing, ...__drift }]),
+      /canonical predecessor is missing/,
+    )
+  }
   assert.throws(
     () => verify_a7mc_schema_ledger_rows([{ name: 'unknown_schema_147', statements: [] }]),
     /unknown A7MC schema ledger row/,
@@ -130,10 +177,6 @@ test('migration 147 source and ledger identity are pinned', () => {
   )
   const __sql = readFileSync(
     new URL('../core/database/migrations/147_a7mc_external_auth.sql', import.meta.url),
-    'utf8',
-  )
-  const __prior_sql = readFileSync(
-    new URL('../core/database/migrations/146_session_terminal_receipts_purge_cron.sql', import.meta.url),
     'utf8',
   )
   const __row = {
@@ -172,6 +215,7 @@ test('migration 147 source and ledger identity are pinned', () => {
     'utf8',
   )
   assert.match(__runner, /left join lateral/)
+  assert.match(__runner, /ledger_tail\.version as ledger_tail_version/)
   assert.match(__runner, /candidate\.version < target\.version/)
   assert.match(__runner, /order by candidate\.version desc\s+limit 1/)
   assert.doesNotMatch(__runner, /max\(previous\.version\)/)
@@ -212,25 +256,46 @@ test('migration 147 audit sequence ACL is exact and service-role only', () => {
     /sequence grant drift/,
   )
   assert.throws(
-    () => verify_a7mc_sequence_grants(
-      [...__valid, {
-        grantee       : 'authenticated',
-        privilege_type: 'SELECT',
-        is_grantable  : false,
-        is_owner      : false,
-      }],
-      __access,
-    ),
+    () => verify_a7mc_sequence_grants(__valid.map(row => (
+      row.is_owner && row.privilege_type === 'USAGE'
+        ? { ...row, is_grantable: true }
+        : row
+    )), __access),
     /sequence grant drift/,
   )
-  assert.throws(
-    () => verify_a7mc_sequence_grants(__valid, { ...__access, authenticated_select: true }),
-    /sequence grant drift/,
-  )
-  assert.throws(
-    () => verify_a7mc_sequence_grants(__valid, { ...__access, service_select: false }),
-    /sequence grant drift/,
-  )
+  for (const __grantee of ['PUBLIC', 'anon', 'authenticated']) {
+    for (const __privilege of ['USAGE', 'SELECT', 'UPDATE']) {
+      assert.throws(
+        () => verify_a7mc_sequence_grants([...__valid, {
+          grantee       : __grantee,
+          privilege_type: __privilege,
+          is_grantable  : false,
+          is_owner      : false,
+        }], __access),
+        /sequence grant drift/,
+      )
+    }
+  }
+  for (const __field of [
+    'anon_usage',
+    'anon_select',
+    'anon_update',
+    'authenticated_usage',
+    'authenticated_select',
+    'authenticated_update',
+    'service_update',
+  ]) {
+    assert.throws(
+      () => verify_a7mc_sequence_grants(__valid, { ...__access, [__field]: true }),
+      /sequence grant drift/,
+    )
+  }
+  for (const __field of ['service_usage', 'service_select']) {
+    assert.throws(
+      () => verify_a7mc_sequence_grants(__valid, { ...__access, [__field]: false }),
+      /sequence grant drift/,
+    )
+  }
   assert.throws(
     () => verify_a7mc_sequence_grants([...__valid, {
       grantee       : 'unexpected_runtime_role',
@@ -299,6 +364,7 @@ test('migration 147 records the ledger only after SQL and catalog verification',
 
   const __fixture = migration_fixture('missing')
   await apply_a7mc_schema(__fixture.client, __fixture.operations)
+  assert.ok(__fixture.events.indexOf('lock table supabase_migrations.schema_migrations in share row exclusive mode') < __fixture.events.indexOf('verify-base'))
   assert.ok(__fixture.events.indexOf('verify-base') < __fixture.events.indexOf('apply-sql'))
   assert.ok(__fixture.events.indexOf('apply-sql') < __fixture.events.indexOf('verify:false'))
   assert.ok(__fixture.events.indexOf('verify:false') < __fixture.events.indexOf('record-ledger'))
@@ -332,5 +398,36 @@ test('migration 147 rolls back before ledger publication on base or SQL failure'
     assert.equal(__fixture.events.includes('record-ledger'), false)
     assert.equal(__fixture.state(), 'missing')
   }
+
+})
+
+test('migration 147 rejects an unrelated live ledger tail before running SQL', async () => {
+
+  const __fixture = migration_fixture('missing')
+  __fixture.operations.get_state = async () => {
+
+    verify_a7mc_schema_ledger_rows([{
+      version                : null,
+      name                   : null,
+      statements             : null,
+      idempotency_key        : null,
+      prior_version          : null,
+      prior_name             : null,
+      prior_statements       : null,
+      ledger_tail_version    : '20260823043005',
+      ledger_tail_name       : 'unrelated_schema_148',
+      ledger_tail_statements : ['-- unrelated'],
+    }])
+    return { state: 'missing', row: null }
+
+  }
+  await assert.rejects(
+    apply_a7mc_schema(__fixture.client, __fixture.operations),
+    /canonical predecessor is missing/,
+  )
+  assert.equal(__fixture.events.includes('apply-sql'), false)
+  assert.equal(__fixture.events.includes('record-ledger'), false)
+  assert.equal(__fixture.events.includes('commit'), false)
+  assert.equal(__fixture.events.includes('rollback'), true)
 
 })
