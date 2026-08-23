@@ -1,5 +1,6 @@
 import assert                         from 'node:assert/strict'
 import test                           from 'node:test'
+import { spawnSync }                  from 'node:child_process'
 import { createHash }                 from 'node:crypto'
 import { readFileSync }               from 'node:fs'
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -735,6 +736,96 @@ test('schema promotion requires one exact approved push SHA and keeps ordinary C
     workflow.match(/ops: jalankan promosi schema a7mc 143-147 \[a7mc-schema-promotion\]/g)?.length,
     3,
   )
+
+})
+
+test('schema promotion accepts only supported Supabase server key forms', async () => {
+
+  const workflow        = await source('.github/workflows/a7mc_backend_ci.yml')
+  const validator_start = workflow.indexOf('          decode_base64url() {')
+  const validator_end   = workflow.indexOf('\n\n          public_url=', validator_start)
+  assert.ok(validator_start >= 0)
+  assert.ok(validator_end > validator_start)
+  const validator = workflow
+    .slice(validator_start, validator_end)
+    .replace(/^          /gm, '')
+  const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
+  const jwt = (role: string, alg = 'HS256') => [
+    encode({ alg, typ: 'JWT' }),
+    encode({ role, iss: 'supabase' }),
+    's'.repeat(43),
+  ].join('.')
+  const validate = (value: string) => spawnSync(
+    '/bin/bash',
+    ['-c', `${validator}\nvalidate_service_role "$SERVICE_ROLE_VALUE"`],
+    {
+      encoding: 'utf8',
+      env     : { ...process.env, SERVICE_ROLE_VALUE: value },
+    },
+  )
+
+  for (const value of [
+    jwt('service_role'),
+    `sb_secret_${'a'.repeat(24)}`,
+    `sb_secret_${'A0_-'.repeat(32)}`,
+  ]) {
+    assert.equal(validate(value).status, 0)
+  }
+  for (const value of [
+    '',
+    jwt('anon'),
+    jwt('service_role', 'none'),
+    `sb_publishable_${'a'.repeat(32)}`,
+    `sb_secret_${'a'.repeat(23)}`,
+    `sb_secret_${'a'.repeat(129)}`,
+    `sb_secret_${'a'.repeat(24)}!`,
+    ` sb_secret_${'a'.repeat(32)}`,
+    `sb_secret_${'a'.repeat(32)} `,
+    `sb_secret_${'a'.repeat(16)}\t${'a'.repeat(16)}`,
+    `sb_secret_${'a'.repeat(16)}\n${'a'.repeat(16)}`,
+  ]) {
+    const result = validate(value)
+    assert.notEqual(result.status, 0)
+    if (value) assert.equal(`${result.stdout}${result.stderr}`.includes(value), false)
+  }
+
+})
+
+test('schema promotion rejects missing, empty, and duplicate runtime keys', async () => {
+
+  const workflow   = await source('.github/workflows/a7mc_backend_ci.yml')
+  const read_start = workflow.indexOf('          read_env_value() {')
+  const read_end   = workflow.indexOf('\n\n          decode_base64url()', read_start)
+  assert.ok(read_start >= 0)
+  assert.ok(read_end > read_start)
+  const reader = workflow
+    .slice(read_start, read_end)
+    .replace(/^          /gm, '')
+  const read_value = async (contents: string) => {
+
+    const directory = await mkdtemp(resolve(tmpdir(), 'a7mc-env-validator-'))
+    const path      = resolve(directory, '.env')
+    await writeFile(path, contents, { mode: 0o600 })
+    const result = spawnSync(
+      '/bin/bash',
+      ['-c', `${reader}\nenv_source="$ENV_SOURCE"\nread_env_value SUPABASE_SERVICE_ROLE_KEY >/dev/null`],
+      {
+        encoding: 'utf8',
+        env     : { ...process.env, ENV_SOURCE: path },
+      },
+    )
+    await rm(directory, { force: true, recursive: true })
+    return result
+
+  }
+
+  assert.notEqual((await read_value('NEXT_PUBLIC_SUPABASE_URL=https://example.invalid\n')).status, 0)
+  assert.notEqual((await read_value('SUPABASE_SERVICE_ROLE_KEY=\n')).status, 0)
+  assert.notEqual((await read_value([
+    `SUPABASE_SERVICE_ROLE_KEY=sb_secret_${'a'.repeat(32)}`,
+    `SUPABASE_SERVICE_ROLE_KEY=sb_secret_${'b'.repeat(32)}`,
+    '',
+  ].join('\n'))).status, 0)
 
 })
 

@@ -235,10 +235,46 @@ jobs:
             printf '%s' "$value"
           }
 
+          decode_base64url() {
+            local value="$1"
+            local remainder
+            remainder=$((${#value} % 4))
+            case "$remainder" in
+              0) ;;
+              2) value="${value}==" ;;
+              3) value="${value}=" ;;
+              *) return 1 ;;
+            esac
+            printf '%s' "$value" | tr -- '_-' '/+' | base64 --decode 2>/dev/null
+          }
+
+          validate_service_role() {
+            local value="$1"
+            local header_segment
+            local payload_segment
+            local signature_segment
+            local header
+            local payload
+            [ -n "$value" ] || return 1
+            [[ "$value" != *[[:space:]]* ]] || return 1
+            if printf '%s' "$value" | grep -Eq '^sb_secret_[A-Za-z0-9_-]{24,128}$'; then
+              return 0
+            fi
+            printf '%s' "$value" | grep -Eq '^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$' || return 1
+            IFS='.' read -r header_segment payload_segment signature_segment <<< "$value"
+            [ ${#header_segment} -ge 20 ] && [ ${#header_segment} -le 512 ] || return 1
+            [ ${#payload_segment} -ge 20 ] && [ ${#payload_segment} -le 2048 ] || return 1
+            [ ${#signature_segment} -ge 20 ] && [ ${#signature_segment} -le 1024 ] || return 1
+            header="$(decode_base64url "$header_segment")" || return 1
+            payload="$(decode_base64url "$payload_segment")" || return 1
+            printf '%s' "$header" | jq -e 'type == "object" and .alg == "HS256" and .typ == "JWT"' >/dev/null || return 1
+            printf '%s' "$payload" | jq -e 'type == "object" and .role == "service_role"' >/dev/null || return 1
+          }
+
           public_url="$(read_env_value NEXT_PUBLIC_SUPABASE_URL)"
           service_role="$(read_env_value SUPABASE_SERVICE_ROLE_KEY)"
           [ "$public_url" = "https://${PROJECT_REF}.supabase.co" ] || { echo 'Supabase public URL does not match the protected project reference'; exit 1; }
-          printf '%s' "$service_role" | grep -Eq '^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$' || { echo 'Supabase service role value is malformed'; exit 1; }
+          validate_service_role "$service_role" || { echo 'Supabase service role value is malformed'; exit 1; }
 
           for value in "$public_url" "$service_role" "$PRODUCTION_DB_URL" "$PROJECT_REF"; do
             echo "::add-mask::${value}"
