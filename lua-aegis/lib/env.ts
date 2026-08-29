@@ -337,11 +337,10 @@ export const env = {
   // -                 host is live so ad/privacy blockers can't nuke the JS/CSS/fonts by the `ads.`    - \\
   // -                 hostname. assetPrefix + NEXT_PUBLIC are BUILD-TIME → REBUILD after changing.     - \\
   static_url       : optional_env('NEXT_PUBLIC_STATIC_URL', ''),
-  // -   assets_url  — public CDN host for image + font assets and next/image optimizer               - \\
-  // -                 (/_cdn/assets?url=...). default is https://assets.luaegis.net so /assets images  - \\
-  // -                 and the SF Pro @font-face cuts never fall back to luaegis.net.                      - \\
+  // -   assets_url  — public host for image + font assets and next/image optimizer. defaults to the - \\
+  // -                 main app origin while the separate asset host is unavailable.                   - \\
   // -                 images.path + NEXT_PUBLIC are BUILD-TIME → REBUILD after changing.                 - \\
-  assets_url       : optional_env('NEXT_PUBLIC_ASSETS_URL', 'https://assets.luaegis.net'),
+  assets_url       : optional_env('NEXT_PUBLIC_ASSETS_URL', 'https://luaegis.net'),
   // - CORS allowlist for api subdomain. comma-separated origins (e.g. https://luaegis.net,https://www.luaegis.net). - \\
   // - falls back to [app_url] when unset.                                                                  - \\
   cors_allowed_origins: parse_origins('CORS_ALLOWED_ORIGINS', require_url_in_prod('NEXT_PUBLIC_APP_URL', 'http://192.168.1.5:3000')),

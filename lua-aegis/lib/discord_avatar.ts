@@ -8,11 +8,12 @@
 // - full URL. dereferencing the bare hash as `<img src>` yields a same-origin GET that 404s. always    - \\
 // - run the hash through this helper before persisting or rendering.                                    - \\
 // -                                                                                                    - \\
-// - every URL is routed through the app's own image-optimizer host (assets.luaegis.net/_s/image)     - \\
+// - every URL is routed through the app's own image-optimizer host (luaegis.net/_s/image)            - \\
 // - instead of pointing straight at cdn.discordapp.com, so the browser never talks to Discord's CDN   - \\
 // - directly — same CDN-alias pattern already used for static assets and fonts (next.config.ts).      - \\
 
-const __default_assets_url = 'https://assets.luaegis.net'
+const __default_assets_url = 'https://luaegis.net'
+const __broken_assets_url  = 'https://assets.luaegis.net'
 
 // - Discord CDN hosts a full raw url can point at. any of these must be re-routed through our own    - \\
 // - optimizer before it reaches an <img>, or the browser talks to Discord's CDN directly.            - \\
@@ -20,17 +21,17 @@ const __discord_cdn_hosts = ['cdn.discordapp.com', 'media.discordapp.net']
 
 /**
  * @description proxy an absolute image URL through the app's own next/image optimizer host
- *   (assets.luaegis.net/_s/image) instead of exposing the origin host (e.g. cdn.discordapp.com)
+ *   (luaegis.net/_s/image) instead of exposing the origin host (e.g. cdn.discordapp.com)
  *   to the browser. `remotePatterns` in next.config.ts already allowlists the Discord CDN hosts,
  *   so the optimizer fetches server-side and re-serves the bytes from our own CDN alias.
  * @param {string} url  absolute source image URL (e.g. a cdn.discordapp.com URL)
  * @param {number} size requested width in px — must match a size in next.config.ts's images.imageSizes
- * @returns {string} absolute assets.luaegis.net/_s/image URL
+ * @returns {string} absolute luaegis.net/_s/image URL
  */
 function __proxy_via_assets_cdn(url: string, size: number): string {
 
-  const __raw    = (process.env.NEXT_PUBLIC_ASSETS_URL ?? __default_assets_url).trim()
-  const __prefix = (__raw || __default_assets_url).replace(/\/+$/, '')
+  const __raw       = (process.env.NEXT_PUBLIC_ASSETS_URL ?? __default_assets_url).trim().replace(/\/+$/, '')
+  const __prefix    = !__raw || __raw === __broken_assets_url ? __default_assets_url : __raw
   return `${__prefix}/_s/image?url=${encodeURIComponent(url)}&w=${size}&q=75`
 
 }

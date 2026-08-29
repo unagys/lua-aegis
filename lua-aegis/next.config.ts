@@ -24,14 +24,15 @@ if (__dev_origin_host) __action_origins.push(`${__dev_origin_host}:3000`)
 // - that host is live + serving /_s/static/* with CORS. BUILD-TIME: REBUILD after changing it.          - \\
 const __static_prefix = (process.env.NEXT_PUBLIC_STATIC_URL ?? '').trim().replace(/\/+$/, '')
 
-// - images.path: serve the next/image optimizer from the public CDN host (assets.luaegis.net/_s/image)   - \\
+// - images.path: serve the next/image optimizer from the current public image origin.                    - \\
 // - so ad/privacy blockers can't kill images by matching `ads.`, AND so Cloudflare edge-caches the      - \\
 // - optimized bytes near the user. built-in optimizer stays alive (default loader) — only the emitted   - \\
 // - URL is prefixed. /_s/image is the deployed optimizer route (stealth rename of /_next/image), already - \\
 // - reachable on the CDN host. BUILD-TIME: REBUILD after changing the host.                             - \\
-const __default_assets_prefix = 'https://assets.luaegis.net'
-const __assets_raw            = (process.env.NEXT_PUBLIC_ASSETS_URL ?? __default_assets_prefix).trim()
-const __assets_prefix         = (__assets_raw || __default_assets_prefix).replace(/\/+$/, '')
+const __default_assets_prefix = 'https://luaegis.net'
+const __broken_assets_prefix  = 'https://assets.luaegis.net'
+const __assets_raw            = (process.env.NEXT_PUBLIC_ASSETS_URL ?? __default_assets_prefix).trim().replace(/\/+$/, '')
+const __assets_prefix         = !__assets_raw || __assets_raw === __broken_assets_prefix ? __default_assets_prefix : __assets_raw
 
 // - deploymentId: stamp every build with a unique id so Next appends `?dpl=<id>` to all           - \\
 // - /_next/static asset URLs. Turbopack chunk filenames are module-id based, NOT content-hashed,   - \\
@@ -176,7 +177,7 @@ const config: NextConfig = {
       }],
     }, {
       // - fonts (unlike <img>) are ALWAYS fetched in CORS mode by the browser when cross-origin, even   - \\
-      // - without a crossorigin attribute — so the goth @font-face cuts served from assets.luaegis.net  - \\
+      // - without a crossorigin attribute — so cuts served from a custom asset origin                    - \\
       // - 404-silently-fail as a CORS error without this. public brand assets, so '*' is safe (no auth). - \\
       source : '/assets/:path*',
       headers: [{ key: 'Access-Control-Allow-Origin', value: '*' }],
@@ -211,7 +212,7 @@ const config: NextConfig = {
 
   },
   images: {
-    // - emit optimizer URLs at assets.luaegis.net/_s/image?url=... . /_s/image IS the app's real optimizer - \\
+    // - emit optimizer URLs at the configured image origin. /_s/image IS the app's real optimizer          - \\
     // - route (stealth-renamed from /_next/image by the VPS deploy sed) and is ALREADY proxied on the CDN   - \\
     // - host → no extra nginx rewrite needed. the /_cdn/assets gateway needed a manual nginx block that was  - \\
     // - never deployed → 404. literal has no /_next/ so the deploy sed leaves it alone (already post-rename). - \\
@@ -232,6 +233,7 @@ const config: NextConfig = {
     remotePatterns: [
       { protocol: 'https', hostname: 'cdn.discordapp.com'    },
       { protocol: 'https', hostname: 'assets.luaegis.net'     },
+      { protocol: 'https', hostname: 'luaegis.net'            },
       // - Roblox thumbnail CDN is load-balanced across t0..t7.rbxcdn.com (and tr.rbxcdn.com); - \\
       // - wildcard covers all current + future subdomains under rbxcdn.com.                    - \\
       { protocol: 'https', hostname: '**.rbxcdn.com'         },

@@ -69,8 +69,6 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang="en" className={`${__html_class} ${GeistMono.variable}`} suppressHydrationWarning>
       <head>
-        <link rel="preconnect"    href="https://assets.luaegis.net" crossOrigin="anonymous" />
-        <link rel="dns-prefetch"  href="https://assets.luaegis.net" />
         {/* - without these the browser only learns it needs the woff2 after the stylesheet parses, which - */}
         {/* - is the gap that makes text paint in the fallback and swap a moment later. only the two body - */}
         {/* - cuts are preloaded: italic and the heavier weights are rare enough that preloading them     - */}
