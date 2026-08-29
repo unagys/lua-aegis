@@ -244,6 +244,7 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
   const __allowed_return_paths: ReadonlySet<string> = new Set([
     '/login',
     '/dashboard',
+    '/buy',                                  // - return to checkout after Discord sign-in - \\
     '/integrations/discord',                 // - regrant flow returns here after Discord consent - \\
     '/settings/profile',                     // - email-not-loaded fallback link on the profile page - \\
   ])
@@ -619,6 +620,7 @@ export async function handle_auth_by_discord(req: NextRequest): Promise<NextResp
     const pending_secret = new TextEncoder().encode(env.req_secret_strict('SIGNUP_TOKEN_SECRET', 'dev-signup-secret-change-me-in-production-0000000000000000'))
     const pending_token  = await new jose.SignJWT({
       purpose   : 'discord_signup',
+      return_path: safe_return_path,
       discord_id: discord_user.id,
       username  : discord_user.global_name ?? discord_user.username,
       handle    : discord_user.username,

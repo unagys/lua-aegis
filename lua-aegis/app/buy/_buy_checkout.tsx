@@ -9,7 +9,7 @@
 // - checkout is a single one-time 1-month purchase at the discounted monthly price.                    - \\
 import { useState, useEffect, useRef } from 'react'
 import { useRouter, useSearchParams }  from 'next/navigation'
-import { csrf_fetch }                  from '@/lib/utils'
+import { api_url, csrf_fetch }          from '@/lib/utils'
 import { useSession }                  from '@/components/layout/layout_components'
 import { plan_label, plan_rank,
          plan_value }                  from '@/lib/plan_limits'
@@ -19,7 +19,7 @@ import type { account_plan }           from '@/models'
 import { AuthShell, AuthHeading,
          AuthPill, AuthSoftLink,
          __t_sub, __t_faint }          from '@/app/(auth)/_auth_shell'
-import { Crown, CheckCircle,
+import { ArrowRight, Crown, CheckCircle,
          CloseCircle, InfoCircle }     from '@solar-icons/react'
 
 const __inset     = 'bg-black/[0.04] rdark:bg-white/[0.06]'
@@ -218,6 +218,32 @@ export function BuyCheckout() {
       set_error('Something went wrong. Please try again.')
     }
 
+  }
+
+  if (!user && !result && !search.get('paypal')) {
+    const discord_href = api_url('/api/v3/auth/by-discord?return=%2Fbuy')
+
+    return (
+      <AuthShell>
+        <AuthHeading title="Connect Discord to continue" subtitle="Connect Discord before checkout so your account and purchase stay linked." />
+
+        <p className={`text-[13px] leading-relaxed ${__t_sub}`}>
+          You’ll return here after Discord authorization, then choose a plan and continue to PayPal.
+        </p>
+
+        <a
+          href={discord_href}
+          className="mt-7 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[#5865F2] text-[13.5px] font-medium text-white hover:bg-[#4752c4]"
+        >
+          Connect Discord
+          <ArrowRight size={15} color="currentColor" weight="Linear" aria-hidden />
+        </a>
+
+        <div className="mt-4">
+          <AuthSoftLink onClick={() => router.push('/pricing')} subtle>Back to pricing</AuthSoftLink>
+        </div>
+      </AuthShell>
+    )
   }
 
   // - RESULT PANEL — icon + heading + message + actions, left-aligned. - \\

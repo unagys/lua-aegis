@@ -9,17 +9,19 @@ function source(path: string): string {
 
 }
 
-test('public checkout exposes pricing and the authenticated purchase handoff', () => {
+test('checkout redirects to pricing and buy starts with Discord', () => {
 
   const checkout = source('app/(marketing)/checkout/page.tsx')
-  const body     = source('components/marketing/__checkout_page.tsx')
+  const buy      = source('app/buy/_buy_checkout.tsx')
+  const auth     = source('controller/v3/auth/v3.auth_by_discord.controller.ts')
+  const complete = source('controller/v3/auth/v3.auth_by_discord_complete.controller.ts')
   const pricing  = source('lib/pricing.ts')
 
-  assert.match(checkout, /canonical: 'https:\/\/luaegis\.net\/checkout'/)
-  assert.match(body, /PLAN_PRICING/)
-  assert.match(body, /href="\/buy"/)
-  assert.match(body, /href="\/login\?tab=signup&next=%2Fbuy"/)
-  assert.match(body, /not affiliated with, sponsored by, or endorsed by Roblox Corporation/)
+  assert.match(checkout, /redirect\('\/pricing'\)/)
+  assert.match(buy, /Connect Discord to continue/)
+  assert.match(buy, /api\/v3\/auth\/by-discord\?return=%2Fbuy/)
+  assert.match(auth, /'\/buy'/)
+  assert.match(complete, /claims\.return_path === '\/buy'/)
   assert.match(pricing, /pro\s+: \{ usd: 5,/)
   assert.match(pricing, /pro_plus: \{ usd: 9,/)
   assert.match(pricing, /max\s+: \{ usd: 18,/)
@@ -39,12 +41,14 @@ test('public contact exposes the registered business details', () => {
 
 })
 
-test('public marketing middleware allows checkout and contact without a session', () => {
+test('public marketing middleware allows checkout, buy, and contact without a session', () => {
 
   const layout     = source('components/layout/layout_components.tsx')
   const middleware = source('middleware.ts')
   const public_start = middleware.indexOf('const __public_paths')
   const public_end   = middleware.indexOf('// - end-user invite-rewards', public_start)
+  const protected_start = middleware.indexOf('const __protected_prefixes')
+  const protected_end   = middleware.indexOf('// - M-4 fix', protected_start)
   const matcher_start = middleware.indexOf('matcher: [')
   const matcher_end   = middleware.indexOf('],', matcher_start)
   const public_paths = middleware.slice(public_start, public_end)
@@ -52,15 +56,19 @@ test('public marketing middleware allows checkout and contact without a session'
 
   assert.ok(public_start >= 0)
   assert.ok(public_end > public_start)
+  assert.ok(protected_start >= 0)
+  assert.ok(protected_end > protected_start)
   assert.ok(matcher_start >= 0)
   assert.ok(matcher_end > matcher_start)
 
-  for (const route of ['/checkout', '/contact']) {
+  for (const route of ['/checkout', '/buy', '/contact']) {
     const escaped = route.replaceAll('/', '\\/')
 
     assert.match(layout, new RegExp(`'${escaped}'`))
     assert.match(public_paths, new RegExp(`'${escaped}'`))
     assert.match(middleware_paths, new RegExp(`'${escaped}'`))
   }
+
+  assert.doesNotMatch(middleware.slice(protected_start, protected_end), /'\/buy'/)
 
 })

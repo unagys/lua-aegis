@@ -1,5 +1,5 @@
-// - /buy — the plan-purchase surface. full-bleed login-styled checkout; auth is enforced by          - \\
-// - middleware (redirects to /login when there's no session cookie).                                  - \\
+// - /buy — the plan-purchase surface. full-bleed login-styled checkout; unauthenticated visitors    - \\
+// - connect Discord first, then continue to the plan picker.                                         - \\
 import { Suspense }    from 'react'
 import { BuyCheckout } from './_buy_checkout'
 

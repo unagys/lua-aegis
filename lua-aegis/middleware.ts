@@ -145,7 +145,7 @@ function __subdomain_for(host: string): __subdomain {
 // - protected route patterns - \\
 // - /onboarding holds the forced-migration "set your password" wizard. it's protected (cookie required) - \\
 // - but reachable while secured=false because the softener gate below only blocks mutating /api/v3.     - \\
-const __protected_prefixes = ['/scripts', '/dashboard', '/keys', '/analytics', '/sync', '/onboarding', '/buy', '/collaboration', '/marketplace', '/api/v3']
+const __protected_prefixes = ['/scripts', '/dashboard', '/keys', '/analytics', '/sync', '/onboarding', '/collaboration', '/marketplace', '/api/v3']
 // - M-4 fix: /terms, /privacy-policy, /cookies added so middleware runs on them — earns the CSP +    - \\
 // - HSTS + X-Frame-Options headers (clickjacking shield) the rest of the site already has. matcher    - \\
 // - extended below in the same direction.                                                              - \\
@@ -154,7 +154,7 @@ const __protected_prefixes = ['/scripts', '/dashboard', '/keys', '/analytics', '
 // - storefront (self-serve checkout) public surfaces: the buyer-facing /store pages, the availability + - \\
 // - intent endpoints (no cookie — a buyer isn't a dashboard user), and the processor webhook (auth is    - \\
 // - the HMAC signature). /api/v3/store/manage/* is deliberately NOT here — it stays cookie + CSRF gated.   - \\
-const __public_paths       = ['/login', '/reset-password', '/verify-email', '/verified', '/terms', '/privacy-policy', '/cookies', '/docs', '/sdk/', '/discord', '/contact', '/checkout', '/api/v3/auth', '/api/v3/execute', '/api/v3/keys/validate', '/api/v3/keys/check', '/api/v3/billing/paypal/webhook', '/api/v3/store/s/', '/api/v3/store/claim/', '/store/', '/scripts/v4/loaders', '/scripts/v4/req', '/ad-reward/', '/api/v3/r/', '/ads/callback/', '/ads/postback/', '/api/cron/']
+const __public_paths       = ['/login', '/reset-password', '/verify-email', '/verified', '/terms', '/privacy-policy', '/cookies', '/docs', '/sdk/', '/discord', '/contact', '/checkout', '/buy', '/api/v3/auth', '/api/v3/execute', '/api/v3/keys/validate', '/api/v3/keys/check', '/api/v3/billing/paypal/webhook', '/api/v3/store/s/', '/api/v3/store/claim/', '/store/', '/scripts/v4/loaders', '/scripts/v4/req', '/ad-reward/', '/api/v3/r/', '/ads/callback/', '/ads/postback/', '/api/cron/']
 // - end-user invite-rewards public surfaces: the /invite/<slug> page + its no-cookie API (info / oauth /   - \\
 // - me / link). the per-project config + attribute endpoints are NOT here — config stays cookie+CSRF, and  - \\
 // - attribute is Bearer-gated below.                                                                       - \\
@@ -917,7 +917,7 @@ export const config = {
     '/checkout',                          // - public product, pricing, and checkout handoff - \\
     '/discord',                           // - vanity short-link (redirect.luaegis.net/discord → discord invite). main subdomain 301s here too - \\
     '/onboarding/:path*',                 // - forced-migration "set your password" wizard (cookie-auth) - \\
-    '/buy',                               // - full-screen PayPal checkout takeover (cookie-auth; redirects to /login if no session) - \\
+    '/buy',                               // - public checkout entry; visitors connect Discord before payment - \\
     '/dashboard/:path*',
     '/scripts/:path*',
     '/keys/:path*',

@@ -19,6 +19,7 @@ import * as request_guard              from '@core/security/requestGuard'
 // - shape of the signed pending-signup cookie set by the by-discord OAuth callback for a NEW user. - \\
 interface pending_signup {
   purpose   : string
+  return_path?: string
   discord_id: string
   username  : string
   handle    : string | null
@@ -163,7 +164,8 @@ export async function handle_auth_by_discord_complete(req: NextRequest): Promise
   ])
   const device_id = cookies.resolve_device_id(req)
 
-  const res = NextResponse.json(models.ok_response({ redirect: '/dashboard' }), { status: 200 })
+  const redirect_path = claims.return_path === '/buy' ? '/buy' : '/dashboard'
+  const res = NextResponse.json(models.ok_response({ redirect: redirect_path }), { status: 200 })
   res.cookies.delete('__atmc__dc_signup__')
   cookies.clear_referral_cookie(res)
   cookies.set_auth_cookies(res, { access_token: jwt_access, refresh_token: jwt_refresh, device_id })
