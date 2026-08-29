@@ -24,7 +24,9 @@ interface nav_item {
 // -  in-page scroll; elsewhere the Link navigates home and the landing page scrolls there on arrival.   - \\
 const __nav_items: nav_item[] = [
   { label: 'Features', href: '/#features', section: 'features' },
-  { label: 'Pricing',  href: '/#pricing',  section: 'pricing'  },
+  { label: 'Pricing',  href: '/pricing',   section: null       },
+  { label: 'Checkout', href: '/checkout',  section: null       },
+  { label: 'Contact',  href: '/contact',   section: null       },
   { label: 'FAQ',      href: '/#faq',      section: 'faq'      },
   { label: 'Docs',     href: '/docs',      section: null       },
 ]

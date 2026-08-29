@@ -740,7 +740,7 @@ const UserSection = memo(function UserSection({
 // - live in the (marketing) group and inherit MarketingNavbar too, so they bail here as well.        - \\
 // - /login, /reset-password, /onboarding are full-screen auth surfaces that own their whole viewport - \\
 // - (the ad-reward split + the secure/reset flows) — the dashboard topbar must not overlay them.       - \\
-const __DEV_TOPBAR_HIDDEN_PREFIXES = ['/', '/rewards-flow', '/ad-reward', '/terms', '/privacy-policy', '/cookies', '/docs', '/pricing', '/buy', '/login', '/reset-password', '/verify-email', '/verified', '/onboarding', '/collaboration', '/store', '/invite']
+const __DEV_TOPBAR_HIDDEN_PREFIXES = ['/', '/rewards-flow', '/ad-reward', '/terms', '/privacy-policy', '/cookies', '/docs', '/pricing', '/buy', '/login', '/reset-password', '/verify-email', '/verified', '/onboarding', '/collaboration', '/store', '/invite', '/contact', '/checkout']
 
 // - dashboard routes get the left full-height mobile drawer (DashboardMobileDrawer); everything    - \\
 // - else keeps the bottom-sheet. /project is intentionally excluded — those pages own their mobile - \\

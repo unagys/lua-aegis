@@ -26,8 +26,8 @@ export const unstable_instant = false;
 
 const __og_image = public_asset_url('/assets/content/imgbysyntiah.png')
 const __icon     = public_asset_url('/assets/synccodeuploadedcontent/imgb.png')
-const __title    = 'Lua Aegis - Your #1 Script Whitelister'
-const __desc     = "Your #1 Roblox Script Whitelister. Keep your script protected from crackers, leaks, and unauthorized users."
+const __title    = 'Lua Aegis — Script protection and access management'
+const __desc     = 'Lua Aegis is an independent SaaS for developers who protect, license, and manage their own or authorized Lua code.'
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://luaegis.net'),
@@ -37,9 +37,9 @@ export const metadata: Metadata = {
   },
   description : __desc,
   applicationName: 'Lua Aegis',
-  authors     : [{ name: 'by.Synced Code Corp', url: 'https://luaegis.net' }],
-  creator     : 'by.Synced Code Corp',
-  publisher   : 'by.Synced Code Corp',
+  authors     : [{ name: 'ATOMIK LANCAR JAYA', url: 'https://luaegis.net' }],
+  creator     : 'ATOMIK LANCAR JAYA',
+  publisher   : 'ATOMIK LANCAR JAYA',
   generator   : 'Next.js',
   keywords    : [
     'Roblox script protection',

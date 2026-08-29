@@ -122,7 +122,7 @@ export interface MarketingAnalyticsStat {
 export const MARKETING_ANALYTICS = {
   headline_line1: 'Analytics',
   headline_line2: 'From every angle.',
-  subhead       : 'Where your users are, what they’re playing, and which executor they’re using. Per user, per script, per day.',
+  subhead       : 'See device, game, region, and runtime signals across your authorized users. Per user, per script, per day.',
 
   axis: ['60 days ago', '30 days ago', 'Today'],
 
@@ -227,8 +227,8 @@ export const MARKETING_PRICING = {
       name         : 'Pro',
       description  : 'Developers running a growing catalog.',
       plan         : 'pro',
-      price_usd    : 11,
-      price_idr    : 'Rp 179K',
+      price_usd    : 5,
+      price_idr    : 'Rp 50K',
       highlighted  : false,
       inherits_from: 'Everything in Free, plus:',
       cta_label    : 'Upgrade to Pro',
@@ -249,8 +249,8 @@ export const MARKETING_PRICING = {
       name         : 'Pro+',
       description  : 'Studios with paying customers and a real community.',
       plan         : 'pro_plus',
-      price_usd    : 22,
-      price_idr    : 'Rp 359K',
+      price_usd    : 9,
+      price_idr    : 'Rp 150K',
       highlighted  : true,
       inherits_from: 'Everything in Pro, plus:',
       cta_label    : 'Upgrade to Pro+',
@@ -268,8 +268,8 @@ export const MARKETING_PRICING = {
       name         : 'Max',
       description  : 'Studios pushing serious traffic every day.',
       plan         : 'max',
-      price_usd    : 45,
-      price_idr    : 'Rp 735K',
+      price_usd    : 18,
+      price_idr    : 'Rp 300K',
       highlighted  : false,
       inherits_from: 'Everything in Pro+, plus:',
       cta_label    : 'Get Max',
@@ -388,8 +388,15 @@ const __discord_redirect = 'https://redirect.luaegis.net/discord'
 
 export const MARKETING_FOOTER = {
   brand            : 'Lua Aegis',
-  brand_description: 'The control room for Roblox creators. Protect your code, manage your users, and ship with confidence.',
-  copyright        : `© ${new Date().getFullYear()} by.Synced Code Corp. All rights reserved.`,
+  brand_description: 'A SaaS for Roblox developers, operated by ATOMIK LANCAR JAYA. Protect your code, manage your users, and ship with confidence.',
+  copyright        : `© ${new Date().getFullYear()} ATOMIK LANCAR JAYA. All rights reserved.`,
+  business         : {
+    legal_name : 'ATOMIK LANCAR JAYA',
+    address    : 'Kampung Gunungsari, RT 003/RW 003, Bojongmanggu, Pameungpeuk, Bandung Regency, West Java 40376, Indonesia',
+    email      : 'nurlaelapermana1202@gmail.com',
+    phone      : '+62 895-4184-25934',
+    phone_href : 'tel:+62895418425934',
+  },
 
   // - closing CTA that sits over the generated dark artwork. - \\
   cta: {
@@ -409,9 +416,10 @@ export const MARKETING_FOOTER = {
     {
       heading: 'Company',
       links  : [
-        { label: 'Pricing',     href: '/#pricing'         },
+        { label: 'Pricing',     href: '/pricing'          },
+        { label: 'Checkout',    href: '/checkout'         },
         { label: 'FAQ',         href: '/#faq'             },
-        { label: 'Contact',     href: __discord_redirect },
+        { label: 'Contact',     href: '/contact'          },
         { label: 'Get started', href: '/login?tab=signup' },
       ],
     },

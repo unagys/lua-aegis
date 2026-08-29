@@ -20,7 +20,7 @@ const __cta_image = '/assets/marketing/footer-pixel-ocean.png'
  */
 export function MarketingFooter() {
 
-  const { brand, brand_description, cta, copyright, newsletter, socials, columns, legal_links } = MARKETING_FOOTER
+  const { brand, brand_description, business, cta, copyright, newsletter, socials, columns, legal_links } = MARKETING_FOOTER
   const [__newsletter_submitted, __set_newsletter_submitted] = useState(false)
 
   const __handle_newsletter_submit = (event: FormEvent<HTMLFormElement>) => {
@@ -110,6 +110,14 @@ export function MarketingFooter() {
             <p className="mt-4 max-w-[290px] text-[14px] leading-6 text-white/52">
               {brand_description}
             </p>
+
+            <div className="mt-6 space-y-1 text-[12px] leading-5 text-white/45">
+              <p className="text-white/65">{business.legal_name}</p>
+              <address className="not-italic">{business.address}</address>
+              <a href={`mailto:${business.email}`} className="block transition-colors hover:text-white">{business.email}</a>
+              <a href={business.phone_href} className="block transition-colors hover:text-white">{business.phone}</a>
+              <Link href="/checkout" className="mt-2 inline-block text-emerald-300 transition-colors hover:text-emerald-200">View plans and checkout →</Link>
+            </div>
 
             <FooterSocials socials={socials} className="mt-6" />
 
