@@ -63,13 +63,13 @@ export const __contact_resource: marketing_resource_page = {
       value: 'ATOMIK LANCAR JAYA (Sole Proprietorship), operating the Lua Aegis brand',
     },
     {
-      label: 'Registered business address',
-      value: 'Kampung Gunungsari, RT 003/RW 003, Bojongmanggu, Pameungpeuk, Bandung Regency, West Java 40376, Indonesia',
+      label: 'Business location',
+      value: 'West Java, Indonesia (full business address available to payment partners during verification)',
     },
     {
       label: 'Monitored business email',
-      value: 'nurlaelapermana1202@gmail.com',
-      href : 'mailto:nurlaelapermana1202@gmail.com',
+      value: 'starrykitsch@gmail.com',
+      href : 'mailto:starrykitsch@gmail.com',
     },
     {
       label: 'Monitored phone',

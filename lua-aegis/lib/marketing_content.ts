@@ -392,8 +392,8 @@ export const MARKETING_FOOTER = {
   copyright        : `© ${new Date().getFullYear()} ATOMIK LANCAR JAYA. All rights reserved.`,
   business         : {
     legal_name : 'ATOMIK LANCAR JAYA',
-    address    : 'Kampung Gunungsari, RT 003/RW 003, Bojongmanggu, Pameungpeuk, Bandung Regency, West Java 40376, Indonesia',
-    email      : 'nurlaelapermana1202@gmail.com',
+    address    : 'West Java, Indonesia (full business address available to payment partners during verification)',
+    email      : 'starrykitsch@gmail.com',
     phone      : '+62 895-4184-25934',
     phone_href : 'tel:+62895418425934',
   },
