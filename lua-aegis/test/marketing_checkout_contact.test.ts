@@ -12,12 +12,15 @@ function source(path: string): string {
 test('checkout redirects to pricing and buy starts with Discord', () => {
 
   const checkout = source('app/(marketing)/checkout/page.tsx')
+  const next_config = source('next.config.ts')
   const buy      = source('app/buy/_buy_checkout.tsx')
   const auth     = source('controller/v3/auth/v3.auth_by_discord.controller.ts')
   const complete = source('controller/v3/auth/v3.auth_by_discord_complete.controller.ts')
   const pricing  = source('lib/pricing.ts')
 
   assert.match(checkout, /redirect\('\/pricing'\)/)
+  assert.match(next_config, /source\s+: '\/checkout'/)
+  assert.match(next_config, /destination: '\/pricing'/)
   assert.match(buy, /Connect Discord to continue/)
   assert.match(buy, /api\/v3\/auth\/by-discord\?return=%2Fbuy/)
   assert.match(auth, /'\/buy'/)

@@ -149,6 +149,15 @@ const config: NextConfig = {
       './app/(docs)/docs/**/page.mdx',
     ],
   },
+  async redirects() {
+
+    return [{
+      source     : '/checkout',
+      destination: '/pricing',
+      permanent  : false,
+    }]
+
+  },
   // - Cache-Control override. PROD: drop the default `immutable` so 404 deploy-race responses can - \\
   // - self-heal after max-age (Chrome never revalidates `immutable` entries, even after manual    - \\
   // - cache-clear). DEV: kill caching entirely — Turbopack rebuilds chunks on every save, and any - \\
