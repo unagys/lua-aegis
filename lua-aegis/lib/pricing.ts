@@ -14,19 +14,19 @@ export const PLAN_MONTHLY_USD: Record<billable_plan, number> = {
   max     : 18,
 }
 
-// - display-only pricing: the discounted price shown big + the pre-discount price shown struck-through - \\
-// - (both USD and the IDR-friendly label). the CHARGE is always PLAN_MONTHLY_USD above (USD).          - \\
+// - display pricing: IDR is the public price; USD stays here only because PayPal charges it today.     - \\
+// - keep both values explicit so the checkout can disclose the provider currency without guessing.    - \\
 export interface plan_price_display {
   usd         : number   // - discounted monthly USD (matches PLAN_MONTHLY_USD) - \\
   usd_original: number   // - pre-discount USD, rendered struck-through - \\
-  idr         : string   // - discounted IDR label - \\
-  idr_original: string   // - pre-discount IDR, rendered struck-through - \\
+  idr         : string   // - discounted IDR label shown as the product price - \\
+  idr_original: string   // - pre-discount IDR label shown struck-through - \\
 }
 
 export const PLAN_PRICING: Record<billable_plan, plan_price_display> = {
-  pro     : { usd: 5,  usd_original: 11, idr: 'Rp50K',  idr_original: 'Rp179K' },
-  pro_plus: { usd: 9,  usd_original: 22, idr: 'Rp150K', idr_original: 'Rp359K' },
-  max     : { usd: 18, usd_original: 45, idr: 'Rp300K', idr_original: 'Rp735K' },
+  pro     : { usd: 5,  usd_original: 11, idr: 'Rp50.000',  idr_original: 'Rp179.000' },
+  pro_plus: { usd: 9,  usd_original: 22, idr: 'Rp150.000', idr_original: 'Rp359.000' },
+  max     : { usd: 18, usd_original: 45, idr: 'Rp300.000', idr_original: 'Rp735.000' },
 }
 
 const __CURRENCY        = 'USD'

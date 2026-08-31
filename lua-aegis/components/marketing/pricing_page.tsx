@@ -25,7 +25,7 @@ import { cn }                                    from '@/lib/utils'
 const __viewport = { once: true, amount: 0.15 } as const
 const __ease     : [number, number, number, number] = [0.22, 1, 0.36, 1]
 
-const __reassurances = ['Upgrade anytime', 'No lock-in', 'Activated via Discord']
+const __reassurances = ['Prices in IDR', 'Upgrade anytime', 'No lock-in', 'Activated via Discord']
 
 // - per-tier accent. highlighted tier (Pro+) reads emerald; the top tier (Max) reads gold; the     - \\
 // -  rest stay neutral. one place decides border / cta / check / header colour so the cards and the    - \\
@@ -159,7 +159,7 @@ export function MarketingPricingPage() {
           {tiers.map((tier, idx) => {
 
             const accent = accent_of(tier)
-            // - paid tiers pull the discounted + pre-discount price from PLAN_PRICING; Free stays $0. - \\
+            // - paid tiers pull the discounted + pre-discount IDR price from PLAN_PRICING. - \\
             const price  = tier.plan ? PLAN_PRICING[tier.plan] : null
 
             return (
@@ -206,29 +206,20 @@ export function MarketingPricingPage() {
                       {tier.description}
                     </p>
 
-                    {/* - price block — discounted price big, pre-discount struck-through (Free: $0). - */}
+                    {/* - IDR is the public product price. PayPal settlement is disclosed inside /buy. - */}
                     <div className="mt-6">
-                      <div className="flex items-baseline gap-1.5">
-                        {price && (
-                          <span className="text-[15px] text-white/35 line-through" style={{ letterSpacing: '-0.5px' }}>
-                            ${price.usd_original}
-                          </span>
-                        )}
-                        <span className="font-medium text-4xl text-white" style={{ letterSpacing: '-1.5px' }}>
-                          ${price ? price.usd : tier.price_usd}
+                      {price && (
+                        <span className="block text-[14px] tracking-[-0.4px] text-white/35 line-through">
+                          {price.idr_original}
+                        </span>
+                      )}
+                      <div className="mt-0.5 flex items-baseline gap-1.5">
+                        <span className="text-3xl font-medium tracking-[-1.2px] text-white">
+                          {price ? price.idr : tier.price_idr}
                         </span>
                         <span className="text-[13px] text-white/40">/ month</span>
                       </div>
-                      <div className="mt-1.5 text-[12px] text-white/35">
-                        {price ? (
-                          <>
-                            ≈ <span className="line-through">{price.idr_original}</span>{' '}
-                            <span className={__column_text[accent]}>{price.idr}</span> / bulan
-                          </>
-                        ) : (
-                          <>≈ {tier.price_idr} / bulan</>
-                        )}
-                      </div>
+                      <div className={cn('mt-1.5 text-[11px] font-medium tracking-[0.08em]', __column_text[accent])}>IDR</div>
                     </div>
 
                     {/* - inheritance line (Pro / Pro+ / Max) - */}

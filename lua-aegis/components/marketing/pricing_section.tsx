@@ -130,8 +130,8 @@ export function MarketingPricingSection() {
 
             {tiers.map((tier, idx) => {
 
-              // - paid tiers read the discounted + pre-discount price from PLAN_PRICING; Free (no plan) - \\
-              // -  keeps its own $0 / "Free" copy from the marketing data.                               - \\
+              // - paid tiers read the discounted + pre-discount IDR price from PLAN_PRICING; Free       - \\
+              // - keeps its own Rp0 label from the marketing data.                                       - \\
               const price = tier.plan ? PLAN_PRICING[tier.plan] : null
 
               // - mobile (1 col): row-divider only (border-t).                                       - \\
@@ -176,33 +176,20 @@ export function MarketingPricingSection() {
                     {tier.description}
                   </p>
 
-                  {/* - price line: discounted USD prominent (pre-discount struck-through), IDR sub below. - */}
-                  {/* -  Free has no plan → shows its own $0 / "Free" copy with no discount treatment.      - */}
+                  {/* - IDR is the public product price. PayPal settlement is disclosed inside /buy. - */}
                   <div className="mt-5">
-                    <div className="flex items-baseline gap-1.5">
-                      {price && (
-                        <span className="text-[14px] text-white/35 line-through" style={{ letterSpacing: '-0.5px' }}>
-                          ${price.usd_original}
-                        </span>
-                      )}
-                      <span
-                        className ="font-medium text-3xl text-white"
-                        style     ={{ letterSpacing: '-1px' }}
-                      >
-                        ${price ? price.usd : tier.price_usd}
+                    {price && (
+                      <span className="block text-[13px] tracking-[-0.3px] text-white/35 line-through">
+                        {price.idr_original}
+                      </span>
+                    )}
+                    <div className="mt-0.5 flex items-baseline gap-1.5">
+                      <span className="text-3xl font-medium tracking-[-1px] text-white">
+                        {price ? price.idr : tier.price_idr}
                       </span>
                       <span className="text-[13px] text-white/45">/month</span>
                     </div>
-                    <div className="mt-1 text-[12px] text-white/35">
-                      {price ? (
-                        <>
-                          ≈ <span className="line-through">{price.idr_original}</span>{' '}
-                          <span className="text-emerald-400/90">{price.idr}</span> / bulan
-                        </>
-                      ) : (
-                        <>≈ {tier.price_idr} / bulan</>
-                      )}
-                    </div>
+                    <div className="mt-1 text-[11px] font-medium tracking-[0.08em] text-emerald-400/80">IDR</div>
                   </div>
 
                   {/* - inheritance line — "All Starter features, plus:" etc. shown on tiers 2-4. - */}

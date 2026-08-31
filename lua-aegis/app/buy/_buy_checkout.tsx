@@ -228,7 +228,7 @@ export function BuyCheckout() {
         <AuthHeading title="Connect Discord to continue" subtitle="Connect Discord before checkout so your account and purchase stay linked." />
 
         <p className={`text-[13px] leading-relaxed ${__t_sub}`}>
-          You’ll return here after Discord authorization, then choose a plan and continue to PayPal.
+          You’ll return here after Discord authorization, then choose an IDR-priced plan and continue to PayPal.
         </p>
 
         <a
@@ -290,12 +290,12 @@ export function BuyCheckout() {
   return (
     <AuthShell>
 
-      <AuthHeading title="Choose your plan" subtitle="Launch pricing — limited-time discount. Pay securely with PayPal." />
+      <AuthHeading title="Choose your plan" subtitle="Prices are listed in Indonesian rupiah (IDR). PayPal is available while local checkout is being activated." />
 
       {/* - Subscription mode temporarily removed. To bring it back, restore a One-time / Subscription - */}
       {/* - segmented toggle here and the subscription branch in __buy().                               - */}
 
-      {/* - plan cards (discounted price + struck-through original, USD + IDR) - */}
+      {/* - plan cards (discounted IDR price + struck-through original) - */}
       <div className="space-y-2.5">
         {__PLANS.map(({ plan: p, perk }) => {
           const selected   = plan === p
@@ -315,19 +315,16 @@ export function BuyCheckout() {
                     <span className="rounded-full bg-emerald-500/12 px-2 py-0.5 text-[10px] font-medium text-emerald-600 rdark:text-emerald-300">Current</span>
                   )}
                 </div>
-                <div className="flex items-baseline gap-1.5">
-                  <span className={`text-[11.5px] line-through ${__t_faint}`}>${pr.usd_original}</span>
-                  <span className="text-[16px] font-medium">${pr.usd}</span>
-                  <span className={`text-[11px] ${__t_faint}`}>/mo</span>
-                  {selected && <CheckCircle size={16} weight="Bold" className="ml-0.5 text-emerald-500 self-center" />}
+                <div className="flex flex-col items-end">
+                  <span className={`text-[10.5px] line-through ${__t_faint}`}>{pr.idr_original}</span>
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="text-[16px] font-medium">{pr.idr}</span>
+                    <span className={`text-[11px] ${__t_faint}`}>/mo</span>
+                    {selected && <CheckCircle size={16} weight="Bold" className="ml-0.5 self-center text-emerald-500" />}
+                  </div>
                 </div>
               </div>
-              <div className="mt-1 flex items-center justify-between gap-3">
-                <p className={`text-[12px] ${__t_sub} truncate`}>{perk}</p>
-                <p className={`shrink-0 text-[11px] ${__t_faint}`}>
-                  <span className="line-through">{pr.idr_original}</span> <span className="text-emerald-600 rdark:text-emerald-400">{pr.idr}</span>
-                </p>
-              </div>
+              <p className={`mt-1 text-[12px] ${__t_sub} truncate`}>{perk}</p>
             </button>
           )
         })}
@@ -336,12 +333,18 @@ export function BuyCheckout() {
       {/* - total - */}
       <div className="mt-6 mb-4 flex items-end justify-between">
         <span className={`text-[12.5px] ${__t_sub}`}>{plan_label(plan)} · 1 month</span>
-        <div className="flex items-baseline gap-1.5">
-          <span className={`text-[14px] line-through ${__t_faint}`}>${price.usd_original}</span>
-          <span className="text-[26px] font-medium tracking-[-1px]">${price.usd}</span>
-          <span className={`text-[12px] ${__t_faint}`}>/mo</span>
+        <div className="flex flex-col items-end">
+          <span className={`text-[12px] line-through ${__t_faint}`}>{price.idr_original}</span>
+          <div className="flex items-baseline gap-1.5">
+            <span className="text-[24px] font-medium tracking-[-1px]">{price.idr}</span>
+            <span className={`text-[12px] ${__t_faint}`}>IDR</span>
+          </div>
         </div>
       </div>
+
+      <p className={`mb-4 text-[11.5px] leading-relaxed ${__t_faint}`}>
+        PayPal currently processes this plan as US${price.usd.toFixed(2)}. PayPal or your bank may apply conversion.
+      </p>
 
       {__selected_is_upgrade && __has_time && __remaining_days > 0 && (
         <p className={`mb-3 text-[12px] leading-relaxed ${__t_sub}`}>

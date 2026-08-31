@@ -107,8 +107,8 @@ export function StorefrontPreviewModal() {
 
           <Field label="Price" hint="charged to the buyer">
             <div className="flex gap-2">
-              <Input aria-label="Price" defaultValue="8.00" readOnly className="w-full bg-foreground/[0.04]" />
-              <Input aria-label="Currency" defaultValue="USD" readOnly className="w-20 bg-foreground/[0.04]" />
+              <Input aria-label="Price" defaultValue="129000" readOnly className="w-full bg-foreground/[0.04]" />
+              <Input aria-label="Currency" defaultValue="IDR" readOnly className="w-20 bg-foreground/[0.04]" />
             </div>
           </Field>
 

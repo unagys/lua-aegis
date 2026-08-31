@@ -28,9 +28,9 @@ const __brand = { name: 'Atomic Hub', product: 'Premium Whitelist' }
 
 // - mock tiers. `list` is the sticker price, `promo` the discounted one shown once the code lands. - \\
 const __plans = [
-  { id: 'w1', label: '7 Days',    sub: '7 days',    list: '3.00 USD',  promo: '2.10 USD'  },
-  { id: 'w2', label: '30 Days',   sub: '30 days',   list: '8.00 USD',  promo: '5.60 USD'  },
-  { id: 'w3', label: 'Lifetime',  sub: 'Permanent', list: '24.00 USD', promo: '16.80 USD' },
+  { id: 'w1', label: '7 Days',    sub: '7 days',    list: 'Rp49.000',  promo: 'Rp35.000'  },
+  { id: 'w2', label: '30 Days',   sub: '30 days',   list: 'Rp129.000', promo: 'Rp90.000'  },
+  { id: 'w3', label: 'Lifetime',  sub: 'Permanent', list: 'Rp389.000', promo: 'Rp272.000' },
 ]
 
 // - the gateways a seller can connect. the active one shifts on the gateway beat. - \\

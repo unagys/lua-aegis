@@ -14,7 +14,7 @@ import { public_asset_path }  from '@/lib/public_asset_url'
 const __rows = [
   { id: 'l1', user: 'ravenbyte',   avatar: 1, reward: '+7 whitelist days', kind: 'Whitelist', when: 'just now' },
   { id: 'l2', user: 'kaizo.dev',   avatar: 3, reward: 'Free key · Atomic Hub', kind: 'Key',   when: '12m ago'  },
-  { id: 'l3', user: 'nullpointer', avatar: 5, reward: '$12.00 cash',       kind: 'Cash',      when: '1h ago'   },
+  { id: 'l3', user: 'nullpointer', avatar: 5, reward: 'Rp195.000 cash',    kind: 'Cash',      when: '1h ago'   },
   { id: 'l4', user: '7M Context',  avatar: 2, reward: 'Discord role · VIP', kind: 'Role',     when: '3h ago'   },
   { id: 'l5', user: 'shadowByte',  avatar: 4, reward: '+250 points',        kind: 'Points',    when: '5h ago'   },
 ]

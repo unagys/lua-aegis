@@ -167,7 +167,7 @@ export const MARKETING_SECURITY = {
 // !!! PRICING (section 6) !!! \\
 
 // - 4 tiers (Starter / Pro / Pro+ / Max), Pro+ highlighted as "Popular". each tier surfaces both       - \\
-// -  USD and IDR prices (lua-aegis is ID-first, IDR is the friendlier number for local creators).      - \\
+// -  IDR prices for the Indonesia-first public surface. PayPal settlement stays a checkout detail.     - \\
 // -  layout uses borderless cards in a 4-col grid with vertical dividers + an "All X features, plus:"   - \\
 // -  inheritance line on tiers 2-4. limits below are the planned tier ceilings — keep this copy in sync  - \\
 // -  with the rollout schedule.                                                                          - \\
@@ -187,7 +187,6 @@ export interface MarketingPricingTier {
   // - billable-plan key for the paid tiers — the price is read from PLAN_PRICING (lib/pricing.ts) so   - \\
   // -  the landing surface shows the same discounted + struck-through price as /buy. null = Free tier.  - \\
   plan         : 'pro' | 'pro_plus' | 'max' | null
-  price_usd    : number
   price_idr    : string
   highlighted  : boolean
   inherits_from: string | null
@@ -200,15 +199,14 @@ export interface MarketingPricingTier {
 export const MARKETING_PRICING = {
   headline_line1: 'Plans for every stage.',
   headline_line2: 'Pick what fits.',
-  subhead       : 'Start small and upgrade when you outgrow it. Every plan ships with the full toolkit; the ceilings are what change.',
+  subhead       : 'Start small and upgrade when you outgrow it. Every plan includes the full toolkit, and every price below is listed in Indonesian rupiah (IDR).',
 
   tiers: [
     {
       name         : 'Free',
       description  : 'Solo creators getting started — free, no card needed.',
       plan         : null,
-      price_usd    : 0,
-      price_idr    : 'Free',
+      price_idr    : 'Rp0',
       highlighted  : false,
       inherits_from: null,
       cta_label    : 'Start for free',
@@ -227,8 +225,7 @@ export const MARKETING_PRICING = {
       name         : 'Pro',
       description  : 'Developers running a growing catalog.',
       plan         : 'pro',
-      price_usd    : 5,
-      price_idr    : 'Rp 50K',
+      price_idr    : 'Rp50.000',
       highlighted  : false,
       inherits_from: 'Everything in Free, plus:',
       cta_label    : 'Upgrade to Pro',
@@ -249,8 +246,7 @@ export const MARKETING_PRICING = {
       name         : 'Pro+',
       description  : 'Studios with paying customers and a real community.',
       plan         : 'pro_plus',
-      price_usd    : 9,
-      price_idr    : 'Rp 150K',
+      price_idr    : 'Rp150.000',
       highlighted  : true,
       inherits_from: 'Everything in Pro, plus:',
       cta_label    : 'Upgrade to Pro+',
@@ -268,8 +264,7 @@ export const MARKETING_PRICING = {
       name         : 'Max',
       description  : 'Studios pushing serious traffic every day.',
       plan         : 'max',
-      price_usd    : 18,
-      price_idr    : 'Rp 300K',
+      price_idr    : 'Rp300.000',
       highlighted  : false,
       inherits_from: 'Everything in Pro+, plus:',
       cta_label    : 'Get Max',

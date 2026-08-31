@@ -23,16 +23,16 @@ const __label: Record<status, string> = {
 }
 
 const __orders: { id: string; tier: string; ref: string; gateway: string; buyer: string; amount: string; status: status; source: 'checkout' | 'promo'; when: string }[] = [
-  { id: 'o1', tier: '30 Days',  ref: 'a91c4f2e', gateway: 'Stripe',   buyer: 'ravenbyte',    amount: '8.00 USD',   status: 'completed', source: 'checkout', when: 'just now' },
-  { id: 'o2', tier: 'Lifetime', ref: '7d0b13aa', gateway: 'PayPal',   buyer: 'kaizo.dev',    amount: '24.00 USD',  status: 'completed', source: 'promo',    when: '4m ago'   },
-  { id: 'o3', tier: '7 Days',   ref: 'c2e88f51', gateway: 'Midtrans', buyer: 'nullpointer',  amount: '45000 IDR',  status: 'completed', source: 'checkout', when: '18m ago'  },
-  { id: 'o4', tier: '30 Days',  ref: '5fa4c907', gateway: 'Stripe',   buyer: 'syn32crypt',   amount: '8.00 USD',   status: 'pending',   source: 'checkout', when: '31m ago'  },
+  { id: 'o1', tier: '30 Days',  ref: 'a91c4f2e', gateway: 'Stripe',   buyer: 'ravenbyte',    amount: 'Rp129.000', status: 'completed', source: 'checkout', when: 'just now' },
+  { id: 'o2', tier: 'Lifetime', ref: '7d0b13aa', gateway: 'PayPal',   buyer: 'kaizo.dev',    amount: 'Rp389.000', status: 'completed', source: 'promo',    when: '4m ago'   },
+  { id: 'o3', tier: '7 Days',   ref: 'c2e88f51', gateway: 'Midtrans', buyer: 'nullpointer',  amount: 'Rp49.000',  status: 'completed', source: 'checkout', when: '18m ago'  },
+  { id: 'o4', tier: '30 Days',  ref: '5fa4c907', gateway: 'Stripe',   buyer: 'syn32crypt',   amount: 'Rp129.000', status: 'pending',   source: 'checkout', when: '31m ago'  },
 ]
 
 const __stats = [
-  { label: 'Revenue', value: '$1,284.00', icon: <Wallet size={18} weight="Linear" /> },
-  { label: 'Paid',    value: '163',       icon: <Cart3 size={18} weight="Linear" /> },
-  { label: 'Pending', value: '2',         icon: <ClockCircle size={18} weight="Linear" /> },
+  { label: 'Revenue', value: 'Rp20.800.000', icon: <Wallet size={18} weight="Linear" /> },
+  { label: 'Paid',    value: '163',          icon: <Cart3 size={18} weight="Linear" /> },
+  { label: 'Pending', value: '2',            icon: <ClockCircle size={18} weight="Linear" /> },
 ]
 
 /**
