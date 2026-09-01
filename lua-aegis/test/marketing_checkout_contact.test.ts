@@ -58,10 +58,15 @@ test('checkout redirects to pricing and buy starts with Discord', () => {
 test('public contact exposes the registered business details', () => {
 
   const contact = source('app/(marketing)/contact/page.tsx')
+  const layout  = source('app/(marketing)/layout.tsx')
   const body    = source('lib/marketing_resource_content.ts')
+  const footer  = source('lib/marketing_content.ts')
 
   assert.match(contact, /canonical: 'https:\/\/luaegis\.net\/contact'/)
-  assert.match(body, /ATOMIK LANCAR JAYA/)
+  for (const public_surface of [contact, layout, body, footer]) {
+    assert.match(public_surface, /ATOMIC LANCAR JAYA/)
+    assert.doesNotMatch(public_surface, /ATOMIK LANCAR JAYA/)
+  }
   assert.match(body, /Perseroan Perorangan/)
   assert.doesNotMatch(body, /Sole Proprietorship/)
   assert.match(body, /Business location/)

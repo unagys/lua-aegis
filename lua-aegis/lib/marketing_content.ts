@@ -383,10 +383,10 @@ const __discord_redirect = 'https://redirect.luaegis.net/discord'
 
 export const MARKETING_FOOTER = {
   brand            : 'Lua Aegis',
-  brand_description: 'A SaaS for Roblox developers, operated by ATOMIK LANCAR JAYA. Protect your code, manage your users, and ship with confidence.',
-  copyright        : `© ${new Date().getFullYear()} ATOMIK LANCAR JAYA. All rights reserved.`,
+  brand_description: 'A SaaS for Roblox developers, operated by ATOMIC LANCAR JAYA. Protect your code, manage your users, and ship with confidence.',
+  copyright        : `© ${new Date().getFullYear()} ATOMIC LANCAR JAYA. All rights reserved.`,
   business         : {
-    legal_name : 'ATOMIK LANCAR JAYA',
+    legal_name : 'ATOMIC LANCAR JAYA',
     address    : 'West Java, Indonesia (full business address available to payment partners during verification)',
     email      : 'starrykitsch@gmail.com',
     phone      : '+62 895-4184-25934',

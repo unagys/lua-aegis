@@ -8,7 +8,7 @@ export const unstable_instant = false;
 
 export const metadata: Metadata = {
   title      : 'Contact',
-  description: 'Contact ATOMIK LANCAR JAYA, the registered business operating Lua Aegis, for product, billing, or account support.',
+  description: 'Contact ATOMIC LANCAR JAYA, the registered business operating Lua Aegis, for product, billing, or account support.',
   alternates : { canonical: 'https://luaegis.net/contact' },
 }
 

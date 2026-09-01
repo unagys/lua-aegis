@@ -37,9 +37,9 @@ export const metadata: Metadata = {
   },
   description : __desc,
   applicationName: 'Lua Aegis',
-  authors     : [{ name: 'ATOMIK LANCAR JAYA', url: 'https://luaegis.net' }],
-  creator     : 'ATOMIK LANCAR JAYA',
-  publisher   : 'ATOMIK LANCAR JAYA',
+  authors     : [{ name: 'ATOMIC LANCAR JAYA', url: 'https://luaegis.net' }],
+  creator     : 'ATOMIC LANCAR JAYA',
+  publisher   : 'ATOMIC LANCAR JAYA',
   generator   : 'Next.js',
   keywords    : [
     'Roblox script protection',

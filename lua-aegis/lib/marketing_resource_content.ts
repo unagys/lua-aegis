@@ -54,13 +54,13 @@ export const __contact_resource: marketing_resource_page = {
 
   label      : 'Contact',
   title      : 'Need help with Lua Aegis?',
-  description: 'Lua Aegis is operated by ATOMIK LANCAR JAYA. Reach the business team for product, billing, or account questions.',
+  description: 'Lua Aegis is operated by ATOMIC LANCAR JAYA. Reach the business team for product, billing, or account questions.',
   actions    : [__discord_action, __docs_action],
   details    : [
 
     {
       label: 'Registered business',
-      value: 'ATOMIK LANCAR JAYA (Perseroan Perorangan), operating the Lua Aegis brand',
+      value: 'ATOMIC LANCAR JAYA (Perseroan Perorangan), operating the Lua Aegis brand',
     },
     {
       label: 'Business location',
