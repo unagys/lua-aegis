@@ -62,6 +62,8 @@ test('public contact exposes the registered business details', () => {
 
   assert.match(contact, /canonical: 'https:\/\/luaegis\.net\/contact'/)
   assert.match(body, /ATOMIK LANCAR JAYA/)
+  assert.match(body, /Perseroan Perorangan/)
+  assert.doesNotMatch(body, /Sole Proprietorship/)
   assert.match(body, /Business location/)
   assert.match(body, /starrykitsch@gmail\.com/)
   assert.match(body, /Monitored phone/)

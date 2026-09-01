@@ -60,7 +60,7 @@ export const __contact_resource: marketing_resource_page = {
 
     {
       label: 'Registered business',
-      value: 'ATOMIK LANCAR JAYA (Sole Proprietorship), operating the Lua Aegis brand',
+      value: 'ATOMIK LANCAR JAYA (Perseroan Perorangan), operating the Lua Aegis brand',
     },
     {
       label: 'Business location',
