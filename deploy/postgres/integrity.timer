@@ -1,0 +1,12 @@
+[Unit]
+Description=Run Lua Aegis PostgreSQL integrity check weekly
+
+[Timer]
+OnCalendar=Sun *-*-* 03:40:00 UTC
+Persistent=true
+RandomizedDelaySec=20m
+AccuracySec=1m
+Unit=lua-aegis-postgres-integrity.service
+
+[Install]
+WantedBy=timers.target

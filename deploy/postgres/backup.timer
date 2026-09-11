@@ -1,0 +1,12 @@
+[Unit]
+Description=Run Lua Aegis PostgreSQL backup every six hours
+
+[Timer]
+OnCalendar=*-*-* 00,06,12,18:20:00 UTC
+Persistent=true
+RandomizedDelaySec=10m
+AccuracySec=1m
+Unit=lua-aegis-postgres-backup.service
+
+[Install]
+WantedBy=timers.target

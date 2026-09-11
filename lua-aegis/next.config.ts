@@ -248,14 +248,12 @@ const config: NextConfig = {
 // - Turbopack needs plugin entries as serializable [moduleName, options] tuples, NOT imported     - \\
 // - function references. Imports break the dev server with "does not have serializable options".  - \\
 // - GFM = tables, strikethrough, task lists, autolinks. rehype-slug = stable id on every heading.   - \\
-// - remark-frontmatter parses the YAML --- block at the top of MDX files; remark-mdx-frontmatter    - \\
-// - exposes it as `export const frontmatter = {...}` inside the compiled module so per-page metadata - \\
-// - (title, icon, description) can drive Next.js metadata + the sidebar without hand-writing it.    - \\
+// - remark-frontmatter parses and removes the YAML --- block at the top of MDX files. metadata and - \\
+// - sidebar data are generated separately by build_docs_search_index.mjs and lib/docs_nav.ts.       - \\
 const __withMDX = createMDX({
   options: {
     remarkPlugins: [
       ['remark-frontmatter',      { type: 'yaml', marker: '-' }],
-      ['remark-mdx-frontmatter',  { name: 'frontmatter' }],
       ['remark-gfm',              {}],
     ],
     rehypePlugins: [['rehype-slug', {}]],

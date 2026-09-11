@@ -51,6 +51,18 @@ function assert_json_value(value, relation_name, column_name) {
 
 }
 
+function postgrest_filter_value(value) {
+
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new Error('backup cursor contains a non-finite number')
+    return String(value)
+  }
+  if (typeof value === 'boolean') return String(value)
+  if (typeof value === 'string') return JSON.stringify(value)
+  throw new Error('backup cursor contains an unsupported primary-key value')
+
+}
+
 /**
  * @description Serializes a value with stable object-key ordering.
  * @param {unknown} value Value to serialize.
@@ -66,9 +78,10 @@ export function canonical_json(value) {
  * @description Builds deterministic relation specifications from a PostgREST OpenAPI document.
  * @param {unknown} document Authenticated PostgREST OpenAPI document.
  * @param {Record<string, string[]>} fallback_order_by Explicit stable orders for legacy relations without primary keys.
- * @returns {Array<{name: string, columns: string[], primary_key: string[], order_by: string[], bigint_columns: string[], cutoff_column: string | null, has_unique_identity: boolean}>} Sorted relation specifications.
+ * @param {Record<string, string[]>} primary_key_order Index-backed orders for composite primary keys.
+ * @returns {Array<{name: string, columns: string[], column_contracts: Array<{name: string, native_type: string, not_null: boolean}>, primary_key: string[], order_by: string[], bigint_columns: string[], cutoff_column: string | null, has_unique_identity: boolean}>} Sorted relation specifications.
  */
-export function relation_specs_from_openapi(document, fallback_order_by = {}) {
+export function relation_specs_from_openapi(document, fallback_order_by = {}, primary_key_order = {}) {
 
   if (!document || typeof document !== 'object') throw new Error('PostgREST OpenAPI document is invalid')
 
@@ -94,10 +107,24 @@ export function relation_specs_from_openapi(document, fallback_order_by = {}) {
     const columns = Object.keys(properties)
     for (const column_name of columns) assert_identifier(column_name, `${relation_name} column`)
 
-    const primary_key = columns.filter(column_name => {
+    const discovered_primary_key = columns.filter(column_name => {
       const description = properties[column_name]?.description
       return typeof description === 'string' && description.includes(__primary_marker)
     })
+    const primary_override = Object.hasOwn(primary_key_order, relation_name)
+      ? primary_key_order[relation_name]
+      : null
+    if (primary_override) {
+      for (const column_name of primary_override) {
+        assert_identifier(column_name, `${relation_name} primary-key column`)
+      }
+      if (new Set(primary_override).size !== primary_override.length
+          || primary_override.length !== discovered_primary_key.length
+          || primary_override.some(column_name => !discovered_primary_key.includes(column_name))) {
+        throw new Error(`${relation_name} primary-key override does not match OpenAPI`)
+      }
+    }
+    const primary_key = primary_override ?? discovered_primary_key
     const fallback = Object.hasOwn(fallback_order_by, relation_name)
       ? fallback_order_by[relation_name]
       : []
@@ -115,6 +142,17 @@ export function relation_specs_from_openapi(document, fallback_order_by = {}) {
 
     const bigint_columns = columns.filter(column_name => properties[column_name]?.format === 'bigint')
     const created_at      = properties.created_at
+    const required        = new Set(Array.isArray(definition.required) ? definition.required : [])
+    const column_contracts = columns
+      .map(column_name => ({
+        name       : column_name,
+        native_type: String(properties[column_name]?.format || properties[column_name]?.type || ''),
+        not_null   : required.has(column_name),
+      }))
+      .sort((left, right) => left.name.localeCompare(right.name))
+    if (column_contracts.some(column => !column.native_type)) {
+      throw new Error(`${relation_name} has a column without a native type`)
+    }
     const cutoff_column   = created_at?.type === 'string'
       && /timestamp|date-time/i.test(String(created_at.format ?? ''))
       ? 'created_at'
@@ -122,6 +160,7 @@ export function relation_specs_from_openapi(document, fallback_order_by = {}) {
     specs.push({
       name                : relation_name,
       columns,
+      column_contracts,
       primary_key,
       order_by,
       bigint_columns,
@@ -161,6 +200,35 @@ export function relation_identity_key(spec, row) {
 
   const columns = spec.has_unique_identity ? spec.primary_key : spec.order_by
   return canonical_json(columns.map(column_name => row[column_name]))
+
+}
+
+/**
+ * @description Builds a lexicographic PostgREST cursor filter for a primary key.
+ * @param {string[]} columns Ordered primary-key columns.
+ * @param {Record<string, unknown>} cursor Last row from the previous page.
+ * @returns {string} PostgREST OR filter without the outer parentheses.
+ */
+export function relation_keyset_filter(columns, cursor) {
+
+  if (!Array.isArray(columns) || columns.length === 0) {
+    throw new Error('backup keyset requires at least one primary-key column')
+  }
+
+  const branches = []
+  for (let index = 0; index < columns.length; index++) {
+    const conditions = []
+    for (let previous = 0; previous < index; previous++) {
+      const column_name = columns[previous]
+      assert_identifier(column_name, 'primary-key column')
+      conditions.push(`${column_name}.eq.${postgrest_filter_value(cursor[column_name])}`)
+    }
+    const column_name = columns[index]
+    assert_identifier(column_name, 'primary-key column')
+    conditions.push(`${column_name}.gt.${postgrest_filter_value(cursor[column_name])}`)
+    branches.push(conditions.length === 1 ? conditions[0] : `and(${conditions.join(',')})`)
+  }
+  return branches.join(',')
 
 }
 
@@ -272,7 +340,7 @@ export function build_manifest(input) {
 
   const row_count = input.tables.reduce((total, table) => total + table.downloaded_count, 0)
   return {
-    format_version      : 2,
+    format_version      : 3,
     source              : 'supabase_service_role_rest',
     consistency         : 'identity_stable_per_relation_at_cutoff',
     transaction_snapshot: false,

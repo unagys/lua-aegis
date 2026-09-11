@@ -5,7 +5,7 @@ import { public_asset_url }         from '@/lib/public_asset_url'
 
 // TODO: Cache Components adoption. Refactor this route so this opt-out can be removed.
 // See: https://nextjs.org/docs/app/guides/migrating-to-cache-components
-export const unstable_instant = false;
+export const instant = false;
 
 // - marketing route group layout — passthrough only. root layout (app/layout.tsx) already wraps  - \\
 // - children with TopbarProvider + ToastProvider + SystemGuard, so we don't re-mount any of those. - \\

@@ -1,6 +1,7 @@
 import assert                    from 'node:assert/strict'
 import test                      from 'node:test'
 import { spawn }                 from 'node:child_process'
+import { createHash }            from 'node:crypto'
 import { once }                  from 'node:events'
 import { createServer }          from 'node:http'
 import { mkdir, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises'
@@ -22,6 +23,7 @@ const __required_relations = [
   'sessions',
   'activity',
   'analytics',
+  'execution_receipts',
   'roblox_place_cache',
   'payments',
   'referral_events',
@@ -33,6 +35,18 @@ const __required_relations = [
   'referral_cash_ledger',
   'referral_payouts',
 ]
+
+const __composite_primary_keys: Record<string, string[]> = {
+  analytics                    : ['project_id', 'day'],
+  analytics_monthly            : ['project_id', 'year_month'],
+  execution_generation_counters: ['reset_id', 'entity_type', 'entity_id'],
+  execution_receipts           : ['script_id', 'execution_key'],
+  invite_wallets               : ['project_id', 'owner_discord_id'],
+  reward_analytics_daily       : ['reward_id', 'date'],
+  store_gateways               : ['account_id', 'gateway'],
+  workspace_invitation_projects: ['invitation_id', 'project_id'],
+  workspace_membership_projects: ['membership_id', 'project_id'],
+}
 
 type fixture_mode = 'stable' | 'mismatch_once' | 'mismatch_always' | 'duplicate_always'
 
@@ -48,6 +62,10 @@ type fixture_result = {
 const __spec = {
   name                : 'events',
   columns             : ['id', 'created_at'],
+  column_contracts    : [
+    { name: 'created_at', native_type: 'timestamp with time zone', not_null: false },
+    { name: 'id', native_type: 'bigint', not_null: false },
+  ],
   primary_key         : ['id'],
   order_by             : ['id'],
   bigint_columns      : ['id'],
@@ -57,6 +75,7 @@ const __spec = {
 
 async function run_cli_fixture(mode: fixture_mode): Promise<fixture_result> {
 
+  const script_id     = '10000000-0000-4000-8000-000000000001'
   const activity_rows = Array.from({ length: 1001 }, (_, index) => ({
     id        : index + 1,
     created_at: '2026-08-01T00:00:00.000Z',
@@ -66,13 +85,22 @@ async function run_cli_fixture(mode: fixture_mode): Promise<fixture_result> {
   )
   rows_by_relation.activity     = activity_rows
   rows_by_relation.invite_codes = [{ id: 'invite-1', created_at: 1_700_000_000_000 }]
+  rows_by_relation.scripts      = [{ id: script_id }]
+  rows_by_relation.execution_receipts = Array.from({ length: 1001 }, (_, index) => ({
+    script_id,
+    execution_key: `receipt-${String(index + 1).padStart(4, '0')}`,
+  }))
 
   const definitions: Record<string, object> = {}
   const paths: Record<string, object>        = {}
   for (const relation_name of __required_relations) {
-    const properties: Record<string, object> = {
-      id: { description: 'Primary key.<pk/>', format: 'text', type: 'string' },
-    }
+    const composite_key = __composite_primary_keys[relation_name]
+    const properties: Record<string, object> = composite_key
+      ? Object.fromEntries(composite_key.map(column_name => [
+        column_name,
+        { description: 'Primary key.<pk/>', format: 'text', type: 'string' },
+      ]))
+      : { id: { description: 'Primary key.<pk/>', format: 'text', type: 'string' } }
     if (relation_name === 'activity') {
       properties.id         = { description: 'Primary key.<pk/>', format: 'bigint', type: 'integer' }
       properties.created_at = { format: 'timestamp with time zone', type: 'string' }
@@ -109,6 +137,9 @@ async function run_cli_fixture(mode: fixture_mode): Promise<fixture_result> {
       }
 
       const select        = request_url.searchParams.get('select') ?? '*'
+      const keyset_filter = request_url.searchParams.get('id')
+      const receipt_script = request_url.searchParams.get('script_id')
+      const receipt_cursor = request_url.searchParams.get('execution_key')
       const range_header  = request.headers.range ?? '0-999'
       const [range_start, range_end_value] = range_header
         .split('-')
@@ -124,12 +155,12 @@ async function run_cli_fixture(mode: fixture_mode): Promise<fixture_result> {
       const end = start + limit - 1
       let selected_rows   = source_rows
       if (relation_name === 'activity' && select === 'id') {
-        if (start === 0) activity_identity_pass++
+        if (!keyset_filter) activity_identity_pass++
         const mismatch = mode === 'mismatch_always'
           || (mode === 'mismatch_once' && activity_identity_pass === 1)
         if (mode === 'duplicate_always') {
           selected_rows = source_rows.map((row, index) => (
-            index === source_rows.length - 1 ? { id: 1 } : { id: row.id }
+            index === 500 ? { id: 1 } : { id: row.id }
           ))
         } else if (mismatch) {
           selected_rows = source_rows.map((row, index) => (
@@ -143,6 +174,19 @@ async function run_cli_fixture(mode: fixture_mode): Promise<fixture_result> {
         selected_rows = source_rows.map(row => Object.fromEntries(
           selected_columns.map(column_name => [column_name, row[column_name]]),
         ))
+      }
+
+      if (keyset_filter?.startsWith('gt.')) {
+        const cursor = Number(keyset_filter.slice(3))
+        selected_rows = selected_rows.filter(row => Number(row.id) > cursor)
+      }
+      if (receipt_script?.startsWith('eq.')) {
+        const value = receipt_script.slice(3)
+        selected_rows = selected_rows.filter(row => row.script_id === value)
+      }
+      if (receipt_cursor?.startsWith('gt.')) {
+        const value = receipt_cursor.slice(3)
+        selected_rows = selected_rows.filter(row => String(row.execution_key) > value)
       }
 
       const total      = selected_rows.length
@@ -240,6 +284,10 @@ test('backup schema discovery uses primary keys and requires an explicit legacy 
     {
       name                : 'integer_times',
       columns             : ['id', 'created_at'],
+      column_contracts    : [
+        { name: 'created_at', native_type: 'bigint', not_null: false },
+        { name: 'id', native_type: 'uuid', not_null: false },
+      ],
       primary_key         : ['id'],
       order_by             : ['id'],
       bigint_columns      : ['created_at'],
@@ -249,6 +297,10 @@ test('backup schema discovery uses primary keys and requires an explicit legacy 
     {
       name                : 'legacy_rows',
       columns             : ['id', 'note'],
+      column_contracts    : [
+        { name: 'id', native_type: 'uuid', not_null: false },
+        { name: 'note', native_type: 'text', not_null: false },
+      ],
       primary_key         : [],
       order_by             : ['id', 'note'],
       bigint_columns      : [],
@@ -262,6 +314,31 @@ test('backup schema discovery fails when a required relation disappears', () => 
   assert.throws(
     () => backup_core.assert_required_relations([{ name: 'sessions' }], ['sessions', 'users']),
     /required backup relations are missing: users/,
+  )
+})
+
+test('backup pins composite primary keys to their index order', () => {
+  const document = {
+    definitions: {
+      receipts: {
+        properties: {
+          execution_key: { description: 'Primary key.<pk/>', type: 'string' },
+          script_id    : { description: 'Primary key.<pk/>', type: 'string' },
+        },
+      },
+    },
+    paths: { '/receipts': { get: {} } },
+  }
+
+  const [spec] = backup_core.relation_specs_from_openapi(
+    document,
+    {},
+    { receipts: ['script_id', 'execution_key'] },
+  )
+  assert.deepEqual(spec.primary_key, ['script_id', 'execution_key'])
+  assert.throws(
+    () => backup_core.relation_specs_from_openapi(document, {}, { receipts: ['script_id', 'missing'] }),
+    /primary-key override does not match OpenAPI/,
   )
 })
 
@@ -297,6 +374,22 @@ test('backup identity hashing follows primary-key order without embedding row co
   assert.equal(first, '[7]')
 })
 
+test('backup builds a composite keyset cursor without offset pagination', () => {
+  const filter = backup_core.relation_keyset_filter(
+    ['script_id', 'execution_key'],
+    { script_id: 'script-1', execution_key: 'key,"two"' },
+  )
+
+  assert.equal(
+    filter,
+    'script_id.gt."script-1",and(script_id.eq."script-1",execution_key.gt."key,\\"two\\"")',
+  )
+  assert.throws(
+    () => backup_core.relation_keyset_filter(['id'], { id: null }),
+    /unsupported primary-key value/,
+  )
+})
+
 test('backup canonicalization treats prototype-looking keys as ordinary data', () => {
   const value = JSON.parse('{"__proto__":{"polluted":true},"safe":1}')
   assert.equal(backup_core.canonical_json(value), '{"__proto__":{"polluted":true},"safe":1}')
@@ -313,6 +406,7 @@ test('backup manifest is explicit about its non-transactional consistency', () =
   })
 
   assert.equal(manifest.consistency, 'identity_stable_per_relation_at_cutoff')
+  assert.equal(manifest.format_version, 3)
   assert.equal(manifest.transaction_snapshot, false)
   assert.equal(manifest.relation_count, 1)
   assert.equal(manifest.row_count, 2)
@@ -330,16 +424,29 @@ test('backup CLI streams a paginated fixture and publishes private verified file
 
     const snapshot_path = resolve(result.backup_root, snapshots[0].name)
     const manifest      = JSON.parse(await readFile(resolve(snapshot_path, 'manifest.json'), 'utf8'))
+    const schema        = JSON.parse(await readFile(resolve(snapshot_path, 'schema.json'), 'utf8'))
     const activity      = JSON.parse(await readFile(resolve(snapshot_path, 'activity.json'), 'utf8'))
+    const receipts      = JSON.parse(await readFile(resolve(snapshot_path, 'execution_receipts.json'), 'utf8'))
     const activity_meta = manifest.relations.find((relation: { name: string }) => relation.name === 'activity')
+    const receipts_meta = manifest.relations.find((relation: { name: string }) => relation.name === 'execution_receipts')
+    const receipts_hash = createHash('sha256')
+      .update(await readFile(resolve(snapshot_path, 'execution_receipts.json')))
+      .digest('hex')
     assert.equal(manifest.relation_count, __required_relations.length)
     assert.equal(activity.length, 1001)
+    assert.equal(receipts.length, 1001)
     assert.equal(activity_meta.exact_count, 1001)
     assert.equal(activity_meta.page_count, 2)
     assert.equal(activity_meta.verification_pages, 2)
+    assert.equal(receipts_meta.content_sha256, receipts_hash)
+    assert.equal(schema.length, __required_relations.length)
     assert.equal((await stat(snapshot_path)).mode & 0o777, 0o700)
     assert.equal((await stat(resolve(snapshot_path, 'activity.json'))).mode & 0o777, 0o600)
+    assert.equal((await stat(resolve(snapshot_path, 'schema.json'))).mode & 0o777, 0o600)
     assert.ok(result.requests.some(request => request.includes('/rest/v1/activity?') && request.includes('or=')))
+    assert.ok(result.requests.some(request => request.includes('/rest/v1/activity?') && request.includes('id=gt.1000')))
+    assert.ok(result.requests.some(request => request.includes('/rest/v1/execution_receipts?')
+      && request.includes('execution_key=gt.receipt-1000')))
     assert.ok(result.requests
       .filter(request => request.includes('/rest/v1/invite_codes?'))
       .every(request => !request.includes('or=')))

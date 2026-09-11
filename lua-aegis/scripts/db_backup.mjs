@@ -5,7 +5,8 @@ import { createClient }                              from '@supabase/supabase-js
 import next_env                                      from '@next/env'
 import { spawn }                                     from 'node:child_process'
 import { createHash }                                from 'node:crypto'
-import { chmod, mkdir, open, rename, rm, writeFile } from 'node:fs/promises'
+import { createReadStream }                          from 'node:fs'
+import { chmod, mkdir, open, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, resolve, sep }                     from 'node:path'
 import { createInterface }                           from 'node:readline'
 import * as backup_core                              from './db_backup_core.mjs'
@@ -13,6 +14,7 @@ import * as backup_core                              from './db_backup_core.mjs'
 const __page_size          = 1000
 const __max_attempts       = 3
 const __request_timeout_ms = 60_000
+const __partition_workers  = 6
 
 // - These relations must never disappear silently from a migration-grade backup. - \\
 const __required_relations = [
@@ -25,6 +27,7 @@ const __required_relations = [
   'sessions',
   'activity',
   'analytics',
+  'execution_receipts',
   'roblox_place_cache',
   'payments',
   'referral_events',
@@ -77,6 +80,19 @@ const __fallback_order_by = {
   ],
 }
 
+const __primary_key_order = {
+  analytics                    : ['project_id', 'day'],
+  analytics_monthly            : ['project_id', 'year_month'],
+  execution_generation_counters: ['reset_id', 'entity_type', 'entity_id'],
+  execution_receipts           : ['script_id', 'execution_key'],
+  invite_wallets               : ['project_id', 'owner_discord_id'],
+  reward_analytics_daily       : ['reward_id', 'date'],
+  store_gateways               : ['account_id', 'gateway'],
+  workspace_invitation_projects: ['invitation_id', 'project_id'],
+  workspace_membership_projects: ['membership_id', 'project_id'],
+}
+const __cutoff_disabled_relations = ['execution_receipts', 'loader_debug_daily']
+
 function safe_error_message(error) {
 
   if (error instanceof Error && error.message) return error.message
@@ -112,8 +128,22 @@ function fetch_with_timeout(input, init = {}) {
 
 function apply_cutoff(query, spec, cutoff_at) {
 
-  if (!spec.cutoff_column) return query
+  if (!spec.cutoff_column || !cutoff_at) return query
   return query.or(`${spec.cutoff_column}.is.null,${spec.cutoff_column}.lte.${cutoff_at}`)
+
+}
+
+function apply_partition_bounds(query, bounds) {
+
+  if (!bounds) return query
+  if (bounds.equals) {
+    if (!/^[a-z_][a-z0-9_]*$/.test(bounds.column)) {
+      throw new Error('backup partition column is unsafe')
+    }
+    return query.eq(bounds.column, bounds.equals)
+  }
+  query = query.gte('script_id', bounds.lower)
+  return bounds.upper ? query.lt('script_id', bounds.upper) : query
 
 }
 
@@ -131,31 +161,35 @@ async function fetch_openapi(url, key) {
 
 }
 
-async function count_relation(client, spec, cutoff_at) {
-
-  let query = client
-    .from(spec.name)
-    .select('*', { count: 'exact', head: true })
-  query = apply_cutoff(query, spec, cutoff_at)
-  const { count, error, status } = await query
-  if (error) {
-    throw new Error(`${spec.name} exact count failed: ${supabase_error_message(error, status)}`)
-  }
-  if (!Number.isSafeInteger(count) || count < 0) {
-    throw new Error(`${spec.name} exact count was unavailable`)
-  }
-  return count
-
-}
-
-async function fetch_relation_page(client, spec, cutoff_at, select_columns, offset, limit) {
+async function fetch_relation_page(
+  client,
+  spec,
+  cutoff_at,
+  select_columns,
+  page,
+  cursor,
+  bounds,
+  keyset_columns = spec.primary_key,
+  order_columns = spec.order_by,
+) {
 
   let query = client.from(spec.name).select(select_columns)
   query = apply_cutoff(query, spec, cutoff_at)
-  for (const column_name of spec.order_by) {
+  query = apply_partition_bounds(query, bounds)
+  for (const column_name of order_columns) {
     query = query.order(column_name, { ascending: true, nullsFirst: true })
   }
-  const { data, error, status } = await query.range(offset, offset + limit - 1)
+  if (keyset_columns.length > 0) {
+    if (cursor !== null) {
+      query = keyset_columns.length === 1
+        ? query.gt(keyset_columns[0], cursor[keyset_columns[0]])
+        : query.or(backup_core.relation_keyset_filter(keyset_columns, cursor))
+    }
+    query = query.limit(page.limit)
+  } else {
+    query = query.range(page.offset, page.offset + page.limit - 1)
+  }
+  const { data, error, status } = await query
   if (error) {
     throw new Error(`${spec.name} page read failed: ${supabase_error_message(error, status)}`)
   }
@@ -200,9 +234,17 @@ async function assert_unique_identity_file(spec, path) {
 
 }
 
-async function stream_relation_data(client, spec, cutoff_at, path) {
+async function stream_relation_data(
+  client,
+  spec,
+  cutoff_at,
+  path,
+  bounds = null,
+  keep_identity = false,
+  keyset_columns = spec.primary_key,
+  order_columns = spec.order_by,
+) {
 
-  const exact_count     = await count_relation(client, spec, cutoff_at)
   const file_hash       = createHash('sha256')
   const identity_hash   = createHash('sha256')
   const identity_state  = { previous_identity: null }
@@ -210,7 +252,8 @@ async function stream_relation_data(client, spec, cutoff_at, path) {
   const handle          = await open(path, 'wx', 0o600)
   let identity_handle   = null
   let downloaded_count  = 0
-  const pages           = backup_core.relation_page_plan(exact_count, __page_size)
+  let page_count        = 0
+  let cursor            = null
 
   const write_chunk = async chunk => {
 
@@ -224,18 +267,28 @@ async function stream_relation_data(client, spec, cutoff_at, path) {
       ? await open(identity_path, 'wx', 0o600)
       : null
     await write_chunk('[')
-    for (const page of pages) {
-      const rows  = await fetch_relation_page(
-        client,
-        spec,
-        cutoff_at,
-        '*',
-        page.offset,
-        page.limit,
-      )
-      if (rows.length === 0 || rows.length > page.limit) {
+    while (true) {
+      const page  = { offset: downloaded_count, limit: __page_size }
+      let rows
+      try {
+        rows = await fetch_relation_page(
+          client,
+          spec,
+          cutoff_at,
+          '*',
+          page,
+          cursor,
+          bounds,
+          keyset_columns,
+          order_columns,
+        )
+      } catch (error) {
+        throw new Error(`${safe_error_message(error)} after ${downloaded_count} rows`)
+      }
+      if (rows.length > page.limit) {
         throw new Error(`${spec.name} returned an invalid page length`)
       }
+      if (rows.length === 0) break
       backup_core.validate_relation_page(spec, rows, identity_state)
 
       const serialized_rows = rows.map(row => JSON.stringify(row)).join(',')
@@ -251,9 +304,17 @@ async function stream_relation_data(client, spec, cutoff_at, path) {
         identity_hash.update('\n')
         downloaded_count++
       }
-      if (rows.length < page.limit && downloaded_count < exact_count) {
-        throw new Error(`${spec.name} returned a short page`)
+      page_count++
+      if (spec.primary_key.length > 0) {
+        const next_cursor = rows.at(-1) ?? null
+        if (next_cursor === null
+            || backup_core.relation_identity_key(spec, next_cursor)
+              === (cursor ? backup_core.relation_identity_key(spec, cursor) : null)) {
+          throw new Error(`${spec.name} keyset cursor did not advance`)
+        }
+        cursor = next_cursor
       }
+      if (rows.length < page.limit) break
     }
     await write_chunk(']')
     await handle.sync()
@@ -265,52 +326,65 @@ async function stream_relation_data(client, spec, cutoff_at, path) {
     await handle.close()
   }
 
-  try {
-    await assert_unique_identity_file(spec, identity_path)
-  } finally {
-    await rm(identity_path, { force: true }).catch(() => {})
-  }
-
-  const count_after = await count_relation(client, spec, cutoff_at)
-  if (count_after !== exact_count || downloaded_count !== exact_count) {
-    throw new Error(`${spec.name} changed during the streamed data pass`)
-  }
+  await assert_unique_identity_file(spec, identity_path)
+  if (!keep_identity) await rm(identity_path, { force: true }).catch(() => {})
 
   return {
-    exact_count,
+    exact_count     : downloaded_count,
     downloaded_count,
-    page_count      : pages.length,
+    page_count,
     content_sha256 : file_hash.digest('hex'),
     identity_sha256: identity_hash.digest('hex'),
+    identity_path  : keep_identity ? identity_path : null,
   }
 
 }
 
-async function verify_relation_identity(client, spec, cutoff_at, identity_path) {
+async function verify_relation_identity(
+  client,
+  spec,
+  cutoff_at,
+  identity_path,
+  bounds = null,
+  keyset_columns = spec.primary_key,
+  order_columns = spec.order_by,
+) {
 
-  const exact_count = await count_relation(client, spec, cutoff_at)
   const identity_hash   = createHash('sha256')
   const identity_state  = { previous_identity: null }
-  const select_columns  = spec.order_by.join(',')
+  const select_columns  = [...spec.primary_key, ...order_columns]
+    .filter((column_name, index, columns) => columns.indexOf(column_name) === index)
+    .join(',')
   const identity_handle = spec.has_unique_identity
     ? await open(identity_path, 'wx', 0o600)
     : null
   let downloaded_count  = 0
-  const pages            = backup_core.relation_page_plan(exact_count, __page_size)
+  let page_count        = 0
+  let cursor            = null
 
   try {
-    for (const page of pages) {
-      const rows  = await fetch_relation_page(
-        client,
-        spec,
-        cutoff_at,
-        select_columns,
-        page.offset,
-        page.limit,
-      )
-      if (rows.length === 0 || rows.length > page.limit) {
+    while (true) {
+      const page  = { offset: downloaded_count, limit: __page_size }
+      let rows
+      try {
+        rows = await fetch_relation_page(
+          client,
+          spec,
+          cutoff_at,
+          select_columns,
+          page,
+          cursor,
+          bounds,
+          keyset_columns,
+          order_columns,
+        )
+      } catch (error) {
+        throw new Error(`${safe_error_message(error)} after ${downloaded_count} verification rows`)
+      }
+      if (rows.length > page.limit) {
         throw new Error(`${spec.name} returned an invalid verification page length`)
       }
+      if (rows.length === 0) break
       backup_core.validate_relation_page(spec, rows, identity_state)
       if (identity_handle) {
         const identities = rows
@@ -323,9 +397,17 @@ async function verify_relation_identity(client, spec, cutoff_at, identity_path) 
         identity_hash.update('\n')
         downloaded_count++
       }
-      if (rows.length < page.limit && downloaded_count < exact_count) {
-        throw new Error(`${spec.name} returned a short verification page`)
+      page_count++
+      if (spec.primary_key.length > 0) {
+        const next_cursor = rows.at(-1) ?? null
+        if (next_cursor === null
+            || backup_core.relation_identity_key(spec, next_cursor)
+              === (cursor ? backup_core.relation_identity_key(spec, cursor) : null)) {
+          throw new Error(`${spec.name} verification cursor did not advance`)
+        }
+        cursor = next_cursor
       }
+      if (rows.length < page.limit) break
     }
   } finally {
     if (identity_handle) {
@@ -340,38 +422,51 @@ async function verify_relation_identity(client, spec, cutoff_at, identity_path) 
     await rm(identity_path, { force: true }).catch(() => {})
   }
 
-  const count_after = await count_relation(client, spec, cutoff_at)
-  if (count_after !== exact_count || downloaded_count !== exact_count) {
-    throw new Error(`${spec.name} changed during the identity verification pass`)
-  }
-
   return {
-    exact_count,
+    exact_count     : downloaded_count,
     downloaded_count,
-    page_count      : pages.length,
+    page_count,
     identity_sha256: identity_hash.digest('hex'),
   }
 
 }
 
-async function capture_relation(client, spec, cutoff_at, staging_dir) {
+async function capture_relation(client, spec, cutoff_at, staging_dir, options = {}) {
 
   let last_error = null
+  const output_name = options.output_name ?? spec.name
   for (let attempt = 1; attempt <= __max_attempts; attempt++) {
-    const attempt_path = resolve(staging_dir, `.${spec.name}.${attempt}.tmp`)
+    const attempt_path = resolve(staging_dir, `.${output_name}.${attempt}.tmp`)
     const verify_path  = `${attempt_path}.verify.identities`
     assert_safe_child(staging_dir, attempt_path)
     assert_safe_child(staging_dir, verify_path)
     try {
-      const data_pass     = await stream_relation_data(client, spec, cutoff_at, attempt_path)
-      const identity_pass = await verify_relation_identity(client, spec, cutoff_at, verify_path)
+      const data_pass = await stream_relation_data(
+        client,
+        spec,
+        cutoff_at,
+        attempt_path,
+        options.bounds,
+        options.keep_identity,
+        options.keyset_columns,
+        options.order_columns,
+      )
+      const identity_pass = await verify_relation_identity(
+        client,
+        spec,
+        cutoff_at,
+        verify_path,
+        options.bounds,
+        options.keyset_columns,
+        options.order_columns,
+      )
       if (data_pass.exact_count !== identity_pass.exact_count
           || data_pass.downloaded_count !== identity_pass.downloaded_count
           || data_pass.identity_sha256 !== identity_pass.identity_sha256) {
         throw new Error(`${spec.name} changed between data and identity passes`)
       }
 
-      const final_path = resolve(staging_dir, `${spec.name}.json`)
+      const final_path = resolve(staging_dir, `${output_name}.json`)
       assert_safe_child(staging_dir, final_path)
       await rename(attempt_path, final_path)
       return {
@@ -382,6 +477,8 @@ async function capture_relation(client, spec, cutoff_at, staging_dir) {
         stabilization_attempt: attempt,
         content_sha256       : data_pass.content_sha256,
         identity_sha256      : data_pass.identity_sha256,
+        identity_path        : data_pass.identity_path,
+        path                 : final_path,
       }
     } catch (error) {
       last_error = error
@@ -391,7 +488,178 @@ async function capture_relation(client, spec, cutoff_at, staging_dir) {
     }
   }
 
-  throw new Error(`${spec.name} did not stabilize: ${safe_error_message(last_error)}`)
+  throw new Error(`${output_name} did not stabilize: ${safe_error_message(last_error)}`)
+
+}
+
+async function capture_partitioned_relation(
+  client,
+  spec,
+  cutoff_at,
+  staging_dir,
+  partitions,
+  options,
+) {
+
+  const parts = []
+  try {
+    for (let offset = 0; offset < partitions.length; offset += __partition_workers) {
+      const batch = partitions.slice(offset, offset + __partition_workers)
+      const settled = await Promise.allSettled(batch.map((bounds, index) => capture_relation(
+        client,
+        spec,
+        cutoff_at,
+        staging_dir,
+        {
+          bounds,
+          keep_identity: true,
+          keyset_columns: options.keyset_columns,
+          order_columns : options.order_columns,
+          output_name   : `${spec.name}_part_${String(offset + index).padStart(4, '0')}`,
+        },
+      )))
+      const failure = settled.find(result => result.status === 'rejected')
+      for (const result of settled) {
+        if (result.status === 'fulfilled') parts.push(result.value)
+      }
+      if (failure?.status === 'rejected') throw failure.reason
+    }
+
+    const final_path    = resolve(staging_dir, `${spec.name}.json`)
+    const identity_path = resolve(staging_dir, `.${spec.name}.identities`)
+    assert_safe_child(staging_dir, final_path)
+    assert_safe_child(staging_dir, identity_path)
+    const final_handle    = await open(final_path, 'wx', 0o600)
+    const identity_handle = await open(identity_path, 'wx', 0o600)
+    const content_hash    = createHash('sha256')
+    const identity_hash   = createHash('sha256')
+    let downloaded_count  = 0
+
+    try {
+      await final_handle.writeFile('[', 'utf8')
+      content_hash.update('[')
+      for (const part of parts) {
+        if (part.downloaded_count > 0) {
+          if (downloaded_count > 0) {
+            await final_handle.writeFile(',', 'utf8')
+            content_hash.update(',')
+          }
+          const part_stat = await stat(part.path)
+          for await (const chunk of createReadStream(part.path, { start: 1, end: part_stat.size - 2 })) {
+            await final_handle.write(chunk)
+            content_hash.update(chunk)
+          }
+        }
+        for await (const chunk of createReadStream(part.identity_path)) {
+          await identity_handle.write(chunk)
+          identity_hash.update(chunk)
+        }
+        downloaded_count += part.downloaded_count
+      }
+      await final_handle.writeFile(']', 'utf8')
+      content_hash.update(']')
+      await final_handle.sync()
+      await identity_handle.sync()
+    } finally {
+      await final_handle.close().catch(() => {})
+      await identity_handle.close().catch(() => {})
+    }
+    await assert_unique_identity_file(spec, identity_path)
+    await rm(identity_path, { force: true })
+
+    return {
+      exact_count          : downloaded_count,
+      downloaded_count,
+      page_count           : parts.reduce((total, part) => total + part.page_count, 0),
+      verification_pages   : parts.reduce((total, part) => total + part.verification_pages, 0),
+      stabilization_attempt: parts.length > 0
+        ? Math.max(...parts.map(part => part.stabilization_attempt))
+        : 1,
+      content_sha256       : content_hash.digest('hex'),
+      identity_sha256      : identity_hash.digest('hex'),
+    }
+  } finally {
+    for (const part of parts) {
+      await rm(part.path, { force: true }).catch(() => {})
+      if (part.identity_path) await rm(part.identity_path, { force: true }).catch(() => {})
+    }
+  }
+
+}
+
+async function capture_partitioned_execution_receipts(client, spec, cutoff_at, staging_dir) {
+
+  const partitions = []
+  let script_cursor = null
+  while (true) {
+    let query = client.from('scripts').select('id').order('id', { ascending: true }).limit(__page_size)
+    if (script_cursor) query = query.gt('id', script_cursor)
+    const { data, error, status } = await query
+    if (error) {
+      throw new Error(`execution receipt partitions failed: ${supabase_error_message(error, status)}`)
+    }
+    const rows = data ?? []
+    for (const row of rows) {
+      if (typeof row.id !== 'string'
+          || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(row.id)) {
+        throw new Error('scripts returned an invalid receipt partition key')
+      }
+      partitions.push({ column: 'script_id', equals: row.id })
+    }
+    if (rows.length < __page_size) break
+    const next_cursor = rows.at(-1)?.id ?? null
+    if (!next_cursor || next_cursor === script_cursor) {
+      throw new Error('script partition cursor did not advance')
+    }
+    script_cursor = next_cursor
+  }
+
+  return capture_partitioned_relation(client, spec, cutoff_at, staging_dir, partitions, {
+    keyset_columns: ['execution_key'],
+    order_columns : ['script_id', 'execution_key'],
+  })
+
+}
+
+async function capture_partitioned_loader_debug(client, spec, cutoff_at, staging_dir) {
+
+  const first = await client.from(spec.name).select('day').order('day', { ascending: true }).limit(1)
+  const last  = await client.from(spec.name).select('day').order('day', { ascending: false }).limit(1)
+  if (first.error || last.error) {
+    throw new Error(`loader debug partitions failed: ${supabase_error_message(
+      first.error ?? last.error,
+      first.error ? first.status : last.status,
+    )}`)
+  }
+  if (!first.data?.[0] || !last.data?.[0]) {
+    return capture_partitioned_relation(client, spec, cutoff_at, staging_dir, [], {
+      keyset_columns: ['subject_key'],
+      order_columns : ['day', 'subject_key'],
+    })
+  }
+
+  const minimum = String(first.data[0].day)
+  const maximum = String(last.data[0].day)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(minimum) || !/^\d{4}-\d{2}-\d{2}$/.test(maximum)) {
+    throw new Error('loader debug returned an invalid day partition')
+  }
+  const cursor       = new Date(`${minimum}T00:00:00.000Z`)
+  const maximum_time = new Date(`${maximum}T00:00:00.000Z`).getTime()
+  if (!Number.isFinite(cursor.getTime()) || !Number.isFinite(maximum_time)) {
+    throw new Error('loader debug returned an invalid day range')
+  }
+
+  const partitions = []
+  while (cursor.getTime() <= maximum_time && partitions.length <= 3660) {
+    partitions.push({ column: 'day', equals: cursor.toISOString().slice(0, 10) })
+    cursor.setUTCDate(cursor.getUTCDate() + 1)
+  }
+  if (cursor.getTime() <= maximum_time) throw new Error('loader debug day range is unexpectedly large')
+
+  return capture_partitioned_relation(client, spec, cutoff_at, staging_dir, partitions, {
+    keyset_columns: ['subject_key'],
+    order_columns : ['day', 'subject_key'],
+  })
 
 }
 
@@ -417,12 +685,15 @@ async function main() {
   }
 
   const openapi = await fetch_openapi(url, key)
-  const specs   = backup_core.relation_specs_from_openapi(openapi, __fallback_order_by)
+  const specs   = backup_core.relation_specs_from_openapi(
+    openapi,
+    __fallback_order_by,
+    __primary_key_order,
+  )
   backup_core.assert_required_relations(specs, __required_relations)
 
-  const schema_sha256 = createHash('sha256')
-    .update(backup_core.canonical_json(specs))
-    .digest('hex')
+  const schema_json   = backup_core.canonical_json(specs)
+  const schema_sha256 = createHash('sha256').update(schema_json).digest('hex')
   const client = createClient(url, key, {
     auth: {
       autoRefreshToken  : false,
@@ -445,15 +716,28 @@ async function main() {
 
   const tables = []
   try {
+    await writeFile(resolve(staging_dir, 'schema.json'), schema_json, {
+      encoding: 'utf8',
+      flag    : 'wx',
+      mode    : 0o600,
+    })
     for (const spec of specs) {
       process.stdout.write(`[ - BACKUP - ] ${spec.name.padEnd(42)} `)
-      const captured = await capture_relation(client, spec, started_at, staging_dir)
+      const relation_cutoff = __cutoff_disabled_relations.includes(spec.name) ? null : started_at
+      let captured
+      if (spec.name === 'execution_receipts') {
+        captured = await capture_partitioned_execution_receipts(client, spec, relation_cutoff, staging_dir)
+      } else if (spec.name === 'loader_debug_daily') {
+        captured = await capture_partitioned_loader_debug(client, spec, relation_cutoff, staging_dir)
+      } else {
+        captured = await capture_relation(client, spec, relation_cutoff, staging_dir)
+      }
       tables.push({
         name                 : spec.name,
         primary_key          : spec.primary_key,
         order_by             : spec.order_by,
         cutoff_column        : spec.cutoff_column,
-        cutoff_at            : spec.cutoff_column ? started_at : null,
+        cutoff_at            : spec.cutoff_column ? relation_cutoff : null,
         exact_count          : captured.exact_count,
         downloaded_count     : captured.downloaded_count,
         page_count           : captured.page_count,
