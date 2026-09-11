@@ -769,12 +769,7 @@ export async function middleware(req: NextRequest) {
   if (maintenance_enabled()) {
     const __is_safe_method = req.method === 'GET' || req.method === 'HEAD'
     if (pathname === __maintenance_page_path && __is_safe_method) {
-      const __req_headers = new Headers(req.headers)
-      __req_headers.set('x-nonce', __nonce)
-      return __maintenance_response(NextResponse.next({
-        status : 503,
-        request: { headers: __req_headers },
-      }))
+      return __maintenance_response(__next_with_nonce())
     }
 
     const __accept       = req.headers.get('accept') ?? ''
@@ -828,7 +823,6 @@ export async function middleware(req: NextRequest) {
           __url.search        = ''
           __req_headers.set('x-nonce', __nonce)
           __res = NextResponse.rewrite(__url, {
-            status : 503,
             request: { headers: __req_headers },
           })
         } else {

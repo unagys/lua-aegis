@@ -99,7 +99,7 @@ test('maintenance UI switch and dashboard identity are explicit', async () => {
 
 })
 
-test('public browser UI rewrites to maintenance with a 503', async () => {
+test('public browser UI rewrites to the status-owning maintenance route', async () => {
 
   await __with_maintenance_ui('true', async () => {
     const { middleware } = await import('@/middleware')
@@ -107,7 +107,7 @@ test('public browser UI rewrites to maintenance with a 503', async () => {
       headers: { accept: 'text/html,application/xhtml+xml' },
     }))
 
-    assert.equal(res.status, 503)
+    assert.equal(res.status, 200)
     assert.equal(res.headers.get('x-middleware-rewrite'), 'https://luaegis.net/maintenance')
     assert.equal(res.headers.get('cache-control'), 'no-store, max-age=0')
     assert.equal(res.headers.get('retry-after'), '300')
@@ -230,7 +230,7 @@ test('only the signed owner Discord session can open dashboard UI', async () => 
           cookie: `__atmc__sess__=${non_owner_token}`,
         },
       }))
-      assert.equal(non_owner.status, 503)
+      assert.equal(non_owner.status, 200)
       assert.equal(non_owner.headers.get('x-middleware-rewrite'), 'https://luaegis.net/maintenance')
 
       const expired_token = await __session_for(__maintenance_dashboard_discord_id, '-1s')
@@ -240,7 +240,7 @@ test('only the signed owner Discord session can open dashboard UI', async () => 
           cookie: `__atmc__sess__=${expired_token}`,
         },
       }))
-      assert.equal(expired.status, 503)
+      assert.equal(expired.status, 200)
 
       const owner_refresh = await __refresh_for(__maintenance_dashboard_discord_id)
       const refreshed = await middleware(__request('/dashboard', {
@@ -260,7 +260,7 @@ test('only the signed owner Discord session can open dashboard UI', async () => 
           cookie: `__atmc__ref__=${non_owner_refresh}`,
         },
       }))
-      assert.equal(rejected_refresh.status, 503)
+      assert.equal(rejected_refresh.status, 200)
       assert.equal(rejected_refresh.headers.has('set-cookie'), false)
     } finally {
       globalThis.fetch = __fetch
@@ -307,10 +307,17 @@ test('maintenance endpoint stays renderable and rejects mutations', async () => 
     const page = await middleware(__request('/maintenance', {
       headers: { accept: 'text/html' },
     }))
-    assert.equal(page.status, 503)
+    assert.equal(page.status, 200)
     assert.equal(page.headers.get('x-middleware-next'), '1')
     assert.equal(page.headers.get('cache-control'), 'no-store, max-age=0')
     assert.equal(page.headers.get('retry-after'), '300')
+
+    const { GET } = await import('@/app/maintenance/route')
+    const document = GET()
+    assert.equal(document.status, 503)
+    assert.equal(document.headers.get('cache-control'), 'no-store, max-age=0')
+    assert.equal(document.headers.get('retry-after'), '300')
+    assert.match(await document.text(), /Under Maintenance/)
 
     const post = await middleware(__request('/maintenance', {
       method : 'POST',
@@ -330,13 +337,13 @@ test('catch-all matcher is inert when UI maintenance is off', async () => {
 
   const { middleware } = await import('@/middleware')
   const middleware_path  = fileURLToPath(new URL('../middleware.ts', import.meta.url))
-  const maintenance_path = fileURLToPath(new URL('../app/maintenance/page.tsx', import.meta.url))
+  const maintenance_path = fileURLToPath(new URL('../app/maintenance/route.ts', import.meta.url))
   const login_path       = fileURLToPath(new URL('../app/(auth)/login/page.tsx', import.meta.url))
   const source           = await readFile(middleware_path, 'utf8')
-  const maintenance_page = await readFile(maintenance_path, 'utf8')
+  const maintenance_route = await readFile(maintenance_path, 'utf8')
   const login_page       = await readFile(login_path, 'utf8')
   assert.match(source, /\/\(\(\?!_next\/\|_s\/\|fonts\/\)\.\*\)/)
-  assert.match(maintenance_page, /if \(!maintenance_enabled\(\)\) notFound\(\)/)
+  assert.match(maintenance_route, /if \(!maintenance_enabled\(\)\)/)
   assert.match(login_page, /if \(user && !__maintenance_login\) router\.replace\('\/dashboard'\)/)
 
   await __with_maintenance_ui('false', async () => {
