@@ -75,3 +75,23 @@ test('PostgREST setup preserves a complete credential set and backup entrypoint 
   assert.match(source, /partial PostgREST credential set found; refusing unsafe regeneration/)
   assert.notEqual((await stat(resolve(__deploy, 'backup.sh'))).mode & 0o111, 0)
 })
+
+test('billing migration skips DDL when the restored payments table is already present', async () => {
+  const source         = await readFile(resolve(__root, 'scripts', 'db_migrate_billing.js'), 'utf8')
+  const existing_check = source.indexOf('if (await __payments_schema_ready(client))')
+  const ddl_execution  = source.indexOf('await client.query(sql)')
+  assert.ok(existing_check > 0)
+  assert.ok(existing_check < ddl_execution)
+  assert.match(source.slice(existing_check, ddl_execution), /return/)
+  for (const index of [
+    'payments_order_id_uidx',
+    'payments_provider_txn_id_uidx',
+    'payments_account_created_idx',
+    'payments_subscription_idx',
+  ]) assert.match(source, new RegExp(index))
+  assert.match(source, /c\.confrelid = 'public\.accounts'::regclass/)
+  assert.equal(source.match(/select a\.attname::text/g)?.length, 2)
+  assert.match(source, /row\.confdeltype === 'c'/)
+  assert.match(source, /same_columns\(row\.local_columns, \['account_id'\]\)/)
+  assert.match(source, /same_columns\(row\.referenced_columns, \['id'\]\)/)
+})
