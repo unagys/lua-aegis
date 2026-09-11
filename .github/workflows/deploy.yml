@@ -84,6 +84,49 @@ jobs:
           upsert CLOUDFLARE_API_TOKEN "$CF_TOKEN"
           upsert CLOUDFLARE_ZONE_ID "$CF_ZONE"
           upsert DAILY_REPORT_WEBHOOK_URL "$CF_HOOK"
+      # - browser-only maintenance is a repository variable so ops can toggle it without storing a  - \\
+      # - secret or editing the VPS by hand. empty keeps the current on-box value for compatibility. - \\
+      - name: Configure maintenance UI
+        env:
+          MAINTENANCE_UI_VALUE: ${{ vars.MAINTENANCE_UI }}
+        run: |
+          if [ -z "$MAINTENANCE_UI_VALUE" ]; then
+            echo "MAINTENANCE_UI variable unset — leaving as is"
+            exit 0
+          fi
+          if [ "$MAINTENANCE_UI_VALUE" != "true" ] && [ "$MAINTENANCE_UI_VALUE" != "false" ]; then
+            echo "MAINTENANCE_UI must be true or false"
+            exit 1
+          fi
+          ENVF=""
+          for f in .env.production.local .env.production .env.local .env; do
+            if [ -f "/srv/lua-aegis/lua-aegis/$f" ]; then ENVF="/srv/lua-aegis/lua-aegis/$f"; break; fi
+          done
+          if [ -z "$ENVF" ]; then echo "no env file on the vps"; exit 1; fi
+          CURRENT="$(grep '^MAINTENANCE_UI=' "$ENVF" | tail -n 1 | cut -d= -f2- || true)"
+          if [ "$CURRENT" = "$MAINTENANCE_UI_VALUE" ]; then
+            echo "MAINTENANCE_UI already set"
+            exit 0
+          fi
+          BACKUP="$ENVF.maintenance-backup-$(date -u +%Y%m%dT%H%M%SZ)"
+          TMP="$(mktemp "$(dirname "$ENVF")/.maintenance-env.XXXXXX")"
+          trap 'rm -f "$TMP"' EXIT
+          cp -p "$ENVF" "$BACKUP"
+          awk -v value="$MAINTENANCE_UI_VALUE" '
+            BEGIN { written = 0 }
+            /^MAINTENANCE_UI=/ {
+              if (!written) print "MAINTENANCE_UI=" value
+              written = 1
+              next
+            }
+            { print }
+            END { if (!written) print "MAINTENANCE_UI=" value }
+          ' "$ENVF" > "$TMP"
+          chmod --reference="$ENVF" "$TMP"
+          chown --reference="$ENVF" "$TMP"
+          mv "$TMP" "$ENVF"
+          trap - EXIT
+          echo "MAINTENANCE_UI updated; backup=$(basename "$BACKUP")"
       - name: Deploy on VPS (git pull + verified build promotion)
         env:
           FORCE_WEB_REBUILD: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
