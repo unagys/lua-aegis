@@ -72,6 +72,7 @@ function LoginPageInner() {
   // - initialize from url params — avoids a flash back to the login tab after an oauth redirect. - \\
   const __url_tab      = search_params.get('tab')
   const __url_error    = search_params.get('error')
+  const __maintenance_login = search_params.get('maintenance') === '1'
   // - ?discord_tos=1 = the OAuth callback bounced a NEW Discord user here to accept the Terms. - \\
   const __url_discord_tos = search_params.get('discord_tos') === '1'
   const __url_verify   = search_params.get('verify')
@@ -128,8 +129,8 @@ function LoginPageInner() {
 
   // - if already authenticated, skip login. - \\
   useEffect(() => {
-    if (user) router.replace('/dashboard')
-  }, [user, router])
+    if (user && !__maintenance_login) router.replace('/dashboard')
+  }, [user, router, __maintenance_login])
 
   // - tick the resend cooldown down to zero. re-arms each second; the early-return stops it at 0. - \\
   useEffect(() => {

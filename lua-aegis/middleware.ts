@@ -3,6 +3,12 @@ import { jwtVerify, SignJWT }       from 'jose'
 import { req_secret,
          req_secret_strict }        from '@/lib/env'
 import { env }                      from '@/lib/env'
+import { __maintenance_page_path,
+         __maintenance_retry_after_s,
+         maintenance_dashboard_allowed,
+         maintenance_dashboard_host_allowed,
+         maintenance_enabled }      from '@/lib/maintenance_mode'
+import { err_response }             from '@/models/idx/response.models'
 import { verify_csrf }              from '@core/security/csrf_token'
 import { clear_auth_cookies }       from '@core/security/cookies'
 import { __session_ttl_s,
@@ -159,6 +165,90 @@ const __public_paths       = ['/login', '/reset-password', '/verify-email', '/ve
 // - me / link). the per-project config + attribute endpoints are NOT here — config stays cookie+CSRF, and  - \\
 // - attribute is Bearer-gated below.                                                                       - \\
 __public_paths.push('/invite/', '/api/v3/invites/')
+
+const __normal_middleware_exact_paths = new Set([
+  '/',
+  '/login',
+  '/reset-password',
+  '/terms',
+  '/privacy-policy',
+  '/cookies',
+  '/contact',
+  '/checkout',
+  '/discord',
+  '/buy',
+  __maintenance_page_path,
+])
+const __normal_middleware_prefixes = [
+  '/onboarding',
+  '/dashboard',
+  '/scripts',
+  '/keys',
+  '/analytics',
+  '/sync',
+  '/collaboration',
+  '/marketplace',
+  '/ad-reward',
+  '/invite',
+  '/store',
+  '/ads',
+  '/api/v1/pet_finder',
+  '/api/v3',
+  '/api/v4',
+  '/api/v8',
+  '/api/v9',
+]
+const __maintenance_dashboard_prefixes = [
+  '/dashboard',
+  '/analytics',
+  '/integrations',
+  '/keys',
+  '/marketplace',
+  '/project',
+  '/rewards',
+  '/settings',
+  '/sync',
+  '/users',
+  '/versions',
+]
+const __maintenance_backend_prefixes = [
+  '/api',
+  '/ads',
+  '/scripts/v4',
+  '/sdk',
+  '/server',
+  '/system',
+  '/ws',
+]
+const __maintenance_backend_subdomains = new Set<__subdomain>(['api', 'loader', 'sdk', 'auth', 'e2e'])
+
+function __path_matches_prefix(pathname: string, prefix: string): boolean {
+
+  return pathname === prefix || pathname.startsWith(`${prefix}/`)
+
+}
+
+function __normally_managed_path(pathname: string): boolean {
+
+  if (__normal_middleware_exact_paths.has(pathname)) return true
+  return __normal_middleware_prefixes.some(prefix => __path_matches_prefix(pathname, prefix))
+
+}
+
+function __maintenance_dashboard_path(pathname: string): boolean {
+
+  if (pathname === '/scripts') return true
+  if (pathname.startsWith('/scripts/') && !pathname.startsWith('/scripts/v4/')) return true
+  return __maintenance_dashboard_prefixes.some(prefix => __path_matches_prefix(pathname, prefix))
+
+}
+
+function __maintenance_backend_path(pathname: string, subdomain: __subdomain): boolean {
+
+  if (__maintenance_backend_subdomains.has(subdomain)) return true
+  return __maintenance_backend_prefixes.some(prefix => __path_matches_prefix(pathname, prefix))
+
+}
 
 // - bot-facing routes — auth via `Authorization: Bearer <api_key>` (apiKeyAuth middleware on the route).      - \\
 // - middleware lets these through (no cookie + no CSRF) ONLY when an Authorization header is present.        - \\
@@ -344,6 +434,57 @@ async function __account_status_cached(account_id: string): Promise<{ banned: bo
   __status_cache.set(account_id, { banned: __status.banned, cred_epoch: __status.cred_epoch, exp_ms: __now + __status_cache_ttl_ms })
 
   return __status
+
+}
+
+async function __maintenance_dashboard_owner(req: NextRequest, res: NextResponse): Promise<NextResponse | null> {
+
+  const __token = req.cookies.get('__atmc__sess__')?.value
+  if (__token) {
+    try {
+      const __secret    = new TextEncoder().encode(req_secret('JWT_SECRET', 'dev-secret-change-me'))
+      const { payload } = await jwtVerify(__token, __secret, { algorithms: ['HS256'] })
+      if (!maintenance_dashboard_allowed(payload.discord_id)) return null
+
+      const __sub = typeof payload.sub === 'string' ? payload.sub : ''
+      if (!__sub) return null
+
+      const __status    = await __account_status_cached(__sub)
+      const __jwt_epoch = typeof payload.cred_epoch === 'number' ? payload.cred_epoch : 0
+      const __stale     = typeof __status.cred_epoch === 'number' && __jwt_epoch < __status.cred_epoch
+      if (!__status.banned && !__stale) return res
+    } catch {
+      // - expired access token may still have a valid refresh token - \\
+    }
+  }
+
+  const __refresh_token = req.cookies.get('__atmc__ref__')?.value
+  if (!__refresh_token) return null
+
+  const __refreshed = await try_silent_refresh(__refresh_token, res)
+  if (!__refreshed || !maintenance_dashboard_allowed(__refreshed.discord_id)) return null
+  return typeof __refreshed.sub === 'string' && __refreshed.sub ? res : null
+
+}
+
+function __clear_maintenance_session_cookies(res: NextResponse): void {
+
+  const __domain = __is_prod
+    ? (process.env.NEXT_PUBLIC_COOKIE_DOMAIN ?? '').trim() || '.luaegis.net'
+    : ''
+  const __cookie = (name: string, domain: string): string => [
+    `${name}=`,
+    'Path=/',
+    'Max-Age=0',
+    'SameSite=Lax',
+    domain ? `Domain=${domain}` : '',
+    __is_prod ? 'Secure' : '',
+  ].filter(Boolean).join('; ')
+
+  for (const __name of ['__atmc__sess__', '__atmc__ref__']) {
+    if (__domain) res.headers.append('Set-Cookie', __cookie(__name, __domain))
+    res.headers.append('Set-Cookie', __cookie(__name, ''))
+  }
 
 }
 
@@ -610,6 +751,104 @@ export async function middleware(req: NextRequest) {
     return res
   }
 
+  const __next_with_nonce = () => {
+    const __req_headers = new Headers(req.headers)
+    __req_headers.set('x-nonce', __nonce)
+    return NextResponse.next({ request: { headers: __req_headers } })
+  }
+
+  const __maintenance_response = (res: NextResponse): NextResponse => {
+    const __res = __finalize(res)
+    __res.headers.set('Cache-Control', 'no-store, max-age=0')
+    __res.headers.set('CDN-Cache-Control', 'no-store')
+    __res.headers.set('Cloudflare-CDN-Cache-Control', 'no-store')
+    __res.headers.set('Retry-After', String(__maintenance_retry_after_s))
+    return __res
+  }
+
+  if (maintenance_enabled()) {
+    const __is_safe_method = req.method === 'GET' || req.method === 'HEAD'
+    if (pathname === __maintenance_page_path && __is_safe_method) {
+      const __req_headers = new Headers(req.headers)
+      __req_headers.set('x-nonce', __nonce)
+      return __maintenance_response(NextResponse.next({
+        status : 503,
+        request: { headers: __req_headers },
+      }))
+    }
+
+    const __accept       = req.headers.get('accept') ?? ''
+    const __is_dashboard = __maintenance_dashboard_path(pathname)
+    const __is_document  = __is_safe_method && __accept.includes('text/html')
+    const __is_rsc       = req.headers.get('rsc') === '1'
+      || __accept.includes('text/x-component')
+      || req.headers.has('next-action')
+    const __is_ui        = pathname === __maintenance_page_path
+      || __is_dashboard
+      || __is_document
+      || __is_rsc
+    const __is_backend   = __maintenance_backend_path(pathname, __sub)
+    const __is_main_host = maintenance_dashboard_host_allowed(__is_prod, __sub)
+    const __is_login     = __is_main_host && pathname === '/login' && __is_safe_method
+    if (__is_dashboard && !__is_main_host) {
+      return __finalize(new NextResponse('Not Found', { status: 404 }))
+    }
+
+    if (__is_login) {
+      const __dashboard_url = req.nextUrl.clone()
+      __dashboard_url.pathname = '/dashboard'
+      __dashboard_url.search   = ''
+      const __owner_response = await __maintenance_dashboard_owner(
+        req,
+        NextResponse.redirect(__dashboard_url),
+      )
+      if (__owner_response) return __finalize(__owner_response)
+
+      const __maintenance_login = req.nextUrl.searchParams.get('maintenance') === '1'
+      const __login_url         = req.nextUrl.clone()
+      __login_url.searchParams.set('maintenance', '1')
+      const __login_response = __maintenance_login
+        ? __next_with_nonce()
+        : NextResponse.redirect(__login_url)
+      __clear_maintenance_session_cookies(__login_response)
+      return __finalize(__login_response)
+    }
+
+    if (__is_ui && !__is_backend && !__is_login) {
+      const __maintenance_owner = __is_dashboard
+        ? await __maintenance_dashboard_owner(req, __next_with_nonce())
+        : null
+
+      if (!__maintenance_owner) {
+        let __res: NextResponse
+        if (__is_safe_method) {
+          const __url         = req.nextUrl.clone()
+          const __req_headers = new Headers(req.headers)
+          __url.pathname      = __maintenance_page_path
+          __url.search        = ''
+          __req_headers.set('x-nonce', __nonce)
+          __res = NextResponse.rewrite(__url, {
+            status : 503,
+            request: { headers: __req_headers },
+          })
+        } else {
+          __res = NextResponse.json(
+            err_response('Lua Aegis is under maintenance.', '503'),
+            { status: 503 },
+          )
+        }
+
+        return __maintenance_response(__res)
+      }
+
+      return __finalize(__maintenance_owner)
+    }
+  }
+
+  if (!__normally_managed_path(pathname)) {
+    return NextResponse.next()
+  }
+
   // !!! HOST-BASED ROUTING + LEGACY 301 + CORS (prod-only) !!! \\
   if (__is_prod && __sub !== 'unknown') {
 
@@ -735,13 +974,6 @@ export async function middleware(req: NextRequest) {
   // - root URL `/` is now the marketing landing page (public). dashboard moved to `/dashboard`.    - \\
   // - signed-in users navigating to `/` still see the marketing surface — no auto-redirect into    - \\
   // - the app, by design (lets users return to the marketing site without logging out).             - \\
-  // - helper to forward the per-request CSP nonce to Next.js via x-nonce request header.            - \\
-  const __next_with_nonce = () => {
-    const __req_headers = new Headers(req.headers)
-    __req_headers.set('x-nonce', __nonce)
-    return NextResponse.next({ request: { headers: __req_headers } })
-  }
-
   // - loader-serve browser gate: a browser visiting /scripts/v4/loaders/<id>.lua OR a /scripts/v4/req/* - \\
   // - bootstrap module sends `Accept: text/html` — block it. no executor allowlist anymore: every      - \\
   // - non-browser caller is allowed through. rewrite browsers to /forbidden so the styled page from    - \\
@@ -934,5 +1166,6 @@ export const config = {
     '/api/v4/:path*',                     // - PR-2: middleware needs to see /api/v4/* for host routing + 301 redirect to loader.* - \\
     '/api/v8/:path*',                     // - deprecation header injection + cache no-store - \\
     '/api/v9/:path*',                     // - cache no-store on every v9 auth response      - \\
+    '/((?!_next/|_s/|fonts/).*)',         // - maintenance UI catch-all; normal mode bypasses above - \\
   ],
 }
