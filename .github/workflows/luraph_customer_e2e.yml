@@ -127,9 +127,9 @@ jobs:
           PANEL_ID: ${{ inputs.panel_id }}
         run: |
           set -euo pipefail
-          node --input-type=commonjs --env-file=.env - <<'NODE'
-          const { createHash } = require('node:crypto')
-          const { createClient } = require('@supabase/supabase-js')
+          node --input-type=module --env-file=.env - <<'NODE'
+          import { createHash } from 'node:crypto'
+          import { createClient } from '@supabase/supabase-js'
 
           const panel_id = process.env.PANEL_ID || ''
           if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(panel_id)) {
