@@ -12,6 +12,7 @@ on:
           - probe
           - diagnose
           - diagnose-panel
+          - export-panel-payload
           - build-loader
           - build-customer-e2e
           - migrate-active-session-policy
@@ -23,6 +24,10 @@ on:
           - refresh
       panel_id:
         description: Discord panel UUID for the read-only panel diagnostic
+        required: false
+        type: string
+      payload_export_public_key_b64:
+        description: Ephemeral RSA public key for encrypted payload export
         required: false
         type: string
 
@@ -175,6 +180,30 @@ jobs:
               })}`)
             })
           '
+
+      - name: Export encrypted panel payload
+        if: inputs.action == 'export-panel-payload'
+        shell: bash
+        working-directory: ${{ env.MAINTENANCE_WORKTREE }}/lua-aegis
+        env:
+          NODE_ENV: production
+          PANEL_ID: ${{ inputs.panel_id }}
+          PAYLOAD_EXPORT_PUBLIC_KEY_B64: ${{ inputs.payload_export_public_key_b64 }}
+          PAYLOAD_EXPORT_PATH: artifacts/panel_payload_export.json
+          PRODUCTION_PANEL_PAYLOAD_EXPORT: '1'
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          npx tsx --env-file=.env.local scripts/__production_panel_payload_export.ts
+
+      - name: Upload encrypted panel payload
+        if: inputs.action == 'export-panel-payload'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: encrypted-panel-payload-${{ github.run_id }}
+          if-no-files-found: error
+          retention-days: 1
+          path: ${{ env.MAINTENANCE_WORKTREE }}/lua-aegis/artifacts/panel_payload_export.json
 
       - name: Build and publish fixed loader as pending
         if: inputs.action == 'build-loader'
