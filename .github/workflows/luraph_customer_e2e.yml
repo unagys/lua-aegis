@@ -127,56 +127,54 @@ jobs:
           PANEL_ID: ${{ inputs.panel_id }}
         run: |
           set -euo pipefail
-          node --input-type=module --env-file=.env - <<'NODE'
-          import { createHash } from 'node:crypto'
-          import { createClient } from '@supabase/supabase-js'
+          node --input-type=commonjs --env-file=.env -r module-alias/register - <<'NODE'
+          const { createHash } = require('node:crypto')
+          const { panel_get } = require('./dist/shared/managers/guild_panels.manager.js')
+          const { get_api_key } = require('./dist/shared/managers/guild_config.manager.js')
 
-          const panel_id = process.env.PANEL_ID || ''
-          if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(panel_id)) {
-            throw new Error('panel_id must be a UUID')
-          }
+          ;(async () => {
+            const panel_id = process.env.PANEL_ID || ''
+            if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(panel_id)) {
+              throw new Error('panel_id must be a UUID')
+            }
 
-          const url = process.env.DATABASE_REST_URL || ''
-          const key = process.env.DATABASE_SERVICE_ROLE_KEY || ''
-          const parsed = new URL(url)
-          if (parsed.protocol !== 'http:' || parsed.hostname !== '127.0.0.1' || parsed.port !== '3009' || key.length < 32) {
-            throw new Error('user bot is not configured for the private PostgreSQL gateway')
-          }
+            const url = process.env.DATABASE_REST_URL || ''
+            const key = process.env.DATABASE_SERVICE_ROLE_KEY || ''
+            const parsed = new URL(url)
+            if (parsed.protocol !== 'http:' || parsed.hostname !== '127.0.0.1' || parsed.port !== '3009' || key.length < 32) {
+              throw new Error('user bot is not configured for the private PostgreSQL gateway')
+            }
 
-          const db = createClient(url, key, {
-            auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
+            const panel = await panel_get(panel_id)
+            const api_key = panel ? await get_api_key(panel.guild_id) : null
+            const summary = {
+              panel_id_sha256_prefix: createHash('sha256').update(panel_id).digest('hex').slice(0, 12),
+              panel_found           : Boolean(panel),
+              project_bound         : Boolean(panel?.project_uuid),
+              message_bound         : Boolean(panel?.message_id),
+              loader_bytes          : Buffer.byteLength(panel?.loader_script_text || '', 'utf8'),
+              api_key_decrypts      : Boolean(api_key),
+            }
+            console.log(`[ - PANEL_DIAGNOSTIC - ] ${JSON.stringify(summary)}`)
+          })().catch(error => {
+            const code = typeof error?.code === 'string' ? error.code.replace(/[^A-Z0-9_-]/gi, '') : 'UNKNOWN'
+            console.error(`[ - PANEL_DIAGNOSTIC - ] manager lookup failed (${code})`)
+            process.exitCode = 1
           })
-          const panel = await db
-            .from('bot_guild_panels')
-            .select('guild_id,message_id,project_uuid,loader_script_text')
-            .eq('id', panel_id)
-            .maybeSingle()
-          if (panel.error) throw panel.error
-
-          const config = panel.data
-            ? await db
-                .from('bot_guild_configs')
-                .select('api_key_hash,api_key_ciphertext')
-                .eq('guild_id', panel.data.guild_id)
-                .maybeSingle()
-            : { data: null, error: null }
-          if (config.error) throw config.error
-
-          const digest = value => typeof value === 'string'
-            ? createHash('sha256').update(value).digest('hex').slice(0, 12)
-            : null
-          const summary = {
-            panel_id_sha256_prefix: digest(panel_id),
-            panel_found           : Boolean(panel.data),
-            project_bound         : Boolean(panel.data?.project_uuid),
-            message_bound         : Boolean(panel.data?.message_id),
-            loader_bytes          : Buffer.byteLength(panel.data?.loader_script_text || '', 'utf8'),
-            guild_config_found    : Boolean(config.data),
-            api_key_hash_present  : Boolean(config.data?.api_key_hash),
-            api_key_cipher_present: Boolean(config.data?.api_key_ciphertext),
-          }
-          console.log(`[ - PANEL_DIAGNOSTIC - ] ${JSON.stringify(summary)}`)
           NODE
+          pm2 jlist | node -e '
+            let source = ""
+            process.stdin.on("data", chunk => { source += chunk })
+            process.stdin.on("end", () => {
+              const app = JSON.parse(source).find(item => item.name === "lua-aegis-user-bot")
+              if (!app) throw new Error("user bot PM2 process is missing")
+              console.log(`[ - PANEL_DIAGNOSTIC - ] pm2 ${JSON.stringify({
+                status      : app.pm2_env?.status ?? null,
+                restart_time: app.pm2_env?.restart_time ?? null,
+                uptime      : app.pm2_env?.pm_uptime ?? null,
+              })}`)
+            })
+          '
 
       - name: Build and publish fixed loader as pending
         if: inputs.action == 'build-loader'
