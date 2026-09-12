@@ -79,7 +79,8 @@ async function __main(): Promise<void> {
     wrapped_file_path    : row.wrapped_file_path,
     obfuscated_file_path : row.obfuscated_file_path,
     updated_at           : row.updated_at,
-    source               : row.file_path ? await get_script_file(row.file_path) : null,
+    source               : row.file_path         ? await get_script_file(row.file_path)         : null,
+    wrapped_source       : row.wrapped_file_path ? await get_script_file(row.wrapped_file_path) : null,
   })))
 
   const plaintext = Buffer.from(JSON.stringify({
@@ -113,7 +114,9 @@ async function __main(): Promise<void> {
     panel_sha256_prefix  : __sha_prefix(panel_id),
     project_sha256_prefix: __sha_prefix(project_id),
     scripts              : rows.length,
-    source_bytes         : payloads.reduce((sum, row) => sum + Buffer.byteLength(row.source ?? '', 'utf8'), 0),
+    source_bytes         : payloads.reduce((sum, row) => sum
+      + Buffer.byteLength(row.source         ?? '', 'utf8')
+      + Buffer.byteLength(row.wrapped_source ?? '', 'utf8'), 0),
   })}`)
 
 }
