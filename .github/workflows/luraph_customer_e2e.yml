@@ -11,6 +11,7 @@ on:
         options:
           - probe
           - diagnose
+          - diagnose-panel
           - build-loader
           - build-customer-e2e
           - migrate-active-session-policy
@@ -20,6 +21,10 @@ on:
           - restore-staged-server-canary
           - restore-loader-dev
           - refresh
+      panel_id:
+        description: Discord panel UUID for the read-only panel diagnostic
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -30,7 +35,7 @@ concurrency:
 
 jobs:
   maintain:
-    if: github.actor == 'bimoraa' && github.ref_name == 'codex/brainstromming'
+    if: github.actor == 'bimoraa' && (github.ref_name == 'codex/brainstromming' || github.ref_name == 'codex/member-execute-fix')
     runs-on: [self-hosted, lua-aegis-vps]
     timeout-minutes: 30
     env:
@@ -113,6 +118,65 @@ jobs:
         run: |
           set -euo pipefail
           npx tsx --env-file=.env.local scripts/__production_fixture_runtime_probe.ts
+
+      - name: Inspect sanitized Discord panel runtime
+        if: inputs.action == 'diagnose-panel'
+        shell: bash
+        working-directory: /srv/lua-aegis/lua-aegis-user-bot
+        env:
+          PANEL_ID: ${{ inputs.panel_id }}
+        run: |
+          set -euo pipefail
+          node --env-file=.env - <<'NODE'
+          const { createHash } = require('node:crypto')
+          const { createClient } = require('@supabase/supabase-js')
+
+          const panel_id = process.env.PANEL_ID || ''
+          if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(panel_id)) {
+            throw new Error('panel_id must be a UUID')
+          }
+
+          const url = process.env.DATABASE_REST_URL || ''
+          const key = process.env.DATABASE_SERVICE_ROLE_KEY || ''
+          const parsed = new URL(url)
+          if (parsed.protocol !== 'http:' || parsed.hostname !== '127.0.0.1' || parsed.port !== '3009' || key.length < 32) {
+            throw new Error('user bot is not configured for the private PostgreSQL gateway')
+          }
+
+          const db = createClient(url, key, {
+            auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
+          })
+          const panel = await db
+            .from('bot_guild_panels')
+            .select('guild_id,message_id,project_uuid,loader_script_text')
+            .eq('id', panel_id)
+            .maybeSingle()
+          if (panel.error) throw panel.error
+
+          const config = panel.data
+            ? await db
+                .from('bot_guild_configs')
+                .select('api_key_hash,api_key_ciphertext')
+                .eq('guild_id', panel.data.guild_id)
+                .maybeSingle()
+            : { data: null, error: null }
+          if (config.error) throw config.error
+
+          const digest = value => typeof value === 'string'
+            ? createHash('sha256').update(value).digest('hex').slice(0, 12)
+            : null
+          const summary = {
+            panel_id_sha256_prefix: digest(panel_id),
+            panel_found           : Boolean(panel.data),
+            project_bound         : Boolean(panel.data?.project_uuid),
+            message_bound         : Boolean(panel.data?.message_id),
+            loader_bytes          : Buffer.byteLength(panel.data?.loader_script_text || '', 'utf8'),
+            guild_config_found    : Boolean(config.data),
+            api_key_hash_present  : Boolean(config.data?.api_key_hash),
+            api_key_cipher_present: Boolean(config.data?.api_key_ciphertext),
+          }
+          console.log(`[ - PANEL_DIAGNOSTIC - ] ${JSON.stringify(summary)}`)
+          NODE
 
       - name: Build and publish fixed loader as pending
         if: inputs.action == 'build-loader'
