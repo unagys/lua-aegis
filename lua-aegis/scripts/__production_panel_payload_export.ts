@@ -70,6 +70,43 @@ async function __main(): Promise<void> {
 
   if (scripts_error) throw scripts_error
   const rows = (scripts ?? []) as __script_export_row[]
+  const script_ids = rows.map(row => row.id)
+  const [sessions_result, activity_result, debug_result, receipts_result] = await Promise.all([
+    db.from('sessions')
+      .select('session_id, script_id, user_id, auth_kind, protocol_version, started, executions, created_at, expires_at, bound_executor, bound_hwid_hash, metadata')
+      .eq('project_id', project_id)
+      .order('created_at', { ascending: false })
+      .limit(1000),
+    db.from('activity')
+      .select('id, script_id, user_id, kind, executor, created_at, metadata')
+      .eq('project_id', project_id)
+      .order('created_at', { ascending: false })
+      .limit(1000),
+    db.from('loader_debug_daily')
+      .select('id, script_id, script_name, session_id, user_id, executor, day, load_s, loader_s, phases, created_at')
+      .eq('project_id', project_id)
+      .order('created_at', { ascending: false })
+      .limit(1000),
+    db.from('execution_receipts')
+      .select('execution_key, script_id, user_id, reset_id, created_at')
+      .eq('project_id', project_id)
+      .order('created_at', { ascending: false })
+      .limit(1000),
+  ])
+  if (sessions_result.error) throw sessions_result.error
+  if (activity_result.error) throw activity_result.error
+  if (debug_result.error) throw debug_result.error
+  if (receipts_result.error) throw receipts_result.error
+
+  const audit_result = script_ids.length > 0
+    ? await db.from('audit_logs')
+      .select('id, script_id, user_id, key_id, event, created_at, metadata')
+      .in('script_id', script_ids)
+      .order('created_at', { ascending: false })
+      .limit(1000)
+    : { data: [], error: null }
+  if (audit_result.error) throw audit_result.error
+
   const payloads = await Promise.all(rows.map(async row => ({
     id                   : row.id,
     name                 : row.name,
@@ -88,6 +125,13 @@ async function __main(): Promise<void> {
     panel_id,
     project_id,
     scripts: payloads,
+    runtime: {
+      sessions : sessions_result.data ?? [],
+      activity : activity_result.data ?? [],
+      audit    : audit_result.data    ?? [],
+      debug    : debug_result.data    ?? [],
+      receipts : receipts_result.data ?? [],
+    },
   }))
   const content_key   = randomBytes(32)
   const iv            = randomBytes(12)
@@ -114,6 +158,11 @@ async function __main(): Promise<void> {
     panel_sha256_prefix  : __sha_prefix(panel_id),
     project_sha256_prefix: __sha_prefix(project_id),
     scripts              : rows.length,
+    sessions             : sessions_result.data?.length ?? 0,
+    activity             : activity_result.data?.length ?? 0,
+    audit                : audit_result.data?.length    ?? 0,
+    debug                : debug_result.data?.length    ?? 0,
+    receipts             : receipts_result.data?.length ?? 0,
     source_bytes         : payloads.reduce((sum, row) => sum
       + Buffer.byteLength(row.source         ?? '', 'utf8')
       + Buffer.byteLength(row.wrapped_source ?? '', 'utf8'), 0),
