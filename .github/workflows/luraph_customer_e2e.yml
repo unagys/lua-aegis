@@ -127,7 +127,7 @@ jobs:
           PANEL_ID: ${{ inputs.panel_id }}
         run: |
           set -euo pipefail
-          node --env-file=.env - <<'NODE'
+          node --input-type=commonjs --env-file=.env - <<'NODE'
           const { createHash } = require('node:crypto')
           const { createClient } = require('@supabase/supabase-js')
 
