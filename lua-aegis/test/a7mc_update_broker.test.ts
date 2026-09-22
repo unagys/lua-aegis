@@ -55,7 +55,8 @@ function fixture() {
 test('broker enforces the exact private host, route and non-browser request before authorization',async()=>{
 
   const f=fixture(),handler=a7mc_create_update_broker(f.services)
-  for(const headers of [{host:'ext.luaegis.net'},{origin:'https://api.luaegis.net'},{cookie:'session=x'},{accept:'*/*'},{'content-type':'text/plain'},{authorization:'Bearer wrong token'},{'x-forwarded-proto':'https,http'},{'x-forwarded-host':'evil.example'}]) {
+  const invalid_headers: Array<Record<string,string>> = [{host:'ext.luaegis.net'},{origin:'https://api.luaegis.net'},{cookie:'session=x'},{accept:'*/*'},{'content-type':'text/plain'},{authorization:'Bearer wrong token'},{'x-forwarded-proto':'https,http'},{'x-forwarded-host':'evil.example'}]
+  for(const headers of invalid_headers) {
     const response=await handler(request('reserve',f.reserve,`${__key}:reserve:bootstrapper`,headers),'reserve')
     assert.equal(response.status,400)
   }
