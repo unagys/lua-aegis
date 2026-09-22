@@ -84,8 +84,24 @@ export async function a7mc_open_request(
   session_id: string | null,
 ): Promise<a7mc_opened_request> {
 
-  const __outer = await req.text()
-  if (__outer.length === 0 || Buffer.byteLength(__outer, 'utf8') > 48 * 1024) throw new Error('invalid outer frame size')
+  if (!req.body) throw new Error('missing outer frame')
+  const __reader = req.body.getReader()
+  const __chunks: Uint8Array[] = []
+  let __size = 0
+  try {
+    for (;;) {
+      const __chunk = await __reader.read()
+      if (__chunk.done) break
+      __size += __chunk.value.byteLength
+      if (__size > 48 * 1024) throw new Error('invalid outer frame size')
+      __chunks.push(__chunk.value)
+    }
+  } finally {
+    await __reader.cancel().catch(() => {})
+    __reader.releaseLock()
+  }
+  if (__size === 0) throw new Error('invalid outer frame size')
+  const __outer = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(__chunks))
   const __plain = ak1_decrypt(__outer, outer_key)
   if (!__plain) throw new Error('AK1 decrypt failed')
 

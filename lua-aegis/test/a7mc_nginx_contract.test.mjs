@@ -120,7 +120,7 @@ test('A7MC Nginx owns exactly one no-store header across proxy and rejection res
     incoming.on('end', () => {
       requests.push({ url: incoming.url, body: Buffer.concat(chunks).toString('utf8'), headers: incoming.headers })
       outgoing.statusCode = upstream_status
-      outgoing.setHeader('Content-Type', 'text/plain; charset=utf-8')
+      outgoing.setHeader('Content-Type', incoming.url === '/api/v9/update/download' ? 'application/octet-stream' : 'text/plain; charset=utf-8')
       outgoing.setHeader('Pragma', 'no-cache')
       outgoing.setHeader('X-A7MC-Protocol', 'a7mc-desktop/1')
       for (const name of __cors_headers) outgoing.setHeader(name, '*')
@@ -167,9 +167,12 @@ test('A7MC Nginx owns exactly one no-store header across proxy and rejection res
     ])
     assert.deepEqual([...rendered.matchAll(/^\s*proxy_pass ([^;]+);/gm)].map(match => match[1]), [
       `http://127.0.0.1:${upstream_port}`, `http://127.0.0.1:${upstream_port}`, `http://127.0.0.1:${upstream_port}`,
+      `http://127.0.0.1:${upstream_port}`, `http://127.0.0.1:${upstream_port}`,
     ])
     assert.doesNotMatch(rendered, /\/etc\/|\/var\/log\//)
     const config_path = path.join(root, 'nginx.conf')
+    const broker = (await fs.readFile(new URL('../../deploy/nginx/a7mc-release-broker.location.conf.template', import.meta.url), 'utf8'))
+      .replaceAll('http://127.0.0.1:3002', `http://127.0.0.1:${upstream_port}`)
     await fs.writeFile(config_path, `
       pid "${path.join(root, 'nginx.pid')}";
       error_log stderr warn;
@@ -178,6 +181,16 @@ test('A7MC Nginx owns exactly one no-store header across proxy and rejection res
         client_body_temp_path "${path.join(root, 'client_body')}";
         proxy_temp_path "${path.join(root, 'proxy')}";
         ${rendered}
+        limit_req_zone $binary_remote_addr zone=a7mc_release:10m rate=30r/m;
+        server {
+          listen 127.0.0.1:${tls_port} ssl http2;
+          server_name api.luaegis.net;
+          ssl_certificate "${cert_path}";
+          ssl_certificate_key "${key_path}";
+          access_log off;
+          ${broker}
+          location / { return 404; }
+        }
       }
     `)
     const nginx_args = ['-e', 'stderr', '-p', `${root}/`, '-c', config_path]
@@ -202,27 +215,55 @@ test('A7MC Nginx owns exactly one no-store header across proxy and rejection res
     }
     assert.ok(ready, `Nginx did not start: ${nginx_error}`)
 
-    const routes = ['/api/v9/auth/init', `/api/v9/auth/start/${__script_id}`, '/api/v9/heartbeat']
+    await context.test('private release broker reaches the configured auth service with fixed proxy identity', async () => {
+      const headers = { Host: 'api.luaegis.net', Accept: 'application/json', 'Content-Type': 'application/json', Authorization: 'Bearer fixture.jwt.value' }
+      for (const op of ['reserve', 'upload', 'finalize']) {
+        const response = await request(tls_port, `/api/internal/a7mc/update/${op}`, certificate, { ...headers, 'X-Forwarded-Host': 'attacker.invalid', 'X-Forwarded-Proto': 'http' })
+        assert.equal(response.status, 200)
+        assert_cache_headers(response)
+        assert.equal(requests.at(-1).headers.host, 'api.luaegis.net')
+        assert.equal(requests.at(-1).headers['x-forwarded-host'], 'api.luaegis.net')
+        assert.equal(requests.at(-1).headers['x-forwarded-proto'], 'https')
+        assert.equal(requests.at(-1).headers.authorization, headers.Authorization)
+      }
+      for (const invalid of [{ Origin: 'https://example.invalid' }, { Cookie: 'session=fixture' }, { Authorization: '' }, { Accept: '*/*' }, { 'Content-Encoding': 'gzip' }]) {
+        const before = requests.length
+        const response = await request(tls_port, '/api/internal/a7mc/update/reserve', certificate, { ...headers, ...invalid })
+        assert.equal(response.status, 404)
+        assert.equal(requests.length, before)
+        assert_cache_headers(response)
+      }
+    })
+
+    const routes = ['/api/v9/auth/init', `/api/v9/auth/start/${__script_id}`, '/api/v9/heartbeat', '/api/v9/update/resolve', '/api/v9/update/ticket', '/api/v9/update/download', '/api/v9/update/telemetry']
     for (const route of routes) {
       for (const status of [200, 400, 401, 403, 409, 429, 500, 503]) {
         await context.test(`${route} upstream ${status}`, async () => {
           upstream_status = status
           upstream_cache  = status === 503 ? [] : status === 200 ? ['no-store'] : ['public, max-age=60', 'no-store']
-          const session   = route === '/api/v9/heartbeat' ? { 'X-A7MC-Session': __session_id } : {}
+          const session   = route === '/api/v9/heartbeat' || route.includes('/update/') ? { 'X-A7MC-Session': __session_id, ...(route.endsWith('/download') ? { Accept:'application/octet-stream' } : {}) } : {}
           const response  = await request(tls_port, route, certificate, session)
           assert.equal(response.status, status)
           assert.equal(response.body, __response_body)
           assert_cache_headers(response)
-          assert.deepEqual(header_values(response, 'content-type'), ['text/plain; charset=utf-8'])
+          assert.deepEqual(header_values(response, 'content-type'), [route.endsWith('/download') ? 'application/octet-stream' : 'text/plain; charset=utf-8'])
           assert.deepEqual(header_values(response, 'pragma'), ['no-cache'])
           assert.deepEqual(header_values(response, 'x-a7mc-protocol'), ['a7mc-desktop/1'])
           for (const name of __cors_headers) assert.deepEqual(header_values(response, name), [], name)
           assert.equal(requests.at(-1)?.url, route)
           assert.equal(requests.at(-1)?.body, __request_body)
-          assert.equal(requests.at(-1)?.headers['x-a7mc-session'], route === '/api/v9/heartbeat' ? __session_id : undefined)
+          assert.equal(requests.at(-1)?.headers['x-a7mc-session'], route === '/api/v9/heartbeat' || route.includes('/update/') ? __session_id : undefined)
         })
       }
     }
+
+    await context.test('bootstrapper control media type passes without admitting binary on control routes', async () => {
+      upstream_status = 200
+      const response = await request(tls_port, '/api/v9/update/resolve', certificate,
+        { 'X-A7MC-Session': __session_id, Accept: 'text/plain; charset=utf-8' })
+      assert.equal(response.status, 200)
+      assert_cache_headers(response)
+    })
 
     await context.test('proxy rejections stay empty, uncacheable, and never reach upstream', async () => {
       const previous_requests = requests.length
@@ -240,6 +281,12 @@ test('A7MC Nginx owns exactly one no-store header across proxy and rejection res
         await request(tls_port, '/api/v9/heartbeat', certificate, { 'X-A7MC-Session': __session_id, Authorization: 'fixture' }),
         await request(tls_port, '/api/v9/auth/start/invalid', certificate),
         await request(tls_port, `/api/v9/auth/start/${__script_id}`, certificate, { Authorization: 'fixture' }),
+        await request(tls_port, '/api/v9/update/resolve', certificate),
+        await request(tls_port, '/api/v9/update/resolve', certificate, { 'X-A7MC-Session': __session_id, Accept:'application/octet-stream' }),
+        await request(tls_port, '/api/v9/update/download', certificate, { 'X-A7MC-Session': __session_id }),
+        await request(tls_port, '/api/v9/update/ticket', certificate, { 'X-A7MC-Session': __session_id, Cookie:'unexpected=1' }),
+        await request(tls_port, '/api/v9/update/ticket', certificate, { 'X-A7MC-Session': __session_id, Authorization:'unexpected' }),
+        await request(tls_port, '/api/v9/update/ticket', certificate, { 'X-A7MC-Session': __session_id, 'Content-Encoding':'gzip' }),
         await request(tls_port, '/api/v9/auth/init', certificate, {}, 'GET'),
       ]
       rejected.forEach((response, index) => {

@@ -1,6 +1,9 @@
 export type a7mc_op = 'init' | 'start' | 'refresh'
+  | 'update_resolve' | 'update_ticket' | 'update_download' | 'update_telemetry'
 
 export type a7mc_direction = 'c2s' | 's2c'
+
+export type a7mc_auth_purpose = 'runtime' | 'bootstrapper'
 
 export type a7mc_frame = [
   1,
@@ -51,6 +54,8 @@ export interface a7mc_wrap_result {
   tag             : Buffer
 }
 
+export type a7mc_session_wrap_input = Omit<a7mc_wrap_input, 'release_dek' | 'plain_hash'>
+
 export type a7mc_device_state = 'new' | 'known'
 
 export type a7mc_lease_body = [
@@ -85,6 +90,32 @@ export interface a7mc_lease_input {
   sequence         : bigint
 }
 
+export type a7mc_lease_v2_body = [
+  2,
+  'ext.luaegis.net',
+  string,
+  string,
+  string,
+  string,
+  string,
+  string,
+  string,
+  string,
+  string,
+  string,
+  string,
+  string,
+  a7mc_auth_purpose,
+  string,
+  string,
+]
+
+export interface a7mc_lease_v2_input extends a7mc_lease_input {
+  purpose          : a7mc_auth_purpose
+  client_release_id: string
+  client_build_id  : string
+}
+
 export type a7mc_init_request_body = [
   1,
   'a7mc-desktop',
@@ -106,6 +137,41 @@ export type a7mc_start_request_body = [
   string,
   string,
   string,
+  string,
+  string,
+]
+
+export type a7mc_init_v3_request_body = [
+  3,
+  'a7mc-desktop',
+  '1',
+  string,
+  string,
+  string,
+  string,
+  'tpm-ek-sha256-v1',
+  string,
+  'ecdsa-p256-sha256',
+  string,
+  'ecdh-p256',
+  string,
+  'claimed',
+  a7mc_auth_purpose,
+  string,
+  string,
+]
+
+export type a7mc_start_v3_request_body = [
+  3,
+  string,
+  'tpm-ek-sha256-v1',
+  string,
+  string,
+  string,
+  string,
+  string,
+  string,
+  a7mc_auth_purpose,
   string,
   string,
 ]

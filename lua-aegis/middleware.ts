@@ -91,9 +91,16 @@ const __is_auth_path = (p: string): boolean =>
   p === '/server/sync'             ||
   p === '/api/v3/keys/check'
 
+const __is_ext_update_path = (p: string): boolean =>
+  p === '/api/v9/update/resolve' ||
+  p === '/api/v9/update/ticket' ||
+  p === '/api/v9/update/download' ||
+  p === '/api/v9/update/telemetry'
+
 const __is_ext_path = (p: string): boolean =>
   p === '/api/v9/auth/init' ||
   p === '/api/v9/heartbeat' ||
+  __is_ext_update_path(p) ||
   /^\/api\/v9\/auth\/start\/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(p)
 
 // - docs subdomain owns the public documentation site rooted at /docs. - \\
@@ -627,7 +634,16 @@ export async function middleware(req: NextRequest) {
   if (__sub === 'ext') {
     const __session_header = req.headers.get('x-a7mc-session')
     const __is_heartbeat   = pathname === '/api/v9/heartbeat'
-    const __session_ok     = __is_heartbeat
+    const __is_update      = __is_ext_update_path(pathname)
+    const __is_download    = pathname === '/api/v9/update/download'
+    const __accept         = req.headers.get('accept')
+    const __accept_ok      = __is_download
+      ? __accept === 'application/octet-stream'
+      : __accept === 'text/plain' || __accept === 'text/plain; charset=utf-8'
+    const __session_ok     = __is_update
+      ? __session_header !== null
+        && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(__session_header)
+      : __is_heartbeat
       ? __session_header !== null
         && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(__session_header)
         && !__session_header.includes(',')
@@ -639,12 +655,19 @@ export async function middleware(req: NextRequest) {
         || __a7mc_header !== 'a7mc-desktop/1'
         || req.headers.get('origin') !== null
         || req.headers.get('content-type') !== 'text/plain; charset=utf-8'
-        || req.headers.get('accept') !== 'text/plain'
+        || !__accept_ok
+        || (__is_update && req.headers.get('cookie') !== null)
         || !__session_ok
         || (pathname === '/api/v9/auth/init' ? __authorization === null : __authorization !== null)) {
       return __finalize(new NextResponse(null, { status: 404 }))
     }
     if (req.method !== 'POST') return __finalize(new NextResponse(null, { status: 405 }))
+    if (__is_download) {
+      const __response = a7mc_response_headers(__finalize(NextResponse.next()))
+      // - The controller owns binary success and signed text error content types. - \\
+      __response.headers.delete('Content-Type')
+      return __response
+    }
     return a7mc_response_headers(__finalize(NextResponse.next()))
   }
 

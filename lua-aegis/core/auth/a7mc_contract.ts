@@ -4,15 +4,19 @@ import type {
   a7mc_error_code,
   a7mc_error_spec,
   a7mc_init_request_body,
+  a7mc_init_v3_request_body,
   a7mc_refresh_request_body,
   a7mc_start_request_body,
+  a7mc_start_v3_request_body,
 }                                          from '@/models'
 import {
   a7mc_b64url,
   a7mc_parse_body,
+  a7mc_validate_v3_version,
 }                                          from '@core/crypto/a7mc_protocol'
 
 const __uuid_pattern      = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const __uuid_v4_pattern   = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const __semver_pattern    = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
 const __build_pattern     = /^[A-Za-z0-9._-]{1,128}$/
 const __decimal_pattern   = /^(0|[1-9][0-9]*)$/
@@ -95,6 +99,94 @@ function spki(value: unknown, use: 'sign' | 'wrap'): Buffer {
 
 }
 
+function v3_identity(purpose: unknown, release_id: unknown, client_build_id: unknown): void {
+
+  if (purpose !== 'runtime' && purpose !== 'bootstrapper') throw new Error('invalid auth purpose')
+  exact_string(release_id)
+  if (__uuid_v4_pattern.exec(release_id)?.[0] !== release_id) throw new Error('invalid client release UUID')
+  v3_build_id(client_build_id)
+
+}
+
+function v3_build_id(value: unknown): asserts value is string {
+
+  exact_string(value)
+  if (__build_pattern.exec(value)?.[0] !== value) throw new Error('invalid build id')
+
+}
+
+function v3_spki(value: unknown, use: 'sign' | 'wrap'): Buffer {
+
+  const __der = spki(value, use)
+  const __key = createPublicKey({ key: __der, format: 'der', type: 'spki' })
+  const __canonical = __key.export({ format: 'der', type: 'spki' })
+  if (__der.length !== 91 || !__der.equals(__canonical)) throw new Error('invalid canonical P-256 SPKI')
+  return __der
+
+}
+
+/**
+ * @description validate the published purpose-bound desktop v3 init body without authorizing its identities.
+ * @param {string} encoded canonical body base64url
+ * @returns {{ body: a7mc_init_v3_request_body; sign_spki: Buffer; wrap_spki: Buffer }} validated wire fields
+ */
+export function a7mc_parse_init_v3_body(encoded: string): {
+  body     : a7mc_init_v3_request_body
+  sign_spki: Buffer
+  wrap_spki: Buffer
+} {
+
+  const __body = a7mc_parse_body(encoded)
+  exact_array(__body, 17)
+  if (__body[0] !== 3) throw new Error('invalid body version')
+  exact_string(__body[1], 'a7mc-desktop')
+  exact_string(__body[2], '1')
+  exact_string(__body[3])
+  if (__uuid_v4_pattern.exec(__body[3])?.[0] !== __body[3]) throw new Error('invalid script UUID')
+  exact_string(__body[4])
+  a7mc_validate_v3_version(__body[4])
+  v3_build_id(__body[5])
+  b64url_32(__body[6])
+  exact_string(__body[7], 'tpm-ek-sha256-v1')
+  b64url_32(__body[8])
+  exact_string(__body[9], 'ecdsa-p256-sha256')
+  const __sign_spki = v3_spki(__body[10], 'sign')
+  exact_string(__body[11], 'ecdh-p256')
+  const __wrap_spki = v3_spki(__body[12], 'wrap')
+  exact_string(__body[13], 'claimed')
+  v3_identity(__body[14], __body[15], __body[16])
+  return { body: __body as a7mc_init_v3_request_body, sign_spki: __sign_spki, wrap_spki: __wrap_spki }
+
+}
+
+/**
+ * @description validate the published v3 start fields for later comparison with the initialized session.
+ * @param {string} encoded canonical body base64url
+ * @returns {{ body: a7mc_start_v3_request_body; sign_spki: Buffer; wrap_spki: Buffer }} validated wire fields
+ */
+export function a7mc_parse_start_v3_body(encoded: string): {
+  body     : a7mc_start_v3_request_body
+  sign_spki: Buffer
+  wrap_spki: Buffer
+} {
+
+  const __body = a7mc_parse_body(encoded)
+  exact_array(__body, 12)
+  if (__body[0] !== 3) throw new Error('invalid body version')
+  b64url_32(__body[1])
+  exact_string(__body[2], 'tpm-ek-sha256-v1')
+  b64url_32(__body[3])
+  const __sign_spki = v3_spki(__body[4], 'sign')
+  const __wrap_spki = v3_spki(__body[5], 'wrap')
+  exact_string(__body[6])
+  a7mc_validate_v3_version(__body[6])
+  v3_build_id(__body[7])
+  b64url_32(__body[8])
+  v3_identity(__body[9], __body[10], __body[11])
+  return { body: __body as a7mc_start_v3_request_body, sign_spki: __sign_spki, wrap_spki: __wrap_spki }
+
+}
+
 /**
  * @description parse the exact locked init request body and validate both P-256 SPKIs.
  * @param {string} encoded canonical body base64url
@@ -165,6 +257,72 @@ export function a7mc_parse_refresh_body(encoded: string): a7mc_refresh_request_b
   semver(__body[4])
   build_id(__body[5])
   return __body as a7mc_refresh_request_body
+
+}
+
+/**
+ * @description validate the unchanged refresh wire shape for a stored v3 session.
+ * @param {string} encoded canonical body base64url
+ * @returns {a7mc_refresh_request_body} validated purpose-bound session refresh
+ */
+export function a7mc_parse_refresh_v3_body(encoded: string): a7mc_refresh_request_body {
+
+  const __body = a7mc_parse_body(encoded)
+  exact_array(__body, 6)
+  if (__body[0] !== 1) throw new Error('invalid body version')
+  exact_string(__body[1])
+  if (__uuid_v4_pattern.exec(__body[1])?.[0] !== __body[1]) throw new Error('invalid device UUID')
+  exact_string(__body[2])
+  if (/^[1-9][0-9]*$/.exec(__body[2])?.[0] !== __body[2] || BigInt(__body[2]) > 18_446_744_073_709_551_615n) {
+    throw new Error('invalid generation')
+  }
+  b64url_32(__body[3])
+  exact_string(__body[4])
+  a7mc_validate_v3_version(__body[4])
+  v3_build_id(__body[5])
+  return __body as a7mc_refresh_request_body
+
+}
+
+/**
+ * @description compare strict Rust-compatible SemVer precedence without numeric precision loss.
+ * @param {string} current current client version
+ * @param {string} minimum minimum accepted version
+ * @returns {boolean} true when current meets minimum, ignoring build metadata
+ */
+export function a7mc_v3_version_allowed(current: string, minimum: string): boolean {
+
+  a7mc_validate_v3_version(current)
+  a7mc_validate_v3_version(minimum)
+  const __parse = (value: string) => {
+    const __version = value.split('+')[0]
+    const __hyphen  = __version.indexOf('-')
+    return {
+      core: (__hyphen < 0 ? __version : __version.slice(0, __hyphen)).split('.').map(BigInt),
+      pre : __hyphen < 0 ? [] : __version.slice(__hyphen + 1).split('.'),
+    }
+  }
+  const __current = __parse(current)
+  const __minimum = __parse(minimum)
+  for (let __index = 0; __index < 3; __index++) {
+    if (__current.core[__index] !== __minimum.core[__index]) {
+      return __current.core[__index] > __minimum.core[__index]
+    }
+  }
+  if (__current.pre.length === 0 || __minimum.pre.length === 0) {
+    return __current.pre.length === 0
+  }
+  for (let __index = 0; __index < Math.min(__current.pre.length, __minimum.pre.length); __index++) {
+    const __left  = __current.pre[__index]
+    const __right = __minimum.pre[__index]
+    if (__left === __right) continue
+    const __left_numeric  = /^[0-9]+$/.test(__left)
+    const __right_numeric = /^[0-9]+$/.test(__right)
+    if (__left_numeric && __right_numeric) return BigInt(__left) > BigInt(__right)
+    if (__left_numeric !== __right_numeric) return !__left_numeric
+    return __left > __right
+  }
+  return __current.pre.length >= __minimum.pre.length
 
 }
 

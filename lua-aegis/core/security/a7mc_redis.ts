@@ -229,6 +229,14 @@ export function a7mc_limit_buckets(
       { kind: 'start-sid', subject: subject.session_id, max: 6,  window_s: 60 },
     ]
   }
+  if (op.startsWith('update_')) {
+    if (!subject.session_id || !subject.device_id) throw new Error('update subjects required')
+    return [
+      { kind: 'update-sid', subject: subject.session_id, max: 120, window_s: 60 },
+      { kind: 'update-device', subject: subject.device_id, max: 600, window_s: 600 },
+      { kind: 'update-ip', subject: subject.ip, max: 6000, window_s: 60 },
+    ]
+  }
   if (!subject.session_id || !subject.device_id) throw new Error('refresh subjects required')
   return [
     { kind: 'refresh-sid',    subject: subject.session_id, max: 6,    window_s: 30  },

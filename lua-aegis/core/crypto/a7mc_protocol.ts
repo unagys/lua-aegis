@@ -14,12 +14,15 @@ import type {
   a7mc_frame,
   a7mc_lease_body,
   a7mc_lease_input,
+  a7mc_lease_v2_body,
+  a7mc_lease_v2_input,
   a7mc_op,
   a7mc_transcript_input,
 }                                      from '@/models'
 
 const __domain                = Buffer.from('A7MC-AUTH-TRANSCRIPT-V1', 'ascii')
 const __lease_domain          = Buffer.from('A7MC-LEASE-V1', 'ascii')
+const __lease_v2_domain        = Buffer.from('A7MC-LEASE-V2', 'ascii')
 const __hkdf_salt             = createHash('sha256').update('lua-aegis/a7mc-desktop/1', 'ascii').digest()
 const __max_frame_bytes       = 48 * 1024
 const __max_body_bytes        = 16 * 1024
@@ -29,12 +32,17 @@ const __decimal_pattern       = /^(0|[1-9][0-9]*)$/
 const __base64url_pattern     = /^[A-Za-z0-9_-]+$/
 const __build_pattern         = /^[A-Za-z0-9._-]{1,128}$/
 const __semver_pattern        = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
+const __v3_semver_pattern      = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
 const __p256_order            = BigInt('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551')
 const __p256_half_order       = __p256_order >> 1n
 const __allowed_paths: Record<a7mc_op, RegExp> = {
   init   : /^\/api\/v9\/auth\/init$/,
   start  : /^\/api\/v9\/auth\/start\/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
   refresh: /^\/api\/v9\/heartbeat$/,
+  update_resolve  : /^\/api\/v9\/update\/resolve$/,
+  update_ticket   : /^\/api\/v9\/update\/ticket$/,
+  update_download : /^\/api\/v9\/update\/download$/,
+  update_telemetry: /^\/api\/v9\/update\/telemetry$/,
 }
 
 function decode_b64url(value: string, length?: number): Buffer {
@@ -51,7 +59,7 @@ function decode_b64url(value: string, length?: number): Buffer {
 
 function parse_u64(value: string): bigint {
 
-  if (!__decimal_pattern.test(value)) throw new Error('invalid u64')
+  if (__decimal_pattern.exec(value)?.[0] !== value) throw new Error('invalid u64')
   const __parsed = BigInt(value)
   if (__parsed > __max_u64) throw new Error('u64 overflow')
   return __parsed
@@ -84,7 +92,7 @@ function u64be(value: bigint): Buffer {
 
 function uuid_bytes(value: string): Buffer {
 
-  if (!__uuid_pattern.test(value)) throw new Error('invalid uuid')
+  if (__uuid_pattern.exec(value)?.[0] !== value) throw new Error('invalid uuid')
   return Buffer.from(value.replaceAll('-', ''), 'hex')
 
 }
@@ -99,7 +107,7 @@ function validate_frame(frame: unknown): asserts frame is a7mc_frame {
 
   if (!Array.isArray(frame) || frame.length !== 13) throw new Error('invalid frame shape')
   if (frame[0] !== 1) throw new Error('unsupported protocol')
-  if (frame[1] !== 'init' && frame[1] !== 'start' && frame[1] !== 'refresh') throw new Error('invalid op')
+  if (typeof frame[1] !== 'string' || !Object.hasOwn(__allowed_paths, frame[1])) throw new Error('invalid op')
   if (frame[2] !== 'c2s' && frame[2] !== 's2c') throw new Error('invalid direction')
   for (let __index = 3; __index < frame.length; __index++) {
     if (typeof frame[__index] !== 'string') throw new Error('invalid frame field')
@@ -141,7 +149,7 @@ function validate_frame(frame: unknown): asserts frame is a7mc_frame {
 
 function validate_path(op: a7mc_op, path: string): void {
 
-  if (!__allowed_paths[op].test(path)) throw new Error('path does not match op')
+  if (__allowed_paths[op]?.exec(path)?.[0] !== path) throw new Error('path does not match op')
 
 }
 
@@ -515,6 +523,105 @@ export function a7mc_lease_transcript(input: a7mc_lease_input): Buffer {
     u64be(input.not_before),
     u64be(input.expires_at),
     u64be(input.sequence),
+  ])
+
+}
+
+/**
+ * @description validate canonical Rust-compatible SemVer for v3 auth and v2 leases.
+ * @param {string} value exact version string including optional prerelease and build metadata
+ * @returns {void} throws for noncanonical versions or unsigned 64-bit component overflow
+ */
+export function a7mc_validate_v3_version(value: string): void {
+
+  const __version = typeof value === 'string' ? __v3_semver_pattern.exec(value) : null
+  if (!__version || __version[0] !== value) throw new Error('invalid lease minimum version')
+  for (const __part of __version.slice(1, 4)) parse_u64(__part)
+
+}
+
+/**
+ * @description encode the purpose-bound 17-position lease without changing v1 claims.
+ * @param {a7mc_lease_v2_input} input auth release claims with the client identity
+ * @returns {Buffer} canonical A7MC lease v2 JSON bytes
+ */
+export function a7mc_encode_lease_v2(input: a7mc_lease_v2_input): Buffer {
+
+  if (input.purpose !== 'runtime' && input.purpose !== 'bootstrapper') throw new Error('invalid lease purpose')
+  for (const __id of [input.session_id, input.device_id, input.release_id, input.client_release_id]) {
+    if (typeof __id !== 'string' || __uuid_pattern.exec(__id)?.[0] !== __id || __id[14] !== '4') {
+      throw new Error('invalid lease uuid v4')
+    }
+  }
+  for (const __build of [input.build_id, input.client_build_id]) {
+    if (typeof __build !== 'string' || __build_pattern.exec(__build)?.[0] !== __build) {
+      throw new Error('invalid lease build id')
+    }
+  }
+  a7mc_validate_v3_version(input.min_client_version)
+  if (!Buffer.isBuffer(input.cipher_hash) || !Buffer.isBuffer(input.plain_hash)) throw new Error('invalid lease hash bytes')
+  require_bytes(input.cipher_hash, 32, 'lease binding hash')
+  require_bytes(input.plain_hash, input.purpose === 'runtime' ? 32 : 0, 'lease plain hash')
+
+  for (const __value of [input.generation, input.issued_at, input.not_before, input.expires_at, input.sequence]) {
+    if (typeof __value !== 'bigint') throw new Error('invalid lease u64')
+    parse_u64(String(__value))
+  }
+  if (input.generation === 0n || input.sequence === 0n) throw new Error('invalid lease generation or sequence')
+  if (input.issued_at > input.not_before || input.not_before >= input.expires_at || input.expires_at - input.issued_at > 90n) {
+    throw new Error('invalid lease time range')
+  }
+
+  const __body: a7mc_lease_v2_body = [
+    2,
+    'ext.luaegis.net',
+    input.session_id,
+    input.device_id,
+    String(input.generation),
+    input.release_id,
+    input.build_id,
+    a7mc_b64url(input.cipher_hash),
+    a7mc_b64url(input.plain_hash),
+    input.min_client_version,
+    String(input.issued_at),
+    String(input.not_before),
+    String(input.expires_at),
+    String(input.sequence),
+    input.purpose,
+    input.client_release_id,
+    input.client_build_id,
+  ]
+  return Buffer.from(JSON.stringify(__body), 'utf8')
+
+}
+
+/**
+ * @description build the signed v2 lease transcript with auth and client identities.
+ * @param {a7mc_lease_v2_input} input purpose-bound lease claims
+ * @returns {Buffer} A7MC-LEASE-V2 typed LP transcript
+ */
+export function a7mc_lease_v2_transcript(input: a7mc_lease_v2_input): Buffer {
+
+  a7mc_encode_lease_v2(input)
+  return a7mc_lp([
+    __lease_v2_domain,
+    u16be(2),
+    Buffer.from('ext.luaegis.net', 'ascii'),
+    uuid_bytes(input.session_id),
+    uuid_bytes(input.device_id),
+    u64be(input.generation),
+    uuid_bytes(input.release_id),
+    Buffer.from(input.build_id, 'utf8'),
+    input.cipher_hash,
+    input.plain_hash,
+    Buffer.from(input.min_client_version, 'utf8'),
+    u64be(input.issued_at),
+    u64be(input.not_before),
+    u64be(input.expires_at),
+    u64be(input.sequence),
+    Buffer.from(input.purpose, 'utf8'),
+    uuid_bytes(input.client_release_id),
+    Buffer.from(input.client_build_id, 'utf8'),
   ])
 
 }

@@ -59,9 +59,10 @@ server {
     if ($request_method != "POST") { return 405 $a7mc_empty; }
     if ($http_origin != "") { return 404 $a7mc_empty; }
     if ($http_content_type != "text/plain; charset=utf-8") { return 404 $a7mc_empty; }
-    if ($http_accept != "text/plain") { return 404 $a7mc_empty; }
+    if ($http_content_encoding != "") { return 404 $a7mc_empty; }
 
     location = /api/v9/auth/init {
+        if ($http_accept !~ "^text/plain(; charset=utf-8)?$") { return 404 $a7mc_empty; }
         limit_req zone=a7mc_ext_init burst=30 nodelay;
         if ($http_x_a7mc_session != "") { return 404 $a7mc_empty; }
         proxy_pass http://127.0.0.1:3002;
@@ -84,6 +85,7 @@ server {
     }
 
     location ~ "^/api/v9/auth/start/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" {
+        if ($http_accept !~ "^text/plain(; charset=utf-8)?$") { return 404 $a7mc_empty; }
         limit_req zone=a7mc_ext_start burst=60 nodelay;
         if ($http_x_a7mc_session != "") { return 404 $a7mc_empty; }
         if ($http_authorization != "") { return 404 $a7mc_empty; }
@@ -107,10 +109,63 @@ server {
     }
 
     location = /api/v9/heartbeat {
+        if ($http_accept !~ "^text/plain(; charset=utf-8)?$") { return 404 $a7mc_empty; }
         limit_req zone=a7mc_ext_refresh burst=200 nodelay;
         if ($http_x_a7mc_session !~ "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$") { return 404 $a7mc_empty; }
         if ($http_x_a7mc_session ~ ",") { return 404 $a7mc_empty; }
         if ($http_authorization != "") { return 404 $a7mc_empty; }
+        proxy_pass http://127.0.0.1:3002;
+        include /etc/nginx/proxy_params;
+        proxy_set_header Host ext.luaegis.net;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Request-ID $request_id;
+        proxy_set_header X-A7MC-Protocol a7mc-desktop/1;
+        proxy_set_header X-A7MC-Session $http_x_a7mc_session;
+        proxy_hide_header Access-Control-Allow-Origin;
+        proxy_hide_header Access-Control-Allow-Credentials;
+        proxy_hide_header Access-Control-Allow-Headers;
+        proxy_hide_header Access-Control-Allow-Methods;
+        proxy_hide_header Access-Control-Expose-Headers;
+        proxy_hide_header Access-Control-Max-Age;
+        proxy_hide_header Cache-Control;
+        proxy_hide_header CDN-Cache-Control;
+        proxy_hide_header Cloudflare-CDN-Cache-Control;
+        proxy_buffering off;
+    }
+
+    location ~ "^/api/v9/update/(resolve|ticket|telemetry)$" {
+        if ($http_accept !~ "^text/plain(; charset=utf-8)?$") { return 404 $a7mc_empty; }
+        limit_req zone=a7mc_ext_refresh burst=200 nodelay;
+        if ($http_x_a7mc_session !~ "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$") { return 404 $a7mc_empty; }
+        if ($http_x_a7mc_session ~ ",") { return 404 $a7mc_empty; }
+        if ($http_authorization != "") { return 404 $a7mc_empty; }
+        if ($http_cookie != "") { return 404 $a7mc_empty; }
+        proxy_pass http://127.0.0.1:3002;
+        include /etc/nginx/proxy_params;
+        proxy_set_header Host ext.luaegis.net;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Request-ID $request_id;
+        proxy_set_header X-A7MC-Protocol a7mc-desktop/1;
+        proxy_set_header X-A7MC-Session $http_x_a7mc_session;
+        proxy_hide_header Access-Control-Allow-Origin;
+        proxy_hide_header Access-Control-Allow-Credentials;
+        proxy_hide_header Access-Control-Allow-Headers;
+        proxy_hide_header Access-Control-Allow-Methods;
+        proxy_hide_header Access-Control-Expose-Headers;
+        proxy_hide_header Access-Control-Max-Age;
+        proxy_hide_header Cache-Control;
+        proxy_hide_header CDN-Cache-Control;
+        proxy_hide_header Cloudflare-CDN-Cache-Control;
+        proxy_buffering off;
+    }
+
+    location = /api/v9/update/download {
+        if ($http_accept != "application/octet-stream") { return 404 $a7mc_empty; }
+        limit_req zone=a7mc_ext_refresh burst=200 nodelay;
+        if ($http_x_a7mc_session !~ "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$") { return 404 $a7mc_empty; }
+        if ($http_x_a7mc_session ~ ",") { return 404 $a7mc_empty; }
+        if ($http_authorization != "") { return 404 $a7mc_empty; }
+        if ($http_cookie != "") { return 404 $a7mc_empty; }
         proxy_pass http://127.0.0.1:3002;
         include /etc/nginx/proxy_params;
         proxy_set_header Host ext.luaegis.net;
