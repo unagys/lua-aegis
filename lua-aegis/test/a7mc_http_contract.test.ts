@@ -48,9 +48,8 @@ test('A7MC HTTP rejects oversized streams before buffering the remaining request
     pull(controller) { controller.enqueue(new Uint8Array(49 * 1024)) },
     cancel() { __cancelled = true },
   })
-  const __request = new NextRequest('https://ext.luaegis.net/api/v9/auth/init', {
-    method: 'POST', body: __body, duplex: 'half',
-  } as RequestInit & { duplex: 'half' })
+  const __init = { method: 'POST', body: __body, duplex: 'half' as const }
+  const __request = new NextRequest('https://ext.luaegis.net/api/v9/auth/init', __init)
   await assert.rejects(a7mc_open_request(__request, __license, Buffer.from(__license), 'init', '/api/v9/auth/init', null), /frame size/)
   assert.equal(__cancelled, true)
 
