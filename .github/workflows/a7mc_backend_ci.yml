@@ -78,6 +78,8 @@ jobs:
         run: |
           node scripts/db_migrate_release_schema_20260813.mjs --source-check
           node scripts/db_migrate_a7mc_20260823.mjs --source-check
+          node scripts/db_migrate_a7mc_vps_20260922.mjs --source-check
+          node --test test/a7mc_vps_migration.test.mjs
 
       - name: Run type and loader safety gates
         run: |
@@ -96,6 +98,7 @@ jobs:
             test/a7mc_release_oidc.test.ts \
             test/a7mc_release_contract.test.ts \
             test/a7mc_update_manifest.test.ts \
+            test/a7mc_update_contract.test.ts \
             test/a7mc_update_storage.test.ts \
             test/a7mc_update_broker.test.ts \
             test/a7mc_v3_contract.test.ts \

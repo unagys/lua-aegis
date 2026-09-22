@@ -79,3 +79,29 @@ test('an existing immutable object is rehashed instead of overwritten',async()=>
   }
 
 })
+
+test('private downloads enforce exact resume headers and bounded byte counts',async()=>{
+
+  for(const offset of [0n,4n]) {
+    const f=fixture(),remaining=f.bytes.subarray(Number(offset))
+    const object_key=`a7mc/final/${f.input.release_id}/${f.input.artifact.artifact_id}/${f.input.artifact.sha256.toString('hex')}`
+    const client={async send(command:unknown){
+      assert.ok(command instanceof s3.GetObjectCommand)
+      assert.equal(command.input.Range,offset===0n?undefined:'bytes=4-')
+      return {Body:Readable.from([remaining]),ContentLength:remaining.length,ContentType:'application/octet-stream',
+        ...(offset>0n?{ContentRange:`bytes ${offset}-${f.bytes.length-1}/${f.bytes.length}`}:{})}
+    }} as unknown as s3.S3Client
+    const result=await storage.a7mc_create_update_storage(__config,{client}).download({release_id:f.input.release_id,artifact:f.input.artifact,object_key},offset)
+    assert.equal(result.status,offset===0n?200:206)
+    assert.deepEqual(Buffer.from(await new Response(result.body).arrayBuffer()),remaining)
+  }
+  const f=fixture(),object_key=`a7mc/final/${f.input.release_id}/${f.input.artifact.artifact_id}/${f.input.artifact.sha256.toString('hex')}`
+  for(const mode of ['range','short','long']) {
+    const client={async send(){return {Body:Readable.from([mode==='long'?Buffer.concat([f.bytes,Buffer.from('x')]):f.bytes.subarray(2)]),
+      ContentLength:f.bytes.length-1,ContentType:'application/octet-stream',ContentRange:mode==='range'?'bytes 2-3/5':`bytes 1-${f.bytes.length-1}/${f.bytes.length}`}}} as unknown as s3.S3Client
+    const pending=storage.a7mc_create_update_storage(__config,{client}).download({release_id:f.input.release_id,artifact:f.input.artifact,object_key},1n)
+    if(mode==='range')await assert.rejects(pending)
+    else await assert.rejects(async()=>{const result=await pending;await new Response(result.body).arrayBuffer()})
+  }
+
+})

@@ -12,6 +12,7 @@ import type { a7mc_frame, a7mc_op } from '@/models'
 import type { a7mc_device_row, a7mc_v3_release_row, a7mc_v3_session_row } from '@/models/db'
 import type { a7mc_entitlement } from '@core/database/dal/a7mc'
 import type * as v3_dal from '@core/database/dal/a7mc_v3'
+import * as update_lease from '@core/crypto/a7mc_update_lease'
 
 const __require = createRequire(import.meta.url)
 const __script = '11111111-1111-4111-8111-111111111111'
@@ -81,6 +82,8 @@ function make_state(purpose: 'runtime' | 'bootstrapper' = 'runtime') {
     devices: [] as Array<a7mc_device_row & { hwid_hash: string }>, nonces: new Map<string, string>(),
     db_unavailable: false, registry_enabled: true, receipt_eligible: true, wrap_throws: false,
     activation_decision: 'allow', refresh_decision: 'allow', transition_receipt: null as Buffer | null,
+    delivery_calls: 0, delivery_decision:'allow', delivery_receipts:new Map<string,Buffer>(), delivery_actions:[] as Record<string,unknown>[],
+    delivery_deployments:[] as Array<Record<string,unknown>>, download_claimed:false,
     init_calls: 0, activate_calls: 0, refresh_calls: 0, captured_secrets: [] as Buffer[] }
 
 }
@@ -111,6 +114,7 @@ install_mock('@core/database/dal/a7mc', {
   a7mc_device_generation: async () => 1,
 })
 install_mock('@core/database/dal/a7mc_v3', {
+  a7mc_v3_session_by_id: async (id:string) => __state.sessions.get(id) ?? null,
   a7mc_v3_release_active: async (script: string, build: string, binding: Buffer, purpose: string, client: string, client_build: string) => {
     if (__state.db_unavailable) throw new Error('fixture database unavailable')
     return __state.registry_enabled && script === __script && build === 'auth-build' && binding.equals(__binding)
@@ -154,6 +158,36 @@ install_mock('@core/database/dal/a7mc_v3', {
     return { decision: 'allow', generation: input.generation }
   },
 })
+install_mock('@core/database/dal/a7mc_update_delivery', {
+  a7mc_delivery_lease: async()=>({expires_at:new Date(Date.now()+50000).toISOString()}),
+  a7mc_delivery_rpc: async(name:string,input:Record<string,unknown>)=>{
+    __state.delivery_calls++
+    if(__state.delivery_decision!=='allow')return {decision:__state.delivery_decision}
+    if(name==='a7mc_update_candidates')return {decision:'allow',deployments:__state.delivery_deployments}
+    if(name==='a7mc_update_delivery_receipt') {
+      const receipt=__state.delivery_receipts.get((input.hash as Buffer).toString('hex'))
+      return receipt?{decision:'receipt',response_bytes:bytea(receipt)}:{decision:'missing'}
+    }
+    const row=__state.sessions.get(String(input.session_id))!
+    if(name==='a7mc_update_download_claim') {
+      if(__state.download_claimed||String(row.last_sequence)!==input.sequence)return {decision:'auth_denied'}
+      __state.download_claimed=true
+      return {decision:'allow',artifact:{id:input.artifact_id,release_id:__client,kind:'app_exe',size:'8',sha256:bytea(Buffer.alloc(32)),final_key:'fixture'}}
+    }
+    if(String(row.last_sequence+1)!==input.sequence||!bytes(row.last_lease_hash!).equals(input.prior_hash as Buffer))return {decision:'sequence_conflict'}
+    row.last_sequence=Number(input.sequence);row.last_lease_hash=bytea(input.lease_hash as Buffer)
+    row.lease_expires_at=String(input.expires_at)
+    __state.delivery_receipts.set((input.hash as Buffer).toString('hex'),input.response as Buffer)
+    __state.delivery_actions.push(input.action as Record<string,unknown>)
+    return {decision:'allow'}
+  },
+})
+install_mock('@core/auth/a7mc_update_config',{
+  a7mc_get_delivery_storage:()=>({download:async(_input:unknown,offset:bigint)=>({
+    body:new ReadableStream({start(controller){controller.enqueue(Buffer.from('12345678').subarray(Number(offset)));controller.close()}}),
+    length:8n-offset,status:offset>0n?206:200,content_range:offset>0n?`bytes ${offset}-7/8`:null,
+  })}),
+})
 install_mock('@core/security/a7mc_redis', {
   a7mc_limit_buckets: () => [], a7mc_limit: async () => ({ ok: true }), a7mc_store_receipt: async () => {},
   a7mc_replay_begin: async (op: string, nonce: string, hash: Buffer) => {
@@ -185,11 +219,11 @@ install_mock('@core/crypto/a7mc_wrap', {
   },
 })
 const __controller: typeof import('@/controller/v9/v9.a7mc.controller') = __require('@/controller/v9/v9.a7mc.controller')
-beforeEach(() => { __state = make_state() })
+beforeEach(() => { __state = make_state(); process.env.A7MC_UPDATE_DELIVERY_ENABLED='1' })
 
 function request(op: a7mc_op, body: unknown[], session = '', ikm: Buffer = Buffer.from(__license), sequence = '0', valid_proof = true) {
 
-  const __path = op === 'init' ? '/api/v9/auth/init' : op === 'start' ? `/api/v9/auth/start/${session}` : '/api/v9/heartbeat'
+  const __path = op.startsWith('update_') ? `/api/v9/update/${op.slice(7)}` : op === 'init' ? '/api/v9/auth/init' : op === 'start' ? `/api/v9/auth/start/${session}` : '/api/v9/heartbeat'
   const __frame: a7mc_frame = [1, op, 'c2s', String(Math.floor(Date.now() / 1000)), randomBytes(32).toString('base64url'),
     sequence, session, '', protocol.a7mc_encode_body(body), Buffer.alloc(32).toString('base64url'), '', '',
     op === 'init' ? '' : Buffer.alloc(64).toString('base64url')]
@@ -206,7 +240,9 @@ function request(op: a7mc_op, body: unknown[], session = '', ikm: Buffer = Buffe
   const __wire = ak1_encrypt(protocol.a7mc_serialize_frame(__frame).toString(), __outer_key)
   return { op, path: __path, frame: __frame, wire: __wire, ikm, outer_key: __outer_key, hash: protocol.a7mc_request_hash(__input),
     next: () => new NextRequest(`https://ext.luaegis.net${__path}`, { method: 'POST', body: __wire,
-      headers: op === 'init' ? { authorization: `A7MC1 ${__license}` } : { 'x-a7mc-session': session } }) }
+      headers: { host:'ext.luaegis.net','x-a7mc-protocol':'a7mc-desktop/1','content-type':'text/plain; charset=utf-8',
+        accept:op==='update_download'?'application/octet-stream':'text/plain',
+        ...(op === 'init' ? { authorization: `A7MC1 ${__license}` } : { 'x-a7mc-session': session }) } }) }
 
 }
 
@@ -490,5 +526,78 @@ test('checked-in profile fixtures verify outer signature, MAC and exact JSON bod
     assert.ok(protocol.a7mc_verify_mac(protocol.a7mc_derive_key(Buffer.from(__vector.ikm_hex, 'hex'), __vector.op, 's2c'),
       __transcript, Buffer.from(__frame[9], 'base64url')))
   }
+
+})
+
+function update_request(active:Awaited<ReturnType<typeof activated>>,op:'update_resolve'|'update_ticket'|'update_telemetry',proof=true) {
+
+  const row=__state.sessions.get(active.session)!,prior=bytes(row.last_lease_hash!).toString('base64url')
+  const body=op==='update_resolve'?[2,'stable','windows','x86_64','1.2.3',['','0','0','','',''],['','0','0','','',''],prior]
+    :op==='update_ticket'?[1,__auth,'aaaaaaaa-aaaa-5aaa-8aaa-aaaaaaaaaaaa','0',prior]
+    :[1,__auth,__client,'verify_ok',__auth,__client,'','123','45',prior]
+  return request(op,body,active.session,active.secret,String(row.last_sequence+1),proof)
+
+}
+
+test('update control responses keep signed auth leases and byte-identical lost-response retries',async()=>{
+
+  const active=await activated()
+  for(const op of ['update_resolve','update_ticket','update_telemetry'] as const) {
+    const req=update_request(active,op)
+    const res=await response(await __controller.handle_a7mc_update(req.next(),op),req)
+    assert.equal(res.status,200);assert.equal(res.body[0],1)
+    assert.equal(res.body.length,op==='update_resolve'?9:op==='update_ticket'?10:8)
+    assert.equal(JSON.parse(Buffer.from(String(res.body[3]),'base64url').toString())[13],req.frame[5])
+    const retry=await response(await __controller.handle_a7mc_update(req.next(),op),req)
+    assert.equal(retry.wire,res.wire)
+  }
+  assert.equal(__state.delivery_actions.length,3)
+  assert_zeroized()
+
+})
+
+test('resolve signs the typed update lease and binds its deployment manifest',async()=>{
+
+  const active=await activated()
+  __state.delivery_deployments=[{id:__auth,release_id:__client,purpose:'app',sequence:'7',min_bootstrap_semver:'1.0.0',
+    manifest_hash:bytea(Buffer.alloc(32,3)),manifest_raw:bytea(Buffer.from('[1,"fixture"]')),manifest_kid:__keys.signing_kid,
+    delegation_raw:bytea(Buffer.from('[1,"fixture"]')),delegation_root_kid:__keys.signing_kid,
+    delegation_root_sig:bytea(Buffer.alloc(64)),manifest_sig:bytea(Buffer.alloc(64))}]
+  const req=update_request(active,'update_resolve')
+  const res=await response(await __controller.handle_a7mc_update(req.next(),'update_resolve'),req)
+  assert.equal(res.status,200);assert.equal(res.body[1],'app_update');assert.equal(res.body.length,18)
+  const lease=JSON.parse(Buffer.from(String(res.body[8]),'base64url').toString())
+  assert.equal(lease.length,18);assert.equal(lease[6],__auth);assert.equal(lease[8],__client)
+  const input={lease_id:lease[2],session_id:lease[3],device_id:lease[4],generation:BigInt(lease[5]),deployment_id:lease[6],deployment_sequence:BigInt(lease[7]),
+    release_id:lease[8],manifest_hash:Buffer.from(lease[9],'base64url'),purpose:'app' as const,issued_at:BigInt(lease[14]),not_before:BigInt(lease[15]),expires_at:BigInt(lease[16]),max_tickets:BigInt(lease[17])}
+  assert.equal(verify(null,update_lease.a7mc_update_lease_transcript(input),__public,Buffer.from(String(res.body[10]),'base64url')),true)
+  assert.equal(verify(null,Buffer.from(String(res.body[8]),'base64url'),__public,Buffer.from(String(res.body[10]),'base64url')),false)
+
+})
+
+test('binary resume uses current sequence, exact range headers, and never consumes the control sequence',async()=>{
+
+  const active=await activated(),control=update_request(active,'update_ticket')
+  await response(await __controller.handle_a7mc_update(control.next(),'update_ticket'),control)
+  const req=request('update_download',[1,Buffer.alloc(32,1).toString('base64url'),'aaaaaaaa-aaaa-5aaa-8aaa-aaaaaaaaaaaa','2'],active.session,active.secret,'2')
+  const res=await __controller.handle_a7mc_update(req.next(),'update_download')
+  assert.equal(res.status,206);assert.equal(res.headers.get('content-type'),'application/octet-stream')
+  assert.equal(res.headers.get('content-length'),'6');assert.equal(res.headers.get('content-range'),'bytes 2-7/8')
+  assert.equal(await res.text(),'345678');assert.equal(__state.sessions.get(active.session)!.last_sequence,2)
+  const replay=await response(await __controller.handle_a7mc_update(req.next(),'update_download'),req)
+  assert.notEqual(replay.status,200)
+  assert_zeroized()
+
+})
+
+test('update proof failure and transaction revocation cannot advance the session',async()=>{
+
+  const active=await activated(),bad=update_request(active,'update_resolve',false)
+  const rejected=await response(await __controller.handle_a7mc_update(bad.next(),'update_resolve'),bad)
+  assert.equal(rejected.status,401);assert.equal(__state.delivery_calls,0)
+  __state.delivery_decision='release_revoked'
+  const revoked=update_request(active,'update_resolve')
+  const res=await response(await __controller.handle_a7mc_update(revoked.next(),'update_resolve'),revoked)
+  assert.equal(res.body[1],'RELEASE_REVOKED');assert.equal(__state.sessions.get(active.session)!.last_sequence,1)
 
 })

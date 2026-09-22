@@ -76,3 +76,17 @@ export function a7mc_get_update_config() {
   }
 
 }
+
+/**
+ * @description Load private artifact storage for enabled desktop delivery without publisher credentials.
+ * @returns Private R2 storage operations for the delivery controller.
+ */
+export function a7mc_get_delivery_storage() {
+
+  if(process.env.A7MC_UPDATE_DELIVERY_ENABLED!=='1')throw new Error('Update delivery is disabled')
+  return storage.a7mc_create_update_storage({
+    endpoint:process.env.A7MC_UPDATE_R2_ENDPOINT??'',bucket:process.env.A7MC_UPDATE_R2_BUCKET??'',
+    access_key_id:secret_file('A7MC_UPDATE_R2_ACCESS_KEY_FILE',512),secret_access_key:secret_file('A7MC_UPDATE_R2_SECRET_KEY_FILE',512),
+  })
+
+}

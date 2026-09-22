@@ -8,7 +8,10 @@ import { err_response } from '@/models/idx/response.models'
 import type { a7mc_update_principal, a7mc_update_result } from '@/models/db/a7mc_update.models'
 
 type operation = 'reserve' | 'upload' | 'finalize'
-type dependencies = ReturnType<typeof config.a7mc_get_update_config> & { database?: typeof database }
+type dependencies = Omit<ReturnType<typeof config.a7mc_get_update_config>, 'storage'> & {
+  database?: typeof database
+  storage: Pick<ReturnType<typeof config.a7mc_get_update_config>['storage'], 'grant' | 'finalize'>
+}
 
 function reply(value: object, status = 200): NextResponse {
 

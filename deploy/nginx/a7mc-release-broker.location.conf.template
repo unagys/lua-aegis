@@ -1,0 +1,40 @@
+# Include inside the api.luaegis.net HTTPS server after defining this zone in http:
+# limit_req_zone $binary_remote_addr zone=a7mc_release:10m rate=30r/m;
+location ~ "^/api/internal/a7mc/update/(reserve|upload|finalize)$" {
+    set $a7mc_release_empty "";
+    if ($http_host != "api.luaegis.net") { return 404 $a7mc_release_empty; }
+    if ($scheme != "https") { return 404 $a7mc_release_empty; }
+    if ($request_method != "POST") { return 405 $a7mc_release_empty; }
+    if ($is_args != "") { return 404 $a7mc_release_empty; }
+    if ($http_origin != "") { return 404 $a7mc_release_empty; }
+    if ($http_cookie != "") { return 404 $a7mc_release_empty; }
+    if ($http_content_encoding != "") { return 404 $a7mc_release_empty; }
+    if ($http_accept != "application/json") { return 404 $a7mc_release_empty; }
+    if ($http_content_type !~ "^application/json(; charset=utf-8)?$") { return 404 $a7mc_release_empty; }
+    if ($http_authorization !~ "^Bearer [A-Za-z0-9_.-]+$") { return 404 $a7mc_release_empty; }
+    limit_req zone=a7mc_release burst=30 nodelay;
+    client_max_body_size 16k;
+    client_body_timeout 10s;
+    proxy_pass http://127.0.0.1:3002;
+    proxy_set_header Host api.luaegis.net;
+    proxy_set_header X-Forwarded-Host api.luaegis.net;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Request-ID $request_id;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_read_timeout 600s;
+    proxy_buffering off;
+    proxy_hide_header Access-Control-Allow-Origin;
+    proxy_hide_header Access-Control-Allow-Credentials;
+    proxy_hide_header Access-Control-Allow-Headers;
+    proxy_hide_header Access-Control-Allow-Methods;
+    proxy_hide_header Access-Control-Expose-Headers;
+    proxy_hide_header Access-Control-Max-Age;
+    proxy_hide_header Cache-Control;
+    proxy_hide_header CDN-Cache-Control;
+    proxy_hide_header Cloudflare-CDN-Cache-Control;
+    add_header Cache-Control "no-store" always;
+    add_header CDN-Cache-Control "no-store" always;
+    add_header Cloudflare-CDN-Cache-Control "no-store" always;
+    add_header X-Content-Type-Options "nosniff" always;
+}

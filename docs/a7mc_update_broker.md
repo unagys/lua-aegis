@@ -2,7 +2,7 @@
 
 The release workflow reserves identities before building, uploads through short-lived R2 grants, and asks the backend to publish an owner canary. Runtime auth still resolves an existing eligible core. This broker must never import a DEK, register a core, or activate a core.
 
-This document records the client contract at `e62ea9c34cfc34c751b0c8efa8fcf55c297ea64d`. The OIDC verifier, private broker endpoints, additive migration149, storage grants, immutable publication and delegated manifest signing are implemented. Update delivery, deployment provisioning and native canary acceptance remain unfinished. No production migration or release has run.
+This document records the client contract at `e62ea9c34cfc34c751b0c8efa8fcf55c297ea64d`. The OIDC verifier, private broker endpoints, additive migration149, storage grants, immutable publication and delegated manifest signing are implemented. Authenticated update delivery and its middleware/Nginx routes are also implemented in migration150. Deployment provisioning and native canary acceptance remain unfinished. No production migration or release has run.
 
 ## Workflow authorization
 
@@ -124,7 +124,7 @@ Download request: `[1,ticket32_b64url,artifact_id,offset]`. It returns binary by
 
 Telemetry request: `[1,event_id,attempt_id,event_name,deployment_id,release_id,error_code_or_empty,bytes,duration_ms,prior_lease_hash]`. Reply is the eight-field `ok` prefix. Event IDs deduplicate delivery. Keep telemetry redacted; filenames, keys, tokens, and arbitrary exception text do not belong here.
 
-The current bootstrapper sends `Accept: text/plain; charset=utf-8` for control and `Accept: application/octet-stream` for download. The runtime sends `Accept: text/plain`. Current backend middleware and Nginx only admit the latter and only auth routes. Add exact allowed control forms and a download-only binary form, plus all four routes and session-header rules. Do not broadly relax host, query, Origin, content type, authorization, or redirect checks.
+The current bootstrapper sends `Accept: text/plain; charset=utf-8` for control and `Accept: application/octet-stream` for download. The runtime sends `Accept: text/plain`. Backend middleware and Nginx admit exactly these two control forms and the download-only binary form. All four routes require a canonical session locator and retain the host, query, Origin, cookie, content type, authorization and redirect gates. Delivery is disabled unless `A7MC_UPDATE_DELIVERY_ENABLED=1`.
 
 ## Provisioning and implementation split
 
@@ -136,19 +136,40 @@ Client workflow public configuration must include `A7MC_UPDATE_ROOT_CURRENT_SPKI
 
 The current release EXE requires a managed bootstrapper launch (`bootstrap_health.rs`, `managed_required = !debug_assertions`). The bootstrapper always resolves a signed deployment before launching. On a clean machine, it needs a signed manifest and artifact delivery; a `current` response without an installed signed pointer fails. Manually reviewed auth/client registry rows are enough for isolated native auth acceptance, but do not make the existing customer bootstrapper release usable. CI publication automation can be a separate follow-up if a reviewed operator publish ceremony produces the same signed deployment records. The delivery endpoints and offline-root trust chain are still required for that route.
 
-Track the remaining implementation and acceptance work in these areas:
+## Deploying the reviewed schema
 
-1. Broker DAL and additive migration: reservations, request receipts, upload grants, immutable artifacts, deployment sequences and canary state. Coordinate registry activation with migration 148's auth/client release tables. Back up and verify a snapshot before applying a migration.
-2. Broker controller and routes: OIDC helper, strict request validation, R2 staging/final verification, exact receipts, purpose-bound manifest signing. Suggested files: `controller/internal/a7mc_update.controller.ts`, `core/storage/a7mc_update.ts`, `core/crypto/a7mc_update_manifest.ts`, and the three thin `app/api/internal/a7mc/update/*/route.ts` wrappers.
-3. Update delivery: signed resolve/ticket/telemetry transactions, one-use download tickets, binary streaming, middleware and Nginx integration. Keep this distinct from the parent auth controller work until its shared lease/receipt interfaces are fixed.
-4. Provisioning and acceptance: protected branch/environment, offline root custody and leaf delegation, private R2 access, Node-to-Rust signed fixtures, owner-canary native Windows install and resume tests, then public promotion gates.
+The VPS uses local PostgreSQL database `lua_aegis` on `srv1690506`; it is not the hosted Supabase migration target. `lua-aegis/scripts/db_migrate_a7mc_vps_20260922.mjs` pins the exact migration147–150 source hashes, requires the existing reviewed147 ledger, verifies deployed function bodies/RLS/privileges, and refuses another host, database, OS user, database role or TCP connection. Its isolated PostgreSQL tests also reject changed public privileges.
 
-Do not report production readiness from OIDC unit tests, a successful CI upload, or an unsigned build alone.
+Before applying schema changes, back up the database. The runner requires `/var/backups/lua-aegis/a7mc` owned by postgres with mode0700. It creates a new custom-format dump, checks its table-data inventory, records its SHA-256, and only then applies missing migrations in one locked transaction. Do not bypass a failed source, target or catalog guard. Run from the reviewed package directory as the local postgres account:
 
-## Server configuration
+```bash
+node scripts/db_migrate_a7mc_vps_20260922.mjs --source-check
+node scripts/db_migrate_a7mc_vps_20260922.mjs --check
+node scripts/db_migrate_a7mc_vps_20260922.mjs --apply --confirm-target srv1690506/lua_aegis
+```
 
-The broker stays disabled unless `A7MC_RELEASE_BROKER_ENABLED=1`. It also requires the existing external-auth switch and script allowlist. `A7MC_RELEASE_WORKFLOW_SHAS` contains explicitly reviewed publishing source SHAs; `LUAEGIS_RELEASE_OIDC_AUDIENCE` must match the workflow.
+Keep both update flags disabled while provisioning. The runtime's existing Ed25519 auth keys are distinct from the new manifest leaf and offline updater root. Server files must be absolute paths, regular files rather than symlinks, and inaccessible to other users; root/service mode0640 is supported.
 
-Server secret settings point to absolute, non-symlink files with no world permissions: `A7MC_RELEASE_GITHUB_TOKEN_FILE`, `A7MC_UPDATE_LEAF_FILE` (base64url PKCS8), `A7MC_UPDATE_R2_ACCESS_KEY_FILE`, and `A7MC_UPDATE_R2_SECRET_KEY_FILE`. R2 uses `A7MC_UPDATE_R2_ENDPOINT` and `A7MC_UPDATE_R2_BUCKET`; the bucket is private. Public roots use `A7MC_UPDATE_ROOT_CURRENT_SPKI_B64` and optional `A7MC_UPDATE_ROOT_NEXT_SPKI_B64`.
+```text
+A7MC_RELEASE_BROKER_ENABLED=0
+A7MC_UPDATE_DELIVERY_ENABLED=0
+A7MC_RELEASE_GITHUB_TOKEN_FILE=/etc/lua-aegis/secrets/a7mc_github_read
+A7MC_UPDATE_LEAF_FILE=/etc/lua-aegis/secrets/a7mc_update_leaf.pk8.b64url
+A7MC_UPDATE_APP_DELEGATION_FILE=/etc/lua-aegis/secrets/a7mc_app_delegation.json
+A7MC_UPDATE_BOOTSTRAPPER_DELEGATION_FILE=/etc/lua-aegis/secrets/a7mc_bootstrapper_delegation.json
+A7MC_UPDATE_R2_ACCESS_KEY_FILE=/etc/lua-aegis/secrets/a7mc_update_r2_access
+A7MC_UPDATE_R2_SECRET_KEY_FILE=/etc/lua-aegis/secrets/a7mc_update_r2_secret
+```
 
-`A7MC_UPDATE_APP_DELEGATION_FILE` and `A7MC_UPDATE_BOOTSTRAPPER_DELEGATION_FILE` each contain exactly `{raw_b64url,root_kid,signature_b64url}`. Those files contain public certificates. The offline root private key must never be configured on the VPS. Missing or invalid configuration returns a sanitized503 and never activates a release. Back up and verify the target database before applying migration149.
+Also set the reviewed workflow SHA allowlist, OIDC audience, private R2 endpoint/bucket and root public pins described above. Each delegation file has exactly `raw_b64url`, `root_kid` and `signature_b64url`. Store the online leaf as canonical base64url PKCS8 DER. The offline root private key must never reach the VPS or GitHub workflow.
+
+Use a dedicated private R2 bucket with public access disabled and credentials scoped to that bucket. Existing public asset storage is not a substitute. The backend needs write access to staging/final objects and read access to verify publication and stream downloads. Clients only receive short-lived staging PUT URLs; final downloads stay behind device auth.
+
+The release broker hostname is `api.luaegis.net`, while this runtime listens on port3002. Include `deploy/nginx/a7mc-release-broker.location.conf.template` inside the API HTTPS server and define its documented rate-limit zone in the HTTP context. It forwards only the three broker paths to port3002 with fixed proxy identity. Keep the existing API routes on their current upstream. Install the updated `ext.luaegis.net.conf.template` for desktop delivery. Validate with `nginx -t` before reload. Real Nginx integration tests exercise both templates.
+
+## Remaining release gates
+
+1. Provision protected main and the `a7mc-release` environment, dedicated GitHub read access, private R2 storage, encrypted offline root custody and purpose-specific leaf delegations. The user has not identified an existing GitHub release credential; do not copy a broad personal CLI token to the VPS.
+2. Deploy the verified backend candidate and apply the reviewed schema through the backup guard. Register exact reviewed client/auth release identities; do not accept arbitrary client-supplied release IDs or create a new runtime core through the update broker.
+3. Verify genuine Windows TPM init/start, two refreshes, lost-response retries, expiry, reset and revocation. Four signed profile fixtures passing Rust verification establish wire compatibility, not production login.
+4. Publish an owner canary, test a clean unsigned install and resumed download against the private delivery endpoints, and confirm real Discord name/avatar/license expiry. Enable public delivery only after those checks pass. A development bypass or a green build is not canary acceptance.

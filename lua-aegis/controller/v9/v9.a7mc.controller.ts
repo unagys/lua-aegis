@@ -41,6 +41,10 @@ import { a7mc_get_keys, type a7mc_keys }     from '@core/auth/a7mc_keys'
 import * as a7mc_dal                         from '@core/database/dal/a7mc'
 import * as a7mc_v3_dal                      from '@core/database/dal/a7mc_v3'
 import * as a7mc_profile                     from '@core/auth/a7mc_profile'
+import * as update_contract from '@core/auth/a7mc_update_contract'
+import * as update_lease from '@core/crypto/a7mc_update_lease'
+import * as update_delivery from '@core/database/dal/a7mc_update_delivery'
+import * as update_config from '@core/auth/a7mc_update_config'
 import {
   a7mc_b64url,
   a7mc_device_verify,
@@ -356,7 +360,7 @@ function signed_lease(input: {
 
 async function operation_limit(
   req       : NextRequest,
-  op        : 'init' | 'start' | 'refresh',
+  op        : 'init' | 'start' | 'refresh' | update_contract.a7mc_update_request['op'],
   identifiers: { license?: string; session_id?: string; device_id?: string },
 ): Promise<{ ok: true } | { ok: false; code: 'RATE_LIMITED' | 'AUTH_UNAVAILABLE'; retry_after_ms: number }> {
 
@@ -1363,5 +1367,122 @@ async function handle_session_v3(req: NextRequest, row: a7mc_v3_session_row, op:
   } finally {
     for (const __secret of __secrets) __secret.fill(0)
   }
+
+}
+
+/**
+ * @description Serve session-bound update discovery, one-use tickets, binary downloads and redacted telemetry.
+ * @param req Exact non-browser desktop request.
+ * @param op Route-selected update operation.
+ * @returns Authenticated control response or a bounded private artifact stream.
+ */
+export async function handle_a7mc_update(req:NextRequest,op:update_contract.a7mc_update_request['op']):Promise<NextResponse> {
+
+  const __path=`/api/v9/update/${op.slice('update_'.length)}`
+  const __session_id=req.headers.get('x-a7mc-session')??''
+  if(process.env.A7MC_UPDATE_DELIVERY_ENABLED!=='1')return empty(503)
+  if(req.method!=='POST'||req.headers.get('host')!=='ext.luaegis.net'||req.headers.get('x-a7mc-protocol')!=='a7mc-desktop/1'
+    ||req.nextUrl.pathname!==__path||req.nextUrl.search!==''||req.headers.has('origin')||req.headers.has('cookie')
+    ||req.headers.has('authorization')||req.headers.has('content-encoding')
+    ||req.headers.get('content-type')!=='text/plain; charset=utf-8'
+    ||(op==='update_download'?req.headers.get('accept')!=='application/octet-stream':!['text/plain','text/plain; charset=utf-8'].includes(req.headers.get('accept')??''))
+    ||__session_id.length!==36||!__uuid_pattern.test(__session_id))return empty(400)
+  const __secrets:Buffer[]=[]
+  let __keys:a7mc_keys|undefined,__secret:Buffer|undefined,__request:a7mc_http_request|undefined
+  let __outer_key=''
+  try {
+    const __row=await a7mc_v3_dal.a7mc_v3_session_by_id(__session_id)
+    if(!__row||__row.auth_body_version!==3||__row.state!=='active'||!__row.device_id)return empty(401)
+    if(!a7mc_get_config().scripts.has(__row.script_id))return empty(401)
+    __keys=await a7mc_get_keys()
+    __secret=open_secret(__keys,__row,'session');__secrets.push(__secret);__outer_key=a7mc_b64url(__secret)
+    __request=await a7mc_open_request(req,__outer_key,__secret,op,__path,__row.id)
+    if(!__request.session_matches||!a7mc_device_verify(decode_bytea(__row.claimed_sign_spki),__request.transcript,Buffer.from(__request.frame[12],'base64url')))throw new __v3_denial('AUTH_DENIED')
+    let __body:update_contract.a7mc_update_request
+    try {__body=update_contract.a7mc_parse_update_body(op,__request.frame[8])}catch{throw new __v3_denial('BAD_REQUEST')}
+    const __license=open_secret(__keys,__row,'license');__secrets.push(__license)
+    const __entitlement=await v3_entitlement(__row.script_id,__license.toString('utf8'))
+    if(__entitlement.user?.id!==__row.user_id)throw new __v3_denial('AUTH_DENIED')
+    const __release=await v3_release({script_id:__row.script_id,build_id:__row.build_id,binding_hash:decode_bytea(__row.cipher_hash),purpose:__row.purpose,
+      client_release_id:__row.client_release_id,client_build_id:__row.client_build_id,client_version:__row.client_version,auth_release_id:__row.auth_release_id})
+    await v3_active_device(__row)
+    if(Date.parse(__row.lease_expires_at)<=Date.now())throw new __v3_denial('SESSION_EXPIRED')
+    const __limit=await operation_limit(req,op,{session_id:__row.id,device_id:__row.device_id})
+    if(!__limit.ok)return sealed_error({code:__limit.code,retry_after_ms:__limit.retry_after_ms,request:__request,path:__path,session_id:__row.id,ikm:__secret,outer_key:__outer_key,keys:__keys})
+    const __replay=await a7mc_replay_begin(op,__request.frame[4],__request.request_hash)
+    if(__replay.kind==='replay')throw new __v3_denial('REPLAYED_REQUEST')
+    if(__replay.kind==='unavailable')throw new __v3_denial('AUTH_UNAVAILABLE')
+    const __sequence=BigInt(__request.frame[5])
+    if(__body.op==='update_download') {
+      if(__replay.kind!=='new')throw new __v3_denial('REPLAYED_REQUEST')
+      const __claim=await update_delivery.a7mc_delivery_rpc('a7mc_update_download_claim',{session_id:__row.id,device_id:__row.device_id,
+        generation:String(__row.generation),sequence:String(__sequence),token_hash:hash(__body.ticket),artifact_id:__body.artifact_id,offset:__body.offset})
+      if(__claim.decision!=='allow'||!__claim.artifact)throw new __v3_denial(status_code(__claim.decision))
+      const __artifact=__claim.artifact
+      const __download=await update_config.a7mc_get_delivery_storage().download({release_id:__artifact.release_id,object_key:__artifact.final_key,
+        artifact:{artifact_id:__artifact.id,kind:__artifact.kind,size:BigInt(__artifact.size),sha256:decode_bytea(__artifact.sha256)}},BigInt(__body.offset))
+      const __headers:Record<string,string>={'content-type':'application/octet-stream','content-length':String(__download.length),'cache-control':'no-store','pragma':'no-cache','x-content-type-options':'nosniff'}
+      if(__download.content_range)__headers['content-range']=__download.content_range
+      return new NextResponse(__download.body,{status:__download.status,headers:__headers})
+    }
+    const __receipt=await update_delivery.a7mc_delivery_rpc('a7mc_update_delivery_receipt',{session_id:__row.id,op,hash:__request.request_hash})
+    if(__receipt.decision==='receipt'&&__receipt.response_bytes)return a7mc_wire_response(decode_bytea(__receipt.response_bytes),200)
+    if(__receipt.decision!=='missing')throw new __v3_denial(status_code(__receipt.decision))
+    if(__replay.kind!=='new')throw new __v3_denial('AUTH_UNAVAILABLE')
+    if(__sequence!==BigInt(__row.last_sequence)+1n||!__row.last_lease_hash||!equal(__body.prior_lease_hash,decode_bytea(__row.last_lease_hash)))throw new __v3_denial('SEQUENCE_CONFLICT')
+    let __candidate:update_delivery.a7mc_delivery_deployment|null=null
+    let __ticket_expiry:bigint|undefined
+    if(__body.op==='update_resolve') {
+      const __candidates=await update_delivery.a7mc_delivery_rpc('a7mc_update_candidates',{session_id:__row.id})
+      if(__candidates.decision!=='allow'||!__candidates.deployments)throw new __v3_denial(status_code(__candidates.decision))
+      __candidate=update_contract.a7mc_select_update(__body,__candidates.deployments)
+    } else if(__body.op==='update_ticket') {
+      const __update_lease=await update_delivery.a7mc_delivery_lease(__row.id,__body.update_lease_id)
+      if(!__update_lease)throw new __v3_denial('AUTH_DENIED')
+      __ticket_expiry=BigInt(Math.floor(Date.parse(__update_lease.expires_at)/1000))
+    }
+    const __now=BigInt(Math.floor(Date.now()/1000))
+    const __expires=BigInt(a7mc_profile.a7mc_lease_expiry(__entitlement,Number(__now)))
+    const __lease=signed_lease_v3({row:__row,release:__release,device_id:__row.device_id,generation:BigInt(__row.generation),sequence:__sequence,issued_at:__now,expires_at:__expires,keys:__keys})
+    let __discriminator='ok',__extra:unknown[]=[],__action:Record<string,unknown>
+    if(__body.op==='update_resolve') {
+      __discriminator='current';__extra=['30'];__action={kind:'current'}
+      if(__candidate) {
+        const __input:update_lease.a7mc_update_lease_input={lease_id:randomUUID(),session_id:__row.id,device_id:__row.device_id,generation:BigInt(__row.generation),
+          deployment_id:__candidate.id,deployment_sequence:BigInt(__candidate.sequence),release_id:__candidate.release_id,manifest_hash:decode_bytea(__candidate.manifest_hash!),
+          purpose:__candidate.purpose,issued_at:__now,not_before:__now,expires_at:__expires,max_tickets:__candidate.purpose==='app'?8n:4n}
+        const __raw=update_lease.a7mc_encode_update_lease(__input)
+        const __signature=a7mc_server_sign(__keys.signing_private,update_lease.a7mc_update_lease_transcript(__input))
+        __discriminator=__candidate.purpose==='app'?'app_update':'bootstrapper_update'
+        __extra=[a7mc_b64url(__raw),__keys.signing_kid,a7mc_b64url(__signature),a7mc_b64url(decode_bytea(__candidate.manifest_raw!)),__candidate.manifest_kid,
+          a7mc_b64url(decode_bytea(__candidate.delegation_raw!)),__candidate.delegation_root_kid,a7mc_b64url(decode_bytea(__candidate.delegation_root_sig!)),a7mc_b64url(decode_bytea(__candidate.manifest_sig!)),'30']
+        __action={kind:'update',lease_id:__input.lease_id,deployment_id:__candidate.id,expires_at:date_at(__expires),max_tickets:Number(__input.max_tickets)}
+      }
+    } else if(__body.op==='update_ticket') {
+      const __expiry=[__now+60n,__expires,__ticket_expiry!].reduce((left,right)=>left<right?left:right)
+      if(__expiry<=__now)throw new __v3_denial('AUTH_DENIED')
+      const __ticket=randomBytes(32)
+      __extra=[a7mc_b64url(__ticket),String(__expiry)]
+      __action={kind:'ticket',update_lease_id:__body.update_lease_id,artifact_id:__body.artifact_id,offset:__body.offset,
+        ticket_hash:`\\x${hash(__ticket).toString('hex')}`,expires_at:date_at(__expiry)}
+    } else {
+      __action={kind:'telemetry',event_id:__body.event_id,attempt_id:__body.attempt_id,event_name:__body.event_name,
+        deployment_id:__body.deployment_id,release_id:__body.release_id,error_code:__body.error_code,bytes:__body.bytes,duration_ms:__body.duration_ms}
+    }
+    const __wire=a7mc_seal_response({op,path:__path,session_id:__row.id,sequence:__sequence,request_hash:__request.request_hash,
+      body:[1,__discriminator,String(__row.generation),a7mc_b64url(__lease.lease),__keys.signing_kid,a7mc_b64url(__lease.signature),String(__now),__refresh_s,...__extra],
+      ikm:__secret,outer_key:__outer_key,keys:__keys,timestamp:__now})
+    const __committed=await update_delivery.a7mc_delivery_rpc('a7mc_update_delivery_commit',{session_id:__row.id,device_id:__row.device_id,
+      generation:String(__row.generation),sequence:String(__sequence),prior_hash:__body.prior_lease_hash,lease_hash:__lease.hash,expires_at:date_at(__expires),
+      op,hash:__request.request_hash,response:__wire,action:__action})
+    if(__committed.decision==='receipt'&&__committed.response_bytes)return a7mc_wire_response(decode_bytea(__committed.response_bytes),200)
+    if(__committed.decision!=='allow')throw new __v3_denial(status_code(__committed.decision))
+    await a7mc_store_receipt(__request.request_hash,__wire)
+    return a7mc_wire_response(__wire,200)
+  } catch(__error) {
+    if(!__request||!__keys||!__secret)return empty(503)
+    return sealed_error({code:__error instanceof __v3_denial?__error.code:'AUTH_UNAVAILABLE',request:__request,path:__path,
+      session_id:__session_id,ikm:__secret,outer_key:__outer_key,keys:__keys})
+  } finally {for(const __value of __secrets)__value.fill(0)}
 
 }

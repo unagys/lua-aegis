@@ -22,9 +22,10 @@ export async function update_database_tests(t, { admin, client, connect, rpc, fi
   async function call(name, input, connection = client) {
     return (await rpc(name, input, connection))[0][name]
   }
-  async function release(purpose = 'bootstrapper') {
-    const f = await fixture()
-    const principal = { repository_id:'1338450397', owner_id:'139134194', source_sha:'2'.repeat(40), workflow_sha:'3'.repeat(40), run_id:String(Date.now()) + String(Math.floor(Math.random()*1000)), run_attempt:'1' }
+  let run_counter = BigInt(Date.now()) * 1000n
+  async function release(purpose = 'bootstrapper', shared_fixture) {
+    const f = shared_fixture ?? await fixture()
+    const principal = { repository_id:'1338450397', owner_id:'139134194', source_sha:'2'.repeat(40), workflow_sha:'3'.repeat(40), run_id:String(++run_counter), run_attempt:'1' }
     const prefix = `bimoraa/a7omic-external:${principal.run_id}:1:`
     const request = { schema:'a7mc-update-reserve/1', purpose, script_id:f.ids.script, semver:'1.2.0', version_label:`version-${principal.source_sha.slice(0,16)}`,
       build_id:`a7mc-${purpose}-${principal.source_sha}-${principal.run_id}`, source_sha:principal.source_sha, min_bootstrap_semver:'1.0.0', publisher_policy:'free',
@@ -131,6 +132,85 @@ export async function update_database_tests(t, { admin, client, connect, rpc, fi
     assert.equal((await call('a7mc_update_grant',r.grants[0])).decision,'expired')
     const r2=await release('app'),p=await r2.prepare()
     assert.equal((await call('a7mc_update_finalize_prepare',{...p.input,grant_ids:[p.input.grant_ids[0],p.input.grant_ids[0]]})).decision,'denied')
+  })
+  async function delivery(purpose='bootstrapper') {
+    const r=await release(purpose),p=await r.prepare()
+    assert.equal((await call('a7mc_update_finalize_commit',p.commit)).decision,'allow')
+    const active=await r.f.active('bootstrapper')
+    function control(op,sequence,prior_hash,action) {
+      return {session_id:active.started.session_id,device_id:r.f.ids.device,generation:'1',sequence:String(sequence),prior_hash,
+        lease_hash:randomBytes(32),expires_at:new Date(Date.now()+75000).toISOString(),op,hash:randomBytes(32),response:randomBytes(64),action}
+    }
+    async function authorize() {
+      await admin.query('insert into public.a7mc_update_canary_users(script_id,user_id) values($1,$2)',[r.f.ids.script,r.f.ids.user])
+      const lease_id=randomUUID(),resolve=control('update_resolve',2,active.started.lease_hash,
+        {kind:'update',lease_id,deployment_id:r.row.deployment_reservation_id,expires_at:new Date(Date.now()+70000).toISOString(),max_tickets:purpose==='app'?8:4})
+      assert.equal((await call('a7mc_update_delivery_commit',resolve)).decision,'allow')
+      return {lease_id,resolve}
+    }
+    return {...r,active,control,authorize}
+  }
+  await t.test('owner deployment discovery requires an explicit canary license',async()=>{
+    const r=await delivery()
+    assert.deepEqual((await call('a7mc_update_candidates',{session_id:r.active.started.session_id})).deployments,[])
+    const rejected=r.control('update_resolve',2,r.active.started.lease_hash,{kind:'update',lease_id:randomUUID(),deployment_id:r.row.deployment_reservation_id,expires_at:new Date(Date.now()+70000).toISOString(),max_tickets:4})
+    assert.equal((await call('a7mc_update_delivery_commit',rejected)).decision,'auth_denied')
+    const {resolve}=await r.authorize()
+    const candidates=await call('a7mc_update_candidates',{session_id:r.active.started.session_id})
+    assert.equal(candidates.deployments.length,1)
+    assert.equal(candidates.deployments[0].id,r.row.deployment_reservation_id)
+    const retry=await call('a7mc_update_delivery_commit',resolve)
+    assert.equal(retry.decision,'receipt');assert.equal(retry.response_bytes,`\\x${resolve.response.toString('hex')}`.replace('\\\\','\\'))
+    assert.equal((await call('a7mc_update_delivery_commit',{...resolve,hash:randomBytes(32)})).decision,'sequence_conflict')
+  })
+  await t.test('frequent app releases cannot hide the latest bootstrapper',async()=>{
+    const r=await delivery()
+    await r.authorize()
+    for(let index=0;index<65;index++) {
+      const app=await release('app',r.f),prepared=await app.prepare()
+      assert.equal((await call('a7mc_update_finalize_commit',prepared.commit)).decision,'allow')
+    }
+    const candidates=await call('a7mc_update_candidates',{session_id:r.active.started.session_id})
+    assert.deepEqual(candidates.deployments.map(row=>row.purpose).sort(),['app','bootstrapper'])
+    assert.equal(candidates.deployments.find(row=>row.purpose==='bootstrapper').id,r.row.deployment_reservation_id)
+  })
+  await t.test('tickets bind artifact, offset, generation and current sequence, and consume once',async()=>{
+    const r=await delivery(),{lease_id,resolve}=await r.authorize(),token_hash=randomBytes(32)
+    const ticket=r.control('update_ticket',3,resolve.lease_hash,{kind:'ticket',update_lease_id:lease_id,artifact_id:r.grants[0].artifact_id,offset:'17',ticket_hash:`\\x${token_hash.toString('hex')}`.replace('\\\\','\\'),expires_at:new Date(Date.now()+50000).toISOString()})
+    const other=await connect(true)
+    const issued=await Promise.all([call('a7mc_update_delivery_commit',ticket),call('a7mc_update_delivery_commit',ticket,other)])
+    assert.deepEqual(issued.map(x=>x.decision).sort(),['allow','receipt'])
+    const claim={session_id:r.active.started.session_id,device_id:r.f.ids.device,generation:'1',sequence:'3',token_hash,artifact_id:r.grants[0].artifact_id,offset:'17'}
+    for(const changed of [{artifact_id:randomUUID()},{offset:'0'},{generation:'2'},{sequence:'4'}]) assert.notEqual((await call('a7mc_update_download_claim',{...claim,...changed})).decision,'allow')
+    const downloaded=await call('a7mc_update_download_claim',claim)
+    assert.equal(downloaded.decision,'allow');assert.equal(downloaded.artifact.size,r.grants[0].size)
+    assert.equal((await call('a7mc_update_download_claim',claim)).decision,'auth_denied')
+    assert.equal((await admin.query('select issued_tickets from public.a7mc_update_leases where id=$1',[lease_id])).rows[0].issued_tickets,1)
+    await admin.query('update public.a7mc_update_leases set issued_tickets=max_tickets where id=$1',[lease_id])
+    assert.equal((await call('a7mc_update_delivery_commit',{...ticket,sequence:'4',prior_hash:ticket.lease_hash,hash:randomBytes(32)})).decision,'auth_denied')
+  })
+  await t.test('newer auth refresh invalidates old update receipts',async()=>{
+    const r=await delivery(),{resolve}=await r.authorize()
+    assert.equal((await rpc('a7mc_v3_refresh_session',r.f.refresh(r.active.started,{sequence:'3',prior_lease_hash:resolve.lease_hash})))[0].decision,'allow')
+    assert.equal((await call('a7mc_update_delivery_receipt',{session_id:r.active.started.session_id,op:'update_resolve',hash:resolve.hash})).decision,'missing')
+  })
+  await t.test('revocation blocks existing tickets and cached update responses',async()=>{
+    const r=await delivery(),{lease_id,resolve}=await r.authorize(),token_hash=randomBytes(32)
+    const ticket=r.control('update_ticket',3,resolve.lease_hash,{kind:'ticket',update_lease_id:lease_id,artifact_id:r.grants[0].artifact_id,offset:'0',ticket_hash:`\\x${token_hash.toString('hex')}`.replace('\\\\','\\'),expires_at:new Date(Date.now()+50000).toISOString()})
+    assert.equal((await call('a7mc_update_delivery_commit',ticket)).decision,'allow')
+    await admin.query("update public.a7mc_update_deployments set state='revoked' where id=$1",[r.row.deployment_reservation_id])
+    assert.equal((await call('a7mc_update_download_claim',{session_id:r.active.started.session_id,device_id:r.f.ids.device,generation:'1',sequence:'3',token_hash,artifact_id:r.grants[0].artifact_id,offset:'0'})).decision,'release_revoked')
+    assert.equal((await call('a7mc_update_delivery_receipt',{session_id:r.active.started.session_id,op:'update_ticket',hash:ticket.hash})).decision,'release_revoked')
+  })
+  await t.test('telemetry deduplicates exact events and rejects changed reuse',async()=>{
+    const r=await delivery(),{resolve}=await r.authorize()
+    const action={kind:'telemetry',event_id:randomUUID(),attempt_id:randomUUID(),event_name:'verify_ok',deployment_id:r.row.deployment_reservation_id,release_id:r.row.release_id,error_code:'',bytes:'1048576',duration_ms:'100'}
+    const first=r.control('update_telemetry',3,resolve.lease_hash,action)
+    assert.equal((await call('a7mc_update_delivery_commit',first)).decision,'allow')
+    const second=r.control('update_telemetry',4,first.lease_hash,action)
+    assert.equal((await call('a7mc_update_delivery_commit',second)).decision,'allow')
+    assert.equal((await admin.query('select count(*)::int n from public.a7mc_update_events where event_id=$1',[action.event_id])).rows[0].n,1)
+    assert.equal((await call('a7mc_update_delivery_commit',r.control('update_telemetry',5,second.lease_hash,{...action,bytes:'2'}))).decision,'replayed_request')
   })
   await t.test('release tables and functions reject public roles',async()=>{
     for(const role of ['anon','authenticated']) {

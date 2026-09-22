@@ -1,4 +1,5 @@
 import * as s3       from '@aws-sdk/client-s3'
+import { Readable } from 'node:stream'
 import * as presign  from '@aws-sdk/s3-request-presigner'
 import * as crypto   from 'node:crypto'
 import * as fs       from 'node:fs/promises'
@@ -138,6 +139,40 @@ export function a7mc_create_update_storage(config: a7mc_update_storage_config, s
       if (!['content-length', 'content-type', 'x-amz-meta-sha256'].every((header) => __signed_headers.includes(header))) fail()
       return { staging_key: __key, upload_url: __url, expires_at_s: __now_s + 300,
         required_headers: { 'content-type': __media_type, 'x-amz-meta-sha256': __hex } }
+
+    },
+    async download(input: { release_id:string; artifact:manifest.a7mc_update_artifact; object_key:string }, offset:bigint) {
+
+      manifest.a7mc_validate_update_artifact(input.release_id,input.artifact)
+      const __expected_key=`a7mc/final/${input.release_id}/${input.artifact.artifact_id}/${input.artifact.sha256.toString('hex')}`
+      if(input.object_key!==__expected_key||offset<0n||offset>=input.artifact.size)fail()
+      const __remaining=input.artifact.size-offset
+      const __range=`bytes ${offset}-${input.artifact.size-1n}/${input.artifact.size}`
+      const __response=await __client.send(new s3.GetObjectCommand({Bucket:__bucket,Key:__expected_key,
+        ...(offset>0n?{Range:`bytes=${offset}-`}:{})}),{abortSignal:AbortSignal.timeout(300000)})
+      const __stream=__response.Body as (AsyncIterable<Uint8Array>&{destroy?:()=>void})|undefined
+      if(!__stream||typeof __stream[Symbol.asyncIterator]!=='function')fail()
+      if(__response.ContentLength!==Number(__remaining)||__response.ContentType!==__media_type
+        ||(offset>0n?__response.ContentRange!==__range:__response.ContentRange!==undefined)) {
+        __stream.destroy?.()
+        fail()
+      }
+      async function* bounded() {
+
+        let __size=0n
+        try {
+          for await(const __chunk of __stream!) {
+            if(!(__chunk instanceof Uint8Array))fail()
+            __size+=BigInt(__chunk.byteLength)
+            if(__size>__remaining)fail()
+            yield __chunk
+          }
+          if(__size!==__remaining)fail()
+        } finally { __stream!.destroy?.() }
+
+      }
+      return {body:Readable.toWeb(Readable.from(bounded())) as ReadableStream<Uint8Array>,length:__remaining,
+        content_range:offset>0n?__range:null,status:offset>0n?206:200}
 
     },
     async finalize(input: a7mc_update_storage_artifact) {

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import pg from 'pg'
 import { update_database_tests } from './support/a7mc_update_database.mjs'
+import { a7mc_vps_catalog, a7mc_vps_sources } from '../scripts/db_migrate_a7mc_vps_20260922.mjs'
 
 const __root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const __configured = process.env.A7MC_TEST_PG_BIN
@@ -74,6 +75,18 @@ test('auth v3 PostgreSQL transitions', { skip: !__bin && !__required, timeout: 1
     await admin.query(readFileSync(join(__root, 'core/database/migrations/148_a7mc_auth_v3.sql'), 'utf8'))
     await admin.query("insert into supabase_migrations.schema_migrations values ('148','a7mc_auth_v3_148')")
     await admin.query(readFileSync(join(__root, 'core/database/migrations/149_a7mc_update_release.sql'), 'utf8'))
+    await admin.query("insert into supabase_migrations.schema_migrations values ('149','a7mc_update_release_149')")
+    await admin.query(readFileSync(join(__root, 'core/database/migrations/150_a7mc_update_delivery.sql'), 'utf8'))
+    await t.test('VPS migration catalog verifies exact sources and rejects changed privileges', async () => {
+      const sources = a7mc_vps_sources()
+      await a7mc_vps_catalog(admin, sources)
+      await admin.query('begin')
+      try {
+        await admin.query('grant select on public.a7mc_sessions to anon')
+        await assert.rejects(a7mc_vps_catalog(admin, sources))
+      } finally { await admin.query('rollback') }
+      await a7mc_vps_catalog(admin, sources)
+    })
     const client = await connect(true)
     async function rpc(name, input, connection = client) {
 
