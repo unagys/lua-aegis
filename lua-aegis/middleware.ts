@@ -5,6 +5,7 @@ import { req_secret,
 import { env }                      from '@/lib/env'
 import { verify_csrf }              from '@core/security/csrf_token'
 import { clear_auth_cookies }       from '@core/security/cookies'
+import { a7mc_response_headers }    from '@core/auth/a7mc_headers'
 import { __session_ttl_s,
          __refresh_ttl_s } from '@/lib/constants'
 
@@ -644,7 +645,7 @@ export async function middleware(req: NextRequest) {
       return __finalize(new NextResponse(null, { status: 404 }))
     }
     if (req.method !== 'POST') return __finalize(new NextResponse(null, { status: 405 }))
-    return __finalize(NextResponse.next())
+    return a7mc_response_headers(__finalize(NextResponse.next()))
   }
 
   // !!! HOST-BASED ROUTING + LEGACY 301 + CORS (prod-only) !!! \\

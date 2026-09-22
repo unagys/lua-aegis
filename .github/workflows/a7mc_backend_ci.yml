@@ -66,6 +66,14 @@ jobs:
       - name: Install exact dependencies
         run: npm ci
 
+      - name: Verify the Nginx auth proxy contract
+        env:
+          A7MC_NGINX_REQUIRED: '1'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nginx
+          node --test test/a7mc_nginx_contract.test.mjs
+
       - name: Verify migration source ledgers
         run: |
           node scripts/db_migrate_release_schema_20260813.mjs --source-check

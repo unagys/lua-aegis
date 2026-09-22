@@ -14,7 +14,7 @@ import { ScrollEnterWrapper }                           from '@/components/marke
 
 // TODO: Cache Components adoption. Refactor this route so this opt-out can be removed.
 // See: https://nextjs.org/docs/app/guides/migrating-to-cache-components
-export const unstable_instant = false;
+export const instant = false;
 
 // - marketing landing page at `/` (root). dashboard moved to `/dashboard`. signed-in users still see  - \\
 // - the marketing surface here — no auto-redirect into the app, by design.                            - \\
