@@ -25,4 +25,5 @@ set +a
 
 export NODE_ENV='production'
 export PATH='/usr/bin:/bin'
+cd "$__app_root"
 exec "$__tsx" "$__script" --commit --frame-fd 0

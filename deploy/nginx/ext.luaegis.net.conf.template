@@ -13,6 +13,7 @@ server {
     listen 80;
     listen [::]:80;
     server_name ext.luaegis.net;
+    set $a7mc_empty "";
 
     access_log /var/log/nginx/ext.luaegis.net.access.log a7mc_ext;
     error_log  /var/log/nginx/ext.luaegis.net.error.log warn;
@@ -21,13 +22,14 @@ server {
     add_header CDN-Cache-Control "no-store" always;
     add_header Cloudflare-CDN-Cache-Control "no-store" always;
 
-    return 404 "";
+    return 404 $a7mc_empty;
 }
 
 server {
     listen 443 ssl http2;
     listen [::]:443 ssl http2;
     server_name ext.luaegis.net;
+    set $a7mc_empty "";
 
     ssl_certificate     /etc/lua-aegis/tls/ext.luaegis.net.origin.pem;
     ssl_certificate_key /etc/lua-aegis/tls/ext.luaegis.net.origin.key;
@@ -51,17 +53,17 @@ server {
     client_body_timeout 10s;
     keepalive_timeout 20s;
 
-    if ($http_host != "ext.luaegis.net") { return 404 ""; }
-    if ($is_args != "") { return 404 ""; }
-    if ($http_x_a7mc_protocol != "a7mc-desktop/1") { return 404 ""; }
-    if ($request_method != "POST") { return 405 ""; }
-    if ($http_origin != "") { return 404 ""; }
-    if ($http_content_type != "text/plain; charset=utf-8") { return 404 ""; }
-    if ($http_accept != "text/plain") { return 404 ""; }
+    if ($http_host != "ext.luaegis.net") { return 404 $a7mc_empty; }
+    if ($is_args != "") { return 404 $a7mc_empty; }
+    if ($http_x_a7mc_protocol != "a7mc-desktop/1") { return 404 $a7mc_empty; }
+    if ($request_method != "POST") { return 405 $a7mc_empty; }
+    if ($http_origin != "") { return 404 $a7mc_empty; }
+    if ($http_content_type != "text/plain; charset=utf-8") { return 404 $a7mc_empty; }
+    if ($http_accept != "text/plain") { return 404 $a7mc_empty; }
 
     location = /api/v9/auth/init {
         limit_req zone=a7mc_ext_init burst=30 nodelay;
-        if ($http_x_a7mc_session != "") { return 404 ""; }
+        if ($http_x_a7mc_session != "") { return 404 $a7mc_empty; }
         proxy_pass http://127.0.0.1:3002;
         include /etc/nginx/proxy_params;
         proxy_set_header Host ext.luaegis.net;
@@ -81,10 +83,10 @@ server {
         proxy_buffering off;
     }
 
-    location ~ ^/api/v9/auth/start/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$ {
+    location ~ "^/api/v9/auth/start/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" {
         limit_req zone=a7mc_ext_start burst=60 nodelay;
-        if ($http_x_a7mc_session != "") { return 404 ""; }
-        if ($http_authorization != "") { return 404 ""; }
+        if ($http_x_a7mc_session != "") { return 404 $a7mc_empty; }
+        if ($http_authorization != "") { return 404 $a7mc_empty; }
         proxy_pass http://127.0.0.1:3002;
         include /etc/nginx/proxy_params;
         proxy_set_header Host ext.luaegis.net;
@@ -106,9 +108,9 @@ server {
 
     location = /api/v9/heartbeat {
         limit_req zone=a7mc_ext_refresh burst=200 nodelay;
-        if ($http_x_a7mc_session !~ "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$") { return 404 ""; }
-        if ($http_x_a7mc_session ~ ",") { return 404 ""; }
-        if ($http_authorization != "") { return 404 ""; }
+        if ($http_x_a7mc_session !~ "^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$") { return 404 $a7mc_empty; }
+        if ($http_x_a7mc_session ~ ",") { return 404 $a7mc_empty; }
+        if ($http_authorization != "") { return 404 $a7mc_empty; }
         proxy_pass http://127.0.0.1:3002;
         include /etc/nginx/proxy_params;
         proxy_set_header Host ext.luaegis.net;
@@ -129,6 +131,6 @@ server {
     }
 
     location / {
-        return 404 "";
+        return 404 $a7mc_empty;
     }
 }
