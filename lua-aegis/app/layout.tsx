@@ -15,7 +15,7 @@ import './globals.css'
 
 // TODO: Cache Components adoption. Refactor this route so this opt-out can be removed.
 // See: https://nextjs.org/docs/app/guides/migrating-to-cache-components
-export const unstable_instant = false;
+export const instant = false;
 
 // - no-flash theme bootstrap: runs synchronously before first paint. reads the theme cookie, falls - \\
 // - back to the OS preference when it's 'system' / absent, and writes the resolved .light/.dark     - \\
