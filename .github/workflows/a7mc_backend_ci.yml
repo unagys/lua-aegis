@@ -93,6 +93,11 @@ jobs:
             test/a7mc_backend_contract.test.ts \
             test/a7mc_http_contract.test.ts \
             test/a7mc_protocol_golden.test.ts \
+            test/a7mc_release_oidc.test.ts \
+            test/a7mc_release_contract.test.ts \
+            test/a7mc_update_manifest.test.ts \
+            test/a7mc_update_storage.test.ts \
+            test/a7mc_update_broker.test.ts \
             test/a7mc_v3_contract.test.ts \
             test/a7mc_v3_protocol.test.ts \
             test/a7mc_profile.test.ts \

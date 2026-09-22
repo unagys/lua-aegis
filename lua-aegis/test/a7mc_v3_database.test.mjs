@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import pg from 'pg'
+import { update_database_tests } from './support/a7mc_update_database.mjs'
 
 const __root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const __configured = process.env.A7MC_TEST_PG_BIN
@@ -71,6 +72,8 @@ test('auth v3 PostgreSQL transitions', { skip: !__bin && !__required, timeout: 1
     await admin.query(readFileSync(join(__root, 'core/database/migrations/147_a7mc_external_auth.sql'), 'utf8'))
     await admin.query("insert into supabase_migrations.schema_migrations values ('147','a7mc_external_auth_147')")
     await admin.query(readFileSync(join(__root, 'core/database/migrations/148_a7mc_auth_v3.sql'), 'utf8'))
+    await admin.query("insert into supabase_migrations.schema_migrations values ('148','a7mc_auth_v3_148')")
+    await admin.query(readFileSync(join(__root, 'core/database/migrations/149_a7mc_update_release.sql'), 'utf8'))
     const client = await connect(true)
     async function rpc(name, input, connection = client) {
 
@@ -294,6 +297,7 @@ test('auth v3 PostgreSQL transitions', { skip: !__bin && !__required, timeout: 1
       assert.equal(result[0].decision,'release_revoked')
       assert.equal((await rpc('a7mc_v3_receipt',{op:'start',request_hash:active.started.request_hash})).length,0)
     })
+    await update_database_tests(t, { admin, client, connect, rpc, fixture })
   } finally {
     await Promise.allSettled([...clients].map(client=>client.end()))
     command('pg_ctl',['-D',data_dir,'-m','immediate','-w','stop'])
