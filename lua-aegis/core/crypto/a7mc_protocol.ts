@@ -39,6 +39,10 @@ const __allowed_paths: Record<a7mc_op, RegExp> = {
   init   : /^\/api\/v9\/auth\/init$/,
   start  : /^\/api\/v9\/auth\/start\/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
   refresh: /^\/api\/v9\/heartbeat$/,
+  update_resolve  : /^\/api\/v9\/update\/resolve$/,
+  update_ticket   : /^\/api\/v9\/update\/ticket$/,
+  update_download : /^\/api\/v9\/update\/download$/,
+  update_telemetry: /^\/api\/v9\/update\/telemetry$/,
 }
 
 function decode_b64url(value: string, length?: number): Buffer {
@@ -55,7 +59,7 @@ function decode_b64url(value: string, length?: number): Buffer {
 
 function parse_u64(value: string): bigint {
 
-  if (!__decimal_pattern.test(value)) throw new Error('invalid u64')
+  if (__decimal_pattern.exec(value)?.[0] !== value) throw new Error('invalid u64')
   const __parsed = BigInt(value)
   if (__parsed > __max_u64) throw new Error('u64 overflow')
   return __parsed
@@ -88,7 +92,7 @@ function u64be(value: bigint): Buffer {
 
 function uuid_bytes(value: string): Buffer {
 
-  if (!__uuid_pattern.test(value)) throw new Error('invalid uuid')
+  if (__uuid_pattern.exec(value)?.[0] !== value) throw new Error('invalid uuid')
   return Buffer.from(value.replaceAll('-', ''), 'hex')
 
 }
@@ -103,7 +107,7 @@ function validate_frame(frame: unknown): asserts frame is a7mc_frame {
 
   if (!Array.isArray(frame) || frame.length !== 13) throw new Error('invalid frame shape')
   if (frame[0] !== 1) throw new Error('unsupported protocol')
-  if (frame[1] !== 'init' && frame[1] !== 'start' && frame[1] !== 'refresh') throw new Error('invalid op')
+  if (typeof frame[1] !== 'string' || !Object.hasOwn(__allowed_paths, frame[1])) throw new Error('invalid op')
   if (frame[2] !== 'c2s' && frame[2] !== 's2c') throw new Error('invalid direction')
   for (let __index = 3; __index < frame.length; __index++) {
     if (typeof frame[__index] !== 'string') throw new Error('invalid frame field')
@@ -145,7 +149,7 @@ function validate_frame(frame: unknown): asserts frame is a7mc_frame {
 
 function validate_path(op: a7mc_op, path: string): void {
 
-  if (!__allowed_paths[op].test(path)) throw new Error('path does not match op')
+  if (__allowed_paths[op]?.exec(path)?.[0] !== path) throw new Error('path does not match op')
 
 }
 

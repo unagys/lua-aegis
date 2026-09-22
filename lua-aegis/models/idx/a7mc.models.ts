@@ -1,4 +1,5 @@
 export type a7mc_op = 'init' | 'start' | 'refresh'
+  | 'update_resolve' | 'update_ticket' | 'update_download' | 'update_telemetry'
 
 export type a7mc_direction = 'c2s' | 's2c'
 

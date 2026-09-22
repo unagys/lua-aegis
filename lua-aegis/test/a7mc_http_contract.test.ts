@@ -41,6 +41,21 @@ const __keys      = {
   signing_kid    : a7mc_server_kid(__public),
 }
 
+test('A7MC HTTP rejects oversized streams before buffering the remaining request', async () => {
+
+  let __cancelled = false
+  const __body = new ReadableStream<Uint8Array>({
+    pull(controller) { controller.enqueue(new Uint8Array(49 * 1024)) },
+    cancel() { __cancelled = true },
+  })
+  const __request = new NextRequest('https://ext.luaegis.net/api/v9/auth/init', {
+    method: 'POST', body: __body, duplex: 'half',
+  } as RequestInit & { duplex: 'half' })
+  await assert.rejects(a7mc_open_request(__request, __license, Buffer.from(__license), 'init', '/api/v9/auth/init', null), /frame size/)
+  assert.equal(__cancelled, true)
+
+})
+
 function request_frame(op: 'init' | 'refresh', session_id: string): { frame: a7mc_frame; path: string; key: string; ikm: Buffer } {
 
   const __path = op === 'init' ? '/api/v9/auth/init' : '/api/v9/heartbeat'

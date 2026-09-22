@@ -4,8 +4,11 @@ import { createDecipheriv, createECDH, createPublicKey, hkdfSync } from 'node:cr
 import {
   a7mc_parse_init_body,
   a7mc_parse_init_v3_body,
+  a7mc_parse_refresh_body,
+  a7mc_parse_refresh_v3_body,
   a7mc_parse_start_body,
   a7mc_parse_start_v3_body,
+  a7mc_v3_version_allowed,
 }                                          from '@core/auth/a7mc_contract'
 import { a7mc_encode_body }                 from '@core/crypto/a7mc_protocol'
 import { a7mc_wrap_session }                from '@core/crypto/a7mc_wrap'
@@ -16,6 +19,36 @@ const __session = '22222222-2222-4222-8222-222222222222'
 const __device  = '33333333-3333-4333-8333-333333333333'
 const __auth    = '44444444-4444-4444-8444-444444444444'
 const __client  = '55555555-5555-4555-8555-555555555555'
+
+test('v3 SemVer matches prerelease precedence and preserves u64 precision', () => {
+
+  const __ordered = ['1.0.0-alpha', '1.0.0-alpha.1', '1.0.0-alpha.beta', '1.0.0-beta',
+    '1.0.0-beta.2', '1.0.0-beta.11', '1.0.0-rc.1', '1.0.0', '1.0.1']
+  for (let __index = 1; __index < __ordered.length; __index++) {
+    assert.equal(a7mc_v3_version_allowed(__ordered[__index], __ordered[__index - 1]), true)
+    assert.equal(a7mc_v3_version_allowed(__ordered[__index - 1], __ordered[__index]), false)
+  }
+  assert.equal(a7mc_v3_version_allowed('1.0.0+first', '1.0.0+second'), true)
+  assert.equal(a7mc_v3_version_allowed('9007199254740992.0.0', '9007199254740993.0.0'), false)
+  assert.equal(a7mc_v3_version_allowed('1.0.0-a-b', '1.0.0-a'), true)
+  for (const __bad of ['01.0.0', '1.0.0-01', '18446744073709551616.0.0', '1.0.0\n']) {
+    assert.throws(() => a7mc_v3_version_allowed(__bad, '1.0.0'))
+    assert.throws(() => a7mc_v3_version_allowed('1.0.0', __bad))
+  }
+
+})
+
+test('v3 refresh accepts its original shape with Rust SemVer and positive u64 generation', () => {
+
+  const __body = [1, __device, '18446744073709551615', Buffer.alloc(32, 3).toString('base64url'), '1.0.0-rc.1+build', 'auth-build']
+  assert.deepEqual(a7mc_parse_refresh_v3_body(a7mc_encode_body(__body)), __body)
+  assert.throws(() => a7mc_parse_refresh_body(a7mc_encode_body(__body)))
+  for (const __generation of ['0', '-1', '01', '18446744073709551616', '1\n']) {
+    assert.throws(() => a7mc_parse_refresh_v3_body(a7mc_encode_body(__body.map((value, index) => index === 2 ? __generation : value))))
+  }
+  assert.throws(() => a7mc_parse_refresh_v3_body(a7mc_encode_body([...__body, 'extra'])))
+
+})
 
 function p256(scalar: number) {
 

@@ -261,6 +261,72 @@ export function a7mc_parse_refresh_body(encoded: string): a7mc_refresh_request_b
 }
 
 /**
+ * @description validate the unchanged refresh wire shape for a stored v3 session.
+ * @param {string} encoded canonical body base64url
+ * @returns {a7mc_refresh_request_body} validated purpose-bound session refresh
+ */
+export function a7mc_parse_refresh_v3_body(encoded: string): a7mc_refresh_request_body {
+
+  const __body = a7mc_parse_body(encoded)
+  exact_array(__body, 6)
+  if (__body[0] !== 1) throw new Error('invalid body version')
+  exact_string(__body[1])
+  if (__uuid_v4_pattern.exec(__body[1])?.[0] !== __body[1]) throw new Error('invalid device UUID')
+  exact_string(__body[2])
+  if (/^[1-9][0-9]*$/.exec(__body[2])?.[0] !== __body[2] || BigInt(__body[2]) > 18_446_744_073_709_551_615n) {
+    throw new Error('invalid generation')
+  }
+  b64url_32(__body[3])
+  exact_string(__body[4])
+  a7mc_validate_v3_version(__body[4])
+  v3_build_id(__body[5])
+  return __body as a7mc_refresh_request_body
+
+}
+
+/**
+ * @description compare strict Rust-compatible SemVer precedence without numeric precision loss.
+ * @param {string} current current client version
+ * @param {string} minimum minimum accepted version
+ * @returns {boolean} true when current meets minimum, ignoring build metadata
+ */
+export function a7mc_v3_version_allowed(current: string, minimum: string): boolean {
+
+  a7mc_validate_v3_version(current)
+  a7mc_validate_v3_version(minimum)
+  const __parse = (value: string) => {
+    const __version = value.split('+')[0]
+    const __hyphen  = __version.indexOf('-')
+    return {
+      core: (__hyphen < 0 ? __version : __version.slice(0, __hyphen)).split('.').map(BigInt),
+      pre : __hyphen < 0 ? [] : __version.slice(__hyphen + 1).split('.'),
+    }
+  }
+  const __current = __parse(current)
+  const __minimum = __parse(minimum)
+  for (let __index = 0; __index < 3; __index++) {
+    if (__current.core[__index] !== __minimum.core[__index]) {
+      return __current.core[__index] > __minimum.core[__index]
+    }
+  }
+  if (__current.pre.length === 0 || __minimum.pre.length === 0) {
+    return __current.pre.length === 0
+  }
+  for (let __index = 0; __index < Math.min(__current.pre.length, __minimum.pre.length); __index++) {
+    const __left  = __current.pre[__index]
+    const __right = __minimum.pre[__index]
+    if (__left === __right) continue
+    const __left_numeric  = /^[0-9]+$/.test(__left)
+    const __right_numeric = /^[0-9]+$/.test(__right)
+    if (__left_numeric && __right_numeric) return BigInt(__left) > BigInt(__right)
+    if (__left_numeric !== __right_numeric) return !__left_numeric
+    return __left > __right
+  }
+  return __current.pre.length >= __minimum.pre.length
+
+}
+
+/**
  * @description compare strict three-part client versions without prerelease aliases.
  * @param {string} current current client version
  * @param {string} minimum minimum accepted version

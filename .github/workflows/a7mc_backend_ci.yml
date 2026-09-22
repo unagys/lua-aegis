@@ -71,7 +71,7 @@ jobs:
           A7MC_NGINX_REQUIRED: '1'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends nginx
+          sudo apt-get install -y --no-install-recommends nginx postgresql
           node --test test/a7mc_nginx_contract.test.mjs
 
       - name: Verify migration source ledgers
@@ -95,8 +95,15 @@ jobs:
             test/a7mc_protocol_golden.test.ts \
             test/a7mc_v3_contract.test.ts \
             test/a7mc_v3_protocol.test.ts \
+            test/a7mc_profile.test.ts \
+            test/a7mc_v3_controller.test.ts \
             test/a7mc_release_import.test.ts \
             test/db_backup_contract.test.ts
+
+      - name: Verify v3 transactions against isolated PostgreSQL
+        env:
+          A7MC_REQUIRE_PG_TESTS: '1'
+        run: node --test test/a7mc_v3_database.test.mjs
 
       - name: Audit dependencies and diff hygiene
         run: |
